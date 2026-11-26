@@ -15,6 +15,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from server.app.db.dialect import ConnectSource
 from server.app.jobs.queries.material_intent import release_material_intents
+from server.app.services.material_object_publish import put_material_object
 from server.app.services.verified_object_copy import (
     ObjectCopyCleanupFailure,
     ObjectCopySpec,
@@ -90,21 +91,8 @@ def copy_material_objects(
             )
         payload, content_type = payloads[key]
         try:
-            storage.put_object(key, payload, content_type=content_type)
-            head = storage.head_object(key)
-            if head is None:
-                failure = _failure(
-                    intent, index, source_key, "destination_missing", "written object is missing"
-                )
-            elif not head.etag:
-                failure = _failure(
-                    intent,
-                    index,
-                    source_key,
-                    "destination_etag_missing",
-                    "destination HEAD returned no ETag",
-                )
-            elif head.size_bytes != int(intent["size_bytes"]):
+            head = put_material_object(storage, key, payload, content_type)
+            if head.size_bytes != int(intent["size_bytes"]):
                 failure = _failure(
                     intent,
                     index,

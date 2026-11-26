@@ -194,6 +194,9 @@ server/app/
 | DELETE | `/workspaces/{workspace_id}/materials/{material_id}` | `delete_material` | routes/materials.py |
 | GET | `/metrics/overview` | `get_metrics_overview` | routes/metrics.py |
 | POST | `/workspaces/{workspace_id}/jobs/clear-packed` | `clear_workspace_jobs_packed_status` | routes/package_clear_packed.py |
+| POST | `/workspaces/{workspace_id}/packages/{package_id:int}/shares` | `share_package` | routes/package_shares.py |
+| GET | `/workspaces/{workspace_id}/packages/{package_id:int}/shares/{share_id}` | `get_package_share` | routes/package_shares.py |
+| GET | `/workspaces/{workspace_id}/materials/{material_id}/package-share-provenance` | `get_material_package_share_provenance` | routes/package_shares.py |
 | GET | `/workspaces/{workspace_id}/packages` | `list_workspace_packages` | routes/packages.py |
 | DELETE | `/workspaces/{workspace_id}/packages/{package_id:int}` | `delete_workspace_package_route` | routes/packages.py |
 | PATCH | `/workspaces/{workspace_id}/packages/{package_id:int}` | `update_workspace_package_route` | routes/packages.py |
@@ -531,6 +534,12 @@ server/app/
 | WorkspacePackagesResponse | BaseModel | packages: list[WorkspacePackageItemResponse] | app/routes/package_history_contracts.py |
 | WorkspacePackageDeleteResponse | BaseModel | deleted: bool | app/routes/package_history_contracts.py |
 | WorkspacePackageUpdateResponse | BaseModel | id: int, name: str | None, locked: bool | None | app/routes/package_history_contracts.py |
+| PackageShareCreateRequest | BaseModel | target_workspace_id: str, idempotency_key: str | app/routes/package_share_contracts.py |
+| PackageShareBundleRecord | BaseModel | id: str, source_job_id: str, file_count: int | app/routes/package_share_contracts.py |
+| PackageShareReceipt | BaseModel | id: str, source_workspace_id: str, source_package_id: int, target_workspace_i... | app/routes/package_share_contracts.py |
+| PackageShareResponse | BaseModel | share: PackageShareReceipt | app/routes/package_share_contracts.py |
+| MaterialProvenanceRecord | BaseModel | id: str, material_id: str, workspace_id: str, source_kind: str, source_worksp... | app/routes/package_share_contracts.py |
+| MaterialProvenanceResponse | BaseModel | provenances: list[MaterialProvenanceRecord] | app/routes/package_share_contracts.py |
 | QualitySampleFilters | BaseModel | node_keys: list[str] | None, statuses: list[str] | None, since: datetime | No... | app/routes/quality_contracts.py |
 | QualitySampleBatchCreateRequest | BaseModel | name: str, filters: QualitySampleFilters, sample_size: int, seed: str | None | app/routes/quality_contracts.py |
 | QualitySampleBatch | BaseModel | id: str, workspace_id: str, name: str, filters: dict[str, Any], sample_size: ... | app/routes/quality_contracts.py |

@@ -1914,7 +1914,7 @@
     "server/app/services/material_bundles.py": 194,
     "server/app/services/material_cache.py": 140,
     "server/app/services/material_claim_descriptors.py": 104,
-    "server/app/services/material_copy_publish.py": 151,
+    "server/app/services/material_copy_publish.py": 143,
     "server/app/services/material_key_validation.py": 42,
     "server/app/services/material_legacy_etag_binding.py": 177,
     "server/app/services/material_object_publish.py": 97,

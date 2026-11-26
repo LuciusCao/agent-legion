@@ -129,6 +129,28 @@ def test_cleanup_failure_is_reported_and_never_publishes(job_db, settings, monke
     _assert_failed_without_target(job_db, share_row_id(job_db), "copy_failed")
 
 
+def test_manifest_write_failure_cleans_already_verified_artifact_copies(
+    job_db, settings, monkeypatch
+) -> None:
+    storage = FakeObjectStorage()
+    package, _, _ = ready_package(job_db, settings, storage, [b"manifest-failure"])
+    service = share_service(job_db, storage)
+    import importlib
+
+    module = importlib.import_module("server.app.services.material_copy_publish")
+
+    def fail_manifest(*_args):
+        raise ConnectionError("manifest PUT failed")
+
+    monkeypatch.setattr(module, "put_material_object", fail_manifest)
+    with pytest.raises(PackageShareCopyError) as caught:
+        share(service, package["package_id"])
+
+    assert caught.value.code == "verification_failed"
+    _assert_failed_without_target(job_db, share_row_id(job_db), "verification_failed")
+    assert not [key for key in storage.objects if key.startswith(f"{TARGET_WS}/")]
+
+
 def test_commit_unknown_after_actual_commit_replays_ready_without_recopy(
     job_db, settings, monkeypatch
 ) -> None:
