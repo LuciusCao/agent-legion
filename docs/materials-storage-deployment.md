@@ -58,6 +58,14 @@ gzip 对象的上传下载对后端完全透明。`Content-Encoding: gzip` 响�
   `CopyObject` 支持 `x-amz-copy-source-if-match`。RustFS 实测待办
   （逃生舱形态接入前必须补做）。
 
+跨 workspace 发布包 Share（#1548，schema v110）复用同一后端契约：源只能是
+ready 不可变包的 `release-packages/{workspace}/{package}/{item}/raw`，先 HEAD
+固定 source ETag，再条件 CopyObject、目标 HEAD 与 If-Match GET 复核 raw
+size/SHA256。目标是普通材料 key，上传前已由 uploading intent 行引用；manifest
+JSON PUT 与 artifact CopyObject 都在 DB 事务外，最终 materials/bundles/
+provenance/receipt 同事务发布。失败补偿只删仍未被材料行引用的本次目标 key，
+残留与普通材料孤儿一样经过单次使用文法、年龄和删除前新鲜反查三道门。
+
 ## 1. 组件与配置面
 
 | 项 | 值 | 说明 |
@@ -266,7 +274,7 @@ EOF
 ### 3.3 启动后检查
 
 - 后端启动时在 PostgreSQL advisory 迁移锁下自动执行 schema 迁移；当前版本
-  以 `server/app/db/schema.py` 的 `SCHEMA_VERSION` 为准（目前 v109）——该数字由
+  以 `server/app/db/schema.py` 的 `SCHEMA_VERSION` 为准（目前 v110）——该数字由
   `scripts/architecture/docs_consistency.py` 与代码对账，迁移链在
   `server/app/db/migration_chain.py`（及其 `migration_chain_recent.py` /
   `migration_chain_latest.py`）。

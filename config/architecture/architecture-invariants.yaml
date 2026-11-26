@@ -2009,3 +2009,27 @@ invariants:
       - kind: integration
         target: tests/db/test_schema_upgrade_parity.py
         gate: quick
+
+  - id: DB-PACKAGE-SHARE-001
+    statement: "Schema v110 package Share copies only ready immutable package-owned raw snapshots into ordinary target materials, with source-read plus target-editor authorization and no Shared Resource tables, grants or run-item types. Idempotency keys bind the exact source package manifest, target and actor; one claimed generation stages uploading intents before object I/O, verified conditional copies and JSON writes stay outside DB transactions, and one final transaction publishes hash-deduped ready materials, one ordinary bundle per source job, a JSON manifest material, generic material provenance and the immutable ready receipt. Copy/hash/size/ETag or publication failure exposes no consumable partial bundle; retries use fresh generations and single-use target keys, cleanup deletes only unreferenced attempt objects, and uncertain commit outcomes preserve committed ready rows. Same-key ready receipts never revive deleted targets; a new key explicitly creates a new share. Source jobs/packages remain deletion-independent audit identities, target material provenance exposes no storage keys, and large packages use batched source/item reads without ZIP rebuilding or per-job SQL."
+    owner: jobs
+    risk: high
+    evidence:
+      - kind: integration
+        target: tests/db/package_shares/test_package_share_migration.py
+        gate: quick
+      - kind: integration
+        target: tests/services/package_shares/test_share_publication.py
+        gate: quick
+      - kind: failure_injection
+        target: tests/services/package_shares/test_share_failures.py
+        gate: quick
+      - kind: integration
+        target: tests/services/package_shares/test_share_scale.py
+        gate: quick
+      - kind: integration
+        target: tests/routes/package_shares/test_package_share_api.py
+        gate: quick
+      - kind: integration
+        target: tests/db/test_schema_upgrade_parity.py
+        gate: quick

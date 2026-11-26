@@ -21,6 +21,7 @@ _FACTORY_NAMES = [
     "create_instance_settings_router",
     "create_connections_router",
     "create_infra_connections_router",
+    "create_package_shares_router",
     "create_packages_router",
     "create_workspace_release_manifests_router",
     "create_worker_router",
@@ -154,4 +155,5 @@ def test_route_assembly_preserves_mount_order_and_auth_scope(monkeypatch) -> Non
             require_studio_authoring,
         ]
     assert _dependencies(router, "/api/create_shared_resource_share_router") == []
+    assert _dependencies(router, "/api/create_package_shares_router") == []
     assert _dependencies(router, "/api/job-group") == [require_job_workspace_access]

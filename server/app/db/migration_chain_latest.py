@@ -11,6 +11,7 @@ from server.app.db.migrations.job_batch_operations import (
     migrate_job_batch_operations_archive,
 )
 from server.app.db.migrations.job_node_needs_capacity import migrate_job_node_needs_capacity
+from server.app.db.migrations.package_shares import migrate_package_shares
 from server.app.db.migrations.release_manifest import migrate_release_manifest
 from server.app.db.migrations.release_packages import migrate_release_packages
 from server.app.db.migrations.shared_resources import migrate_shared_resources
@@ -59,4 +60,6 @@ LATEST_MIGRATIONS: list[SchemaMigration] = [
     SchemaMigration(108, "release_manifest", migrate_release_manifest),
     # v109 (#120): immutable release-package intents, frozen jobs and raw item identities.
     SchemaMigration(109, "release_packages", migrate_release_packages),
+    # v110 (#1548): copy ready packages into ordinary target materials with receipts.
+    SchemaMigration(110, "package_shares", migrate_package_shares),
 ]

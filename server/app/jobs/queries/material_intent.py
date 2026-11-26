@@ -41,6 +41,7 @@ _STAGE_SQL = (
     " size_bytes, storage_key, status, created_by)"
     " values (%s, %s, '', %s, %s, %s, %s, 'uploading', %s)"
 )
+_STAGE_KEYS = ("filename", "content_type", "size_bytes", "storage_key")
 _DROP_INTENT_SQL = (
     "delete from materials where id=%s and workspace_id=%s and storage_key=%s"
     " and status='uploading' and content_hash='' returning id"
@@ -62,6 +63,23 @@ def _lock(conn: Any, workspace_id: str) -> None:
     conn.execute(_LOCK_SQL, (f"inline-material:{workspace_id}",))
 
 
+def stage_material_intents_tx(
+    conn: Any,
+    workspace_id: str,
+    intents: list[dict[str, Any]],
+    *,
+    created_by: str,
+) -> None:
+    """Stage a batch inside the caller's transaction (no object I/O here)."""
+    conn.executemany(
+        _STAGE_SQL,
+        [
+            (intent["material_id"], workspace_id, *(intent[key] for key in _STAGE_KEYS), created_by)
+            for intent in intents
+        ],
+    )
+
+
 def stage_material_intents(
     connect_source: ConnectSource,
     workspace_id: str,
@@ -71,19 +89,73 @@ def stage_material_intents(
 ) -> None:
     """PUT 之前落无 hash 的 uploading intent 行（一个事务，见模块 docstring）。"""
     with write_transaction(connect_source) as conn:
-        for intent in intents:
-            conn.execute(
-                _STAGE_SQL,
+        stage_material_intents_tx(conn, workspace_id, intents, created_by=created_by)
+
+
+def publish_material_intents_tx(
+    conn: Any,
+    workspace_id: str,
+    intents: list[dict[str, Any]],
+    *,
+    reuse: dict[str, str],
+    created_by: str,
+    ttl_days: int,
+    on_non_ready: NonReadyPolicy = "conflict",
+) -> dict[str, str | None]:
+    """Publish inside a caller-owned transaction so adjunct rows commit atomically."""
+    by_hash = {intent["content_hash"]: intent for intent in intents}
+    result: dict[str, str | None] = {}
+    _lock(conn, workspace_id)
+    for digest in sorted({*by_hash, *reuse}):
+        intent = by_hash.get(digest)
+        row = None
+        if intent is not None:
+            dropped = conn.execute(
+                _DROP_INTENT_SQL,
+                (intent["material_id"], workspace_id, intent["storage_key"]),
+            ).fetchone()
+            if dropped is None:
+                raise ConflictError(
+                    "Material staging row was removed or changed concurrently; retry"
+                )
+            row = conn.execute(
+                _INSERT_READY_SQL,
                 (
                     intent["material_id"],
                     workspace_id,
+                    digest,
                     intent["filename"],
                     intent["content_type"],
                     intent["size_bytes"],
                     intent["storage_key"],
                     created_by,
+                    ttl_days,
+                    ttl_days,
+                    intent["object_etag"],
                 ),
+            ).fetchone()
+        if row is None:
+            row = conn.execute(_LOOKUP_FOR_UPDATE_SQL, (workspace_id, digest)).fetchone()
+        expected_id = reuse.get(digest)
+        if (
+            row is not None
+            and row["status"] != "ready"
+            and intent is not None
+            and on_non_ready == "skip"
+        ):
+            result[digest] = None
+            continue
+        if (
+            row is None
+            or row["status"] != "ready"
+            or (expected_id is not None and row["id"] != expected_id)
+        ):
+            raise ConflictError(
+                "Material for text content is not ready or changed; "
+                "finish the upload or remove the non-ready material before retrying"
             )
+        result[digest] = str(row["id"])
+    return result
 
 
 def publish_material_intents(
@@ -104,60 +176,31 @@ def publish_material_intents(
     是调用方预检时选中的 ready 行（hash → id），此刻必须仍是同一条
     ready 行，否则 ConflictError 整批回滚。
     """
-    by_hash = {intent["content_hash"]: intent for intent in intents}
-    result: dict[str, str | None] = {}
     with write_transaction(connect_source) as conn:
-        _lock(conn, workspace_id)
-        for digest in sorted({*by_hash, *reuse}):
-            intent = by_hash.get(digest)
-            row = None
-            if intent is not None:
-                dropped = conn.execute(
-                    _DROP_INTENT_SQL,
-                    (intent["material_id"], workspace_id, intent["storage_key"]),
-                ).fetchone()
-                if dropped is None:
-                    raise ConflictError(
-                        "Material staging row was removed or changed concurrently; retry"
-                    )
-                row = conn.execute(
-                    _INSERT_READY_SQL,
-                    (
-                        intent["material_id"],
-                        workspace_id,
-                        digest,
-                        intent["filename"],
-                        intent["content_type"],
-                        intent["size_bytes"],
-                        intent["storage_key"],
-                        created_by,
-                        ttl_days,
-                        ttl_days,
-                        intent["object_etag"],
-                    ),
-                ).fetchone()
-            if row is None:
-                row = conn.execute(_LOOKUP_FOR_UPDATE_SQL, (workspace_id, digest)).fetchone()
-            expected_id = reuse.get(digest)
-            if (
-                row is not None
-                and row["status"] != "ready"
-                and intent is not None
-                and on_non_ready == "skip"
-            ):
-                result[digest] = None
-                continue
-            if (
-                row is None
-                or row["status"] != "ready"
-                or (expected_id is not None and row["id"] != expected_id)
-            ):
-                raise ConflictError(
-                    "Material for text content is not ready or changed; "
-                    "finish the upload or remove the non-ready material before retrying"
-                )
-            result[digest] = str(row["id"])
-    return result
+        return publish_material_intents_tx(
+            conn,
+            workspace_id,
+            intents,
+            reuse=reuse,
+            created_by=created_by,
+            ttl_days=ttl_days,
+            on_non_ready=on_non_ready,
+        )
+
+
+def release_material_intents_tx(conn: Any, workspace_id: str, keys: list[str]) -> set[str]:
+    """Release intents inside a caller-owned transaction and return live references."""
+    _lock(conn, workspace_id)
+    conn.execute(
+        "delete from materials where workspace_id=%s and storage_key = ANY(%s)"
+        " and status='uploading' and content_hash=''",
+        (workspace_id, keys),
+    )
+    rows = conn.execute(
+        "select storage_key from materials where workspace_id=%s and storage_key = ANY(%s)",
+        (workspace_id, keys),
+    ).fetchall()
+    return {str(row["storage_key"]) for row in rows}
 
 
 def release_material_intents(
@@ -169,14 +212,4 @@ def release_material_intents(
     确认丢失时已发布的 ready 行在返回集合里，对象不会被误删。
     """
     with write_transaction(connect_source) as conn:
-        _lock(conn, workspace_id)
-        conn.execute(
-            "delete from materials where workspace_id=%s and storage_key = ANY(%s)"
-            " and status='uploading' and content_hash=''",
-            (workspace_id, keys),
-        )
-        rows = conn.execute(
-            "select storage_key from materials where workspace_id=%s and storage_key = ANY(%s)",
-            (workspace_id, keys),
-        ).fetchall()
-    return {str(row["storage_key"]) for row in rows}
+        return release_material_intents_tx(conn, workspace_id, keys)

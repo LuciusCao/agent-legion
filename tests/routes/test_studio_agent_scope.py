@@ -137,6 +137,7 @@ _EFFECTING_WRITE_ROUTES: list[tuple[str, str, dict | None]] = [
     ("DELETE", "/api/workspaces/{workspace_id}/packages/{package_id:int}", None),
     ("PATCH", "/api/workspaces/{workspace_id}/packages/{package_id:int}", None),
     ("POST", "/api/workspaces/{workspace_id}/packages/{package_id:int}/retry", None),
+    ("POST", "/api/workspaces/{workspace_id}/packages/{package_id:int}/shares", None),
     ("POST", "/api/workspaces/{workspace_id}/jobs/package", None),
     (
         "PUT",

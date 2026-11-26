@@ -2470,6 +2470,23 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/workspaces/{workspace_id}/materials/{material_id}/package-share-provenance': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Material Package Share Provenance */
+    get: operations['get_material_package_share_provenance_api_workspaces__workspace_id__materials__material_id__package_share_provenance_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/workspaces/{workspace_id}/members': {
     parameters: {
       query?: never
@@ -2724,6 +2741,40 @@ export interface paths {
     put?: never
     /** Retry Workspace Package */
     post: operations['retry_workspace_package_api_workspaces__workspace_id__packages__package_id__retry_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/packages/{package_id}/shares': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /** Share Package */
+    post: operations['share_package_api_workspaces__workspace_id__packages__package_id__shares_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/packages/{package_id}/shares/{share_id}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Package Share */
+    get: operations['get_package_share_api_workspaces__workspace_id__packages__package_id__shares__share_id__get']
+    put?: never
+    post?: never
     delete?: never
     options?: never
     head?: never
@@ -5876,6 +5927,38 @@ export interface components {
       /** Upload Url */
       upload_url: string | null
     }
+    /** MaterialProvenanceRecord */
+    MaterialProvenanceRecord: {
+      /** Created At */
+      created_at?: string | null
+      /** Details */
+      details: {
+        [key: string]: unknown
+      }
+      /** Id */
+      id: string
+      /** Material Id */
+      material_id: string
+      /** Operation Id */
+      operation_id: string
+      /** Source Hash */
+      source_hash: string
+      /** Source Id */
+      source_id: string
+      /** Source Kind */
+      source_kind: string
+      /** Source Version */
+      source_version: string
+      /** Source Workspace Id */
+      source_workspace_id: string
+      /** Workspace Id */
+      workspace_id: string
+    }
+    /** MaterialProvenanceResponse */
+    MaterialProvenanceResponse: {
+      /** Provenances */
+      provenances: components['schemas']['MaterialProvenanceRecord'][]
+    }
     /** MaterialRecord */
     MaterialRecord: {
       /** Content Hash */
@@ -6105,6 +6188,65 @@ export interface components {
       queue_alert: components['schemas']['QueueAlert'] | null
       recent_hour_runs: components['schemas']['RecentHourRunSummary']
       recent_hour_tokens: components['schemas']['RecentHourTokenSummary']
+    }
+    /** PackageShareBundleRecord */
+    PackageShareBundleRecord: {
+      /** File Count */
+      file_count: number
+      /** Id */
+      id: string
+      /** Source Job Id */
+      source_job_id: string
+    }
+    /** PackageShareCreateRequest */
+    PackageShareCreateRequest: {
+      /** Idempotency Key */
+      idempotency_key: string
+      /** Target Workspace Id */
+      target_workspace_id: string
+    }
+    /** PackageShareReceipt */
+    PackageShareReceipt: {
+      /** Bundles */
+      bundles?: components['schemas']['PackageShareBundleRecord'][]
+      /** Created At */
+      created_at?: string | null
+      /** Created By */
+      created_by: string
+      /**
+       * Error Code
+       * @default
+       */
+      error_code: string
+      /**
+       * Error Message
+       * @default
+       */
+      error_message: string
+      /** Finished At */
+      finished_at?: string | null
+      /** Generation */
+      generation: number
+      /** Id */
+      id: string
+      /** Manifest Material Id */
+      manifest_material_id?: string | null
+      /** Package Manifest Hash */
+      package_manifest_hash: string
+      /** Source Package Id */
+      source_package_id: number
+      /** Source Workspace Id */
+      source_workspace_id: string
+      /** Status */
+      status: string
+      /** Target Workspace Id */
+      target_workspace_id: string
+      /** Updated At */
+      updated_at?: string | null
+    }
+    /** PackageShareResponse */
+    PackageShareResponse: {
+      share: components['schemas']['PackageShareReceipt']
     }
     /** PreviewContextJobSummary */
     PreviewContextJobSummary: {
@@ -15190,6 +15332,38 @@ export interface operations {
       }
     }
   }
+  get_material_package_share_provenance_api_workspaces__workspace_id__materials__material_id__package_share_provenance_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        material_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['MaterialProvenanceResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
   list_members_api_workspaces__workspace_id__members_get: {
     parameters: {
       query?: never
@@ -15859,6 +16033,75 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['JobBatchOperationAcceptedResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  share_package_api_workspaces__workspace_id__packages__package_id__shares_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        package_id: number
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PackageShareCreateRequest']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['PackageShareResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  get_package_share_api_workspaces__workspace_id__packages__package_id__shares__share_id__get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        package_id: number
+        share_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['PackageShareResponse']
         }
       }
       /** @description Validation Error */
