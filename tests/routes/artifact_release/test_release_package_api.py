@@ -230,19 +230,15 @@ def test_concurrent_http_rebuild_returns_two_complete_identical_responses(
         with job_db.write() as conn:
             conn.execute("update workspace_packages set path='' where id=%s", (package_id,))
 
-        from server.app.services.release_package_objects import ReleasePackageObjectService
-
         barrier = threading.Barrier(2)
-        original = ReleasePackageObjectService.write_zip
-
-        def coordinated(self, *args, **kwargs):
-            barrier.wait(timeout=10)
-            return original(self, *args, **kwargs)
-
-        monkeypatch.setattr(ReleasePackageObjectService, "write_zip", coordinated)
         url = f"/api/workspaces/{workspace}/packages/{package_id}/download"
+
+        def request(_index):
+            barrier.wait(timeout=10)
+            return client.get(url)
+
         with ThreadPoolExecutor(max_workers=2) as pool:
-            responses = list(pool.map(lambda _index: client.get(url), range(2)))
+            responses = list(pool.map(request, range(2)))
         assert [response.status_code for response in responses] == [200, 200]
         assert responses[0].content == responses[1].content
         assert (
@@ -281,17 +277,9 @@ def test_post_replace_http_failure_preserves_success_response_and_lifecycle_clea
             conn.execute("update workspace_packages set path='' where id=%s", (package_id,))
 
         from server.app.services.release_package_build import ReleasePackageBuildService
-        from server.app.services.release_package_objects import ReleasePackageObjectService
 
-        both_replaced = threading.Barrier(2)
-        original_write = ReleasePackageObjectService.write_zip
         original_package = ReleasePackageBuildService._package
         calls: dict[str, int] = {}
-
-        def coordinated_write(self, *args, **kwargs):
-            size = original_write(self, *args, **kwargs)
-            both_replaced.wait(timeout=10)
-            return size
 
         def flaky_package(self, workspace_id, requested_id):
             calls["total"] = calls.get("total", 0) + 1
@@ -299,7 +287,6 @@ def test_post_replace_http_failure_preserves_success_response_and_lifecycle_clea
                 raise RuntimeError("injected post-replace DB failure")
             return original_package(self, workspace_id, requested_id)
 
-        monkeypatch.setattr(ReleasePackageObjectService, "write_zip", coordinated_write)
         monkeypatch.setattr(ReleasePackageBuildService, "_package", flaky_package)
         url = f"/api/workspaces/{workspace}/packages/{package_id}/download"
 
@@ -343,3 +330,66 @@ def test_post_replace_http_failure_preserves_success_response_and_lifecycle_clea
         legacy_url = f"/api/workspaces/{workspace}/packages/release-package-{package_id}.zip"
         assert client.get(legacy_url).status_code == 404
         assert client.get(url).status_code == 409
+
+
+def test_http_delete_waits_for_rebuild_and_final_zip_never_resurrects(
+    client_factory, monkeypatch
+) -> None:
+    with client_factory(fresh=True) as client:
+        workspace = "release-http-delete-rebuild"
+        _workspace(client, workspace)
+        storage = FakeObjectStorage()
+        client.app.state.job_artifact_objects.storage = storage
+        job_db = client.app.state.job_db
+        job = create_job(job_db, workspace, "job")
+        put_artifact(job_db, storage, job, b"payload")
+        set_manifest(job_db, workspace, ["result.json"])
+        created = client.post(
+            f"/api/workspaces/{workspace}/jobs/package", json={"job_ids": [job["id"]]}
+        )
+        assert created.status_code == 200, created.text
+        package_id = created.json()["package_id"]
+        with job_db.write() as conn:
+            conn.execute("update workspace_packages set path='' where id=%s", (package_id,))
+
+        from server.app.services.release_package_objects import ReleasePackageObjectService
+
+        original_write = ReleasePackageObjectService.write_zip
+        original_delete = job_db.delete_workspace_package
+        write_started = threading.Event()
+        allow_write = threading.Event()
+        delete_called = threading.Event()
+
+        def blocked_write(self, *args, **kwargs):
+            write_started.set()
+            assert allow_write.wait(timeout=10)
+            return original_write(self, *args, **kwargs)
+
+        def marked_delete(*args, **kwargs):
+            delete_called.set()
+            return original_delete(*args, **kwargs)
+
+        monkeypatch.setattr(ReleasePackageObjectService, "write_zip", blocked_write)
+        monkeypatch.setattr(job_db, "delete_workspace_package", marked_delete)
+        download_url = f"/api/workspaces/{workspace}/packages/{package_id}/download"
+        delete_url = f"/api/workspaces/{workspace}/packages/{package_id}"
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            download = pool.submit(client.get, download_url)
+            assert write_started.wait(timeout=10)
+            deletion = pool.submit(client.delete, delete_url)
+            assert not delete_called.is_set()
+            allow_write.set()
+            response = download.result(timeout=20)
+            deleted = deletion.result(timeout=20)
+        assert response.status_code == 200, response.text
+        assert deleted.status_code == 200, deleted.text
+        final_path = (
+            client.app.state.settings.packages_dir
+            / f"workspace-{workspace}"
+            / f"release-package-{package_id}.zip"
+        )
+        assert not final_path.exists()
+        assert job_db.get_workspace_package(workspace, package_id) is None
+        legacy_url = f"/api/workspaces/{workspace}/packages/release-package-{package_id}.zip"
+        assert client.get(legacy_url).status_code == 404
+        assert client.get(download_url).status_code == 404

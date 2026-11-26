@@ -7,6 +7,7 @@ import uuid
 from typing import Any, cast
 
 from server.app.services.job_errors import ConflictError, NotFoundError
+from server.app.services.release_package_file_locks import release_package_file_lock
 from server.app.services.release_package_objects import (
     ReleasePackageObjectError,
     ReleasePackageObjectService,
@@ -122,29 +123,39 @@ class ReleasePackageBuildService:
             / f"release-package-{package_id}.zip"
         )
 
-    def discard_zip(self, workspace_id: str, package_id: int) -> None:
+    def package_lock(self, workspace_id: str, package_id: int) -> Any:
+        return release_package_file_lock(self.settings.packages_dir, workspace_id, package_id)
+
+    def _discard_zip_unlocked(self, workspace_id: str, package_id: int) -> None:
         self._zip_path(workspace_id, package_id).unlink(missing_ok=True)
 
     def cancel(self, workspace_id: str, package_id: int) -> None:
-        self._package(workspace_id, package_id)
-        self.job_db.cancel_release_package(package_id)
-        self.discard_zip(workspace_id, package_id)
+        with self.package_lock(workspace_id, package_id):
+            self._package(workspace_id, package_id)
+            self.job_db.cancel_release_package(package_id)
+            self._discard_zip_unlocked(workspace_id, package_id)
+
+    def fail(self, workspace_id: str, package_id: int, message: str) -> None:
+        with self.package_lock(workspace_id, package_id):
+            self.job_db.fail_release_package(package_id, message)
+            self._discard_zip_unlocked(workspace_id, package_id)
 
     def rebuild_download(self, workspace_id: str, package_id: int) -> Any:
-        package = self._package(workspace_id, package_id)
-        if package["status"] not in {"ready", "ready_with_failures"}:
-            raise ConflictError("Package is not ready for download")
-        jobs = self.job_db.list_release_package_jobs(package_id)
-        items = self.job_db.list_release_package_items(package_id, ready_only=True)
-        document = package_manifest_document(package, jobs, items)
-        if package_manifest_hash(document) != str(package["package_manifest_hash"]):
-            raise ConflictError("Package manifest hash does not match its frozen items")
-        destination = self._zip_path(workspace_id, package_id)
-        self.objects.write_zip(destination, document, jobs, items)
-        current = self._package(workspace_id, package_id)
-        if current["status"] not in {"ready", "ready_with_failures"}:
-            raise ConflictError("Package is not ready for download")
-        return destination
+        with self.package_lock(workspace_id, package_id):
+            package = self._package(workspace_id, package_id)
+            if package["status"] not in {"ready", "ready_with_failures"}:
+                raise ConflictError("Package is not ready for download")
+            jobs = self.job_db.list_release_package_jobs(package_id)
+            items = self.job_db.list_release_package_items(package_id, ready_only=True)
+            document = package_manifest_document(package, jobs, items)
+            if package_manifest_hash(document) != str(package["package_manifest_hash"]):
+                raise ConflictError("Package manifest hash does not match its frozen items")
+            destination = self._zip_path(workspace_id, package_id)
+            self.objects.write_zip(destination, document, jobs, items)
+            current = self._package(workspace_id, package_id)
+            if current["status"] not in {"ready", "ready_with_failures"}:
+                raise ConflictError("Package is not ready for download")
+            return destination
 
     def _build_jobs(
         self, package_id: int, token: str, job_ids: list[str] | None = None

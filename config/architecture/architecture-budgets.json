@@ -1956,6 +1956,7 @@
     "server/app/services/reap_watermark_store.py": 48,
     "server/app/services/release_package_build.py": 264,
     "server/app/services/release_package_dispatch.py": 50,
+    "server/app/services/release_package_file_locks.py": 19,
     "server/app/services/release_package_intake.py": 441,
     "server/app/services/release_package_objects.py": 291,
     "server/app/services/release_package_records.py": 128,

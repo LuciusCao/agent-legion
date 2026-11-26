@@ -27,7 +27,6 @@ class WorkspacePackageNotReadyError(WorkspacePackageLifecycleError):
 class WorkspacePackageLifecycleMixin:
     job_db: JobQueries
     settings: Settings
-    objects: Any
     builder: Any
 
     def _resolve_workspace_package_path(
@@ -64,15 +63,16 @@ class WorkspacePackageLifecycleMixin:
         self.job_db.update_workspace_package_locked(workspace_id, package_id, 1 if locked else 0)
 
     def delete_workspace_package(self, workspace_id: str, package_id: int) -> None:
-        package, package_path = self._resolve_workspace_package_path(workspace_id, package_id)
-        if package["locked"]:
-            raise WorkspacePackageLockedError("Package is locked")
-        items = self.job_db.list_release_package_items(package_id)
-        keys = [str(item["storage_key"]) for item in items]
-        self.job_db.delete_workspace_package(workspace_id, package_id)
-        if package_path is not None and package_path.exists():
-            package_path.unlink()
-        self.objects.delete_package_objects(keys)
+        with self.builder.package_lock(workspace_id, package_id):
+            package, package_path = self._resolve_workspace_package_path(workspace_id, package_id)
+            if package["locked"]:
+                raise WorkspacePackageLockedError("Package is locked")
+            keys = self.job_db.release_package_storage_keys(package_id)
+            self.job_db.delete_workspace_package(workspace_id, package_id)
+            if package.get("kind") != "immutable" and package_path is not None:
+                package_path.unlink(missing_ok=True)
+            self.builder._discard_zip_unlocked(workspace_id, package_id)
+            self.builder.objects.delete_package_objects(keys)
 
     def resolve_workspace_package_download(
         self, workspace_id: str, package_id: int

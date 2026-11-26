@@ -193,21 +193,14 @@ def test_concurrent_rebuild_uses_unique_temporary_files_and_identical_zip(
     package_id = result["package_id"]
     destination = service.builder._zip_path(workspace, package_id)
     destination.unlink()
-    original = service.objects.write_zip
     barrier = threading.Barrier(2)
 
-    def coordinated(*args, **kwargs):
+    def rebuild(_index):
         barrier.wait(timeout=10)
-        return original(*args, **kwargs)
+        return service.builder.rebuild_download(workspace, package_id)
 
-    monkeypatch.setattr(service.objects, "write_zip", coordinated)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        paths = list(
-            pool.map(
-                lambda _index: service.builder.rebuild_download(workspace, package_id),
-                range(2),
-            )
-        )
+        paths = list(pool.map(rebuild, range(2)))
     payloads = [path.read_bytes() for path in paths]
     assert payloads[0] == payloads[1] == destination.read_bytes()
     assert (
@@ -252,15 +245,8 @@ def test_post_replace_failure_does_not_unlink_successful_builders_destination(
     package_id = result["package_id"]
     destination = service.builder._zip_path(workspace, package_id)
     destination.unlink()
-    original_write = service.objects.write_zip
     original_package = service.builder._package
-    both_replaced = threading.Barrier(2)
     calls: dict[str, int] = {}
-
-    def coordinated_write(*args, **kwargs):
-        size = original_write(*args, **kwargs)
-        both_replaced.wait(timeout=10)
-        return size
 
     def flaky_package(workspace_id, requested_id):
         name = threading.current_thread().name
@@ -269,7 +255,6 @@ def test_post_replace_failure_does_not_unlink_successful_builders_destination(
             raise RuntimeError("injected post-replace DB failure")
         return original_package(workspace_id, requested_id)
 
-    monkeypatch.setattr(service.objects, "write_zip", coordinated_write)
     monkeypatch.setattr(service.builder, "_package", flaky_package)
 
     def rebuild(name):
@@ -294,3 +279,125 @@ def test_post_replace_failure_does_not_unlink_successful_builders_destination(
     with zipfile.ZipFile(io.BytesIO(payload)) as archive:
         assert archive.testzip() is None
         assert archive.read(f"{job['id']}/result.json") == b"payload"
+
+
+def _lock_worker(dsn, data_dir, workspace, package_id, attempted, acquired, release, done):
+    from pathlib import Path
+
+    from server.app.jobs import JobQueries
+    from server.app.services.release_package_build import ReleasePackageBuildService
+    from server.app.settings import load_settings
+
+    settings = load_settings(data_dir=Path(data_dir))
+    builder = ReleasePackageBuildService(JobQueries(dsn, settings.jobs_dir), settings, None)
+    attempted.set()
+    with builder.package_lock(workspace, package_id):
+        acquired.set()
+        release.wait(timeout=10)
+    done.set()
+
+
+def test_package_file_lock_excludes_other_processes(job_db, settings) -> None:
+    import multiprocessing
+
+    context = multiprocessing.get_context("spawn")
+    a_attempted = context.Event()
+    a_acquired = context.Event()
+    b_attempted = context.Event()
+    b_acquired = context.Event()
+    release = context.Event()
+    a_done = context.Event()
+    b_done = context.Event()
+    args = (
+        str(job_db.dsn_identity),
+        str(settings.data_dir),
+        "release-process-lock",
+        1,
+    )
+    process_a = context.Process(
+        target=_lock_worker, args=(*args, a_attempted, a_acquired, release, a_done)
+    )
+    process_b = context.Process(
+        target=_lock_worker, args=(*args, b_attempted, b_acquired, release, b_done)
+    )
+    process_a.start()
+    assert a_acquired.wait(timeout=20)
+    process_b.start()
+    assert b_attempted.wait(timeout=20)
+    assert not b_acquired.is_set()
+    assert not b_done.is_set()
+    release.set()
+    assert a_done.wait(timeout=20)
+    assert b_done.wait(timeout=20)
+    process_a.join(timeout=20)
+    process_b.join(timeout=20)
+    assert not process_a.is_alive()
+    assert not process_b.is_alive()
+
+
+def test_delete_before_rebuild_fails_state_recheck_without_replace(
+    job_db, settings, monkeypatch
+) -> None:
+    storage = FakeObjectStorage()
+    service = make_service(job_db, settings, storage)
+    workspace = "release-delete-first"
+    job = create_job(job_db, workspace, "job")
+    put_artifact(job_db, storage, job, b"payload")
+    set_manifest(job_db, workspace, ["result.json"])
+    result = service.package(workspace, [job["id"]])
+    package_id = result["package_id"]
+    destination = service.builder._zip_path(workspace, package_id)
+
+    def replace_must_not_run(*_args, **_kwargs):
+        raise AssertionError("rebuild replaced a deleted package")
+
+    from server.app.services.job_errors import NotFoundError
+
+    monkeypatch.setattr(service.objects, "write_zip", replace_must_not_run)
+    service.delete_workspace_package(workspace, package_id)
+    with pytest.raises(NotFoundError, match="Immutable package not found"):
+        service.builder.rebuild_download(workspace, package_id)
+    assert not destination.exists()
+    assert job_db.get_workspace_package(workspace, package_id) is None
+
+
+def test_delete_waits_for_pre_replace_rebuild_then_cleans_final_zip(
+    job_db, settings, monkeypatch
+) -> None:
+    storage = FakeObjectStorage()
+    service = make_service(job_db, settings, storage)
+    workspace = "release-delete-waits"
+    job = create_job(job_db, workspace, "job")
+    put_artifact(job_db, storage, job, b"payload")
+    set_manifest(job_db, workspace, ["result.json"])
+    result = service.package(workspace, [job["id"]])
+    package_id = result["package_id"]
+    destination = service.builder._zip_path(workspace, package_id)
+    destination.unlink()
+    original_write = service.objects.write_zip
+    original_delete = job_db.delete_workspace_package
+    write_started = threading.Event()
+    allow_write = threading.Event()
+    delete_called = threading.Event()
+
+    def blocked_write(*args, **kwargs):
+        write_started.set()
+        assert allow_write.wait(timeout=10)
+        return original_write(*args, **kwargs)
+
+    def marked_delete(*args, **kwargs):
+        delete_called.set()
+        return original_delete(*args, **kwargs)
+
+    monkeypatch.setattr(service.objects, "write_zip", blocked_write)
+    monkeypatch.setattr(job_db, "delete_workspace_package", marked_delete)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        rebuild = pool.submit(service.builder.rebuild_download, workspace, package_id)
+        assert write_started.wait(timeout=10)
+        deletion = pool.submit(service.delete_workspace_package, workspace, package_id)
+        assert not delete_called.is_set()
+        allow_write.set()
+        assert rebuild.result(timeout=20) == destination
+        deletion.result(timeout=20)
+    assert not destination.exists()
+    assert job_db.get_workspace_package(workspace, package_id) is None
