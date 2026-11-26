@@ -31,14 +31,6 @@ class WorkspacePackageItemQueriesMixin(ConnectionQueriesMixin):
             ).fetchall()
         return [str(row["storage_key"]) for row in rows]
 
-    def release_package_storage_keys(self, package_id: int) -> list[str]:
-        with self._connect_read() as conn:
-            rows = conn.execute(
-                "select storage_key from release_package_items where package_id=%s order by seq",
-                (package_id,),
-            ).fetchall()
-        return [str(row["storage_key"]) for row in rows]
-
     def list_release_package_jobs_page(
         self, package_id: int, *, limit: int, after_seq: int | None = None
     ) -> list[dict[str, Any]]:
