@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import threading
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
+
 from tests.fakes.storage import FakeObjectStorage
 from tests.services.artifact_release.release_package_helpers import (
     create_job,
+    make_service,
     put_artifact,
     set_manifest,
 )
@@ -393,3 +397,68 @@ def test_http_delete_waits_for_rebuild_and_final_zip_never_resurrects(
         legacy_url = f"/api/workspaces/{workspace}/packages/release-package-{package_id}.zip"
         assert client.get(legacy_url).status_code == 404
         assert client.get(download_url).status_code == 404
+
+
+@pytest.mark.parametrize("terminal_status", ["cancelled", "failed"])
+def test_interrupted_finalize_operation_terminal_reconcile_cleans_zip_idempotently(
+    client_factory, monkeypatch, terminal_status: str
+) -> None:
+    with client_factory(fresh=True) as client:
+        workspace = f"release-reconcile-{terminal_status}"
+        _workspace(client, workspace)
+        storage = FakeObjectStorage()
+        client.app.state.job_artifact_objects.storage = storage
+        job_db = client.app.state.job_db
+        job = create_job(job_db, workspace, "job")
+        put_artifact(job_db, storage, job, b"payload")
+        set_manifest(job_db, workspace, ["result.json"])
+        service = make_service(job_db, client.app.state.settings, storage)
+        monkeypatch.setattr(
+            "server.app.services.release_package_dispatch.should_enqueue", lambda _s: True
+        )
+        accepted = service.package_dispatch(
+            workspace,
+            job_ids=[job["id"]],
+            idempotency_key=f"reconcile-{terminal_status}",
+            created_by="user:test",
+        )
+        operation = accepted["operation"]
+        package_id = json.loads(operation["target_spec_json"])["params"]["package_id"]
+        service.build_operation_chunk(workspace, package_id, [job["id"]])
+
+        def interrupt_finalize(*_args, **_kwargs):
+            raise KeyboardInterrupt()
+
+        monkeypatch.setattr(job_db, "finalize_release_package", interrupt_finalize)
+        with pytest.raises(KeyboardInterrupt):
+            service.complete_operation(workspace, package_id)
+        final_path = (
+            client.app.state.settings.packages_dir
+            / f"workspace-{workspace}"
+            / f"release-package-{package_id}.zip"
+        )
+        assert final_path.exists()
+        assert job_db.get_workspace_package(workspace, package_id)["status"] == "building"
+        job_db.transition_job_batch_operation(
+            str(operation["id"]), from_statuses=("pending",), to_status=terminal_status
+        )
+
+        detail_url = f"/api/workspaces/{workspace}/packages/{package_id}"
+        first = client.get(detail_url)
+        assert first.status_code == 200, first.text
+        assert first.json()["status"] == terminal_status
+        assert not final_path.exists()
+        second = client.get(detail_url)
+        assert second.json() == first.json()
+        listed = client.get(f"/api/workspaces/{workspace}/packages")
+        listed_again = client.get(f"/api/workspaces/{workspace}/packages")
+        assert listed.status_code == listed_again.status_code == 200
+        assert listed.json() == listed_again.json()
+        raw_listed = service.list_workspace_packages(workspace)
+        assert raw_listed == service.list_workspace_packages(workspace)
+        package = raw_listed[0]
+        assert package["status"] == terminal_status
+        assert package["finished_at"] == first.json()["finished_at"]
+        assert client.get(f"{detail_url}/download").status_code == 409
+        legacy_url = f"/api/workspaces/{workspace}/packages/release-package-{package_id}.zip"
+        assert client.get(legacy_url).status_code == 404

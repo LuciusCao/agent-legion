@@ -31,7 +31,7 @@ class JobPackageService(WorkspacePackageClearPackedMixin, WorkspacePackageLifecy
         self.objects = ReleasePackageObjectService(settings, object_store)
         self.builder = ReleasePackageBuildService(job_db, settings, self.objects)
         self.dispatcher = ReleasePackageDispatchService(job_db, self.builder)
-        self.records = ReleasePackageRecordService(job_db)
+        self.records = ReleasePackageRecordService(job_db, self.builder)
 
     def list_workspace_packages(self, workspace_id: str, limit: int = 10) -> list[dict[str, Any]]:
         return self.records.list(workspace_id, limit)

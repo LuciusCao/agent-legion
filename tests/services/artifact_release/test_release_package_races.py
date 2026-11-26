@@ -401,3 +401,22 @@ def test_delete_waits_for_pre_replace_rebuild_then_cleans_final_zip(
         deletion.result(timeout=20)
     assert not destination.exists()
     assert job_db.get_workspace_package(workspace, package_id) is None
+
+
+def test_direct_terminal_package_writes_are_centralized_in_locked_builder() -> None:
+    import ast
+    from pathlib import Path
+
+    services = Path(__file__).resolve().parents[3] / "server" / "app" / "services"
+    offenders = []
+    for path in services.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in {"cancel_release_package", "fail_release_package"}
+                and path.name != "release_package_build.py"
+            ):
+                offenders.append(f"{path.relative_to(services)}:{node.lineno}")
+    assert offenders == []

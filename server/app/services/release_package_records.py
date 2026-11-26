@@ -10,8 +10,9 @@ from server.app.services.workspace_package_lifecycle import WorkspacePackageNotF
 
 
 class ReleasePackageRecordService:
-    def __init__(self, job_db: Any) -> None:
+    def __init__(self, job_db: Any, builder: Any) -> None:
         self.job_db = job_db
+        self.builder = builder
 
     def _reconcile(self, package: dict[str, Any]) -> dict[str, Any]:
         if package.get("kind") != "immutable" or package["status"] not in {"queued", "building"}:
@@ -23,15 +24,14 @@ class ReleasePackageRecordService:
         if operation is None:
             return package
         package_id = int(package["id"])
+        workspace_id = str(package["workspace_id"])
         if operation["status"] == "cancelled":
-            return self.job_db.cancel_release_package(package_id) or package
-        if operation["status"] == "failed":
-            self.job_db.fail_release_package(package_id, str(operation["error_message"] or ""))
-            return (
-                self.job_db.get_workspace_package(str(package["workspace_id"]), package_id)
-                or package
-            )
-        return package
+            self.builder.cancel(workspace_id, package_id)
+        elif operation["status"] == "failed":
+            self.builder.fail(workspace_id, package_id, str(operation["error_message"] or ""))
+        else:
+            return package
+        return self.job_db.get_workspace_package(workspace_id, package_id) or package
 
     def list(self, workspace_id: str, limit: int) -> list[dict[str, Any]]:
         return [
