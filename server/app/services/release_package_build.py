@@ -115,9 +115,20 @@ class ReleasePackageBuildService:
         finally:
             self.job_db.release_release_package_build(package_id, token)
 
+    def _zip_path(self, workspace_id: str, package_id: int) -> Any:
+        return (
+            self.settings.packages_dir
+            / f"workspace-{workspace_id}"
+            / f"release-package-{package_id}.zip"
+        )
+
+    def discard_zip(self, workspace_id: str, package_id: int) -> None:
+        self._zip_path(workspace_id, package_id).unlink(missing_ok=True)
+
     def cancel(self, workspace_id: str, package_id: int) -> None:
         self._package(workspace_id, package_id)
         self.job_db.cancel_release_package(package_id)
+        self.discard_zip(workspace_id, package_id)
 
     def rebuild_download(self, workspace_id: str, package_id: int) -> Any:
         package = self._package(workspace_id, package_id)
@@ -128,12 +139,17 @@ class ReleasePackageBuildService:
         document = package_manifest_document(package, jobs, items)
         if package_manifest_hash(document) != str(package["package_manifest_hash"]):
             raise ConflictError("Package manifest hash does not match its frozen items")
-        destination = (
-            self.settings.packages_dir
-            / f"workspace-{workspace_id}"
-            / f"release-package-{package_id}.zip"
-        )
-        self.objects.write_zip(destination, document, jobs, items)
+        destination = self._zip_path(workspace_id, package_id)
+        try:
+            self.objects.write_zip(destination, document, jobs, items)
+            current = self._package(workspace_id, package_id)
+            if current["status"] not in {"ready", "ready_with_failures"}:
+                raise ConflictError("Package is not ready for download")
+        except Exception:
+            # #204 broad-except audit: object/DB failures and deletion races must not
+            # leave a post-delete or non-ready final ZIP; the original error is re-raised.
+            destination.unlink(missing_ok=True)
+            raise
         return destination
 
     def _build_jobs(
@@ -261,16 +277,22 @@ class ReleasePackageBuildService:
                 destination.unlink(missing_ok=True)
                 continue
             relative = make_data_relative(destination, self.settings.data_dir)
-            finalized = self.job_db.finalize_release_package(
-                package_id,
-                token,
-                status="ready_with_failures" if failed else "ready",
-                package_manifest_hash=manifest_hash,
-                path=relative,
-                size_bytes=size,
-                succeeded_count=succeeded,
-                failed_count=failed,
-            )
+            try:
+                finalized = self.job_db.finalize_release_package(
+                    package_id,
+                    token,
+                    status="ready_with_failures" if failed else "ready",
+                    package_manifest_hash=manifest_hash,
+                    path=relative,
+                    size_bytes=size,
+                    succeeded_count=succeeded,
+                    failed_count=failed,
+                )
+            except Exception:
+                # #204 broad-except audit: finalize DB failures must not expose a
+                # pre-final ZIP; remove it and preserve the original exception.
+                destination.unlink(missing_ok=True)
+                raise
             if finalized is None:
                 destination.unlink(missing_ok=True)
                 raise ReleasePackageBuildSuperseded("Package finalization was cancelled")

@@ -1994,6 +1994,9 @@ invariants:
       - kind: integration
         target: tests/services/artifact_release/test_release_package_async.py
         gate: quick
+      - kind: failure_injection
+        target: tests/services/artifact_release/test_release_package_races.py
+        gate: quick
       - kind: integration
         target: tests/routes/artifact_release/test_release_package_api.py
         gate: quick

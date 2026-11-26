@@ -266,8 +266,11 @@ class ReleasePackageObjectService:
     ) -> int:
         """Rebuild the disposable ZIP solely from package-owned raw snapshots."""
         destination.parent.mkdir(parents=True, exist_ok=True)
-        temporary = destination.with_name(f".{destination.name}.{os.getpid()}.tmp")
-        temporary.unlink(missing_ok=True)
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=f".{destination.name}.", suffix=".tmp", dir=destination.parent
+        )
+        os.close(descriptor)
+        temporary = Path(temporary_name)
         by_job: dict[str, list[dict[str, Any]]] = {}
         for item in items:
             by_job.setdefault(str(item["job_id"]), []).append(item)

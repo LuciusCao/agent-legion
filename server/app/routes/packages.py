@@ -1,3 +1,5 @@
+import re
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 
@@ -102,6 +104,8 @@ def create_packages_router(
         responses={200: {"content": {"application/zip": {}}}},
     )
     def download_workspace_package(workspace_id: str, filename: str) -> FileResponse:
+        if re.fullmatch(r"release-package-\d+\.zip", filename):
+            raise HTTPException(status_code=404, detail="Package not found")
         packages_dir = settings.packages_dir / f"workspace-{workspace_id}"
         try:
             validate_package_filename(filename)

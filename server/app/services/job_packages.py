@@ -141,9 +141,8 @@ class JobPackageService(WorkspacePackageClearPackedMixin, WorkspacePackageLifecy
         self.builder.cancel(workspace_id, package_id)
 
     def fail_operation(self, workspace_id: str, package_id: int, message: str) -> None:
-        package = self.job_db.get_workspace_package(workspace_id, package_id)
-        if package is not None:
-            self.job_db.fail_release_package(package_id, message)
+        self.job_db.fail_release_package(package_id, message)
+        self.builder.discard_zip(workspace_id, package_id)
 
     def get_release_package(self, workspace_id: str, package_id: int) -> dict[str, Any]:
         return self.records.get(workspace_id, package_id)

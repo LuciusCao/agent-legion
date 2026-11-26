@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import io
+import threading
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 
 from tests.fakes.storage import FakeObjectStorage
 from tests.services.artifact_release.release_package_helpers import (
@@ -164,3 +167,94 @@ def test_release_package_api_requires_authentication(anon_client) -> None:
     assert anon_client.get("/api/workspaces/ws/packages/1/items").status_code == 401
     assert anon_client.get("/api/workspaces/ws/packages/1/download").status_code == 401
     assert anon_client.post("/api/workspaces/ws/packages/1/retry", json={}).status_code == 401
+
+
+def test_immutable_zip_name_is_never_served_by_legacy_filename_route(client_factory) -> None:
+    with client_factory(fresh=True) as client:
+        workspace = "release-legacy-channel"
+        _workspace(client, workspace)
+        storage = FakeObjectStorage()
+        client.app.state.job_artifact_objects.storage = storage
+        job_db = client.app.state.job_db
+        job = create_job(job_db, workspace, "job")
+        put_artifact(job_db, storage, job, b"payload")
+        set_manifest(job_db, workspace, ["result.json"])
+        created = client.post(
+            f"/api/workspaces/{workspace}/jobs/package", json={"job_ids": [job["id"]]}
+        )
+        assert created.status_code == 200, created.text
+        package_id = created.json()["package_id"]
+        legacy_url = f"/api/workspaces/{workspace}/packages/release-package-{package_id}.zip"
+        zip_path = (
+            client.app.state.settings.packages_dir
+            / f"workspace-{workspace}"
+            / f"release-package-{package_id}.zip"
+        )
+
+        for status in ("building", "failed", "cancelled"):
+            with job_db.write() as conn:
+                conn.execute(
+                    "update workspace_packages set status=%s where id=%s",
+                    (status, package_id),
+                )
+            zip_path.write_bytes(b"must-not-be-served")
+            response = client.get(legacy_url)
+            assert response.status_code == 404, (status, response.text)
+
+        with job_db.write() as conn:
+            conn.execute("update workspace_packages set status='ready' where id=%s", (package_id,))
+        assert client.get(legacy_url).status_code == 404
+        assert (
+            client.get(f"/api/workspaces/{workspace}/packages/{package_id}/download").status_code
+            == 200
+        )
+
+
+def test_concurrent_http_rebuild_returns_two_complete_identical_responses(
+    client_factory, monkeypatch
+) -> None:
+    with client_factory(fresh=True) as client:
+        workspace = "release-http-rebuild"
+        _workspace(client, workspace)
+        storage = FakeObjectStorage()
+        client.app.state.job_artifact_objects.storage = storage
+        job_db = client.app.state.job_db
+        job = create_job(job_db, workspace, "job")
+        put_artifact(job_db, storage, job, b"payload")
+        set_manifest(job_db, workspace, ["result.json"])
+        created = client.post(
+            f"/api/workspaces/{workspace}/jobs/package", json={"job_ids": [job["id"]]}
+        )
+        assert created.status_code == 200, created.text
+        package_id = created.json()["package_id"]
+        with job_db.write() as conn:
+            conn.execute("update workspace_packages set path='' where id=%s", (package_id,))
+
+        from server.app.services.release_package_objects import ReleasePackageObjectService
+
+        barrier = threading.Barrier(2)
+        original = ReleasePackageObjectService.write_zip
+
+        def coordinated(self, *args, **kwargs):
+            barrier.wait(timeout=10)
+            return original(self, *args, **kwargs)
+
+        monkeypatch.setattr(ReleasePackageObjectService, "write_zip", coordinated)
+        url = f"/api/workspaces/{workspace}/packages/{package_id}/download"
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(lambda _index: client.get(url), range(2)))
+        assert [response.status_code for response in responses] == [200, 200]
+        assert responses[0].content == responses[1].content
+        assert (
+            hashlib.sha256(responses[0].content).hexdigest()
+            == hashlib.sha256(responses[1].content).hexdigest()
+        )
+        final_path = (
+            client.app.state.settings.packages_dir
+            / f"workspace-{workspace}"
+            / f"release-package-{package_id}.zip"
+        )
+        assert responses[0].content == final_path.read_bytes()
+        with zipfile.ZipFile(io.BytesIO(responses[0].content)) as archive:
+            assert archive.testzip() is None
+            assert archive.read(f"{job['id']}/result.json") == b"payload"

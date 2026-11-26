@@ -301,9 +301,7 @@ def test_workspace_job_control_flow(tmp_path, monkeypatch):
         package_body = package_response.json()
         assert package_body["succeeded_count"] == 1
         assert package_body["download_url"]
-        filename = package_body["package_filename"]
-
-        download_response = client.get(f"/api/workspaces/{workspace_id}/packages/{filename}")
+        download_response = client.get(package_body["download_url"])
         assert download_response.status_code == 200
 
         with zipfile.ZipFile(io.BytesIO(download_response.content)) as zf:

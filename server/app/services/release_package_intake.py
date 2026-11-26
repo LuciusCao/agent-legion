@@ -311,7 +311,9 @@ class ReleasePackageIntakeService:
                 "idempotency_key was already used for a different release request",
                 current_package_id=int(package["id"]),
             )
-        return {"package": package, "created": created, "job_ids": ids}
+        if not created:
+            return self._replayed_acceptance(package)
+        return {"package": package, "created": True, "job_ids": ids}
 
     def _freeze_selection(
         self, workspace_id: str, ids: list[str], names: list[str]

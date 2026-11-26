@@ -3,7 +3,33 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from contextlib import nullcontext, suppress
+from typing import Any, cast
+
+from psycopg.errors import UniqueViolation
+
+
+def create_operation(
+    job_db: Any,
+    operation_id: str,
+    workspace_id: str,
+    kind: str,
+    target_spec: dict[str, Any],
+    created_by: str,
+) -> dict[str, Any]:
+    with suppress(UniqueViolation) if kind == "package" else nullcontext():
+        job_db.create_job_batch_operation(
+            operation_id, workspace_id, kind, target_spec, len(target_spec["job_ids"]), created_by
+        )
+    row = job_db.get_job_batch_operation(operation_id)
+    if (
+        row is None
+        or str(row["workspace_id"]) != workspace_id
+        or str(row["kind"]) != kind
+        or json.loads(str(row["target_spec_json"])) != target_spec
+    ):
+        raise ValueError("batch operation id already exists with a different target spec")
+    return cast(dict[str, Any], row)
 
 
 def retry_parameters(
@@ -21,7 +47,7 @@ def retry_parameters(
     if original is None:
         raise ValueError("package retry source operation not found")
     original_params = json.loads(str(original["target_spec_json"])).get("params") or {}
-    package_id = original_params.get("package_id")
+    package_id = original_params.get("package_id") or control_package_id(job_db, original)
     if package_id is None:
         raise ValueError("package retry source has no immutable package")
     return {

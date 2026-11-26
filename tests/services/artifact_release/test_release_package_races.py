@@ -1,0 +1,239 @@
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import threading
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from server.app.jobs.queries.job_filtering import JobListFilter
+from server.app.services.job_batch_operations import BatchOpsExecutors, JobBatchOpsFeeder
+from server.app.services.job_batch_operations.retry import submit_retry_failed
+from tests.fakes.storage import FakeObjectStorage
+from tests.services.artifact_release.release_package_helpers import (
+    create_job,
+    make_service,
+    put_artifact,
+    set_manifest,
+)
+
+
+def _feeder(job_db, settings, service) -> JobBatchOpsFeeder:
+    return JobBatchOpsFeeder(
+        job_db,
+        settings,
+        BatchOpsExecutors(
+            rerun=None,
+            deletion=None,
+            execution=None,
+            pause=None,
+            upgrade=None,
+            packages=service,
+            approvals=None,
+        ),
+    )
+
+
+def _drain(feeder: JobBatchOpsFeeder) -> None:
+    while feeder.consume_once():
+        pass
+
+
+def test_same_key_filter_race_replays_winner_frozen_ids_everywhere(
+    job_db, settings, monkeypatch
+) -> None:
+    storage = FakeObjectStorage()
+    service_a = make_service(job_db, settings, storage)
+    service_b = make_service(job_db, settings, storage)
+    workspace = "release-filter-race"
+    for index in range(21):
+        job = create_job(job_db, workspace, f"job-{index:02d}")
+        put_artifact(job_db, storage, job, f"payload-{index}".encode())
+    set_manifest(job_db, workspace, ["result.json"])
+    monkeypatch.setattr(
+        "server.app.services.release_package_dispatch.should_enqueue", lambda _s: True
+    )
+
+    from server.app.services import release_package_intake as intake_module
+
+    check_barrier = threading.Barrier(2)
+    winner_committed = threading.Event()
+    original_check = intake_module.ReleasePackageIntakeService._check_existing
+    original_resolve = intake_module.resolve_batch_selection
+    original_intent = job_db.create_release_package_intent
+
+    def checked(self, workspace_id, key, request_hash):
+        existing = original_check(self, workspace_id, key, request_hash)
+        check_barrier.wait(timeout=10)
+        return existing
+
+    def resolving(*args, **kwargs):
+        if threading.current_thread().name == "B":
+            assert winner_committed.wait(timeout=10)
+            extra = create_job(job_db, workspace, "job-21")
+            put_artifact(job_db, storage, extra, b"payload-21")
+        return original_resolve(*args, **kwargs)
+
+    def intent(**kwargs):
+        result = original_intent(**kwargs)
+        if threading.current_thread().name == "A":
+            winner_committed.set()
+        return result
+
+    monkeypatch.setattr(intake_module.ReleasePackageIntakeService, "_check_existing", checked)
+    monkeypatch.setattr(intake_module, "resolve_batch_selection", resolving)
+    monkeypatch.setattr(job_db, "create_release_package_intent", intent)
+    selection = JobListFilter(status="completed")
+
+    def accept(service):
+        return service.package_dispatch(
+            workspace,
+            job_ids=None,
+            job_filter=selection,
+            idempotency_key="same-filter-key",
+            created_by="user:race",
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        future_a = pool.submit(lambda: accept(service_a))
+        future_b = pool.submit(lambda: accept(service_b))
+        accepted_a = future_a.result(timeout=20)
+        accepted_b = future_b.result(timeout=20)
+
+    operation_a = accepted_a["operation"]
+    operation_b = accepted_b["operation"]
+    assert operation_a["id"] == operation_b["id"]
+    operation_id = operation_a["id"]
+    package_id = json.loads(operation_a["target_spec_json"])["params"]["package_id"]
+    frozen_ids = {str(row["job_id"]) for row in job_db.list_release_package_jobs(package_id)}
+    operation_ids = set(json.loads(operation_a["target_spec_json"])["job_ids"])
+    assert len(frozen_ids) == 21
+    assert operation_ids == frozen_ids
+    assert (
+        json.loads(operation_b["target_spec_json"])["job_ids"]
+        == json.loads(operation_a["target_spec_json"])["job_ids"]
+    )
+
+    _drain(_feeder(job_db, settings, service_a))
+    result_ids = {
+        str(row["job_id"])
+        for row in job_db.list_job_batch_operation_results_page(operation_id, limit=1000)
+    }
+    assert result_ids == frozen_ids
+    assert job_db.get_job_batch_operation(operation_id)["status"] == "completed"
+    assert job_db.get_workspace_package(workspace, package_id)["status"] == "ready"
+
+
+def test_second_generation_retry_uses_immediate_parent_package(job_db, settings) -> None:
+    storage = FakeObjectStorage()
+    service = make_service(job_db, settings, storage)
+    workspace = "release-retry-generations"
+    good = create_job(job_db, workspace, "good")
+    missing = create_job(job_db, workspace, "missing")
+    put_artifact(job_db, storage, good, b"good")
+    set_manifest(job_db, workspace, ["result.json"])
+    accepted = service.intake.accept(
+        workspace,
+        job_ids=[good["id"], missing["id"]],
+        idempotency_key="generation-original",
+        created_by="user:test",
+    )
+    original_package_id = int(accepted["package"]["id"])
+    original_operation = service.dispatcher.dispatch(workspace, accepted, "user:test")
+    if original_operation["operation"] is None:
+        operation = None
+        from server.app.services.job_batch_operations.selection import submit_operation
+
+        operation = submit_operation(
+            job_db,
+            workspace,
+            "package",
+            accepted["job_ids"],
+            {"package_id": original_package_id},
+            "user:test",
+        )
+        job_db.set_release_package_operation(original_package_id, str(operation["id"]))
+    else:
+        operation = original_operation["operation"]
+    _drain(_feeder(job_db, settings, service))
+
+    first_retry = submit_retry_failed(
+        job_db, workspace, str(operation["id"]), created_by="user:retry-1"
+    )
+    _drain(_feeder(job_db, settings, service))
+    first_package = job_db.get_release_package_by_idempotency(
+        workspace, f"batch-retry:{first_retry['id']}"
+    )
+    assert first_package["retry_of_package_id"] == original_package_id
+
+    second_retry = submit_retry_failed(
+        job_db, workspace, str(first_retry["id"]), created_by="user:retry-2"
+    )
+    _drain(_feeder(job_db, settings, service))
+    second_package = job_db.get_release_package_by_idempotency(
+        workspace, f"batch-retry:{second_retry['id']}"
+    )
+    assert second_package["id"] != first_package["id"]
+    assert second_package["retry_of_package_id"] == first_package["id"]
+
+
+def test_concurrent_rebuild_uses_unique_temporary_files_and_identical_zip(
+    job_db, settings, monkeypatch
+) -> None:
+    storage = FakeObjectStorage()
+    service = make_service(job_db, settings, storage)
+    workspace = "release-rebuild-race"
+    job = create_job(job_db, workspace, "job")
+    put_artifact(job_db, storage, job, b"payload")
+    set_manifest(job_db, workspace, ["result.json"])
+    result = service.package(workspace, [job["id"]])
+    package_id = result["package_id"]
+    destination = service.builder._zip_path(workspace, package_id)
+    destination.unlink()
+    original = service.objects.write_zip
+    barrier = threading.Barrier(2)
+
+    def coordinated(*args, **kwargs):
+        barrier.wait(timeout=10)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(service.objects, "write_zip", coordinated)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        paths = list(
+            pool.map(
+                lambda _index: service.builder.rebuild_download(workspace, package_id),
+                range(2),
+            )
+        )
+    payloads = [path.read_bytes() for path in paths]
+    assert payloads[0] == payloads[1] == destination.read_bytes()
+    assert (
+        hashlib.sha256(payloads[0]).hexdigest()
+        == hashlib.sha256(destination.read_bytes()).hexdigest()
+    )
+    with zipfile.ZipFile(io.BytesIO(payloads[0])) as archive:
+        assert archive.testzip() is None
+        assert archive.read(f"{job['id']}/result.json") == b"payload"
+    assert list(destination.parent.glob(f".{destination.name}.*.tmp")) == []
+
+
+def test_finalize_failure_removes_pre_final_zip(job_db, settings, monkeypatch) -> None:
+    storage = FakeObjectStorage()
+    service = make_service(job_db, settings, storage)
+    workspace = "release-finalize-failure"
+    job = create_job(job_db, workspace, "job")
+    put_artifact(job_db, storage, job, b"payload")
+    set_manifest(job_db, workspace, ["result.json"])
+
+    def fail_finalize(*_args, **_kwargs):
+        raise RuntimeError("injected finalize failure")
+
+    monkeypatch.setattr(job_db, "finalize_release_package", fail_finalize)
+    with pytest.raises(RuntimeError, match="injected finalize failure"):
+        service.package(workspace, [job["id"]], idempotency_key="finalize-failure")
+    package = job_db.get_release_package_by_idempotency(workspace, "finalize-failure")
+    assert package["status"] == "building"
+    assert not service.builder._zip_path(workspace, int(package["id"])).exists()
