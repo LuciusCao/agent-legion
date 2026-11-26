@@ -117,11 +117,8 @@ class ReleasePackageBuildService:
             self.job_db.release_release_package_build(package_id, token)
 
     def _zip_path(self, workspace_id: str, package_id: int) -> Any:
-        return (
-            self.settings.packages_dir
-            / f"workspace-{workspace_id}"
-            / f"release-package-{package_id}.zip"
-        )
+        filename = f"release-package-{package_id}.zip"
+        return self.settings.packages_dir / f"workspace-{workspace_id}" / filename
 
     def package_lock(self, workspace_id: str, package_id: int) -> Any:
         return release_package_file_lock(self.settings.packages_dir, workspace_id, package_id)
@@ -228,80 +225,83 @@ class ReleasePackageBuildService:
 
     def _finalize_claimed(self, package: dict[str, Any], token: str) -> dict[str, Any]:
         package_id = int(package["id"])
-        while True:
-            jobs = self.job_db.list_release_package_jobs(package_id)
-            if any(job["status"] in {"pending", "building"} for job in jobs):
-                raise ConflictError("Package still has unprocessed jobs")
-            succeeded = sum(job["status"] == "succeeded" for job in jobs)
-            failed = sum(job["status"] != "succeeded" for job in jobs)
-            if succeeded == 0:
-                finalized = self.job_db.finalize_release_package(
-                    package_id,
-                    token,
-                    status="failed",
-                    package_manifest_hash="",
-                    path="",
-                    size_bytes=0,
-                    succeeded_count=0,
-                    failed_count=failed,
-                    error_message="No complete job was packaged successfully",
-                )
-                if finalized is None:
+        workspace_id = str(package["workspace_id"])
+        with self.package_lock(workspace_id, package_id):
+            current = self._package(workspace_id, package_id)
+            if current["status"] != "building" or current["build_token"] != token:
+                raise ReleasePackageBuildSuperseded("Package finalization was superseded")
+            while True:
+                jobs = self.job_db.list_release_package_jobs(package_id)
+                if any(job["status"] in {"pending", "building"} for job in jobs):
+                    raise ConflictError("Package still has unprocessed jobs")
+                succeeded = sum(job["status"] == "succeeded" for job in jobs)
+                failed = sum(job["status"] != "succeeded" for job in jobs)
+                if succeeded == 0:
+                    finalized = self.job_db.finalize_release_package(
+                        package_id,
+                        token,
+                        status="failed",
+                        package_manifest_hash="",
+                        path="",
+                        size_bytes=0,
+                        succeeded_count=0,
+                        failed_count=failed,
+                        error_message="No complete job was packaged successfully",
+                    )
+                    if finalized is None:
+                        raise ReleasePackageBuildSuperseded("Package finalization was superseded")
+                    return cast(dict[str, Any], finalized)
+                items = self.job_db.list_release_package_items(package_id, ready_only=True)
+                document = package_manifest_document(package, jobs, items)
+                manifest_hash = package_manifest_hash(document)
+                destination = self._zip_path(str(package["workspace_id"]), package_id)
+                try:
+                    size = self.objects.write_zip(destination, document, jobs, items)
+                except ReleasePackageZipJobError as exc:
+                    job = next(job for job in jobs if str(job["job_id"]) == exc.job_id)
+                    failed_job = self.job_db.fail_release_package_job(
+                        str(job["id"]),
+                        token,
+                        reason_code=exc.reason_code,
+                        message=str(exc),
+                        require_building=False,
+                    )
+                    if failed_job is None:
+                        raise ReleasePackageBuildSuperseded(
+                            "Package ZIP failure could not be recorded"
+                        ) from exc
+                    self.objects.delete_package_objects(
+                        [
+                            str(item["storage_key"])
+                            for item in items
+                            if str(item["job_id"]) == exc.job_id
+                        ]
+                    )
+                    destination.unlink(missing_ok=True)
+                    continue
+                current = self._package(workspace_id, package_id)
+                if current["status"] != "building" or current["build_token"] != token:
                     raise ReleasePackageBuildSuperseded("Package finalization was superseded")
+                try:
+                    finalized = self.job_db.finalize_release_package(
+                        package_id,
+                        token,
+                        status="ready_with_failures" if failed else "ready",
+                        package_manifest_hash=manifest_hash,
+                        path=make_data_relative(destination, self.settings.data_dir),
+                        size_bytes=size,
+                        succeeded_count=succeeded,
+                        failed_count=failed,
+                    )
+                except Exception:
+                    # #204 broad-except audit: ordinary DB failures remove only this
+                    # locked attempt's pre-final ZIP; hard crashes use locked lifecycle cleanup.
+                    destination.unlink(missing_ok=True)
+                    raise
+                if finalized is None:
+                    destination.unlink(missing_ok=True)
+                    raise ReleasePackageBuildSuperseded("Package finalization was cancelled")
+                self.job_db.set_jobs_packed(
+                    [str(j["job_id"]) for j in jobs if j["status"] == "succeeded"], packed=1
+                )
                 return cast(dict[str, Any], finalized)
-            items = self.job_db.list_release_package_items(package_id, ready_only=True)
-            document = package_manifest_document(package, jobs, items)
-            manifest_hash = package_manifest_hash(document)
-            destination = (
-                self.settings.packages_dir
-                / f"workspace-{package['workspace_id']}"
-                / f"release-package-{package_id}.zip"
-            )
-            try:
-                size = self.objects.write_zip(destination, document, jobs, items)
-            except ReleasePackageZipJobError as exc:
-                job = next(job for job in jobs if str(job["job_id"]) == exc.job_id)
-                failed_job = self.job_db.fail_release_package_job(
-                    str(job["id"]),
-                    token,
-                    reason_code=exc.reason_code,
-                    message=str(exc),
-                    require_building=False,
-                )
-                if failed_job is None:
-                    raise ReleasePackageBuildSuperseded(
-                        "Package ZIP failure could not be recorded"
-                    ) from exc
-                self.objects.delete_package_objects(
-                    [
-                        str(item["storage_key"])
-                        for item in items
-                        if str(item["job_id"]) == exc.job_id
-                    ]
-                )
-                destination.unlink(missing_ok=True)
-                continue
-            relative = make_data_relative(destination, self.settings.data_dir)
-            try:
-                finalized = self.job_db.finalize_release_package(
-                    package_id,
-                    token,
-                    status="ready_with_failures" if failed else "ready",
-                    package_manifest_hash=manifest_hash,
-                    path=relative,
-                    size_bytes=size,
-                    succeeded_count=succeeded,
-                    failed_count=failed,
-                )
-            except Exception:
-                # #204 broad-except audit: finalize DB failures must not expose a
-                # pre-final ZIP; remove it and preserve the original exception.
-                destination.unlink(missing_ok=True)
-                raise
-            if finalized is None:
-                destination.unlink(missing_ok=True)
-                raise ReleasePackageBuildSuperseded("Package finalization was cancelled")
-            self.job_db.set_jobs_packed(
-                [str(job["job_id"]) for job in jobs if job["status"] == "succeeded"], packed=1
-            )
-            return cast(dict[str, Any], finalized)

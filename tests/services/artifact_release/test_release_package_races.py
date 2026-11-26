@@ -420,3 +420,99 @@ def test_direct_terminal_package_writes_are_centralized_in_locked_builder() -> N
             ):
                 offenders.append(f"{path.relative_to(services)}:{node.lineno}")
     assert offenders == []
+
+
+@pytest.mark.parametrize("cleanup_kind", ["cancel", "fail", "delete"])
+def test_initial_finalize_hard_crash_is_cleaned_by_locked_lifecycle(
+    job_db, settings, monkeypatch, cleanup_kind: str
+) -> None:
+    storage = FakeObjectStorage()
+    service = make_service(job_db, settings, storage)
+    workspace = f"release-initial-finalize-{cleanup_kind}"
+    job = create_job(job_db, workspace, "job")
+    put_artifact(job_db, storage, job, b"payload")
+    set_manifest(job_db, workspace, ["result.json"])
+    accepted = service.intake.accept(
+        workspace, job_ids=[job["id"]], idempotency_key=None, created_by="user:test"
+    )
+    package_id = int(accepted["package"]["id"])
+    destination = service.builder._zip_path(workspace, package_id)
+    original_write = service.objects.write_zip
+    write_started = threading.Event()
+    allow_write = threading.Event()
+    cleanup_called = threading.Event()
+
+    def blocked_write(*args, **kwargs):
+        write_started.set()
+        assert allow_write.wait(timeout=10)
+        return original_write(*args, **kwargs)
+
+    def interrupt_finalize(*_args, **_kwargs):
+        raise KeyboardInterrupt()
+
+    cleanup_method = {
+        "cancel": "cancel_release_package",
+        "fail": "fail_release_package",
+        "delete": "delete_workspace_package",
+    }[cleanup_kind]
+    original_cleanup = getattr(job_db, cleanup_method)
+
+    def marked_cleanup(*args, **kwargs):
+        cleanup_called.set()
+        return original_cleanup(*args, **kwargs)
+
+    monkeypatch.setattr(service.objects, "write_zip", blocked_write)
+    monkeypatch.setattr(job_db, "finalize_release_package", interrupt_finalize)
+    monkeypatch.setattr(job_db, cleanup_method, marked_cleanup)
+
+    def cleanup():
+        if cleanup_kind == "cancel":
+            return service.builder.cancel(workspace, package_id)
+        if cleanup_kind == "fail":
+            return service.builder.fail(workspace, package_id, "terminal failure")
+        return service.delete_workspace_package(workspace, package_id)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        finalizing = pool.submit(service.builder.build, workspace, package_id)
+        assert write_started.wait(timeout=10)
+        cleaning = pool.submit(cleanup)
+        assert not cleanup_called.is_set()
+        allow_write.set()
+        with pytest.raises(KeyboardInterrupt):
+            finalizing.result(timeout=20)
+        cleaning.result(timeout=20)
+
+    assert cleanup_called.is_set()
+    assert not destination.exists()
+    package = job_db.get_workspace_package(workspace, package_id)
+    if cleanup_kind == "delete":
+        assert package is None
+    else:
+        assert package["status"] == {"cancel": "cancelled", "fail": "failed"}[cleanup_kind]
+    from server.app.services.workspace_package_lifecycle import (
+        WorkspacePackageNotFoundError,
+        WorkspacePackageNotReadyError,
+    )
+
+    expected_error = (
+        WorkspacePackageNotFoundError if cleanup_kind == "delete" else WorkspacePackageNotReadyError
+    )
+    with pytest.raises(expected_error):
+        service.resolve_workspace_package_download(workspace, package_id)
+
+
+def test_zip_write_path_lock_matrix_covers_finalize_rebuild_reconcile_and_delete() -> None:
+    import inspect
+
+    from server.app.services.release_package_build import ReleasePackageBuildService
+    from server.app.services.release_package_records import ReleasePackageRecordService
+    from server.app.services.workspace_package_lifecycle import WorkspacePackageLifecycleMixin
+
+    for method_name in ("_finalize_claimed", "rebuild_download", "cancel", "fail"):
+        source = inspect.getsource(getattr(ReleasePackageBuildService, method_name))
+        assert "with self.package_lock" in source, method_name
+    reconcile = inspect.getsource(ReleasePackageRecordService._reconcile)
+    assert "self.builder.cancel" in reconcile
+    assert "self.builder.fail" in reconcile
+    deletion = inspect.getsource(WorkspacePackageLifecycleMixin.delete_workspace_package)
+    assert "with self.builder.package_lock" in deletion
