@@ -233,7 +233,9 @@ export function ReleaseManifestEditor({
       <div className={styles.footer}>
         <span className={styles.footerSummary}>
           {draftNames.length === 0
-            ? '将保存空清单'
+            ? isDirty
+              ? '将保存空清单'
+              : '当前为空清单'
             : `共 ${draftNames.length} 个发布输出`}
         </span>
         <div className={styles.actions}>

@@ -110,6 +110,8 @@ describe('ReleaseManifestSection', () => {
     expect(
       screen.getByText('零个发布输出也是有效清单；可新增一个或多个 artifacts。')
     ).toBeInTheDocument()
+    expect(screen.getByText('当前为空清单')).toBeInTheDocument()
+    expect(screen.queryByText('将保存空清单')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '保存发布清单' })).toBeDisabled()
   })
 
@@ -195,6 +197,8 @@ describe('ReleaseManifestSection', () => {
     expect(
       await screen.findByTestId('release-manifest-empty')
     ).toBeInTheDocument()
+    expect(screen.getByText('将保存空清单')).toBeInTheDocument()
+    expect(screen.queryByText('当前为空清单')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '保存发布清单' }))
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1))
     expect(mockUpdate).toHaveBeenCalledWith('ws1', {
@@ -202,6 +206,8 @@ describe('ReleaseManifestSection', () => {
       expected_revision: 1,
     })
     expect(await screen.findByText('revision 2')).toBeInTheDocument()
+    expect(screen.getByText('当前为空清单')).toBeInTheDocument()
+    expect(screen.queryByText('将保存空清单')).not.toBeInTheDocument()
   })
 
   it('surfaces load errors and retries the real query', async () => {
@@ -252,5 +258,27 @@ describe('ReleaseManifestSection', () => {
     ).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '刷新' })).toBeEnabled()
     expect(mockUpdate).not.toHaveBeenCalled()
+  })
+
+  it('describes an already empty manifest as current for viewers', async () => {
+    mockAccess.mockReturnValue({
+      isAdmin: false,
+      canEdit: false,
+      isViewer: true,
+      isLoading: false,
+      error: null,
+    })
+    mockFetch.mockResolvedValue(
+      makeReleaseManifest({ revision: 0, artifact_names: [] })
+    )
+    renderSection()
+    expect(
+      await screen.findByTestId('release-manifest-empty')
+    ).toBeInTheDocument()
+    expect(screen.getByText('当前为空清单')).toBeInTheDocument()
+    expect(screen.queryByText('将保存空清单')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: '保存发布清单' })
+    ).not.toBeInTheDocument()
   })
 })
