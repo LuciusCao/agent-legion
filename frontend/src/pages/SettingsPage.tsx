@@ -14,6 +14,7 @@ import { MaterialIcon } from '../components/MaterialIcon'
 import { BasicInfoSection } from '../components/settings/BasicInfoSection'
 import { DangerZone } from '../components/settings/DangerZone'
 import { PreviewConfigSection } from '../components/settings/PreviewConfigSection'
+import { ReleaseManifestSection } from '../components/settings/ReleaseManifestSection'
 import { WorkerTokensSection } from '../components/settings/WorkerTokensSection'
 import { ApiAccessSection } from '../components/settings/ApiAccessSection'
 import { WorkspaceWorkersSection } from '../components/settings/WorkspaceWorkersSection'
@@ -63,6 +64,7 @@ export function SettingsPage() {
   const navItems = useMemo(
     () => [
       { id: 'basic-info', label: '基础信息' },
+      { id: 'release-manifest', label: '发布清单' },
       { id: 'agent-workers', label: 'Agent 与 Worker' },
       ...(isAdmin ? [{ id: 'api-access', label: '外部对接' }] : []),
       ...(isAdmin ? [{ id: 'workspace-members', label: '成员管理' }] : []),
@@ -141,6 +143,11 @@ export function SettingsPage() {
             settings={settings}
             workflowDefinition={workflowDefinition}
             setSettings={setSettings}
+          />
+
+          <ReleaseManifestSection
+            workspaceId={workspaceId}
+            workflowDefinition={workflowDefinition}
           />
 
           {/* schema v62：workflow key 与 workspace id 绑定且不可变，
