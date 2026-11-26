@@ -259,6 +259,13 @@
         "copy_objects_verified"
       ],
       "note": "#1553/#1548 共用的非 artifact-promote 对象复制 primitive：调用方持有一次性目标 key 与 intent；CopySourceIfMatch 防源漂移，复制后 HEAD + 条件 GET 流式核验 raw size/SHA256，失败按本次尝试目标集补偿"
+    },
+    "server/app/services/release_package_objects.py": {
+      "via": [
+        "ensure_snapshot",
+        "put_stream"
+      ],
+      "note": "#120 包自有 raw snapshot 唯一写面：intake 已固定单次目标 key，源只读并流式计算 raw size/SHA256，put 后再次 GET 核验；源 job/artifact authority key 绝不写入"
     }
   },
   "manifest_row_write_sites": {

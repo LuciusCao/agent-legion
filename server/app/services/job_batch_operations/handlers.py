@@ -1,20 +1,20 @@
 """Per-kind chunk execution for the batch-ops feeder (#946).
 
-Every kind executes through the SAME batch entry point the synchronous path
-uses (per-job result dicts identical by construction); the feeder only adds
-chunking, the replay guard, and the cursor. ``package`` is the exception: it
-is batch-level by nature (one zip per operation), so the chunks record
-per-job eligibility and the completion hook runs the packaging phase once.
+Every kind executes through the same service entry points as the sync path.
+Package chunks build only the frozen package jobs; completion finalizes that
+package without resolving jobs, manifests or artifact versions again.
 """
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from server.app.jobs import JobQueries
 from server.app.jobs.queries.job_batch_operations import KIND_DELETE
 from server.app.services import approval_batch, job_workflow_upgrade_batch
+from server.app.services.job_batch_operations.packages import operation_package_id
 from server.app.services.job_rerun import batch_ops as rerun_batch_ops
 
 
@@ -96,9 +96,11 @@ def run_chunk(
             )
         ]
     if kind == "package":
-        # Chunks record eligibility only; the completion hook packages once.
-        results, _eligible = executors.packages.check_package_eligibility(workspace_id, ids)
-        return [dict(result) for result in results]
+        package_id = operation_package_id(executors, workspace_id, ids, params)
+        return cast(
+            list[dict[str, Any]],
+            executors.packages.build_operation_chunk(workspace_id, package_id, ids),
+        )
     if kind == "clear_packed":
         return [
             dict(result)
@@ -128,24 +130,15 @@ def run_completion(
     kind: str,
     op_id: str,
 ) -> dict[str, Any] | None:
-    """Terminal phase for kinds with batch-level output (package only).
-
-    Re-validates eligibility at completion time (a job packaged-eligible when
-    its chunk ran may have been deleted or re-run since); the per-job results
-    keep the chunk-time verdicts, the package contains what still qualifies.
-    """
+    """Finalize the already-frozen package; never re-read live eligibility."""
     if kind != "package":
         return None
-    eligible_ids = job_db.list_job_batch_operation_succeeded_job_ids(op_id)
-    if not eligible_ids:
-        return {}
-    jobs_by_id = {
-        str(job["id"]): job for job in job_db.list_jobs_by_ids(workspace_id, eligible_ids)
-    }
-    eligible_jobs = [
-        jobs_by_id[job_id]
-        for job_id in eligible_ids
-        if job_id in jobs_by_id and jobs_by_id[job_id].get("status") == "completed"
-    ]
-    output: dict[str, Any] = executors.packages.package_eligible_jobs(workspace_id, eligible_jobs)
-    return output
+    operation = job_db.get_job_batch_operation(op_id)
+    if operation is None:
+        raise ValueError("package batch operation disappeared before completion")
+    payload = json.loads(str(operation["target_spec_json"]))
+    params = payload.get("params") or {}
+    package_id = operation_package_id(
+        executors, workspace_id, list(payload.get("job_ids") or []), params
+    )
+    return cast(dict[str, Any], executors.packages.complete_operation(workspace_id, package_id))

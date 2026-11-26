@@ -38,6 +38,10 @@ from server.app.services.job_batch_operations.handlers import (
     run_chunk,
     run_completion,
 )
+from server.app.services.job_batch_operations.packages import (
+    cancel_package_operation,
+    fail_package_operation,
+)
 from server.app.services.job_batch_operations.selection import load_chunk
 from server.app.services.run_batches.feeding_gate import (
     WATERMARK_JOB_BATCH_OPERATION_KINDS as _WATERMARK_KINDS,
@@ -69,9 +73,6 @@ class JobBatchOpsFeeder:
     def _watermark(self) -> int:
         return run_batch_watermark(self.settings)
 
-    def _workspace_backlog(self, workspace_id: str) -> int:
-        return workspace_backlog(self.job_db, workspace_id)
-
     def consume_once(self) -> bool:
         operation = self.job_db.claim_job_batch_operation()
         if operation is None:
@@ -91,6 +92,7 @@ class JobBatchOpsFeeder:
             # stays claimable for a retry — both correct.
             logger.exception("job batch operation %s failed", operation["id"])
             self.job_db.fail_job_batch_operation(str(operation["id"]), str(exc)[:1000])
+            fail_package_operation(self.executors, operation, str(exc))
         return True
 
     def _consume_chunk(self, operation: dict[str, Any]) -> bool:
@@ -105,7 +107,10 @@ class JobBatchOpsFeeder:
         # Watermark gate (work-creating kinds only): release the claim back to
         # pending and report no-work so the loop idles instead of hot-spinning;
         # claim ordering by updated_at round-robins across workspaces.
-        if kind in _WATERMARK_KINDS and self._workspace_backlog(workspace_id) >= self._watermark():
+        if (
+            kind in _WATERMARK_KINDS
+            and workspace_backlog(self.job_db, workspace_id) >= self._watermark()
+        ):
             self.job_db.transition_job_batch_operation(
                 op_id, from_statuses=("running",), to_status="pending"
             )
@@ -174,6 +179,8 @@ class JobBatchOpsFeeder:
         if advanced is None:
             current = self.job_db.get_job_batch_operation(op_id)
             if current is not None and current["status"] in ("paused", "cancelled"):
+                if current["status"] == "cancelled" and kind == "package":
+                    cancel_package_operation(self.executors, current)
                 self.job_db.record_interrupted_job_batch_operation(op_id, **bookkeeping)
             elif (
                 current is not None
@@ -231,9 +238,6 @@ class JobBatchOpsFeeder:
             if result is None:
                 # Defensive: a handler silently dropping a job must not strand
                 # the cursor — record a failed verdict and keep moving.
-                logger.error(
-                    "job batch operation kind %s returned no result for job %s", kind, job_id
-                )
                 result = self._internal_error_result(kind, job_id, ValueError("no result"))
             rows.append(self._result_row(seq, job_id, result))
         return rows

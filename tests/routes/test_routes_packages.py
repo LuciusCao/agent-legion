@@ -6,7 +6,9 @@ from fastapi.testclient import TestClient
 from server.app.routes.packages import create_packages_router
 from server.app.services.job_packages import JobPackageService, WorkspacePackageLockedError
 from server.app.storage_paths import resolve_job_dir
+from tests.fakes.storage import FakeObjectStorage
 from tests.helpers import publish_legacy_intake_revision
+from tests.services.artifact_release.release_package_helpers import set_manifest
 
 
 @pytest.fixture
@@ -24,6 +26,8 @@ def _create_completed_job(client: TestClient, workspace_id: str, question_id: st
     # The demo workflow no longer declares intake modes (#154); publish the
     # legacy-intake variant so the job-batches path resolves direct_ids.
     publish_legacy_intake_revision(client.app.state.job_db, workspace_id)
+    client.app.state.job_artifact_objects.storage = FakeObjectStorage()
+    set_manifest(client.app.state.job_db, workspace_id, ["knowledge_point.json"])
     created = client.post(
         f"/api/workspaces/{workspace_id}/job-batches",
         json={
@@ -41,7 +45,7 @@ def _create_completed_job(client: TestClient, workspace_id: str, question_id: st
     record = job_db.get_job(job_id)
     storage_dir = resolve_job_dir(record, client.app.state.settings.jobs_dir)
     storage_dir.mkdir(parents=True, exist_ok=True)
-    (storage_dir / "questions.json").write_text('{"question_id":"' + question_id + '"}')
+    (storage_dir / "knowledge_point.json").write_text('{"question_id":"' + question_id + '"}')
 
     # There is no public "force complete" endpoint, so mutate the job status
     # directly through the internal DB handle.
@@ -76,7 +80,8 @@ def test_create_workspace_package_job_accepted(workspace_client):
     )
     assert response.status_code == 200
     body = response.json()
-    assert body["succeeded_count"] == 1
+    assert body["results"][0]["reason_code"] is None, body["results"][0]
+    assert body["succeeded_count"] == 1, body
     assert body["failed_count"] == 0
     assert body["results"][0]["status"] == "succeeded"
     assert body["package_filename"]

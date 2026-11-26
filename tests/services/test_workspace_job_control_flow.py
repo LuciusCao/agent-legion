@@ -24,8 +24,10 @@ from server.app.storage_paths import job_node_log_dir_name, resolve_job_dir
 from server.app.workflow_worker.execution import reap_futures
 from server.app.workflow_worker.thread import WorkflowWorkerThread
 from server.app.workflows.definition import load_workflow_definition
+from tests.fakes.storage import FakeObjectStorage
 from tests.helpers import scan_entries
 from tests.helpers.auth import authenticate_client
+from tests.services.artifact_release.release_package_helpers import set_manifest
 
 WORKFLOW_KEY = "test_control_flow"
 
@@ -284,7 +286,13 @@ def test_workspace_job_control_flow(tmp_path, monkeypatch):
         assert log_response.status_code == 200
         assert "completed" in log_response.json()["log"]
 
-        # 6. package includes completed Job artifacts.
+        # 6. package includes the manifest-declared frozen Job artifacts.
+        app.state.job_artifact_objects.storage = FakeObjectStorage()
+        set_manifest(
+            app.state.job_db,
+            workspace_id,
+            ["prepare.json", "branch_a.json", "branch_b.json", "merge.json"],
+        )
         package_response = client.post(
             f"/api/workspaces/{workspace_id}/jobs/package",
             json={"job_ids": [job_id]},
@@ -301,9 +309,8 @@ def test_workspace_job_control_flow(tmp_path, monkeypatch):
         with zipfile.ZipFile(io.BytesIO(download_response.content)) as zf:
             names = zf.namelist()
         assert "manifest.json" in names
-        # Declared node outputs ride along (schema v50: resolved from the
-        # workspace's active revision — the designed behavior of
-        # workspace_artifact_names).
+        # Only manifest-declared outputs ride along, resolved from the job's
+        # frozen revision rather than the workspace's current active revision.
         assert any("prepare.json" in name for name in names)
         assert any("merge.json" in name for name in names)
 

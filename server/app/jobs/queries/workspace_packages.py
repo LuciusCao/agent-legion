@@ -3,11 +3,11 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any, cast
 
-from server.app.jobs.queries.connection import ConnectionQueriesMixin
 from server.app.jobs.queries.job_bulk_sql import id_chunks
+from server.app.jobs.queries.workspace_package_items import WorkspacePackageItemQueriesMixin
 
 
-class WorkspacePackageQueriesMixin(ConnectionQueriesMixin):
+class WorkspacePackageQueriesMixin(WorkspacePackageItemQueriesMixin):
     def insert_workspace_package(
         self,
         workspace_id: str,

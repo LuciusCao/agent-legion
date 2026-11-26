@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from server.app.jobs import JobQueries
 from server.app.settings import Settings
@@ -20,16 +20,24 @@ class WorkspacePackageNotFoundError(WorkspacePackageLifecycleError):
     pass
 
 
+class WorkspacePackageNotReadyError(WorkspacePackageLifecycleError):
+    pass
+
+
 class WorkspacePackageLifecycleMixin:
     job_db: JobQueries
     settings: Settings
+    objects: Any
+    builder: Any
 
     def _resolve_workspace_package_path(
         self, workspace_id: str, package_id: int
-    ) -> tuple[dict[str, Any], Path]:
+    ) -> tuple[dict[str, Any], Path | None]:
         package = self.job_db.get_workspace_package(workspace_id, package_id)
         if package is None:
             raise WorkspacePackageNotFoundError(f"Package {package_id} not found")
+        if not package.get("path"):
+            return package, None
         package_path = resolve_data_path(
             package["path"], self.settings.data_dir, allow_missing=True
         )
@@ -38,22 +46,43 @@ class WorkspacePackageLifecycleMixin:
             raise WorkspacePackageNotFoundError("Package path escapes workspace root")
         return package, package_path
 
-    def rename_workspace_package(self, workspace_id: str, package_id: int, name: str) -> None:
-        _, package_path = self._resolve_workspace_package_path(workspace_id, package_id)
-        if not package_path.exists():
+    @staticmethod
+    def _require_legacy_file(package: dict[str, Any], package_path: Path | None) -> None:
+        if package.get("kind") != "immutable" and (
+            package_path is None or not package_path.exists()
+        ):
             raise WorkspacePackageNotFoundError("Package file missing")
+
+    def rename_workspace_package(self, workspace_id: str, package_id: int, name: str) -> None:
+        package, package_path = self._resolve_workspace_package_path(workspace_id, package_id)
+        self._require_legacy_file(package, package_path)
         self.job_db.update_workspace_package_name(workspace_id, package_id, name)
 
     def lock_workspace_package(self, workspace_id: str, package_id: int, locked: bool) -> None:
-        _, package_path = self._resolve_workspace_package_path(workspace_id, package_id)
-        if not package_path.exists():
-            raise WorkspacePackageNotFoundError("Package file missing")
+        package, package_path = self._resolve_workspace_package_path(workspace_id, package_id)
+        self._require_legacy_file(package, package_path)
         self.job_db.update_workspace_package_locked(workspace_id, package_id, 1 if locked else 0)
 
     def delete_workspace_package(self, workspace_id: str, package_id: int) -> None:
         package, package_path = self._resolve_workspace_package_path(workspace_id, package_id)
         if package["locked"]:
             raise WorkspacePackageLockedError("Package is locked")
-        if package_path.exists():
-            package_path.unlink()
+        items = self.job_db.list_release_package_items(package_id)
+        keys = [str(item["storage_key"]) for item in items]
         self.job_db.delete_workspace_package(workspace_id, package_id)
+        if package_path is not None and package_path.exists():
+            package_path.unlink()
+        self.objects.delete_package_objects(keys)
+
+    def resolve_workspace_package_download(
+        self, workspace_id: str, package_id: int
+    ) -> tuple[dict[str, Any], Path]:
+        package, package_path = self._resolve_workspace_package_path(workspace_id, package_id)
+        if package.get("kind") != "immutable":
+            self._require_legacy_file(package, package_path)
+            return package, cast(Path, package_path)
+        if package["status"] not in {"ready", "ready_with_failures"}:
+            raise WorkspacePackageNotReadyError("Package is not ready for download")
+        if package_path is not None and package_path.exists():
+            return package, package_path
+        return package, self.builder.rebuild_download(workspace_id, package_id)
