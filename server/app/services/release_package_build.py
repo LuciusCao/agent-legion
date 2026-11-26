@@ -140,16 +140,10 @@ class ReleasePackageBuildService:
         if package_manifest_hash(document) != str(package["package_manifest_hash"]):
             raise ConflictError("Package manifest hash does not match its frozen items")
         destination = self._zip_path(workspace_id, package_id)
-        try:
-            self.objects.write_zip(destination, document, jobs, items)
-            current = self._package(workspace_id, package_id)
-            if current["status"] not in {"ready", "ready_with_failures"}:
-                raise ConflictError("Package is not ready for download")
-        except Exception:
-            # #204 broad-except audit: object/DB failures and deletion races must not
-            # leave a post-delete or non-ready final ZIP; the original error is re-raised.
-            destination.unlink(missing_ok=True)
-            raise
+        self.objects.write_zip(destination, document, jobs, items)
+        current = self._package(workspace_id, package_id)
+        if current["status"] not in {"ready", "ready_with_failures"}:
+            raise ConflictError("Package is not ready for download")
         return destination
 
     def _build_jobs(

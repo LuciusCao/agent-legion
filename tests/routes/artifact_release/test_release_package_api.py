@@ -258,3 +258,88 @@ def test_concurrent_http_rebuild_returns_two_complete_identical_responses(
         with zipfile.ZipFile(io.BytesIO(responses[0].content)) as archive:
             assert archive.testzip() is None
             assert archive.read(f"{job['id']}/result.json") == b"payload"
+
+
+def test_post_replace_http_failure_preserves_success_response_and_lifecycle_cleanup(
+    client_factory, monkeypatch
+) -> None:
+    with client_factory(fresh=True) as client:
+        workspace = "release-http-post-replace"
+        _workspace(client, workspace)
+        storage = FakeObjectStorage()
+        client.app.state.job_artifact_objects.storage = storage
+        job_db = client.app.state.job_db
+        job = create_job(job_db, workspace, "job")
+        put_artifact(job_db, storage, job, b"payload")
+        set_manifest(job_db, workspace, ["result.json"])
+        created = client.post(
+            f"/api/workspaces/{workspace}/jobs/package", json={"job_ids": [job["id"]]}
+        )
+        assert created.status_code == 200, created.text
+        package_id = created.json()["package_id"]
+        with job_db.write() as conn:
+            conn.execute("update workspace_packages set path='' where id=%s", (package_id,))
+
+        from server.app.services.release_package_build import ReleasePackageBuildService
+        from server.app.services.release_package_objects import ReleasePackageObjectService
+
+        both_replaced = threading.Barrier(2)
+        original_write = ReleasePackageObjectService.write_zip
+        original_package = ReleasePackageBuildService._package
+        calls: dict[str, int] = {}
+
+        def coordinated_write(self, *args, **kwargs):
+            size = original_write(self, *args, **kwargs)
+            both_replaced.wait(timeout=10)
+            return size
+
+        def flaky_package(self, workspace_id, requested_id):
+            calls["total"] = calls.get("total", 0) + 1
+            if calls["total"] == 3:
+                raise RuntimeError("injected post-replace DB failure")
+            return original_package(self, workspace_id, requested_id)
+
+        monkeypatch.setattr(ReleasePackageObjectService, "write_zip", coordinated_write)
+        monkeypatch.setattr(ReleasePackageBuildService, "_package", flaky_package)
+        url = f"/api/workspaces/{workspace}/packages/{package_id}/download"
+
+        def request(name):
+            threading.current_thread().name = name
+            try:
+                return client.get(url)
+            except RuntimeError as exc:
+                return exc
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(request, ("A", "B")))
+        assert sum(isinstance(outcome, RuntimeError) for outcome in outcomes) == 1
+        success = next(outcome for outcome in outcomes if not isinstance(outcome, RuntimeError))
+        assert success.status_code == 200, success.text
+        final_path = (
+            client.app.state.settings.packages_dir
+            / f"workspace-{workspace}"
+            / f"release-package-{package_id}.zip"
+        )
+        assert final_path.exists()
+        assert success.content == final_path.read_bytes()
+        assert (
+            hashlib.sha256(success.content).hexdigest()
+            == hashlib.sha256(final_path.read_bytes()).hexdigest()
+        )
+        with zipfile.ZipFile(io.BytesIO(success.content)) as archive:
+            assert archive.testzip() is None
+
+        with job_db.write() as conn:
+            conn.execute(
+                "update workspace_packages set status='building' where id=%s",
+                (package_id,),
+            )
+        from tests.services.artifact_release.release_package_helpers import make_service
+
+        make_service(job_db, client.app.state.settings, storage).fail_operation(
+            workspace, package_id, "terminal failure"
+        )
+        assert not final_path.exists()
+        legacy_url = f"/api/workspaces/{workspace}/packages/release-package-{package_id}.zip"
+        assert client.get(legacy_url).status_code == 404
+        assert client.get(url).status_code == 409

@@ -237,3 +237,60 @@ def test_finalize_failure_removes_pre_final_zip(job_db, settings, monkeypatch) -
     package = job_db.get_release_package_by_idempotency(workspace, "finalize-failure")
     assert package["status"] == "building"
     assert not service.builder._zip_path(workspace, int(package["id"])).exists()
+
+
+def test_post_replace_failure_does_not_unlink_successful_builders_destination(
+    job_db, settings, monkeypatch
+) -> None:
+    storage = FakeObjectStorage()
+    service = make_service(job_db, settings, storage)
+    workspace = "release-post-replace-failure"
+    job = create_job(job_db, workspace, "job")
+    put_artifact(job_db, storage, job, b"payload")
+    set_manifest(job_db, workspace, ["result.json"])
+    result = service.package(workspace, [job["id"]])
+    package_id = result["package_id"]
+    destination = service.builder._zip_path(workspace, package_id)
+    destination.unlink()
+    original_write = service.objects.write_zip
+    original_package = service.builder._package
+    both_replaced = threading.Barrier(2)
+    calls: dict[str, int] = {}
+
+    def coordinated_write(*args, **kwargs):
+        size = original_write(*args, **kwargs)
+        both_replaced.wait(timeout=10)
+        return size
+
+    def flaky_package(workspace_id, requested_id):
+        name = threading.current_thread().name
+        calls[name] = calls.get(name, 0) + 1
+        if name == "A" and calls[name] == 2:
+            raise RuntimeError("injected post-replace DB failure")
+        return original_package(workspace_id, requested_id)
+
+    monkeypatch.setattr(service.objects, "write_zip", coordinated_write)
+    monkeypatch.setattr(service.builder, "_package", flaky_package)
+
+    def rebuild(name):
+        threading.current_thread().name = name
+        try:
+            return service.builder.rebuild_download(workspace, package_id)
+        except RuntimeError as exc:
+            return exc
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(rebuild, ("A", "B")))
+
+    assert isinstance(outcomes[0], RuntimeError)
+    assert "injected post-replace DB failure" in str(outcomes[0])
+    assert outcomes[1] == destination
+    assert destination.exists()
+    payload = outcomes[1].read_bytes()
+    assert payload == destination.read_bytes()
+    assert (
+        hashlib.sha256(payload).hexdigest() == hashlib.sha256(destination.read_bytes()).hexdigest()
+    )
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        assert archive.testzip() is None
+        assert archive.read(f"{job['id']}/result.json") == b"payload"
