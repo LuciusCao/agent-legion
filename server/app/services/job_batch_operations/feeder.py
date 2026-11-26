@@ -33,16 +33,13 @@ import logging
 from typing import Any
 
 from server.app.jobs import JobQueries
-from server.app.services.job_batch_operations.handlers import (
-    BatchOpsExecutors,
-    run_chunk,
-    run_completion,
-)
+from server.app.services.job_batch_operations.handlers import BatchOpsExecutors, run_chunk
 from server.app.services.job_batch_operations.packages import (
     cancel_package_operation,
     fail_package_operation,
 )
 from server.app.services.job_batch_operations.selection import load_chunk
+from server.app.services.release_package_operation_completion import run_completion
 from server.app.services.run_batches.feeding_gate import (
     WATERMARK_JOB_BATCH_OPERATION_KINDS as _WATERMARK_KINDS,
 )
@@ -148,39 +145,26 @@ class JobBatchOpsFeeder:
                 ]
             self.job_db.insert_job_batch_operation_results(op_id, rows)
 
-        stream = payload.get("stream")
-        done = end >= items_total and (stream is None or stream["next_cursor"] is None)
         output: dict[str, Any] | None = None
-        if done and kind == "package":
-            # Replay guard: a stale reclaim re-walks the final chunk with every
-            # seq recorded (todo empty); the packaging side effects must not
-            # run twice, so reuse the already-stored output when present.
-            fresh = self.job_db.get_job_batch_operation(op_id)
-            existing = json.loads(str(fresh["output_json"] or "{}")) if fresh else {}
-            if existing:
-                output = existing
-            elif fresh is not None and fresh["status"] == "running":
-                output = run_completion(self.executors, self.job_db, workspace_id, kind, op_id)
-
-        counts = self.job_db.count_job_batch_operation_results(op_id)
-        error_message = "; ".join(
-            f"chunk {error['chunk_start']}: {error['error']}" for error in chunk_errors[-5:]
-        )[:1000]
-        bookkeeping: dict[str, Any] = {
-            "next_index": end,
-            "counts": counts,
-            "chunk_errors": chunk_errors,
-            "error_message": error_message,
-            "output": output,
-            "target_spec": payload if spec_changed else None,
-            "items_total": items_total,
-        }
-        advanced = self.job_db.advance_job_batch_operation(op_id, **bookkeeping, done=done)
+        output, bookkeeping, advanced = run_completion(
+            self.executors,
+            self.job_db,
+            workspace_id,
+            kind,
+            op_id,
+            end,
+            output,
+            chunk_errors,
+            payload,
+            spec_changed,
+            items_total,
+        )
         if advanced is None:
             current = self.job_db.get_job_batch_operation(op_id)
             if current is not None and current["status"] in ("paused", "cancelled"):
                 if current["status"] == "cancelled" and kind == "package":
                     cancel_package_operation(self.executors, current)
+                    bookkeeping["output"] = {}
                 self.job_db.record_interrupted_job_batch_operation(op_id, **bookkeeping)
             elif (
                 current is not None

@@ -418,7 +418,8 @@ class WorkspacePackageItemQueriesMixin(ConnectionQueriesMixin):
                 set status='cancelled', build_token='', build_claimed_at=null,
                     path='', size_bytes=0, error_message='Package creation was cancelled',
                     finished_at=current_timestamp, updated_at=current_timestamp
-                where id=%s and kind='immutable' and status in ('queued', 'building')
+                where id=%s and kind='immutable'
+                  and status in ('queued', 'building', 'ready', 'ready_with_failures')
                 returning *
                 """,
                 (package_id,),
@@ -433,6 +434,13 @@ class WorkspacePackageItemQueriesMixin(ConnectionQueriesMixin):
                 " finished_at=current_timestamp, updated_at=current_timestamp"
                 " where id=%s and kind='immutable' and status in ('queued', 'building')",
                 (error_message[:1000], package_id),
+            )
+
+    def clear_cancelled_package_operation_output(self, operation_id: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "update job_batch_operations set output_json='{}' where id=%s and status='cancelled'",
+                (operation_id,),
             )
 
     def finalize_release_package(

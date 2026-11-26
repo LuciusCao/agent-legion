@@ -462,3 +462,111 @@ def test_interrupted_finalize_operation_terminal_reconcile_cleans_zip_idempotent
         assert client.get(f"{detail_url}/download").status_code == 409
         legacy_url = f"/api/workspaces/{workspace}/packages/release-package-{package_id}.zip"
         assert client.get(legacy_url).status_code == 404
+
+
+def test_post_finalize_cancel_blocks_http_download_and_never_resurrects(
+    client_factory, monkeypatch
+) -> None:
+    with client_factory(fresh=True) as client:
+        workspace = "release-post-finalize-cancel"
+        _workspace(client, workspace)
+        storage = FakeObjectStorage()
+        client.app.state.job_artifact_objects.storage = storage
+        job_db = client.app.state.job_db
+        job = create_job(job_db, workspace, "job")
+        put_artifact(job_db, storage, job, b"payload")
+        set_manifest(job_db, workspace, ["result.json"])
+        service = make_service(job_db, client.app.state.settings, storage)
+        monkeypatch.setattr(
+            "server.app.services.release_package_dispatch.should_enqueue", lambda _s: True
+        )
+        accepted = service.package_dispatch(
+            workspace,
+            job_ids=[job["id"]],
+            idempotency_key="post-finalize-cancel",
+            created_by="user:test",
+        )
+        operation = accepted["operation"]
+        package_id = json.loads(operation["target_spec_json"])["params"]["package_id"]
+        original_advance = job_db.advance_job_batch_operation
+
+        from server.app.services.job_batch_operations.control import cancel_job_batch_operation
+
+        def cancel_before_advance(op_id, **kwargs):
+            assert kwargs["output"]["package_filename"].endswith(".zip")
+            cancel_job_batch_operation(job_db, workspace, op_id)
+            return original_advance(op_id, **kwargs)
+
+        monkeypatch.setattr(job_db, "advance_job_batch_operation", cancel_before_advance)
+        from server.app.services.job_batch_operations import BatchOpsExecutors, JobBatchOpsFeeder
+
+        feeder = JobBatchOpsFeeder(
+            job_db,
+            client.app.state.settings,
+            BatchOpsExecutors(
+                rerun=None,
+                deletion=None,
+                execution=None,
+                pause=None,
+                upgrade=None,
+                packages=service,
+                approvals=None,
+            ),
+        )
+        assert feeder.consume_once() is True
+        cancelled = job_db.get_job_batch_operation(operation["id"])
+        assert cancelled["status"] == "cancelled"
+        assert json.loads(cancelled["output_json"]) == {}
+        detail_url = f"/api/workspaces/{workspace}/packages/{package_id}"
+        detail = client.get(detail_url)
+        assert detail.status_code == 200
+        assert detail.json()["status"] == "cancelled"
+        assert detail.json()["shareable"] is False
+        assert client.get(f"{detail_url}/download").status_code == 409
+        legacy_url = f"/api/workspaces/{workspace}/packages/release-package-{package_id}.zip"
+        assert client.get(legacy_url).status_code == 404
+        final_path = (
+            client.app.state.settings.packages_dir
+            / f"workspace-{workspace}"
+            / f"release-package-{package_id}.zip"
+        )
+        assert not final_path.exists()
+        cancel_url = f"/api/workspaces/{workspace}/job-batch-operations/{operation['id']}/cancel"
+        assert client.post(cancel_url).status_code == 409
+        assert not final_path.exists()
+
+
+def test_http_pre_finalize_cancel_is_cancelled_not_failed(client_factory, monkeypatch) -> None:
+    with client_factory(fresh=True) as client:
+        workspace = "release-pre-finalize-cancel"
+        _workspace(client, workspace)
+        storage = FakeObjectStorage()
+        client.app.state.job_artifact_objects.storage = storage
+        job_db = client.app.state.job_db
+        job = create_job(job_db, workspace, "job")
+        put_artifact(job_db, storage, job, b"payload")
+        set_manifest(job_db, workspace, ["result.json"])
+        service = make_service(job_db, client.app.state.settings, storage)
+        monkeypatch.setattr(
+            "server.app.services.release_package_dispatch.should_enqueue", lambda _s: True
+        )
+        accepted = service.package_dispatch(
+            workspace,
+            job_ids=[job["id"]],
+            idempotency_key="pre-finalize-cancel",
+            created_by="user:test",
+        )
+        operation = accepted["operation"]
+        package_id = json.loads(operation["target_spec_json"])["params"]["package_id"]
+        cancel_url = f"/api/workspaces/{workspace}/job-batch-operations/{operation['id']}/cancel"
+        response = client.post(cancel_url)
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == "cancelled"
+        assert response.json()["output"] == {}
+        detail = client.get(f"/api/workspaces/{workspace}/packages/{package_id}")
+        assert detail.json()["status"] == "cancelled"
+        assert detail.json()["shareable"] is False
+        assert (
+            client.get(f"/api/workspaces/{workspace}/packages/{package_id}/download").status_code
+            == 409
+        )

@@ -17,4 +17,4 @@ def release_package_file_lock(packages_dir: Path, workspace_id: str, package_id:
     lock_dir = packages_dir / ".locks"
     lock_dir.mkdir(parents=True, exist_ok=True)
     workspace = hashlib.sha256(workspace_id.encode("utf-8")).hexdigest()[:16]
-    return FileLock(str(lock_dir / f"{workspace}-{package_id}.lock"))
+    return FileLock(str(lock_dir / f"{workspace}-{package_id}.lock"), is_singleton=True)

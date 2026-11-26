@@ -8,6 +8,13 @@ from typing import Any, cast
 
 from psycopg.errors import UniqueViolation
 
+from server.app.services.release_package_operation_completion import (
+    control_package_id,
+)
+from server.app.services.release_package_operation_completion import (
+    operation_package_id as operation_package_id,
+)
+
 
 def create_operation(
     job_db: Any,
@@ -58,38 +65,6 @@ def retry_parameters(
         "batch_operation_id": operation_id,
         "created_by": created_by,
     }
-
-
-def operation_package_id(
-    executors: Any, workspace_id: str, ids: list[str], params: dict[str, Any]
-) -> int:
-    if params.get("package_id") is not None:
-        return int(params["package_id"])
-    operation_id = str(params["batch_operation_id"])
-    accepted = executors.packages.intake.accept_retry(
-        workspace_id,
-        int(params["retry_of_package_id"]),
-        job_ids=list(params.get("retry_job_ids") or ids),
-        idempotency_key=f"batch-retry:{operation_id}",
-        created_by=str(params.get("created_by") or "user:batch-retry"),
-    )
-    package_id = int(accepted["package"]["id"])
-    executors.packages.job_db.set_release_package_operation(package_id, operation_id)
-    return package_id
-
-
-def control_package_id(job_db: Any, operation: dict[str, Any]) -> int | None:
-    try:
-        payload = json.loads(str(operation["target_spec_json"]))
-    except json.JSONDecodeError:
-        return None
-    params = payload.get("params") or {}
-    if params.get("package_id") is not None:
-        return int(params["package_id"])
-    package = job_db.get_release_package_by_idempotency(
-        str(operation["workspace_id"]), f"batch-retry:{operation['id']}"
-    )
-    return int(package["id"]) if package is not None else None
 
 
 def cancel_package_operation(executors: Any, operation: dict[str, Any]) -> None:
