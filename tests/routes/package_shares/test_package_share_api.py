@@ -142,6 +142,23 @@ def test_package_share_requires_source_read_and_target_edit(client) -> None:
     assert target_outsider.get(provenance_url).status_code == 404
 
 
+def test_cancelled_package_cannot_be_shared(client) -> None:
+    storage = FakeObjectStorage()
+    package_id = _ready_package(client, storage)
+    with client.app.state.job_db.write() as conn:
+        conn.execute("update workspace_packages set status='cancelled' where id=%s", (package_id,))
+
+    response = client.post(
+        _share_url(package_id),
+        json={"target_workspace_id": TARGET_WS, "idempotency_key": "cancelled-share"},
+    )
+
+    assert response.status_code == 409
+    with client.app.state.job_db.read() as conn:
+        assert conn.execute("select count(*) as n from package_shares").fetchone()["n"] == 0
+        assert conn.execute("select count(*) as n from materials").fetchone()["n"] == 0
+
+
 def test_package_share_auth_and_storage_degradation(anon_client, client) -> None:
     assert anon_client.post("/api/workspaces/ws/packages/1/shares", json={}).status_code == 401
     assert anon_client.get("/api/workspaces/ws/packages/1/shares/share-1").status_code == 401
