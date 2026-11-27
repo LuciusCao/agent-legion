@@ -24,8 +24,13 @@ from server.app.services.package_shares.plan import (
     build_share_plan,
     request_fingerprint,
     require_shareable_package,
+    validate_bundle_fanout,
 )
-from server.app.services.package_shares.records import provenance_record, share_record
+from server.app.services.package_shares.records import (
+    provenance_record,
+    safe_failure_detail,
+    share_record,
+)
 from server.app.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -94,6 +99,7 @@ class PackageSharesService:
             source_workspace_id, source_package_id
         )
         require_shareable_package(package)
+        validate_bundle_fanout(source_items)
         fingerprint = request_fingerprint(
             source_workspace_id=source_workspace_id,
             source_package_id=source_package_id,
@@ -142,11 +148,18 @@ class PackageSharesService:
                 failure = result.failure
                 if failure is None:  # pragma: no cover - result contract guard
                     raise RuntimeError("verified copy returned not-ok without a failure")
-                detail = failure.detail
+                safe_detail = safe_failure_detail(str(failure.code))
                 if failure.cleanup_failures:
-                    detail += f"; cleanup failures: {len(failure.cleanup_failures)}"
-                self._record_failure(share_id, generation, claim_token, str(failure.code), detail)
-                raise PackageShareCopyError(str(failure.code), detail)
+                    safe_detail += f"; cleanup failures: {len(failure.cleanup_failures)}"
+                self._record_failure(
+                    share_id,
+                    generation,
+                    claim_token,
+                    str(failure.code),
+                    failure.detail,
+                    safe_detail=safe_detail,
+                )
+                raise PackageShareCopyError(str(failure.code), safe_detail)
             self._check_copies(plan, result.copies)
             published = self._queries.publish(plan, claim_token=claim_token)
             if published is None:
@@ -218,14 +231,17 @@ class PackageSharesService:
         return etags
 
     def _record_failure(
-        self, share_id: str, generation: int, claim_token: str, code: str, detail: str
-    ) -> None:
+        self, share_id, generation, claim_token, code, detail, safe_detail=None
+    ) -> str:
+        public_detail = safe_detail or safe_failure_detail(code)
+        logger.warning("Package share %s failed (%s): %s", share_id, code, detail)
         try:
-            self._queries.mark_failed(share_id, generation, claim_token, code, detail)
+            self._queries.mark_failed(share_id, generation, claim_token, code, public_detail)
         except Exception:
             # #204 broad-except audit: DB failure/commit loss must not mask the
             # original copy/publication result. The claim expires for an explicit retry.
             logger.exception("Cannot record package share failure for %s", share_id)
+        return public_detail
 
     def get(
         self, source_workspace_id: str, source_package_id: int, share_id: str

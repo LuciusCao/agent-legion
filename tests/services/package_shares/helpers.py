@@ -154,3 +154,68 @@ def seed_lightweight_package(
             item_rows,
         )
     return package_id
+
+
+def seed_single_job_items(
+    job_db: Any,
+    storage: FakeObjectStorage,
+    count: int,
+    *,
+    source_workspace_id: str = SOURCE_WS,
+    target_workspace_id: str = TARGET_WS,
+) -> int:
+    for workspace_id in (source_workspace_id, target_workspace_id):
+        if job_db.get_workspace(workspace_id) is None:
+            job_db.create_workspace(workspace_id)
+    payload = b"single-job-fanout"
+    digest = hashlib.sha256(payload).hexdigest()
+    job_id = "single-fanout-job"
+    package_job_id = "single-fanout-package-job"
+    with job_db.write() as conn:
+        package_id = int(
+            conn.execute(
+                "insert into workspace_packages(workspace_id, path, name, job_count, size_bytes,"
+                " locked, kind, status, package_manifest_hash)"
+                " values (%s, '', 'single-job-fanout', 1, %s, 0, 'immutable', 'ready', %s)"
+                " returning id",
+                (source_workspace_id, len(payload) * count, "f" * 64),
+            ).fetchone()["id"]
+        )
+        conn.execute(
+            "insert into release_package_jobs(id, package_id, seq, job_id, status)"
+            " values (%s, %s, 0, %s, 'succeeded')",
+            (package_job_id, package_id, job_id),
+        )
+        rows = []
+        for seq in range(count):
+            item_id = f"single-fanout-item-{seq}"
+            key = f"release-packages/{source_workspace_id}/{package_id}/{item_id}/raw"
+            storage.objects[key] = payload
+            rows.append(
+                (
+                    item_id,
+                    package_id,
+                    package_job_id,
+                    seq,
+                    job_id,
+                    "revision-single",
+                    "produce",
+                    f"result-{seq}.json",
+                    f"version-{seq}",
+                    f"{job_id}/result-{seq}.json",
+                    len(payload),
+                    digest,
+                    key,
+                    digest,
+                    len(payload),
+                    "ready",
+                )
+            )
+        conn.executemany(
+            "insert into release_package_items(id, package_id, package_job_id, seq, job_id,"
+            " workflow_revision_id, node_key, artifact_name, artifact_version, entry_path,"
+            " source_size_bytes, source_content_hash, storage_key, content_hash, size_bytes, status)"
+            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            rows,
+        )
+    return package_id

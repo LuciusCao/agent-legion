@@ -11,7 +11,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
-from server.app.services.material_bundles import validate_member_path
+from server.app.services.material_bundles import MAX_BUNDLE_MEMBERS, validate_member_path
 from server.app.services.verified_object_copy import ObjectCopySpec
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -79,6 +79,18 @@ def _check_source_item(package: dict[str, Any], item: dict[str, Any]) -> None:
         raise ConflictError("Package contains an item without a verified raw identity")
 
 
+def validate_bundle_fanout(source_items: list[dict[str, Any]]) -> None:
+    counts: dict[str, int] = {}
+    for item in source_items:
+        job_id = str(item["job_id"])
+        counts[job_id] = counts.get(job_id, 0) + 1
+        if counts[job_id] > MAX_BUNDLE_MEMBERS:
+            raise InvalidOperationError(
+                f"Source job {job_id} has {counts[job_id]} bundle members, "
+                f"exceeding the {MAX_BUNDLE_MEMBERS} limit"
+            )
+
+
 def build_share_plan(
     *,
     package: dict[str, Any],
@@ -92,6 +104,7 @@ def build_share_plan(
     source_etags: dict[str, str],
 ) -> SharePlan:
     """Freeze all IDs/keys/manifest bytes before staging any material intent."""
+    validate_bundle_fanout(source_items)
     if not source_items:
         raise InvalidOperationError("A shareable package has no successful artifacts")
     target_by_hash: dict[str, dict[str, Any]] = {}

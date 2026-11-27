@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from server.app.auth.dependencies import reject_studio_agent_scope
 from server.app.auth.workspace_access import (
     require_additional_workspace_editor,
+    require_workspace_access,
     require_workspace_read_access,
 )
 from server.app.routes.job_http import raise_job_http_error
@@ -78,7 +79,7 @@ def create_package_shares_router(service: PackageSharesService) -> APIRouter:
         workspace_id: str,
         package_id: int,
         share_id: str,
-        _user: Annotated[dict[str, Any], Depends(require_workspace_read_access)],
+        _user: Annotated[dict[str, Any], Depends(require_workspace_access)],
     ) -> PackageShareResponse:
         result = service.get(workspace_id, package_id, share_id)
         return PackageShareResponse.model_validate({"share": result})
@@ -91,7 +92,7 @@ def create_package_shares_router(service: PackageSharesService) -> APIRouter:
     def get_material_package_share_provenance(
         workspace_id: str,
         material_id: str,
-        _user: Annotated[dict[str, Any], Depends(require_workspace_read_access)],
+        _user: Annotated[dict[str, Any], Depends(require_workspace_access)],
     ) -> MaterialProvenanceResponse:
         return MaterialProvenanceResponse.model_validate(
             {"provenances": service.provenance(workspace_id, material_id)}

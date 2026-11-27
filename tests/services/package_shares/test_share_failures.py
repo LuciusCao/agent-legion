@@ -10,6 +10,7 @@ from server.app.services.job_errors import ConflictError
 from server.app.services.package_shares import PackageShareCopyError
 from tests.fakes.storage import FakeObjectStorage
 from tests.services.package_shares.helpers import (
+    SOURCE_WS,
     TARGET_WS,
     materials,
     ready_package,
@@ -230,6 +231,47 @@ def test_retry_reclaims_abandoned_prior_generation_intents_and_objects(
     assert receipt["generation"] == 2
     assert all(key not in storage.objects for key in old_keys)
     assert all(row["status"] == "ready" for row in materials(job_db))
+
+
+def test_publish_source_lock_serializes_share_before_cancel(job_db, settings, monkeypatch) -> None:
+    storage = FakeObjectStorage()
+    package, _, package_service = ready_package(job_db, settings, storage, [b"share-before-cancel"])
+    service = share_service(job_db, storage)
+    import importlib
+
+    module = importlib.import_module("server.app.jobs.queries.package_shares")
+    original_publish = module.publish_material_intents_tx
+    publish_locked = Event()
+    finish_publish = Event()
+    cancel_attempted = Event()
+
+    def blocked_publish(*args, **kwargs):
+        publish_locked.set()
+        assert finish_publish.wait(timeout=10)
+        return original_publish(*args, **kwargs)
+
+    original_cancel = job_db.cancel_release_package
+
+    def marked_cancel(package_id):
+        cancel_attempted.set()
+        return original_cancel(package_id)
+
+    monkeypatch.setattr(module, "publish_material_intents_tx", blocked_publish)
+    monkeypatch.setattr(job_db, "cancel_release_package", marked_cancel)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        sharing = pool.submit(share, service, package["package_id"])
+        assert publish_locked.wait(timeout=10)
+        cancelling = pool.submit(package_service.builder.cancel, SOURCE_WS, package["package_id"])
+        assert cancel_attempted.wait(timeout=10)
+        assert not cancelling.done()
+        finish_publish.set()
+        receipt = sharing.result(timeout=10)
+        cancelling.result(timeout=10)
+
+    assert receipt["status"] == "ready"
+    assert job_db.get_workspace_package(SOURCE_WS, package["package_id"])["status"] == "cancelled"
+    assert service.get(SOURCE_WS, package["package_id"], receipt["id"]) == receipt
+    assert len(materials(job_db)) == 2
 
 
 def test_concurrent_same_key_has_one_owner_and_one_target_set(

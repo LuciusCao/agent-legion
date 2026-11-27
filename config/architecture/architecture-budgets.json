@@ -1949,6 +1949,7 @@
     "server/app/services/ops_metrics/summary.py": 70,
     "server/app/services/ops_metrics/workspace_sampling.py": 70,
     "server/app/services/package_shares/__init__.py": 20,
+    "server/app/services/package_shares/fields.py": 34,
     "server/app/services/package_shares/plan.py": 261,
     "server/app/services/package_shares/records.py": 46,
     "server/app/services/package_shares/service.py": 220,

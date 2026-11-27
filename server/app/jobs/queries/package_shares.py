@@ -11,34 +11,10 @@ from server.app.jobs.queries.material_intent import (
     stage_material_intents_tx,
 )
 from server.app.services.job_errors import ConflictError, NotFoundError
+from server.app.services.package_shares.fields import SHARE_ITEM_DB_COLUMNS as _ITEM_COLUMNS
 
 if TYPE_CHECKING:
     from server.app.services.package_shares.plan import SharePlan
-
-_ITEM_COLUMNS = (
-    "id",
-    "share_id",
-    "generation",
-    "seq",
-    "item_kind",
-    "source_package_item_id",
-    "source_job_id",
-    "source_workflow_revision_id",
-    "source_node_key",
-    "source_artifact_name",
-    "source_artifact_version",
-    "source_entry_path",
-    "source_storage_key",
-    "source_etag",
-    "source_content_hash",
-    "source_size_bytes",
-    "target_bundle_id",
-    "target_material_id",
-    "target_storage_key",
-    "target_content_hash",
-    "target_size_bytes",
-    "status",
-)
 
 
 def _one(row: Any) -> dict[str, Any] | None:
@@ -164,12 +140,14 @@ class PackageShareQueries:
 
             package = conn.execute(
                 "select status, kind, package_manifest_hash from workspace_packages"
-                " where workspace_id=%s and id=%s",
-                (share["source_workspace_id"], share["source_package_id"]),
+                " where workspace_id=%s and id=%s and package_manifest_hash=%s",
+                (
+                    share["source_workspace_id"],
+                    share["source_package_id"],
+                    share["package_manifest_hash"],
+                ),
             ).fetchone()
             _require_shareable_package(_one(package))
-            if str(package["package_manifest_hash"]) != str(share["package_manifest_hash"]):
-                raise ConflictError("Package identity changed; share the ready package again")
 
             if existing is None:
                 conn.execute(
@@ -237,9 +215,9 @@ class PackageShareQueries:
 
     @staticmethod
     def _insert_items_tx(conn: Any, items: list[dict[str, Any]]) -> None:
-        placeholders = ", ".join("%s" for _ in _ITEM_COLUMNS)
         conn.executemany(
-            f"insert into package_share_items({', '.join(_ITEM_COLUMNS)}) values ({placeholders})",
+            f"insert into package_share_items({', '.join(_ITEM_COLUMNS)})"
+            f" values ({', '.join('%s' for _ in _ITEM_COLUMNS)})",
             [tuple(item.get(column, "") for column in _ITEM_COLUMNS) for item in items],
         )
 
@@ -266,6 +244,15 @@ class PackageShareQueries:
                 or str(current["claim_token"]) != claim_token
             ):
                 return None
+            package = conn.execute(
+                "select status, kind, package_manifest_hash from workspace_packages where workspace_id=%s and id=%s and package_manifest_hash=%s for update",
+                (
+                    share["source_workspace_id"],
+                    share["source_package_id"],
+                    share["package_manifest_hash"],
+                ),
+            ).fetchone()
+            _require_shareable_package(_one(package))
             material_ids = publish_material_intents_tx(
                 conn,
                 str(share["target_workspace_id"]),
@@ -277,15 +264,22 @@ class PackageShareQueries:
             expected_hashes = {str(item["target_content_hash"]) for item in plan.items}
             if any(material_ids.get(digest) is None for digest in expected_hashes):
                 raise ConflictError("Package-share material publication was incomplete")
-            ids = sorted({str(material_ids[digest]) for digest in expected_hashes})
             rows = conn.execute(
                 "select id, storage_key from materials where workspace_id=%s and id=ANY(%s)",
-                (share["target_workspace_id"], ids),
+                (
+                    share["target_workspace_id"],
+                    sorted({str(material_ids[digest]) for digest in expected_hashes}),
+                ),
             ).fetchall()
             storage_keys = {str(row["id"]): str(row["storage_key"]) for row in rows}
-            own_ids = {str(intent["material_id"]) for intent in plan.intents}
             self._insert_bundles_tx(conn, plan, material_ids)
-            self._update_items_tx(conn, plan, material_ids, storage_keys, own_ids)
+            self._update_items_tx(
+                conn,
+                plan,
+                material_ids,
+                storage_keys,
+                {str(intent["material_id"]) for intent in plan.intents},
+            )
             self._insert_provenances_tx(conn, plan, material_ids)
             receipt = dict(plan.receipt)
             manifest = next(item for item in plan.items if item["item_kind"] == "manifest")
@@ -309,8 +303,7 @@ class PackageShareQueries:
 
     @staticmethod
     def _insert_bundles_tx(conn: Any, plan: SharePlan, material_ids: dict[str, str | None]) -> None:
-        bundle_rows: list[tuple[Any, ...]] = []
-        member_rows: list[tuple[Any, ...]] = []
+        bundle_rows, member_rows = [], []
         for bundle in plan.bundles:
             unique_sizes = {
                 str(material_ids[item["target_content_hash"]]): int(item["target_size_bytes"])

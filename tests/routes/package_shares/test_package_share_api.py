@@ -1,11 +1,18 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
+import pytest
+from botocore.exceptions import ClientError
+
+from server.app.storage import ObjectHead
 from tests.fakes.storage import FakeObjectStorage
 from tests.routes.shared_resources.helpers import create_user
 from tests.services.artifact_release.release_package_helpers import (
     create_job,
+    make_service,
     put_artifact,
     set_manifest,
 )
@@ -157,6 +164,126 @@ def test_cancelled_package_cannot_be_shared(client) -> None:
     with client.app.state.job_db.read() as conn:
         assert conn.execute("select count(*) as n from package_shares").fetchone()["n"] == 0
         assert conn.execute("select count(*) as n from materials").fetchone()["n"] == 0
+
+
+def test_cancel_committed_during_copy_rolls_back_publication(client, monkeypatch) -> None:
+    storage = FakeObjectStorage()
+    package_id = _ready_package(client, storage)
+    import importlib
+
+    module = importlib.import_module("server.app.services.package_shares.service")
+    original = module.copy_material_objects
+    copy_started = Event()
+    finish_copy = Event()
+
+    def blocked_copy(*args):
+        copy_started.set()
+        assert finish_copy.wait(timeout=10)
+        return original(*args)
+
+    monkeypatch.setattr(module, "copy_material_objects", blocked_copy)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        sharing = pool.submit(
+            client.post,
+            _share_url(package_id),
+            json={"target_workspace_id": TARGET_WS, "idempotency_key": "cancel-during-copy"},
+        )
+        assert copy_started.wait(timeout=10)
+        make_service(client.app.state.job_db, client.app.state.settings, storage).builder.cancel(
+            SOURCE_WS, package_id
+        )
+        finish_copy.set()
+        response = sharing.result(timeout=10)
+
+    assert response.status_code == 409, response.text
+    with client.app.state.job_db.read() as conn:
+        row = conn.execute("select id, status, error_code from package_shares").fetchone()
+        assert conn.execute("select count(*) as n from materials").fetchone()["n"] == 0
+        assert conn.execute("select count(*) as n from material_bundles").fetchone()["n"] == 0
+        assert conn.execute("select count(*) as n from material_provenances").fetchone()["n"] == 0
+    receipt = client.get(f"{_share_url(package_id)}/{row['id']}")
+    assert receipt.status_code == 200
+    assert receipt.json()["share"]["status"] == "failed"
+    assert row["status"] == "failed"
+    assert row["error_code"] == "publication_failed"
+
+
+def test_bound_machine_tokens_get_off_allowlist_404_for_share_reads(client) -> None:
+    storage = FakeObjectStorage()
+    package_id = _ready_package(client, storage)
+    response = client.post(
+        _share_url(package_id),
+        json={"target_workspace_id": TARGET_WS, "idempotency_key": "machine-read"},
+    )
+    assert response.status_code == 200, response.text
+    receipt = response.json()["share"]
+    issued = client.post(f"/api/workspaces/{SOURCE_WS}/api-tokens", json={"label": "source"})
+    assert issued.status_code == 201, issued.text
+    source_api = client.__class__(client.app)
+    source_api.headers["authorization"] = f"Bearer {issued.json()['api_token']}"
+    assert source_api.get(f"{_share_url(package_id)}/{receipt['id']}").status_code == 404
+
+    bundle = client.get(
+        f"/api/workspaces/{TARGET_WS}/material-bundles/{receipt['bundles'][0]['id']}"
+    )
+    material_id = bundle.json()["bundle"]["members"][0]["material_id"]
+    target_issued = client.post(f"/api/workspaces/{TARGET_WS}/api-tokens", json={"label": "target"})
+    assert target_issued.status_code == 201, target_issued.text
+    target_api = client.__class__(client.app)
+    target_api.headers["authorization"] = f"Bearer {target_issued.json()['api_token']}"
+    provenance_url = f"/api/workspaces/{TARGET_WS}/materials/{material_id}/package-share-provenance"
+    assert target_api.get(provenance_url).status_code == 404
+
+
+@pytest.mark.parametrize("failure_kind", ["head_missing", "head_empty", "copy_error"])
+def test_copy_failures_hide_storage_keys_and_etags(client, monkeypatch, failure_kind: str) -> None:
+    storage = FakeObjectStorage()
+    package_id = _ready_package(client, storage)
+    leaked: dict[str, str] = {}
+    if failure_kind == "copy_error":
+
+        def fail_copy(source_key, _destination_key, source_etag=""):
+            leaked["source_key"] = source_key
+            leaked["source_etag"] = source_etag
+            raise ClientError(
+                {
+                    "Error": {
+                        "Code": "InternalError",
+                        "Message": f"raw failure {source_key} {source_etag}",
+                    }
+                },
+                "CopyObject",
+            )
+
+        monkeypatch.setattr(storage, "copy_object", fail_copy)
+    else:
+        original_head = storage.head_object
+
+        def failed_manifest_head(storage_key):
+            if storage_key.endswith("/manifest.json"):
+                leaked["manifest_key"] = storage_key
+                if failure_kind == "head_missing":
+                    return None
+                return ObjectHead(size_bytes=len(storage.objects[storage_key]), etag="")
+            return original_head(storage_key)
+
+        monkeypatch.setattr(storage, "head_object", failed_manifest_head)
+
+    response = client.post(
+        _share_url(package_id),
+        json={"target_workspace_id": TARGET_WS, "idempotency_key": f"leak-{failure_kind}"},
+    )
+    assert response.status_code == 422, response.text
+    with client.app.state.job_db.read() as conn:
+        row = conn.execute("select id from package_shares").fetchone()
+    receipt = client.get(f"{_share_url(package_id)}/{row['id']}")
+    assert receipt.status_code == 200
+    assert receipt.json()["share"]["status"] == "failed"
+    for public_text in (response.text, receipt.text):
+        for secret in leaked.values():
+            assert secret not in public_text
+        assert "v2g0/m_" not in public_text
+    assert not [key for key in storage.objects if key.startswith(f"{TARGET_WS}/")]
 
 
 def test_package_share_auth_and_storage_degradation(anon_client, client) -> None:

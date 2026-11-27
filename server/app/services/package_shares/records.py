@@ -7,6 +7,19 @@ from typing import Any
 
 from server.app.db.rowmap import iso_optional
 
+_PUBLIC_FAILURE_DETAILS = {
+    "destination_hash_mismatch": "Destination content hash differs from the frozen package item",
+    "destination_size_mismatch": "Destination size differs from the frozen package item",
+    "source_precondition_failed": "Source object changed before copying",
+    "source_missing": "Package raw snapshot is unavailable",
+    "source_size_mismatch": "Source size differs from the frozen package item",
+    "publication_failed": "Package share publication failed",
+}
+
+
+def safe_failure_detail(code: str) -> str:
+    return _PUBLIC_FAILURE_DETAILS.get(code, "Verified material copy or publication failed")
+
 
 def share_record(row: dict[str, Any]) -> dict[str, Any]:
     receipt = json.loads(str(row.get("receipt_json") or "{}"))

@@ -2,11 +2,15 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 
+import pytest
+
+from server.app.services.job_errors import InvalidOperationError
 from server.app.services.release_package_objects import ReleasePackageObjectService
 from tests.fakes.storage import FakeObjectStorage
 from tests.services.package_shares.helpers import (
     materials,
     seed_lightweight_package,
+    seed_single_job_items,
     share,
     share_service,
 )
@@ -66,3 +70,24 @@ def test_thousand_light_jobs_have_constant_db_round_trips_and_no_zip_rebuild(
     assert sum("from release_package_items" in sql for sql in statements) == 1
     assert sum("join release_package_jobs" in sql for sql in statements) == 1
     assert not any("from release_package_jobs where" in sql for sql in statements)
+
+
+def test_single_job_over_bundle_member_limit_fails_before_any_object_io(
+    job_db, monkeypatch
+) -> None:
+    storage = FakeObjectStorage()
+    package_id = seed_single_job_items(job_db, storage, 1001)
+    service = share_service(job_db, storage)
+
+    def no_object_io(*_args, **_kwargs):
+        raise AssertionError("fan-out validation must happen before object I/O")
+
+    monkeypatch.setattr(storage, "head_object", no_object_io)
+    with pytest.raises(InvalidOperationError, match="1001 bundle members"):
+        share(service, package_id)
+
+    assert storage.copy_calls == []
+    assert materials(job_db) == []
+    with job_db.read() as conn:
+        assert conn.execute("select count(*) as n from package_shares").fetchone()["n"] == 0
+        assert conn.execute("select count(*) as n from material_bundles").fetchone()["n"] == 0
