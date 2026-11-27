@@ -74,7 +74,7 @@ def cancel_job_batch_operation(job_db: JobQueries, workspace_id: str, op_id: str
                     f"Job batch operation is already terminal (status: {operation['status']})"
                 )
             builder.cancel(workspace_id, package_id)
-            job_db.clear_cancelled_package_operation_output(op_id)
+            job_db.clear_unsuccessful_package_operation_output(op_id)
         return updated
     return _transition(
         job_db,

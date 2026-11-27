@@ -75,4 +75,5 @@ def run_completion(
             "target_spec": payload if spec_changed else None,
             "items_total": items_total,
         }
-    return output, bookkeeping, job_db.advance_job_batch_operation(op_id, **bookkeeping, done=done)
+        advanced = job_db.advance_job_batch_operation(op_id, **bookkeeping, done=done)
+    return output, bookkeeping, advanced

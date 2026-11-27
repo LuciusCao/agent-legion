@@ -6,6 +6,7 @@ import json
 import threading
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
@@ -570,3 +571,181 @@ def test_http_pre_finalize_cancel_is_cancelled_not_failed(client_factory, monkey
             client.get(f"/api/workspaces/{workspace}/packages/{package_id}/download").status_code
             == 409
         )
+
+
+def _completion_failure_setup(client, monkeypatch, workspace: str):
+    _workspace(client, workspace)
+    storage = FakeObjectStorage()
+    client.app.state.job_artifact_objects.storage = storage
+    job_db = client.app.state.job_db
+    job = create_job(job_db, workspace, "job")
+    put_artifact(job_db, storage, job, b"payload")
+    set_manifest(job_db, workspace, ["result.json"])
+    service = make_service(job_db, client.app.state.settings, storage)
+    monkeypatch.setattr(
+        "server.app.services.release_package_dispatch.should_enqueue", lambda _s: True
+    )
+    accepted = service.package_dispatch(
+        workspace,
+        job_ids=[job["id"]],
+        idempotency_key="completion-failure",
+        created_by="user:test",
+    )
+    operation = accepted["operation"]
+    package_id = json.loads(operation["target_spec_json"])["params"]["package_id"]
+    from server.app.services.job_batch_operations import BatchOpsExecutors, JobBatchOpsFeeder
+
+    feeder = JobBatchOpsFeeder(
+        job_db,
+        client.app.state.settings,
+        BatchOpsExecutors(
+            rerun=None,
+            deletion=None,
+            execution=None,
+            pause=None,
+            upgrade=None,
+            packages=service,
+            approvals=None,
+        ),
+    )
+    return job_db, service, feeder, operation, package_id
+
+
+def _package_paths(client, workspace: str, package_id: int) -> tuple[str, str, Path]:
+    detail_url = f"/api/workspaces/{workspace}/packages/{package_id}"
+    legacy_url = f"{detail_url.rsplit('/', 1)[0]}/release-package-{package_id}.zip"
+    zip_path = (
+        client.app.state.settings.packages_dir
+        / f"workspace-{workspace}"
+        / f"release-package-{package_id}.zip"
+    )
+    return detail_url, legacy_url, zip_path
+
+
+@pytest.mark.parametrize("failure_stage", ["result_count", "advance_before_commit"])
+def test_post_finalize_failure_revokes_ready_output_and_downloads(
+    client_factory, monkeypatch, failure_stage: str
+) -> None:
+    with client_factory(fresh=True) as client:
+        workspace = f"release-{failure_stage}"
+        job_db, _service, feeder, operation, package_id = _completion_failure_setup(
+            client, monkeypatch, workspace
+        )
+        if failure_stage == "result_count":
+
+            def fail_count(_op_id):
+                assert job_db.get_workspace_package(workspace, package_id)["status"] == "ready"
+                raise RuntimeError("result count failed")
+
+            monkeypatch.setattr(job_db, "count_job_batch_operation_results", fail_count)
+        else:
+
+            def fail_advance(_op_id, **kwargs):
+                assert kwargs["output"]["package_filename"].endswith(".zip")
+                assert job_db.get_workspace_package(workspace, package_id)["status"] == "ready"
+                raise RuntimeError("advance failed before commit")
+
+            monkeypatch.setattr(job_db, "advance_job_batch_operation", fail_advance)
+
+        assert feeder.consume_once() is True
+
+        failed = job_db.get_job_batch_operation(operation["id"])
+        assert failed["status"] == "failed"
+        assert json.loads(failed["output_json"]) == {}
+        package = job_db.get_workspace_package(workspace, package_id)
+        assert package["status"] == "failed" and package["path"] == ""
+        detail_url, legacy_url, zip_path = _package_paths(client, workspace, package_id)
+        for _ in range(2):
+            detail = client.get(detail_url)
+            assert detail.status_code == 200, detail.text
+            assert detail.json()["status"] == "failed"
+            assert detail.json()["shareable"] is False
+            assert detail.json()["download_url"] is None
+            assert client.get(f"{detail_url}/download").status_code == 409
+            assert client.get(legacy_url).status_code == 404
+            assert not zip_path.exists()
+        cancel_url = f"/api/workspaces/{workspace}/job-batch-operations/{operation['id']}/cancel"
+        assert client.post(cancel_url).status_code == 409
+        assert not zip_path.exists()
+
+
+def test_advance_commit_with_uncertain_result_preserves_completed_output_and_replay(
+    client_factory, monkeypatch
+) -> None:
+    with client_factory(fresh=True) as client:
+        workspace = "release-advance-after-commit"
+        job_db, service, feeder, operation, package_id = _completion_failure_setup(
+            client, monkeypatch, workspace
+        )
+        original_advance = job_db.advance_job_batch_operation
+        original_complete = service.complete_operation
+        complete_calls = 0
+
+        def counting_complete(*args, **kwargs):
+            nonlocal complete_calls
+            complete_calls += 1
+            return original_complete(*args, **kwargs)
+
+        def advance_then_lose_result(op_id, **kwargs):
+            advanced = original_advance(op_id, **kwargs)
+            assert advanced["status"] == "completed"
+            raise RuntimeError("advance committed but its result was lost")
+
+        monkeypatch.setattr(service, "complete_operation", counting_complete)
+        monkeypatch.setattr(job_db, "advance_job_batch_operation", advance_then_lose_result)
+        assert feeder.consume_once() is True
+
+        completed = job_db.get_job_batch_operation(operation["id"])
+        assert completed["status"] == "completed"
+        output = json.loads(completed["output_json"])
+        assert output["package_filename"].endswith(".zip")
+        assert job_db.get_workspace_package(workspace, package_id)["status"] == "ready"
+        detail_url, legacy_url, zip_path = _package_paths(client, workspace, package_id)
+        detail = client.get(detail_url)
+        assert detail.json()["status"] == "ready"
+        assert detail.json()["shareable"] is True
+        assert zip_path.exists()
+        assert client.get(f"{detail_url}/download").status_code == 200
+        assert client.get(legacy_url).status_code == 404
+
+        monkeypatch.setattr(job_db, "advance_job_batch_operation", original_advance)
+        assert feeder._consume_chunk(completed) is True
+        assert complete_calls == 1
+        assert json.loads(job_db.get_job_batch_operation(operation["id"])["output_json"]) == output
+        cancel_url = f"/api/workspaces/{workspace}/job-batch-operations/{operation['id']}/cancel"
+        assert client.post(cancel_url).status_code == 409
+        assert client.get(f"{detail_url}/download").status_code == 200
+        assert zip_path.exists()
+
+
+def test_records_reconcile_ready_package_left_by_pre_cleanup_crash(
+    client_factory, monkeypatch
+) -> None:
+    with client_factory(fresh=True) as client:
+        workspace = "release-pre-cleanup-crash"
+        job_db, _service, feeder, operation, package_id = _completion_failure_setup(
+            client, monkeypatch, workspace
+        )
+
+        def fail_advance(_op_id, **_kwargs):
+            raise RuntimeError("advance failed before commit")
+
+        monkeypatch.setattr(job_db, "advance_job_batch_operation", fail_advance)
+        monkeypatch.setattr(
+            "server.app.services.job_batch_operations.feeder.fail_package_operation",
+            lambda *_args, **_kwargs: None,
+        )
+        assert feeder.consume_once() is True
+        assert job_db.get_job_batch_operation(operation["id"])["status"] == "failed"
+        assert job_db.get_workspace_package(workspace, package_id)["status"] == "ready"
+        detail_url, legacy_url, zip_path = _package_paths(client, workspace, package_id)
+        assert zip_path.exists()
+
+        first = client.get(detail_url)
+        assert first.json()["status"] == "failed"
+        assert first.json()["shareable"] is False
+        assert json.loads(job_db.get_job_batch_operation(operation["id"])["output_json"]) == {}
+        assert client.get(detail_url).json() == first.json()
+        assert client.get(f"{detail_url}/download").status_code == 409
+        assert client.get(legacy_url).status_code == 404
+        assert not zip_path.exists()

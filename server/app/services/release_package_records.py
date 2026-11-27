@@ -15,22 +15,27 @@ class ReleasePackageRecordService:
         self.builder = builder
 
     def _reconcile(self, package: dict[str, Any]) -> dict[str, Any]:
-        if package.get("kind") != "immutable" or package["status"] not in {"queued", "building"}:
+        if package.get("kind") != "immutable" or package["status"] not in {
+            "queued",
+            "building",
+            "ready",
+            "ready_with_failures",
+        }:
             return package
         operation_id = str(package.get("operation_id") or "")
         if not operation_id:
             return package
-        operation = self.job_db.get_job_batch_operation(operation_id)
-        if operation is None:
-            return package
         package_id = int(package["id"])
         workspace_id = str(package["workspace_id"])
-        if operation["status"] == "cancelled":
-            self.builder.cancel(workspace_id, package_id)
-        elif operation["status"] == "failed":
-            self.builder.fail(workspace_id, package_id, str(operation["error_message"] or ""))
-        else:
-            return package
+        with self.builder.package_lock(workspace_id, package_id):
+            operation = self.job_db.get_job_batch_operation(operation_id)
+            if operation is None or operation["status"] not in {"cancelled", "failed"}:
+                return package
+            self.job_db.clear_unsuccessful_package_operation_output(operation_id)
+            if operation["status"] == "cancelled":
+                self.builder.cancel(workspace_id, package_id)
+            else:
+                self.builder.fail(workspace_id, package_id, str(operation["error_message"] or ""))
         return self.job_db.get_workspace_package(workspace_id, package_id) or package
 
     def list(self, workspace_id: str, limit: int) -> list[dict[str, Any]]:

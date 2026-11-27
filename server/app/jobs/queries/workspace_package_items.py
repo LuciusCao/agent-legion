@@ -429,17 +429,21 @@ class WorkspacePackageItemQueriesMixin(ConnectionQueriesMixin):
     def fail_release_package(self, package_id: int, error_message: str) -> None:
         with self.connect() as conn:
             conn.execute(
-                "update workspace_packages set status='failed', build_token='',"
+                "update workspace_packages p set status='failed', build_token='',"
                 " build_claimed_at=null, path='', size_bytes=0, error_message=%s,"
                 " finished_at=current_timestamp, updated_at=current_timestamp"
-                " where id=%s and kind='immutable' and status in ('queued', 'building')",
+                " where p.id=%s and p.kind='immutable' and ("
+                " p.status in ('queued', 'building') or ("
+                " p.status in ('ready', 'ready_with_failures') and p.operation_id<>''"
+                " and not exists (select 1 from job_batch_operations o"
+                " where o.id=p.operation_id and o.status='completed')))",
                 (error_message[:1000], package_id),
             )
 
-    def clear_cancelled_package_operation_output(self, operation_id: str) -> None:
+    def clear_unsuccessful_package_operation_output(self, operation_id: str) -> None:
         with self.connect() as conn:
             conn.execute(
-                "update job_batch_operations set output_json='{}' where id=%s and status='cancelled'",
+                "update job_batch_operations set output_json='{}' where id=%s and status in ('cancelled', 'failed')",
                 (operation_id,),
             )
 
