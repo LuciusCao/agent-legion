@@ -6,7 +6,7 @@
 
 - 只有 `actor_scope=studio_agent` 的 scoped token 可以调用。anonymous 返回 401，full user/admin session 与 workspace API machine token 误用此 scoped-only 面均返回 403。
 - run token 的 `scoped_workspace_id` 仍是 home，只作为发现结果中的 `home_workspace_id` 返回。legacy `/studio-agent/tools/workspaces/{workspace_id}/...` 路径继续执行 home 绑定，foreign home 调用仍是 403。
-- 新 target 路由在通用 `secured()` 挂载之外。每次调用都先确认 target workspace 存在，再以当前 token 对应的用户实时执行 `require_workspace_role(..., minimum_role="viewer")`；角色不缓存进 token 或 discovery 结果供后续授权复用。
+- 新 target 路由在通用 `secured()` 挂载之外。每次调用都先确认 target workspace 存在，再以当前 token 对应的用户实时调用 M59 共享的 `current_workspace_role(job_db, target_workspace_id, user)`；该 helper 不做 home binding，角色不缓存进 token 或 discovery 结果供后续授权复用。带 home binding 的 `may_read_studio_agent_workspace` 不用于此 target 面。
 - 普通用户只发现其 member workspaces，`effective_role` 为当前 `viewer` / `editor`。全局 admin 与现有人工读面一致，可发现全部 workspace，`effective_role=admin`。admin 降级或成员撤权/降级在下一次请求立即生效。
 - non-member target 与 unknown target 都返回 `404 {"detail":"Workspace not found"}`；target 路径中的 foreign job 与 unknown job 同样返回 404。viewer/editor/admin 在本面获得相同的只读能力，不出现 target 写路由。
 

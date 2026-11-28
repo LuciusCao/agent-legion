@@ -226,13 +226,23 @@ def test_admin_unknown_target_is_also_404(client, job_db, workspaces) -> None:
 
 
 def test_target_membership_revocation_and_downgrade_take_effect_immediately(
-    client, job_db, workspaces
+    client, job_db, workspaces, monkeypatch
 ) -> None:
     del workspaces
     user_id = _user(job_db, "cross-revoked")
     job_db.upsert_workspace_member(HOME, user_id, "viewer")
     job_db.upsert_workspace_member(TARGET, user_id, "editor")
     scoped = _scoped(client, job_db, user_id)
+    from server.app.routes import studio_agent_cross_workspace_tools as cross_tools
+
+    role_calls = []
+    original = cross_tools.current_workspace_role
+
+    def counted_role(job_db, workspace_id, user):
+        role_calls.append(workspace_id)
+        return original(job_db, workspace_id, user)
+
+    monkeypatch.setattr(cross_tools, "current_workspace_role", counted_role)
     url = _target_url(TARGET, "workflow/active")
     assert scoped.get(url).status_code == 200
 
@@ -243,6 +253,7 @@ def test_target_membership_revocation_and_downgrade_take_effect_immediately(
     assert scoped.get(url).status_code == 404
     listed = scoped.get("/api/studio-agent/tools/accessible-workspaces").json()
     assert [row["id"] for row in listed["workspaces"]] == [HOME]
+    assert role_calls == [TARGET, TARGET, TARGET]
 
 
 def test_admin_demotion_rechecks_target_membership(client, job_db, workspaces) -> None:

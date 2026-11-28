@@ -14,7 +14,8 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Request
 from fastapi.exceptions import HTTPException
 
-from server.app.auth.dependencies import require_studio_agent_scope, require_workspace_role
+from server.app.auth.dependencies import require_studio_agent_scope
+from server.app.auth.studio_agent_workspace_access import current_workspace_role
 from server.app.jobs import JobQueries
 from server.app.routes.job_list_contracts import JobCursor
 from server.app.routes.studio_agent_cross_workspace_contracts import (
@@ -39,9 +40,13 @@ def require_studio_agent_target_workspace(
     user: Annotated[dict[str, Any], Depends(require_studio_agent_scope)],
 ) -> dict[str, Any]:
     """Require current viewer membership without applying the home binding."""
-    if request.app.state.job_db.get_workspace(target_workspace_id) is None:
+    job_db = request.app.state.job_db
+    if (
+        job_db.get_workspace(target_workspace_id) is None
+        or current_workspace_role(job_db, target_workspace_id, user) is None
+    ):
         raise HTTPException(status_code=404, detail="Workspace not found")
-    return require_workspace_role(request, user, target_workspace_id, minimum_role="viewer")
+    return user
 
 
 def create_studio_agent_cross_workspace_tools_router(
