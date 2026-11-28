@@ -580,25 +580,20 @@
     .background-task-heading strong { color: #1a1c1e; font-size: 12px; font-weight: 500; }
     .background-task p { margin-top: 8px; color: #616161; font-size: 11px; line-height: 1.6; }
     .drawer-backdrop { display: none; }
-    .dialog-backdrop {
-      position: absolute;
-      z-index: 100;
-      inset: 0;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-      background: rgba(0, 0, 0, 0.5);
-    }
     .dialog {
-      width: 560px;
-      max-width: 100%;
-      max-height: 100%;
+      width: min(560px, calc(100vw - 32px));
+      max-width: calc(100vw - 32px);
+      max-height: calc(100vh - 48px);
+      margin: auto;
+      padding: 0;
       overflow-y: auto;
+      border: 0;
       border-radius: 4px;
+      outline: none;
       background: #fff;
       box-shadow: 0 11px 15px -7px rgba(0,0,0,.2), 0 24px 38px 3px rgba(0,0,0,.14), 0 9px 46px 8px rgba(0,0,0,.12);
     }
+    .dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
     .dialog-title { padding: 20px 24px 12px; color: #1a1c1e; font-size: 18px; font-weight: 500; line-height: 1.4; }
     .dialog-content { padding: 0 24px 20px; }
     .dialog-intro { margin-bottom: 12px; color: #616161; font-size: 13px; line-height: 1.6; }
@@ -666,8 +661,7 @@
       .scope-note { align-items: flex-start; }
       .request-actions { align-items: stretch; }
       .request-actions .action-note { flex-basis: 100%; }
-      .dialog-backdrop { align-items: flex-end; padding: 16px; }
-      .dialog { max-height: calc(100% - 16px); }
+      .dialog { max-height: calc(100vh - 32px); margin: auto auto 16px; }
       .dialog-title { padding: 18px 18px 10px; font-size: 17px; }
       .dialog-content { padding: 0 18px 16px; }
       .dialog-actions { padding: 8px 18px 18px; }
@@ -711,14 +705,13 @@
     .prototype-frame.mobile .request-actions .btn:not(.btn-text) { width: 100%; min-height: 42px; }
     .prototype-frame.mobile .detail-grid { grid-template-columns: minmax(0, 1fr); }
     .prototype-frame.mobile .detail-item.full { grid-column: auto; }
-    .prototype-frame.mobile .dialog-backdrop { align-items: flex-end; padding: 16px; }
-    .prototype-frame.mobile .dialog { max-height: calc(100% - 16px); }
-    .prototype-frame.mobile .dialog-title { padding: 18px 18px 10px; font-size: 17px; }
-    .prototype-frame.mobile .dialog-content { padding: 0 18px 16px; }
-    .prototype-frame.mobile .dialog-actions { padding: 8px 18px 18px; }
-    .prototype-frame.mobile .dialog-meta-row { flex-direction: column; gap: 2px; }
-    .prototype-frame.mobile .dialog-meta-label { min-width: 0; }
-    .prototype-frame.mobile .dialog-actions .btn { flex: 1 1 0; }
+    .dialog.mobile-dialog { max-height: calc(100vh - 32px); margin: auto auto 16px; }
+    .dialog.mobile-dialog .dialog-title { padding: 18px 18px 10px; font-size: 17px; }
+    .dialog.mobile-dialog .dialog-content { padding: 0 18px 16px; }
+    .dialog.mobile-dialog .dialog-actions { padding: 8px 18px 18px; }
+    .dialog.mobile-dialog .dialog-meta-row { flex-direction: column; gap: 2px; }
+    .dialog.mobile-dialog .dialog-meta-label { min-width: 0; }
+    .dialog.mobile-dialog .dialog-actions .btn { flex: 1 1 0; }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
     }
@@ -855,10 +848,10 @@
           </div>
         </section>
       </div>
-      <div id="dialog-root"></div>
       <div id="toast-root" aria-live="polite"></div>
     </div>
   </main>
+  <dialog class="dialog" id="confirmation-dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-intro" tabindex="-1"></dialog>
 
   <script>
     const $ = (id) => document.getElementById(id);
@@ -908,6 +901,9 @@
     let confirmTimer = null;
     let refreshTimer = null;
     let toastTimer = null;
+    let activeConfirmation = null;
+    let modalRequest = null;
+    let modalReturnAction = null;
 
     function homeRole() {
       return state.userKind === "admin" ? "admin" : "editor";
@@ -998,11 +994,16 @@
       planningTimer = null;
       confirmTimer = null;
       refreshTimer = null;
+      activeConfirmation = null;
+      modalRequest = null;
+      state.modal = null;
+      state.inFlight = false;
     }
 
     function startScenario(scenario, preserveQuery = false) {
-      if (scenario !== "discover" && state.scenario === "discover" && state.dataState === "error") {
-        showToast("Workspace 加载失败，需重新加载成功后才能读取 target 或创建请求");
+      if (state.modal || state.inFlight) return false;
+      if (state.scenario === "discover" && state.dataState === "error") {
+        showToast(scenario === "discover" ? "Workspace 仍处于加载失败状态；请点击重新加载，成功后再继续" : "Workspace 加载失败，需重新加载成功后才能读取 target 或创建请求");
         return false;
       }
       clearFlowTimers();
@@ -1383,15 +1384,70 @@
       return `${access.role}${access.role === "viewer" ? "（确认将返回 403）" : ""}`;
     }
 
+    function syncBackgroundInteractivity() {
+      const locked = Boolean(state.modal || state.inFlight);
+      const controls = document.querySelectorAll('.prototype-bar button, .prototype-bar select, #app button, #app select, #app input, #app textarea');
+      controls.forEach((control) => {
+        if (locked && !control.disabled) {
+          control.disabled = true;
+          control.dataset.modalLocked = "true";
+        } else if (!locked && control.dataset.modalLocked === "true") {
+          control.disabled = false;
+          delete control.dataset.modalLocked;
+        }
+      });
+    }
+
+    function openConfirmation(modal, returnAction) {
+      const flow = modal === "share" ? state.share : state.run;
+      const expectedStatus = modal === "run-resume" ? "awaiting_confirmation" : "pending";
+      if (state.modal || state.inFlight || !flow || flow.status !== expectedStatus) return false;
+      modalRequest = flow;
+      modalReturnAction = returnAction;
+      state.modal = modal;
+      render();
+      return true;
+    }
+
+    function requestCloseModal() {
+      if (state.inFlight) return;
+      state.modal = null;
+      render();
+    }
+
+    function closeDialogView() {
+      const dialog = $("confirmation-dialog");
+      const shouldRestoreFocus = dialog.open || modalReturnAction !== null;
+      if (dialog.open) dialog.close();
+      dialog.innerHTML = "";
+      modalRequest = null;
+      const returnAction = modalReturnAction;
+      modalReturnAction = null;
+      if (!shouldRestoreFocus) return;
+      window.requestAnimationFrame(() => {
+        const target = (returnAction && document.querySelector(`[data-action="${returnAction}"]:not([disabled])`)) || $("composer-input");
+        target?.focus({ preventScroll: true });
+      });
+    }
+
     function renderDialog() {
+      const dialog = $("confirmation-dialog");
+      dialog.classList.toggle("mobile-dialog", state.viewport === "mobile");
+      if (state.modal) {
+        const flow = state.modal === "share" ? state.share : state.run;
+        const expectedStatus = state.modal === "run-resume" ? "awaiting_confirmation" : "pending";
+        if (!flow || flow !== modalRequest || flow.status !== expectedStatus) {
+          state.modal = null;
+          state.inFlight = false;
+        }
+      }
       if (!state.modal) {
-        $("dialog-root").innerHTML = "";
+        closeDialogView();
         return;
       }
       const isShare = state.modal === "share";
       const isCreate = state.modal === "run-create";
       const flow = isShare ? state.share : state.run;
-      if (!flow) return;
       const access = targetAccess(flow.targetId);
       const title = isShare ? "确认跨 Workspace 分享" : isCreate ? "第 1 次确认 · 生成运行计划" : "第 2 次确认 · 按预览继续运行";
       const intro = isShare
@@ -1410,12 +1466,12 @@
       if (!isShare && !isCreate) meta += dialogMetaRow("Preview content SHA-256", flow.previewHash, true) + dialogMetaRow("items_total", String(flow.itemsTotal), true) + dialogMetaRow("Resume request", flow.resumeId, true);
       const primaryAction = isShare ? "confirm-share" : isCreate ? "confirm-run-create" : "confirm-run-resume";
       const primaryLabel = isShare ? "确认分享" : isCreate ? "确认并生成计划" : "确认并继续运行";
-      $("dialog-root").innerHTML = `<div class="dialog-backdrop"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-intro">
-        <h3 class="dialog-title" id="dialog-title">${title}</h3>
+      dialog.innerHTML = `<h3 class="dialog-title" id="dialog-title">${title}</h3>
         <div class="dialog-content"><p class="dialog-intro" id="dialog-intro">${intro}</p><div class="session-identity">${icon("person")}<span>完整登录会话：<strong>林然</strong><br>仅确认这一条 request · 不扩展到后续操作</span></div><div class="dialog-meta">${meta}</div>${access.status !== "ok" || access.role === "viewer" ? `<div class="inline-warning">${icon("warning", "icon-small")}<span>当前权限已不满足确认条件。你仍可提交以演练服务端重新鉴权；预期拒绝且零写入。</span></div>` : `<div class="inline-info">${icon("lock", "icon-small")}<span>提交时在完整会话中重新检查源/目标权限、请求状态与内容哈希；在途期间禁止重复确认和关闭。</span></div>`}</div>
-        <div class="dialog-actions"><button class="btn btn-outline" type="button" data-action="close-modal" ${state.inFlight ? "disabled" : ""}>返回</button><button class="btn btn-primary" type="button" data-action="${primaryAction}" ${state.inFlight ? "disabled" : ""}>${state.inFlight ? '<span class="spinner"></span>确认中…' : `${icon("lock", "icon-small")}${primaryLabel}`}</button></div>
-      </section></div>`;
-      window.requestAnimationFrame(() => $("dialog-root").querySelector("[data-action='close-modal']")?.focus());
+        <div class="dialog-actions"><button class="btn btn-outline" type="button" data-action="close-modal" ${state.inFlight ? "disabled" : ""}>返回</button><button class="btn btn-primary" type="button" data-action="${primaryAction}" ${state.inFlight ? "disabled" : ""}>${state.inFlight ? '<span class="spinner"></span>确认中…' : `${icon("lock", "icon-small")}${primaryLabel}`}</button></div>`;
+      if (!dialog.open) dialog.showModal();
+      if (state.inFlight) dialog.focus({ preventScroll: true });
+      else dialog.querySelector("[data-action='close-modal']:not([disabled])")?.focus({ preventScroll: true });
     }
 
     function render() {
@@ -1438,6 +1494,7 @@
       $("task-count").textContent = state.run && ["planning", "awaiting_confirmation", "running", "resume_denied", "resume_notfound"].includes(state.run.status) ? "1" : "0";
       renderBackground();
       renderDialog();
+      syncBackgroundInteractivity();
       renderToast();
       if (state.scrollOnRender) {
         state.scrollOnRender = false;
@@ -1462,41 +1519,79 @@
       planningTimer = window.setTimeout(completePlanning, 1200);
     }
 
-    function finishConfirmation() {
+    function beginConfirmation(modal, request, expectedStatus) {
+      if (state.inFlight || state.modal !== modal || modalRequest !== request || !request || request.status !== expectedStatus) return null;
+      const transaction = { modal, request, expectedStatus };
+      activeConfirmation = transaction;
+      state.inFlight = true;
+      render();
+      return transaction;
+    }
+
+    function confirmationIsCurrent(transaction) {
+      const currentRequest = transaction.modal === "share" ? state.share : state.run;
+      return activeConfirmation === transaction
+        && currentRequest === transaction.request
+        && transaction.request.status === transaction.expectedStatus
+        && state.modal === transaction.modal
+        && modalRequest === transaction.request
+        && state.inFlight;
+    }
+
+    function recoverStaleConfirmation(transaction) {
+      if (activeConfirmation !== transaction) return;
+      activeConfirmation = null;
       state.inFlight = false;
       state.modal = null;
+      modalRequest = null;
+      state.scrollOnRender = true;
+      render();
+      showToast("请求已取消、替换或刷新；本次确认已失效，未执行写入");
+    }
+
+    function finishConfirmation(transaction) {
+      if (activeConfirmation === transaction) activeConfirmation = null;
+      state.inFlight = false;
+      state.modal = null;
+      modalRequest = null;
       state.scrollOnRender = true;
     }
 
     function confirmShare() {
-      if (state.inFlight || !state.share || state.share.status !== "pending") return;
-      const request = state.share;
-      state.inFlight = true;
-      render();
+      const transaction = beginConfirmation("share", state.share, "pending");
+      if (!transaction) return;
       confirmTimer = window.setTimeout(() => {
-        if (state.share !== request || request.status !== "pending") return;
+        confirmTimer = null;
+        if (!confirmationIsCurrent(transaction)) {
+          recoverStaleConfirmation(transaction);
+          return;
+        }
+        const request = transaction.request;
         const access = targetAccess(request.targetId);
         if (access.status !== "ok") request.status = "notfound";
         else if (!canRequest(access.role)) request.status = "denied";
         else request.status = "shared";
-        finishConfirmation();
+        finishConfirmation(transaction);
         render();
         showToast(request.status === "shared" ? `分享完成 · ${request.id}` : request.status === "notfound" ? "确认被拒绝：Workspace not found（404），未分享" : "确认被拒绝：目标已降为 viewer（403），未分享");
       }, 700);
     }
 
     function confirmRunCreate() {
-      if (state.inFlight || !state.run || state.run.status !== "pending") return;
-      const request = state.run;
-      state.inFlight = true;
-      render();
+      const transaction = beginConfirmation("run-create", state.run, "pending");
+      if (!transaction) return;
       confirmTimer = window.setTimeout(() => {
-        if (state.run !== request || request.status !== "pending") return;
+        confirmTimer = null;
+        if (!confirmationIsCurrent(transaction)) {
+          recoverStaleConfirmation(transaction);
+          return;
+        }
+        const request = transaction.request;
         const access = targetAccess(request.targetId);
         if (access.status !== "ok") request.status = "notfound";
         else if (!canRequest(access.role)) request.status = "create_denied";
         else request.status = "planning";
-        finishConfirmation();
+        finishConfirmation(transaction);
         render();
         if (request.status === "planning") {
           schedulePlanning();
@@ -1508,24 +1603,28 @@
     }
 
     function confirmRunResume() {
-      if (state.inFlight || !state.run || state.run.status !== "awaiting_confirmation") return;
-      const request = state.run;
-      state.inFlight = true;
-      render();
+      const transaction = beginConfirmation("run-resume", state.run, "awaiting_confirmation");
+      if (!transaction) return;
       confirmTimer = window.setTimeout(() => {
-        if (state.run !== request || request.status !== "awaiting_confirmation") return;
+        confirmTimer = null;
+        if (!confirmationIsCurrent(transaction)) {
+          recoverStaleConfirmation(transaction);
+          return;
+        }
+        const request = transaction.request;
         const access = targetAccess(request.targetId);
         if (access.status !== "ok") request.status = "resume_notfound";
         else if (!canRequest(access.role)) request.status = "resume_denied";
         else request.status = "running";
-        finishConfirmation();
+        finishConfirmation(transaction);
         render();
         showToast(request.status === "running" ? `第二次确认完成 · ${request.runId} 已继续，共 6 个条目` : request.status === "resume_notfound" ? "确认被拒绝：Workspace not found（404），未恢复运行" : "确认被拒绝：目标已降为 viewer（403），未恢复运行");
       }, 700);
     }
 
     function refreshWorkspaces() {
-      window.clearTimeout(refreshTimer);
+      if (state.modal || state.inFlight) return false;
+      clearFlowTimers();
       state.scenario = "discover";
       state.share = null;
       state.run = null;
@@ -1535,14 +1634,17 @@
       state.drawer = false;
       render();
       refreshTimer = window.setTimeout(() => {
-        if (state.scenario !== "discover") return;
+        refreshTimer = null;
+        if (state.scenario !== "discover" || state.dataState !== "slow") return;
         state.dataState = "normal";
         render();
         showToast("Workspace 与 effective_role 已按当前用户重新加载");
       }, 1200);
+      return true;
     }
 
     function duplicateCurrent() {
+      if (state.modal || state.inFlight) return;
       const flow = state.scenario === "share" ? state.share : state.run;
       if (!flow || !flow.id) return;
       flow.duplicate = true;
@@ -1561,6 +1663,12 @@
       const button = event.target.closest("[data-action]");
       if (!button || button.disabled) return;
       const action = button.dataset.action;
+      const modalActions = ["close-modal", "confirm-share", "confirm-run-create", "confirm-run-resume"];
+      if ((state.modal || state.inFlight) && !modalActions.includes(action)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
       if (action === "scenario") startScenario(button.dataset.scenario);
       else if (action === "reset") {
         clearFlowTimers();
@@ -1574,7 +1682,7 @@
       else if (action === "tab") { state.view = button.dataset.tab; render(); }
       else if (action === "back") showToast("原型保持在当前 Studio 页面");
       else if (action === "session-info") showToast("会话绑定 Home=产品资料中心；target 必须每次显式指定");
-      else if (action === "new-chat") { startScenario("discover"); $("composer-input").value = ""; showToast("已新建演示对话"); }
+      else if (action === "new-chat") { if (startScenario("discover")) { $("composer-input").value = ""; showToast("已新建演示对话"); } }
       else if (action === "refresh-workspaces" || action === "retry-workspaces") refreshWorkspaces();
       else if (action === "select-target" || action === "read-target" || action === "request-target") {
         const id = button.dataset.targetId;
@@ -1582,20 +1690,20 @@
         state.selectedTarget = id;
         state.targetRole = state.userKind === "admin" ? "admin" : target.baseRole;
         if (action === "select-target") {
-          startScenario(state.scenario);
-          showToast(`已选择 target=${target.name}`);
+          if (startScenario(state.scenario)) showToast(`已选择 target=${target.name}`);
         } else if (action === "read-target") {
-          startScenario("discover");
-          state.readTarget = id;
-          render();
-          showToast(`已读取 ${target.name} 的 active workflow（只读）`);
+          if (startScenario("discover")) {
+            state.readTarget = id;
+            render();
+            showToast(`已读取 ${target.name} 的 active workflow（只读）`);
+          }
         } else {
           startScenario("share");
         }
-      } else if (action === "open-share-confirm") { state.modal = "share"; render(); }
-      else if (action === "open-run-create-confirm") { state.modal = "run-create"; render(); }
-      else if (action === "open-run-resume-confirm") { state.modal = "run-resume"; render(); }
-      else if (action === "close-modal") { if (!state.inFlight) { state.modal = null; render(); } }
+      } else if (action === "open-share-confirm") openConfirmation("share", action);
+      else if (action === "open-run-create-confirm") openConfirmation("run-create", action);
+      else if (action === "open-run-resume-confirm") openConfirmation("run-resume", action);
+      else if (action === "close-modal") requestCloseModal();
       else if (action === "confirm-share") confirmShare();
       else if (action === "confirm-run-create") confirmRunCreate();
       else if (action === "confirm-run-resume") confirmRunResume();
@@ -1609,25 +1717,64 @@
       else if (action === "duplicate") duplicateCurrent();
     });
 
-    $("dialog-root").addEventListener("click", (event) => {
-      if (event.target.classList.contains("dialog-backdrop") && !state.inFlight) {
-        state.modal = null;
-        render();
+    const confirmationDialog = $("confirmation-dialog");
+    confirmationDialog.addEventListener("keydown", (event) => {
+      if (event.key !== "Tab") return;
+      const controls = Array.from(confirmationDialog.querySelectorAll('button:not([disabled]), [tabindex="0"]'));
+      if (controls.length === 0) {
+        event.preventDefault();
+        confirmationDialog.focus({ preventScroll: true });
+        return;
+      }
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || active === confirmationDialog || !confirmationDialog.contains(active))) {
+        event.preventDefault();
+        last.focus({ preventScroll: true });
+      } else if (!event.shiftKey && (active === last || active === confirmationDialog || !confirmationDialog.contains(active))) {
+        event.preventDefault();
+        first.focus({ preventScroll: true });
       }
     });
 
-    document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && state.modal && !state.inFlight) {
-        state.modal = null;
-        render();
+    confirmationDialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      if (state.inFlight) {
+        confirmationDialog.focus({ preventScroll: true });
+        return;
       }
-      if (event.key === "Escape" && state.drawer) {
+      requestCloseModal();
+    });
+
+    confirmationDialog.addEventListener("click", (event) => {
+      if (event.target !== confirmationDialog) return;
+      const rect = confirmationDialog.getBoundingClientRect();
+      const outside = event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom;
+      if (!outside) return;
+      if (state.inFlight) {
+        event.preventDefault();
+        confirmationDialog.focus({ preventScroll: true });
+        return;
+      }
+      requestCloseModal();
+    });
+
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && state.drawer && !state.modal) {
         state.drawer = false;
         render();
       }
     });
 
+    function backgroundMutationBlocked() {
+      if (!state.modal && !state.inFlight) return false;
+      render();
+      return true;
+    }
+
     $("user-kind").addEventListener("change", (event) => {
+      if (backgroundMutationBlocked()) return;
       state.userKind = event.target.value;
       state.targetRole = state.userKind === "admin" ? "admin" : targetBase().baseRole;
       state.readTarget = null;
@@ -1636,6 +1783,7 @@
     });
 
     $("target-role").addEventListener("change", (event) => {
+      if (backgroundMutationBlocked()) return;
       state.targetRole = event.target.value;
       state.readTarget = null;
       render();
@@ -1644,8 +1792,10 @@
     });
 
     $("data-state").addEventListener("change", (event) => {
-      if (state.modal || state.inFlight) {
-        event.target.value = state.dataState;
+      if (backgroundMutationBlocked()) return;
+      if (state.scenario === "discover" && state.dataState === "error") {
+        if (event.target.value === "error") render();
+        else refreshWorkspaces();
         return;
       }
       state.dataState = event.target.value;
@@ -1660,6 +1810,7 @@
     });
 
     $("viewport").addEventListener("change", (event) => {
+      if (backgroundMutationBlocked()) return;
       state.viewport = event.target.value;
       state.drawer = false;
       render();
@@ -1667,6 +1818,7 @@
 
     $("composer-form").addEventListener("submit", (event) => {
       event.preventDefault();
+      if (state.modal || state.inFlight) return;
       const input = $("composer-input");
       const text = input.value.trim();
       if (!text) {
