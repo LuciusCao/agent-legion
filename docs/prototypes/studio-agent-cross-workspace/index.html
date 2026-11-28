@@ -883,6 +883,7 @@
       selectedTarget: "regional-ops",
       targetRole: "editor",
       dataState: "normal",
+      refreshInFlight: false,
       viewport: "desktop",
       view: "chat",
       drawer: false,
@@ -902,6 +903,8 @@
     let refreshTimer = null;
     let toastTimer = null;
     let activeConfirmation = null;
+    let activeRefresh = null;
+    let refreshSequence = 0;
     let modalRequest = null;
     let modalReturnAction = null;
 
@@ -928,6 +931,24 @@
 
     function canRequest(role) {
       return role === "editor" || role === "admin";
+    }
+
+    function refreshPending() {
+      return state.refreshInFlight || activeRefresh !== null;
+    }
+
+    function interactionLocked() {
+      return Boolean(state.modal || state.inFlight || refreshPending());
+    }
+
+    function canDuplicateFlow(flow, scenario = state.scenario) {
+      if (!flow || !flow.id) return false;
+      const allowed = scenario === "share"
+        ? ["pending", "shared"]
+        : scenario === "run"
+          ? ["pending", "planning", "awaiting_confirmation", "running"]
+          : [];
+      return allowed.includes(flow.status);
     }
 
     function roleBadge(role) {
@@ -995,6 +1016,8 @@
       confirmTimer = null;
       refreshTimer = null;
       activeConfirmation = null;
+      activeRefresh = null;
+      state.refreshInFlight = false;
       modalRequest = null;
       state.modal = null;
       state.inFlight = false;
@@ -1002,6 +1025,10 @@
 
     function startScenario(scenario, preserveQuery = false) {
       if (state.modal || state.inFlight) return false;
+      if (refreshPending()) {
+        showToast("Workspace 刷新正在进行；成功回调前不能切换场景或创建请求");
+        return false;
+      }
       if (state.scenario === "discover" && state.dataState === "error") {
         showToast(scenario === "discover" ? "Workspace 仍处于加载失败状态；请点击重新加载，成功后再继续" : "Workspace 加载失败，需重新加载成功后才能读取 target 或创建请求");
         return false;
@@ -1062,14 +1089,14 @@
       const dataStateSelect = $("data-state");
       dataStateSelect.innerHTML = options.map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
       dataStateSelect.value = state.dataState;
-      dataStateSelect.disabled = Boolean(state.modal || state.inFlight);
-      $("data-state-field").title = dataStateSelect.disabled ? "确认框打开或确认在途时不可切换数据状态；请先返回或完成确认" : state.scenario === "discover" ? "演练 workspace 发现状态" : state.scenario === "share" ? "演练发布包读取失败" : "演练 planning 等待状态";
+      dataStateSelect.disabled = interactionLocked();
+      $("data-state-field").title = dataStateSelect.disabled ? "刷新、确认框或确认在途时不可切换数据状态；请等待当前事务完成" : state.scenario === "discover" ? "演练 workspace 发现状态" : state.scenario === "share" ? "演练发布包读取失败" : "演练 planning 等待状态";
       $("viewport").value = state.viewport;
       const duplicate = $("duplicate-control");
       duplicate.hidden = state.scenario === "discover";
       duplicate.style.display = state.scenario === "discover" ? "none" : "inline-flex";
       const flow = state.scenario === "share" ? state.share : state.run;
-      duplicate.disabled = !flow || !flow.id || ["blocked", "notfound", "package404", "cancelled", "create_denied", "resume_denied", "resume_notfound"].includes(flow.status);
+      duplicate.disabled = !canDuplicateFlow(flow);
       duplicate.innerHTML = `${icon("refresh", "icon-small")}${state.scenario === "run" && flow?.status === "running" ? "重复确认" : "重复请求"}`;
     }
 
@@ -1384,16 +1411,20 @@
       return `${access.role}${access.role === "viewer" ? "（确认将返回 403）" : ""}`;
     }
 
-    function syncBackgroundInteractivity() {
-      const locked = Boolean(state.modal || state.inFlight);
+    function releaseBackgroundInteractivity() {
+      document.querySelectorAll('[data-modal-locked="true"]').forEach((control) => {
+        control.disabled = false;
+        delete control.dataset.modalLocked;
+      });
+    }
+
+    function lockBackgroundInteractivity() {
+      if (!interactionLocked()) return;
       const controls = document.querySelectorAll('.prototype-bar button, .prototype-bar select, #app button, #app select, #app input, #app textarea');
       controls.forEach((control) => {
-        if (locked && !control.disabled) {
+        if (!control.disabled) {
           control.disabled = true;
           control.dataset.modalLocked = "true";
-        } else if (!locked && control.dataset.modalLocked === "true") {
-          control.disabled = false;
-          delete control.dataset.modalLocked;
         }
       });
     }
@@ -1401,7 +1432,7 @@
     function openConfirmation(modal, returnAction) {
       const flow = modal === "share" ? state.share : state.run;
       const expectedStatus = modal === "run-resume" ? "awaiting_confirmation" : "pending";
-      if (state.modal || state.inFlight || !flow || flow.status !== expectedStatus) return false;
+      if (state.modal || state.inFlight || refreshPending() || !flow || flow.status !== expectedStatus) return false;
       modalRequest = flow;
       modalReturnAction = returnAction;
       state.modal = modal;
@@ -1475,6 +1506,7 @@
     }
 
     function render() {
+      releaseBackgroundInteractivity();
       renderControls();
       renderWorkspaces();
       $("prototype-frame").classList.toggle("mobile", state.viewport === "mobile");
@@ -1494,7 +1526,7 @@
       $("task-count").textContent = state.run && ["planning", "awaiting_confirmation", "running", "resume_denied", "resume_notfound"].includes(state.run.status) ? "1" : "0";
       renderBackground();
       renderDialog();
-      syncBackgroundInteractivity();
+      lockBackgroundInteractivity();
       renderToast();
       if (state.scrollOnRender) {
         state.scrollOnRender = false;
@@ -1520,7 +1552,7 @@
     }
 
     function beginConfirmation(modal, request, expectedStatus) {
-      if (state.inFlight || state.modal !== modal || modalRequest !== request || !request || request.status !== expectedStatus) return null;
+      if (state.inFlight || refreshPending() || state.modal !== modal || modalRequest !== request || !request || request.status !== expectedStatus) return null;
       const transaction = { modal, request, expectedStatus };
       activeConfirmation = transaction;
       state.inFlight = true;
@@ -1624,7 +1656,14 @@
 
     function refreshWorkspaces() {
       if (state.modal || state.inFlight) return false;
+      if (refreshPending()) {
+        showToast("Workspace 刷新已在进行；不会重复启动或重置计时");
+        return false;
+      }
       clearFlowTimers();
+      const transaction = { id: ++refreshSequence };
+      activeRefresh = transaction;
+      state.refreshInFlight = true;
       state.scenario = "discover";
       state.share = null;
       state.run = null;
@@ -1634,8 +1673,20 @@
       state.drawer = false;
       render();
       refreshTimer = window.setTimeout(() => {
+        if (activeRefresh !== transaction) return;
         refreshTimer = null;
-        if (state.scenario !== "discover" || state.dataState !== "slow") return;
+        if (!state.refreshInFlight || state.scenario !== "discover" || state.dataState !== "slow" || state.modal || state.inFlight) {
+          clearFlowTimers();
+          state.scenario = "discover";
+          state.share = null;
+          state.run = null;
+          state.dataState = "error";
+          render();
+          showToast("Workspace 刷新事务已失效；请重新加载");
+          return;
+        }
+        activeRefresh = null;
+        state.refreshInFlight = false;
         state.dataState = "normal";
         render();
         showToast("Workspace 与 effective_role 已按当前用户重新加载");
@@ -1644,9 +1695,13 @@
     }
 
     function duplicateCurrent() {
-      if (state.modal || state.inFlight) return;
+      if (interactionLocked()) return false;
       const flow = state.scenario === "share" ? state.share : state.run;
-      if (!flow || !flow.id) return;
+      if (!canDuplicateFlow(flow)) {
+        render();
+        showToast("当前请求状态不允许重复提交；已终结请求需重新发起");
+        return false;
+      }
       flow.duplicate = true;
       state.scrollOnRender = true;
       render();
@@ -1657,6 +1712,21 @@
       } else {
         showToast(`幂等返回 ${flow.id} · 未重复启动 planning`);
       }
+      return true;
+    }
+
+    function actionDomainAllowed(action) {
+      const share = state.share;
+      const run = state.run;
+      if (action === "duplicate") return canDuplicateFlow(state.scenario === "share" ? share : run);
+      if (["open-share-confirm", "confirm-share", "cancel-share"].includes(action)) return share?.status === "pending";
+      if (action === "retry-share") return Boolean(share && ["blocked", "cancelled", "denied", "notfound", "package404"].includes(share.status));
+      if (["open-run-create-confirm", "confirm-run-create", "cancel-run"].includes(action)) return run?.status === "pending";
+      if (["open-run-resume-confirm", "confirm-run-resume"].includes(action)) return run?.status === "awaiting_confirmation";
+      if (action === "retry-run") return Boolean(run && ["blocked", "cancelled", "notfound", "create_denied", "resume_denied", "resume_notfound"].includes(run.status));
+      if (action === "complete-planning") return run?.status === "planning";
+      if (["items-prev", "items-next"].includes(action)) return Boolean(run && ["awaiting_confirmation", "running", "resume_denied", "resume_notfound"].includes(run.status));
+      return true;
     }
 
     document.addEventListener("click", (event) => {
@@ -1664,9 +1734,18 @@
       if (!button || button.disabled) return;
       const action = button.dataset.action;
       const modalActions = ["close-modal", "confirm-share", "confirm-run-create", "confirm-run-resume"];
+      if (refreshPending()) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
       if ((state.modal || state.inFlight) && !modalActions.includes(action)) {
         event.preventDefault();
         event.stopImmediatePropagation();
+        return;
+      }
+      if (!actionDomainAllowed(action)) {
+        event.preventDefault();
         return;
       }
       if (action === "scenario") startScenario(button.dataset.scenario);
@@ -1768,7 +1847,7 @@
     });
 
     function backgroundMutationBlocked() {
-      if (!state.modal && !state.inFlight) return false;
+      if (!interactionLocked()) return false;
       render();
       return true;
     }
@@ -1818,7 +1897,7 @@
 
     $("composer-form").addEventListener("submit", (event) => {
       event.preventDefault();
-      if (state.modal || state.inFlight) return;
+      if (interactionLocked()) return;
       const input = $("composer-input");
       const text = input.value.trim();
       if (!text) {
