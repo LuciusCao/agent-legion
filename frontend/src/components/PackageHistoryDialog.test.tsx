@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { PackageHistoryDialog } from './PackageHistoryDialog'
 import {
   deleteWorkspacePackage,
@@ -11,10 +11,17 @@ import {
   fetchAllReleasePackageJobs,
   fetchReleasePackage,
 } from '../api/releasePackages'
+import {
+  confirmPackageShareTarget,
+  fetchPackageShare,
+  shareReleasePackage,
+  type PackageShare,
+} from '../api/packageShares'
 import { triggerDownload } from '../lib/download'
 import { TestQueryProvider } from '../testing/testQueryClient'
 import { makeWorkspace } from '../testing/workspaceFixtures'
 import {
+  makePackageShare,
   makePackageSummary,
   makeReleasePackage,
   makeReleasePackageItem,
@@ -34,6 +41,12 @@ vi.mock('../api/releasePackages', async (importOriginal) => ({
   fetchReleasePackage: vi.fn(),
   fetchAllReleasePackageJobs: vi.fn(),
   fetchAllReleasePackageItems: vi.fn(),
+}))
+vi.mock('../api/packageShares', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api/packageShares')>()),
+  confirmPackageShareTarget: vi.fn(),
+  fetchPackageShare: vi.fn(),
+  shareReleasePackage: vi.fn(),
 }))
 vi.mock('../lib/download', () => ({ triggerDownload: vi.fn() }))
 
@@ -74,6 +87,27 @@ beforeEach(() => {
   vi.mocked(fetchAllReleasePackageJobs).mockResolvedValue([])
   vi.mocked(fetchAllReleasePackageItems).mockResolvedValue([])
   vi.mocked(triggerDownload).mockResolvedValue(undefined)
+  vi.mocked(confirmPackageShareTarget).mockResolvedValue({
+    jobCount: 1,
+    fileCount: 1,
+  })
+  vi.mocked(fetchPackageShare).mockImplementation(
+    async (_workspaceId, packageId, shareId) => ({
+      share: makePackageShare({ id: shareId, source_package_id: packageId }),
+    })
+  )
+  vi.mocked(shareReleasePackage).mockImplementation(
+    async (_workspaceId, packageId, targetWorkspaceId) => ({
+      share: makePackageShare({
+        source_package_id: packageId,
+        target_workspace_id: targetWorkspaceId,
+      }),
+    })
+  )
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 describe('PackageHistoryDialog', () => {
@@ -224,5 +258,153 @@ describe('PackageHistoryDialog', () => {
     expect(await screen.findByText('Share to Workspace')).toBeEnabled()
     expect(screen.queryByTitle('删除')).not.toBeInTheDocument()
     expect(screen.queryByTitle('锁定')).not.toBeInTheDocument()
+  })
+
+  it('polls building contents through terminal failure without counting pending as failed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let pkg = makeReleasePackage({
+      status: 'building',
+      package_status: 'building',
+      package_manifest_hash: null,
+      succeeded_count: 0,
+      failed_count: 0,
+      shareable: false,
+      updated_at: '2026-11-28T00:00:00Z',
+      finished_at: null,
+    })
+    let jobs = [
+      makeReleasePackageJob({
+        status: 'failed',
+        reason_code: 'build_in_progress',
+        message: 'Package job has not finished building',
+      }),
+    ]
+    let items = [
+      makeReleasePackageItem({
+        status: 'pending',
+        content_hash: '',
+        artifact_version: '',
+      }),
+    ]
+    vi.mocked(fetchWorkspacePackages).mockResolvedValue({
+      packages: [makePackageSummary()],
+    })
+    vi.mocked(fetchReleasePackage).mockImplementation(async () => pkg)
+    vi.mocked(fetchAllReleasePackageJobs).mockImplementation(async () => jobs)
+    vi.mocked(fetchAllReleasePackageItems).mockImplementation(async () => items)
+    renderDialog()
+
+    fireEvent.click(await screen.findByText('发布批次'))
+    expect(
+      await screen.findByText('1 个来源 Job 仍在创建，当前状态不是最终失败。')
+    ).toBeInTheDocument()
+    expect(screen.getAllByText('创建中').length).toBeGreaterThan(0)
+    expect(screen.queryByText(/未能完整打包/)).not.toBeInTheDocument()
+    expect(screen.getByText(/build_in_progress/)).toBeInTheDocument()
+
+    pkg = makeReleasePackage({
+      status: 'failed',
+      package_status: 'failed',
+      package_manifest_hash: null,
+      succeeded_count: 0,
+      failed_count: 1,
+      shareable: false,
+      updated_at: '2026-11-28T00:02:00Z',
+      finished_at: '2026-11-28T00:02:00Z',
+      error_message: 'Package build failed',
+    })
+    jobs = [
+      makeReleasePackageJob({
+        status: 'failed',
+        reason_code: 'snapshot_write_failed',
+        message: 'Package-owned raw snapshot could not be stored',
+      }),
+    ]
+    items = [
+      makeReleasePackageItem({
+        status: 'failed',
+        reason_code: 'snapshot_write_failed',
+        message: 'Package-owned raw snapshot could not be stored',
+      }),
+    ]
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+
+    expect(
+      (await screen.findAllByText(/snapshot_write_failed/)).length
+    ).toBeGreaterThan(0)
+    expect(screen.queryByText(/build_in_progress/)).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/仍在创建，当前状态不是最终失败/)
+    ).not.toBeInTheDocument()
+    expect(
+      vi.mocked(fetchAllReleasePackageJobs).mock.calls.length
+    ).toBeGreaterThanOrEqual(2)
+  })
+
+  it('keeps delayed sharing mounted while polling preserves stale detail', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const ready = makeReleasePackage()
+    const pending = makeReleasePackage({
+      id: 8,
+      package_id: 8,
+      name: '构建中包',
+      status: 'building',
+      package_status: 'building',
+      package_manifest_hash: null,
+      shareable: false,
+    })
+    let rejectReady = false
+    vi.mocked(fetchWorkspacePackages).mockResolvedValue({
+      packages: [
+        makePackageSummary(),
+        makePackageSummary({ id: 8, name: '构建中包' }),
+      ],
+    })
+    vi.mocked(fetchReleasePackage).mockImplementation(
+      async (_workspaceId, id) => {
+        if (id === ready.id) {
+          if (rejectReady) throw new Error('temporary detail outage')
+          return ready
+        }
+        return pending
+      }
+    )
+    let resolveShare: ((value: { share: PackageShare }) => void) | undefined
+    vi.mocked(shareReleasePackage).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveShare = resolve
+      })
+    )
+    renderDialog()
+
+    fireEvent.click(await screen.findByText('发布批次'))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Share to Workspace' })
+    )
+    const target = await screen.findByLabelText('目标 Workspace')
+    await waitFor(() => expect(target).toHaveValue('ws2'))
+    rejectReady = true
+    fireEvent.click(screen.getByRole('button', { name: 'Share to Workspace' }))
+    expect(await screen.findByText(/不会提供假取消/)).toBeInTheDocument()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    expect(
+      screen.getByRole('dialog', { name: 'Share to Workspace' })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '关闭' })).toBeDisabled()
+    expect(
+      screen.getByText(/本次包详情刷新失败，当前显示上次有效快照/)
+    ).toBeInTheDocument()
+
+    await act(async () => {
+      resolveShare?.({ share: makePackageShare() })
+      await Promise.resolve()
+    })
+    expect(await screen.findByText('分享已完成。')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '关闭' })).toBeEnabled()
   })
 })

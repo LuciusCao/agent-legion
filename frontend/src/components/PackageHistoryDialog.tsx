@@ -9,7 +9,10 @@ import {
   useMediaQuery,
 } from '@mui/material'
 import { fetchWorkspacePackages } from '../api'
-import { fetchReleasePackage } from '../api/releasePackages'
+import {
+  fetchReleasePackage,
+  type ReleasePackage,
+} from '../api/releasePackages'
 import type { PackageShare } from '../api/packageShares'
 import { toErrorMessage } from '../lib/queryError'
 import { useWorkspaceAccess } from '../features/sharedResources/useWorkspaceAccess'
@@ -22,6 +25,7 @@ import {
   SharePackageDialog,
   shareSessionKey,
 } from './packages/SharePackageDialog'
+import { isReleasePackageTerminal } from './packages/releasePackageState'
 import styles from './PackageHistoryDialog.module.css'
 import releaseStyles from './packages/ReleasePackages.module.css'
 
@@ -38,7 +42,7 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
   const [refreshing, setRefreshing] = useState(false)
   const [loadError, setLoadError] = useState<unknown>(null)
   const [selectedId, setSelectedId] = useState<number | null>(null)
-  const [sharePackageId, setSharePackageId] = useState<number | null>(null)
+  const [sharePackage, setSharePackage] = useState<ReleasePackage | null>(null)
   const [receipts, setReceipts] = useState<Record<string, PackageShare>>({})
   const requestId = useRef(0)
 
@@ -52,16 +56,22 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
         data.packages.map((pkg) => fetchReleasePackage(workspaceId, pkg.id))
       )
       if (request !== requestId.current) return
-      setEntries(
-        data.packages.map((summary, index) => {
+      setEntries((current) => {
+        const previousById = new Map(
+          current.map((entry) => [entry.summary.id, entry.detail])
+        )
+        return data.packages.map((summary, index) => {
           const detail = details[index]
           return {
             summary,
-            detail: detail.status === 'fulfilled' ? detail.value : null,
+            detail:
+              detail.status === 'fulfilled'
+                ? detail.value
+                : (previousById.get(summary.id) ?? null),
             error: detail.status === 'rejected' ? detail.reason : null,
           }
         })
-      )
+      })
     } catch (error) {
       if (request === requestId.current) setLoadError(error)
     } finally {
@@ -78,9 +88,7 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
   const hasPendingPackage = entries.some(
     (entry) =>
       entry.detail?.kind === 'immutable' &&
-      !['ready', 'ready_with_failures', 'failed', 'cancelled'].includes(
-        entry.detail.package_status ?? ''
-      )
+      !isReleasePackageTerminal(entry.detail)
   )
   useEffect(() => {
     if (!open || !hasPendingPackage) return
@@ -88,13 +96,11 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
     return () => window.clearInterval(timer)
   }, [hasPendingPackage, load, open])
 
-  const selected = entries.find(
+  const selectedEntry = entries.find(
     (entry) =>
       entry.detail?.id === selectedId && entry.detail.kind === 'immutable'
-  )?.detail
-  const sharePackage = entries.find(
-    (entry) => entry.detail?.id === sharePackageId
-  )?.detail
+  )
+  const selected = selectedEntry?.detail
 
   return (
     <>
@@ -136,10 +142,16 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
               <Button onClick={() => setSelectedId(null)} sx={{ mb: 2 }}>
                 返回包历史
               </Button>
+              {selectedEntry?.error && (
+                <Alert severity="warning" sx={{ mb: 2 }}>
+                  本次包详情刷新失败，当前显示上次有效快照：
+                  {toErrorMessage(selectedEntry.error)}
+                </Alert>
+              )}
               <ReleasePackageDetails
                 workspaceId={workspaceId}
                 package={selected}
-                onShare={() => setSharePackageId(selected.id)}
+                onShare={() => setSharePackage(selected)}
               />
             </>
           ) : (
@@ -204,7 +216,7 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
               [shareSessionKey(sharePackage.id, targetWorkspaceId)]: share,
             }))
           }
-          onClose={() => setSharePackageId(null)}
+          onClose={() => setSharePackage(null)}
         />
       )}
     </>

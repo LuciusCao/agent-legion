@@ -189,6 +189,45 @@ describe('SharePackageDialog', () => {
     expect(packageShareAttemptKey('u1', 'ws1', packageId, 'ws2')).toBe(newKey)
   })
 
+  it('reuses the renewed key when the first explicit new share fails', async () => {
+    const packageId = 19
+    const original = makePackageShare({ source_package_id: packageId })
+    const originalKey = packageShareAttemptKey('u1', 'ws1', packageId, 'ws2')
+    vi.mocked(confirmPackageShareTarget).mockImplementation(
+      async (_target, share) => {
+        if (share.id === original.id) throw new PackageShareTargetMissingError()
+        return { jobCount: 1, fileCount: 1 }
+      }
+    )
+    vi.mocked(shareReleasePackage)
+      .mockRejectedValueOnce(
+        Object.assign(new Error('response lost'), { status: 503 })
+      )
+      .mockResolvedValueOnce({
+        share: makePackageShare({
+          id: 'share-retry',
+          source_package_id: packageId,
+        }),
+      })
+    renderDialog(packageId, {
+      [shareSessionKey(packageId, 'ws2')]: original,
+    })
+
+    expect(
+      await screen.findByText(/此次分享的输入已被删除/)
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '显式创建新分享' }))
+    fireEvent.click(screen.getByRole('button', { name: '确认创建新分享' }))
+    expect(await screen.findByText(/材料存储暂时不可用/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '确认创建新分享' }))
+    expect(await screen.findByText(/已创建显式新分享/)).toBeInTheDocument()
+    const calls = vi.mocked(shareReleasePackage).mock.calls
+    expect(calls).toHaveLength(2)
+    expect(calls[0][3]).toBe(calls[1][3])
+    expect(calls[0][3]).not.toBe(originalKey)
+  })
+
   it('shows target-write and storage errors without claiming deletion', async () => {
     vi.mocked(shareReleasePackage).mockRejectedValueOnce(
       Object.assign(new Error('denied'), { status: 403 })

@@ -4,6 +4,13 @@ import type {
   ReleasePackageJob,
 } from '../../api/releasePackages'
 import { shortHash } from './packagePresentation'
+import {
+  isReleasePackageItemFailed,
+  isReleasePackageItemPending,
+  isReleasePackageJobFailed,
+  isReleasePackageJobPending,
+} from './releasePackageState'
+import { ReleasePackageJobsTable } from './ReleasePackageJobsTable'
 import styles from './ReleasePackages.module.css'
 
 export function ReleasePackageContents({
@@ -13,8 +20,9 @@ export function ReleasePackageContents({
   jobs: ReleasePackageJob[]
   items: ReleasePackageItem[]
 }) {
-  const failedJobs = jobs.filter((job) => job.status === 'failed')
-  const failedItems = items.filter((item) => item.status !== 'ready')
+  const failedJobs = jobs.filter(isReleasePackageJobFailed)
+  const pendingJobs = jobs.filter(isReleasePackageJobPending)
+  const failedItems = items.filter(isReleasePackageItemFailed)
   return (
     <>
       {failedJobs.length > 0 && (
@@ -22,51 +30,12 @@ export function ReleasePackageContents({
           {failedJobs.length} 个来源 Job 未能完整打包；其他可用项仍保持冻结。
         </Alert>
       )}
-      <section>
-        <h4>来源 Job 快照</h4>
-        <div className={styles.tableWrap}>
-          <table className={styles.table}>
-            <thead>
-              <tr>
-                <th>Job</th>
-                <th>Workflow revision</th>
-                <th>Workflow Hash</th>
-                <th>状态与失败原因</th>
-              </tr>
-            </thead>
-            <tbody>
-              {jobs.map((job) => (
-                <tr key={`${job.seq}-${job.job_id}`}>
-                  <td data-label="Job">{job.job_id}</td>
-                  <td data-label="Workflow revision">
-                    {job.workflow_revision_id}
-                  </td>
-                  <td data-label="Workflow Hash">
-                    <code title={job.workflow_definition_hash}>
-                      {shortHash(job.workflow_definition_hash)}
-                    </code>
-                  </td>
-                  <td data-label="状态与失败原因">
-                    <strong>
-                      {job.status === 'succeeded' ? '成功' : '失败'}
-                    </strong>
-                    {(job.reason_code || job.message) && (
-                      <span className={styles.failureText}>
-                        {[job.reason_code, job.message]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {jobs.length === 0 && (
-            <p className={styles.empty}>没有来源 Job 记录</p>
-          )}
-        </div>
-      </section>
+      {pendingJobs.length > 0 && (
+        <Alert severity="info">
+          {pendingJobs.length} 个来源 Job 仍在创建，当前状态不是最终失败。
+        </Alert>
+      )}
+      <ReleasePackageJobsTable jobs={jobs} />
 
       <section>
         <h4>包内 Artifacts</h4>
@@ -96,10 +65,20 @@ export function ReleasePackageContents({
                   </td>
                   <td data-label="状态">
                     <strong>
-                      {item.status === 'ready' ? '已冻结' : '失败'}
+                      {isReleasePackageItemPending(item)
+                        ? '创建中'
+                        : item.status === 'ready'
+                          ? '已冻结'
+                          : '失败'}
                     </strong>
                     {item.status !== 'ready' && (
-                      <span className={styles.failureText}>
+                      <span
+                        className={
+                          isReleasePackageItemPending(item)
+                            ? styles.muted
+                            : styles.failureText
+                        }
+                      >
                         {[item.reason_code, item.message]
                           .filter(Boolean)
                           .join(' · ')}

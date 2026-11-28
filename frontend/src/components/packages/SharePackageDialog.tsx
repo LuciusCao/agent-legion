@@ -29,30 +29,11 @@ import {
   useWorkspaceAccess,
 } from '../../features/sharedResources/useWorkspaceAccess'
 import { shareStatusLabel, shortHash } from './packagePresentation'
+import { shareErrorMessage } from './packageShareErrors'
 import styles from './ReleasePackages.module.css'
 
 export function shareSessionKey(packageId: number, targetWorkspaceId: string) {
   return `${packageId}:${targetWorkspaceId}`
-}
-
-function shareErrorMessage(error: unknown) {
-  const status = (error as { status?: unknown } | null)?.status
-  if (status === 403) {
-    return '目标 Workspace 需要编辑权限；来源 Workspace 只读成员仍可分享。'
-  }
-  if (status === 404) {
-    return '来源发布包不可读，或目标 Workspace 不存在、已删除或不可见。请刷新后重试。'
-  }
-  if (status === 409) {
-    return `分享状态发生冲突：${toErrorMessage(error)}`
-  }
-  if (status === 422) {
-    return `目标输入复制或校验失败：${toErrorMessage(error)}`
-  }
-  if (status === 503) {
-    return '材料存储暂时不可用，请稍后使用同一分享请求重试。'
-  }
-  return toErrorMessage(error)
 }
 
 export function SharePackageDialog({
@@ -74,6 +55,7 @@ export function SharePackageDialog({
   const [selectedId, setSelectedId] = useState('')
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
+  const renewalIntentRef = useRef<string | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [notice, setNotice] = useState('')
   const [confirmNewShare, setConfirmNewShare] = useState(false)
@@ -112,6 +94,17 @@ export function SharePackageDialog({
   const permissionPending =
     targets.isLoading || (!sourceAccess.isAdmin && sourceAccess.isLoading)
 
+  const beginNewShare = () => {
+    if (!target || !user || busyRef.current) return
+    if (renewalIntentRef.current !== target.id) {
+      renewPackageShareAttemptKey(user.id, workspaceId, pkg.id, target.id)
+      renewalIntentRef.current = target.id
+    }
+    setError(null)
+    setNotice('')
+    setConfirmNewShare(true)
+  }
+
   const startShare = async (renew = false) => {
     if (!target || busyRef.current || !user) return
     busyRef.current = true
@@ -121,9 +114,12 @@ export function SharePackageDialog({
     setConfirmNewShare(false)
     setInputConfirmed(false)
     const previous = receipt
-    const idempotencyKey = renew
-      ? renewPackageShareAttemptKey(user.id, workspaceId, pkg.id, target.id)
-      : packageShareAttemptKey(user.id, workspaceId, pkg.id, target.id)
+    const idempotencyKey = packageShareAttemptKey(
+      user.id,
+      workspaceId,
+      pkg.id,
+      target.id
+    )
     try {
       const response = await shareReleasePackage(
         workspaceId,
@@ -132,6 +128,7 @@ export function SharePackageDialog({
         idempotencyKey
       )
       onReceipt(target.id, response.share)
+      if (renew) renewalIntentRef.current = null
       setNotice(
         previous?.id === response.share.id
           ? '此前已分享至此 Workspace，本次返回同一分享，无需重复操作。'
@@ -141,6 +138,7 @@ export function SharePackageDialog({
       )
     } catch (shareError) {
       setError(shareError)
+      if (renew) setConfirmNewShare(true)
     } finally {
       busyRef.current = false
       setBusy(false)
@@ -197,6 +195,7 @@ export function SharePackageDialog({
             disabled={busy || targets.isLoading}
             onChange={(event) => {
               setSelectedId(event.target.value)
+              renewalIntentRef.current = null
               setError(null)
               setNotice('')
               setConfirmNewShare(false)
@@ -314,7 +313,7 @@ export function SharePackageDialog({
                 {!confirmNewShare && (
                   <Button
                     color="inherit"
-                    onClick={() => setConfirmNewShare(true)}
+                    onClick={beginNewShare}
                     disabled={busy}
                   >
                     显式创建新分享

@@ -11,6 +11,10 @@ import { triggerDownload } from '../../lib/download'
 import { formatBytes, formatRelativeTime } from '../../lib/formatters'
 import { toErrorMessage } from '../../lib/queryError'
 import { packageStatusLabel, shortHash } from './packagePresentation'
+import {
+  isReleasePackageJobFailed,
+  isReleasePackageTerminal,
+} from './releasePackageState'
 import { ReleasePackageContents } from './ReleasePackageContents'
 import styles from './ReleasePackages.module.css'
 
@@ -30,6 +34,10 @@ export function ReleasePackageDetails({
       'release-package-contents',
       workspaceId,
       pkg.id,
+      pkg.status,
+      pkg.package_status,
+      pkg.updated_at,
+      pkg.finished_at,
       pkg.package_manifest_hash,
     ],
     queryFn: async ({ signal }) => {
@@ -39,10 +47,11 @@ export function ReleasePackageDetails({
       ])
       return { jobs, items }
     },
+    refetchInterval: isReleasePackageTerminal(pkg) ? false : 2000,
   })
   const jobs = contentsQuery.data?.jobs ?? []
   const items = contentsQuery.data?.items ?? []
-  const failedJobs = jobs.filter((job) => job.status === 'failed')
+  const failedJobs = jobs.filter(isReleasePackageJobFailed)
   const canDownload = Boolean(
     pkg.download_url ||
     pkg.package_status === 'ready' ||
