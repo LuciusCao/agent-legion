@@ -1001,6 +1001,10 @@
     }
 
     function startScenario(scenario, preserveQuery = false) {
+      if (scenario !== "discover" && state.scenario === "discover" && state.dataState === "error") {
+        showToast("Workspace 加载失败，需重新加载成功后才能读取 target 或创建请求");
+        return false;
+      }
       clearFlowTimers();
       window.clearTimeout(toastTimer);
       state.toast = "";
@@ -1018,6 +1022,7 @@
       state.run = scenario === "run" ? makeRun() : null;
       state.scrollOnRender = true;
       render();
+      return true;
     }
 
     function showToast(message) {
@@ -1053,9 +1058,11 @@
         : state.scenario === "share"
           ? [["normal", "正常"], ["package404", "发布包 404"]]
           : [["normal", "正常"], ["slowPlanning", "慢 planning"]];
-      $("data-state").innerHTML = options.map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
-      $("data-state").value = state.dataState;
-      $("data-state-field").title = state.scenario === "discover" ? "演练 workspace 发现状态" : state.scenario === "share" ? "演练发布包读取失败" : "演练 planning 等待状态";
+      const dataStateSelect = $("data-state");
+      dataStateSelect.innerHTML = options.map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
+      dataStateSelect.value = state.dataState;
+      dataStateSelect.disabled = Boolean(state.modal || state.inFlight);
+      $("data-state-field").title = dataStateSelect.disabled ? "确认框打开或确认在途时不可切换数据状态；请先返回或完成确认" : state.scenario === "discover" ? "演练 workspace 发现状态" : state.scenario === "share" ? "演练发布包读取失败" : "演练 planning 等待状态";
       $("viewport").value = state.viewport;
       const duplicate = $("duplicate-control");
       duplicate.hidden = state.scenario === "discover";
@@ -1122,11 +1129,14 @@
         $("workspace-count").textContent = "…";
         return;
       }
+      if (state.scenario === "discover" && state.dataState === "error") {
+        list.innerHTML = renderHomeCard() + `<div class="inline-error" role="alert">${icon("error", "icon-small")}<div><strong>Target 列表加载失败</strong><br>旧 target 角色与操作已隐藏。请重新加载成功后再读取或发起请求；Home 会话不受影响。<br><button class="btn btn-text btn-small" type="button" data-action="retry-workspaces">重新加载</button></div></div>`;
+        $("workspace-count").textContent = "1";
+        return;
+      }
       const visible = visibleTargetList();
       let html = renderHomeCard() + renderRemovedSelectedCard() + visible.map(renderTargetCard).join("");
-      if (state.scenario === "discover" && state.dataState === "error") {
-        html += `<div class="inline-error" role="alert">${icon("error", "icon-small")}<div><strong>Target 列表加载失败</strong><br>请重试；Home 会话不受影响。<br><button class="btn btn-text btn-small" type="button" data-action="retry-workspaces">重新加载</button></div></div>`;
-      } else if (state.scenario === "discover" && state.dataState === "empty") {
+      if (state.scenario === "discover" && state.dataState === "empty") {
         html += `<div class="empty-state">${icon("workspace")}<strong>没有可访问的 target</strong><span>当前只有 Home workspace。<br>成员被移除后不会继续出现在这里。</span></div>`;
       } else if (state.scenario === "discover" && state.dataState === "normal" && visible.length === 0) {
         html += `<div class="empty-state">${icon("visibility")}<strong>当前选中 target 不可访问</strong><span>撤权与未知目标统一按 404 处理。<br>可切换目标实时角色继续演练。</span></div>`;
@@ -1447,6 +1457,7 @@
 
     function schedulePlanning() {
       window.clearTimeout(planningTimer);
+      planningTimer = null;
       if (state.dataState === "slowPlanning") return;
       planningTimer = window.setTimeout(completePlanning, 1200);
     }
@@ -1633,13 +1644,17 @@
     });
 
     $("data-state").addEventListener("change", (event) => {
+      if (state.modal || state.inFlight) {
+        event.target.value = state.dataState;
+        return;
+      }
       state.dataState = event.target.value;
       state.readTarget = null;
       if (state.scenario === "share") {
         clearFlowTimers();
         state.share = makeShare();
       }
-      if (state.scenario === "run" && state.run?.status === "planning" && state.dataState === "normal") schedulePlanning();
+      if (state.scenario === "run" && state.run?.status === "planning") schedulePlanning();
       state.scrollOnRender = true;
       render();
     });
@@ -1660,7 +1675,10 @@
         return;
       }
       const scenario = /分享|share/i.test(text) ? "share" : /运行|处理|run/i.test(text) ? "run" : "discover";
-      startScenario(scenario, true);
+      if (!startScenario(scenario, true)) {
+        input.value = "";
+        return;
+      }
       state.customQuery = text;
       state.customFallback = scenario === "discover" && !/workspace|工作区|权限|列出|哪些/i.test(text);
       input.value = "";
