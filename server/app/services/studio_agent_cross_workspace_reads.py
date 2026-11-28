@@ -10,9 +10,25 @@ from __future__ import annotations
 from typing import Any
 
 from server.app.jobs import JobQueries
+from server.app.services import job_artifact_names
+from server.app.services.job_errors import NotFoundError
 from server.app.services.studio_agent_job_tools import StudioAgentJobToolsService
 from server.app.services.studio_agent_tools import StudioAgentToolsService
 from server.app.settings import Settings
+
+
+def has_control_characters(value: str) -> bool:
+    return any(ord(character) < 0x20 or character == "\x7f" for character in value)
+
+
+def _require_node_key(node_key: str) -> None:
+    if has_control_characters(node_key):
+        raise NotFoundError("Workflow node not found")
+
+
+def _require_job_id(job_id: str) -> None:
+    if not job_artifact_names.is_plausible_job_id(job_id):
+        raise NotFoundError("Job not found")
 
 
 class StudioAgentCrossWorkspaceReads:
@@ -45,6 +61,7 @@ class StudioAgentCrossWorkspaceReads:
         return self._workflow.get_active_revision(target_workspace_id)
 
     def get_node_code(self, target_workspace_id: str, node_key: str) -> dict[str, Any]:
+        _require_node_key(node_key)
         return self._workflow.get_node_code_state(
             target_workspace_id, target_workspace_id, node_key
         )
@@ -60,6 +77,7 @@ class StudioAgentCrossWorkspaceReads:
         return self._jobs.list_jobs(target_workspace_id, status=status, limit=limit, cursor=cursor)
 
     def get_job_detail(self, target_workspace_id: str, job_id: str) -> dict[str, Any]:
+        _require_job_id(job_id)
         detail = self._jobs.get_job_detail(target_workspace_id, job_id)
         detail.pop("suggested_actions", None)
         return detail
@@ -72,6 +90,9 @@ class StudioAgentCrossWorkspaceReads:
         node_key: str | None = None,
         run_id: int | None = None,
     ) -> dict[str, Any]:
+        _require_job_id(job_id)
+        if node_key is not None:
+            _require_node_key(node_key)
         return self._jobs.get_node_logs(
             target_workspace_id, job_id, node_key=node_key, run_id=run_id
         )
@@ -79,9 +100,12 @@ class StudioAgentCrossWorkspaceReads:
     def read_artifact(
         self, target_workspace_id: str, job_id: str, artifact_name: str
     ) -> dict[str, Any]:
+        _require_job_id(job_id)
         return self._jobs.read_artifact(target_workspace_id, job_id, artifact_name)
 
     def compare_jobs(
         self, target_workspace_id: str, job_id_a: str, job_id_b: str
     ) -> dict[str, Any]:
+        _require_job_id(job_id_a)
+        _require_job_id(job_id_b)
         return self._jobs.compare_jobs(target_workspace_id, job_id_a, job_id_b)

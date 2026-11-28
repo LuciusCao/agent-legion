@@ -30,7 +30,10 @@ from server.app.routes.studio_agent_job_tool_contracts import (
     StudioAgentJobListResponse,
     StudioAgentJobLogsResponse,
 )
-from server.app.services.studio_agent_cross_workspace_reads import StudioAgentCrossWorkspaceReads
+from server.app.services.studio_agent_cross_workspace_reads import (
+    StudioAgentCrossWorkspaceReads,
+    has_control_characters,
+)
 from server.app.settings import Settings
 
 
@@ -40,6 +43,8 @@ def require_studio_agent_target_workspace(
     user: Annotated[dict[str, Any], Depends(require_studio_agent_scope)],
 ) -> dict[str, Any]:
     """Require current viewer membership without applying the home binding."""
+    if has_control_characters(target_workspace_id):
+        raise HTTPException(status_code=404, detail="Workspace not found")
     job_db = request.app.state.job_db
     if (
         job_db.get_workspace(target_workspace_id) is None

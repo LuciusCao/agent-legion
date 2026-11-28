@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from dataclasses import replace
 from types import SimpleNamespace
+from urllib.parse import quote
 
 import pytest
 
@@ -407,16 +409,44 @@ def test_mcp_tools_call_the_real_cross_workspace_api(
     monkeypatch.setattr("server.app.mcp_server.tool_client.httpx.AsyncClient", LoopbackClient)
     server = create_mcp_server(config)
 
-    def call(name: str, args: dict) -> dict:
+    def call_text(name: str, args: dict) -> str:
         blocks = asyncio.run(server.call_tool(name, args))
-        text = "".join(block.text for block in blocks if block.type == "text")
-        return json.loads(text)
+        return "".join(block.text for block in blocks if block.type == "text")
+
+    def call(name: str, args: dict) -> dict:
+        return json.loads(call_text(name, args))
 
     discovery = call("list_accessible_workspaces", {})
     assert {row["id"] for row in discovery["workspaces"]} == {HOME, TARGET}
     detail = call("get_target_job_detail", {"target_workspace_id": TARGET, "job_id": "job-a"})
     assert detail["job"]["id"] == "job-a"
     assert "suggested_actions" not in detail
+
+    bad_id = "bad\x00id"
+    malformed_calls = [
+        ("get_target_active_workflow", {"target_workspace_id": bad_id}),
+        ("list_target_jobs", {"target_workspace_id": bad_id}),
+        ("get_target_node_code", {"target_workspace_id": TARGET, "node_key": bad_id}),
+        ("get_target_job_detail", {"target_workspace_id": TARGET, "job_id": bad_id}),
+        ("get_target_node_logs", {"target_workspace_id": TARGET, "job_id": bad_id}),
+        (
+            "read_target_artifact",
+            {"target_workspace_id": TARGET, "job_id": bad_id, "artifact_name": "report.json"},
+        ),
+        (
+            "compare_target_jobs",
+            {"target_workspace_id": TARGET, "job_id_a": bad_id, "job_id_b": "job-b"},
+        ),
+        (
+            "compare_target_jobs",
+            {"target_workspace_id": TARGET, "job_id_a": "job-a", "job_id_b": bad_id},
+        ),
+    ]
+    for name, args in malformed_calls:
+        text = call_text(name, args)
+        assert text.startswith("HTTP 404: "), (name, args, text)
+        assert "DataError" not in text
+        assert "500" not in text
 
 
 def test_target_path_with_foreign_job_idor_is_indistinguishable_from_unknown(
@@ -473,6 +503,94 @@ def test_denied_targets_never_construct_the_read_service(
         response = scoped.get(_target_url(TARGET, tail))
         assert response.status_code == 404, tail
         assert response.json() == {"detail": "Workspace not found"}
+
+
+def test_control_character_ids_fail_before_workspace_query_and_read_delegates(
+    client, job_db, workspaces, monkeypatch, caplog
+) -> None:
+    del workspaces
+    user_id = _user(job_db, "cross-control-ids")
+    job_db.upsert_workspace_member(TARGET, user_id, "viewer")
+    scoped = _scoped(client, job_db, user_id)
+    caplog.set_level(logging.WARNING)
+    caplog.clear()
+
+    app_db = client.app.state.job_db
+    with monkeypatch.context() as workspace_guard:
+
+        def no_workspace_query(*args, **kwargs):
+            raise AssertionError("malformed workspace reached the database")
+
+        workspace_guard.setattr(app_db, "get_workspace", no_workspace_query)
+        for control in ("\x00", "\n", "\x1f", "\x7f"):
+            bad_target = quote(f"bad{control}target", safe="")
+            for tail in ("workflow/active", "jobs"):
+                response = scoped.get(_target_url(bad_target, tail))
+                assert response.status_code == 404, (control, tail, response.text)
+                assert response.json() == {"detail": "Workspace not found"}
+
+    from server.app.services.studio_agent_job_tools import StudioAgentJobToolsService
+    from server.app.services.studio_agent_tools import StudioAgentToolsService
+
+    def no_delegate(*args, **kwargs):
+        raise AssertionError("malformed resource id reached a read delegate")
+
+    monkeypatch.setattr(StudioAgentToolsService, "get_node_code_state", no_delegate)
+    for method in ("get_job_detail", "get_node_logs", "read_artifact", "compare_jobs"):
+        monkeypatch.setattr(StudioAgentJobToolsService, method, no_delegate)
+
+    bad_id = "bad\x00id"
+    bad_segment = quote(bad_id, safe="")
+    for tail in (
+        f"nodes/{bad_segment}/code",
+        f"jobs/{bad_segment}",
+        f"jobs/{bad_segment}/logs",
+        f"jobs/{bad_segment}/artifacts/report.json",
+    ):
+        response = scoped.get(_target_url(TARGET, tail))
+        assert response.status_code == 404, (tail, response.text)
+        expected = "Workflow node not found" if tail.startswith("nodes/") else "Job not found"
+        assert response.json() == {"detail": expected}
+
+    bad_log_node = scoped.get(_target_url(TARGET, "jobs/job-a/logs"), params={"node_key": bad_id})
+    assert bad_log_node.status_code == 404
+    assert bad_log_node.json() == {"detail": "Workflow node not found"}
+
+    for first, second in ((bad_id, "job-b"), ("job-a", bad_id)):
+        response = scoped.get(
+            _target_url(TARGET, "jobs/compare"),
+            params={"job_id_a": first, "job_id_b": second},
+        )
+        assert response.status_code == 404, (first, second, response.text)
+        assert response.json() == {"detail": "Job not found"}
+
+    assert "DataError" not in caplog.text
+    assert "psycopg" not in caplog.text
+    assert "Traceback" not in caplog.text
+
+
+def test_artifact_name_control_character_keeps_existing_400(client, job_db, workspaces) -> None:
+    del workspaces
+    _seed_job(job_db, TARGET, "job-a")
+    user_id = _user(job_db, "cross-artifact-control")
+    job_db.upsert_workspace_member(TARGET, user_id, "viewer")
+    scoped = _scoped(client, job_db, user_id)
+    artifact_name = quote("report.json\x00", safe="")
+
+    response = scoped.get(_target_url(TARGET, f"jobs/job-a/artifacts/{artifact_name}"))
+
+    assert response.status_code == 400, response.text
+
+
+def test_external_id_shape_gate_does_not_narrow_legal_historical_ids() -> None:
+    from server.app.services import job_artifact_names
+    from server.app.services.studio_agent_cross_workspace_reads import (
+        has_control_characters,
+    )
+
+    for value in ("legacy workspace 中文", "node:with spaces/🙂", "job_历史:source"):
+        assert not has_control_characters(value)
+        assert job_artifact_names.is_plausible_job_id(value)
 
 
 def test_target_route_inventory_is_get_only_and_uses_the_explicit_target_guard(
