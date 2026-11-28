@@ -25,6 +25,8 @@ import { EventSourceMock } from '../testing/eventSourceMock'
 import type { WorkspaceStats } from '../types/workspaceTypes'
 import { makeJob } from '../testing/fixtures'
 import { makeAgentStatus } from '../testing/workspaceFixtures'
+import { makeReleaseManifest } from '../testing/releaseManifestFixtures'
+import { fetchWorkspaceReleaseManifest } from '../api/workspaceReleaseManifest'
 
 // WorkspaceMainPage 批量操作面的集成测试：批量重跑/打包/删除/运行到/
 // workflow 升级（含 allMatching 筛选载荷）。渲染、筛选与空态冒烟留在
@@ -37,6 +39,8 @@ const mockFetchJobsSnapshot = vi.fn()
 const mockFetchJobFacets = vi.fn()
 const mockFetchWorkspaceStats = vi.fn()
 const mockFetchWorkspacePackages = vi.fn()
+const mockFetchWorkspaces = vi.fn()
+const mockFetchWorkspaceReleaseManifest = vi.fn()
 const mockFetchWorkflowDefinition = vi.fn()
 const mockBatchRerunJobs = vi.fn()
 const mockBatchDeleteJobs = vi.fn()
@@ -58,11 +62,19 @@ vi.mock('../api', () => ({
   fetchWorkspacePackages: (
     ...args: Parameters<typeof fetchWorkspacePackages>
   ) => mockFetchWorkspacePackages(...args),
+  fetchWorkspaces: (...args: unknown[]) => mockFetchWorkspaces(...args),
   fetchActiveWorkflowRevision: (
     ...args: Parameters<typeof fetchActiveWorkflowRevision>
   ) => mockFetchWorkflowDefinition(...args),
   // 「等待中」排查横幅 / 引导 Worker 步骤的数据源：无 Worker。
   listAgentWorkers: () => Promise.resolve([]),
+}))
+
+vi.mock('../api/workspaceReleaseManifest', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api/workspaceReleaseManifest')>()),
+  fetchWorkspaceReleaseManifest: (
+    ...args: Parameters<typeof fetchWorkspaceReleaseManifest>
+  ) => mockFetchWorkspaceReleaseManifest(...args),
 }))
 
 vi.mock('../hooks/useWorkerConsoleUrl', () => ({
@@ -184,6 +196,8 @@ describe('WorkspaceMainPage batch operations', () => {
     mockFetchJobFacets.mockReset()
     mockFetchWorkspaceStats.mockReset()
     mockFetchWorkspacePackages.mockReset()
+    mockFetchWorkspaces.mockReset()
+    mockFetchWorkspaceReleaseManifest.mockReset()
     mockFetchWorkflowDefinition.mockReset()
     mockBatchRerunJobs.mockReset()
     mockBatchDeleteJobs.mockReset()
@@ -216,6 +230,10 @@ describe('WorkspaceMainPage batch operations', () => {
     })
     mockFetchWorkspaceStats.mockResolvedValue(baseStats)
     mockFetchWorkspacePackages.mockResolvedValue({ packages: [] })
+    mockFetchWorkspaces.mockResolvedValue({ workspaces: [] })
+    mockFetchWorkspaceReleaseManifest.mockResolvedValue(
+      makeReleaseManifest({ workspace_id: 'ws1', revision: 3 })
+    )
     mockFetchWorkflowDefinition.mockResolvedValue({
       workflow: workflowDefinition,
     })
@@ -368,10 +386,11 @@ describe('WorkspaceMainPage batch operations', () => {
     )
   })
 
-  it('opens package download URL after batch package', async () => {
+  it('freezes the release manifest and opens package history after creation', async () => {
     mockPackageJobs.mockResolvedValueOnce({
-      download_url: '/api/workspaces/ws1/packages/pkg.zip',
-      package_filename: 'pkg.zip',
+      package_id: 7,
+      package_status: 'ready',
+      package_manifest_hash: 'b'.repeat(64),
       succeeded_count: 1,
       failed_count: 0,
       results: [{ job_id: 'j1', status: 'succeeded' }],
@@ -395,11 +414,17 @@ describe('WorkspaceMainPage batch operations', () => {
       screen.getByText('打包').click()
     })
 
-    expect(mockPackageJobs).toHaveBeenCalledWith('ws1', { jobIds: ['j1'] })
-    expect(openSpy).toHaveBeenCalledWith(
-      '/api/workspaces/ws1/packages/pkg.zip',
-      '_blank'
+    expect(mockPackageJobs).toHaveBeenCalledWith(
+      'ws1',
+      { jobIds: ['j1'] },
+      {
+        idempotencyKey: expect.any(String),
+        expectedReleaseManifestHash: '0'.repeat(64),
+        expectedReleaseManifestRevision: 3,
+      }
     )
+    expect(await screen.findByText('包历史')).toBeInTheDocument()
+    expect(openSpy).not.toHaveBeenCalled()
     openSpy.mockRestore()
   })
 

@@ -2,10 +2,13 @@ import { useMemo } from 'react'
 import { useAuthStore } from '../../stores/authStore'
 import { useWorkspaces } from '../../hooks/useWorkspaces'
 
-export function useWorkspaceAccess(workspaceId: string | undefined) {
+export function useWorkspaceAccess(
+  workspaceId: string | undefined,
+  enabled = true
+) {
   const user = useAuthStore((state) => state.user)
   const isAdmin = user?.role === 'admin'
-  const workspacesQuery = useWorkspaces()
+  const workspacesQuery = useWorkspaces(enabled)
   const current = workspacesQuery.data?.find(
     (workspace) => workspace.id === workspaceId
   )
