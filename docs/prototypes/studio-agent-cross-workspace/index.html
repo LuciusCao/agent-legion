@@ -1,0 +1,1674 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Studio Agent 跨 Workspace · 交互原型</title>
+  <style>
+    * { box-sizing: border-box; }
+    :root {
+      color: #1a1c1e;
+      background: #f5f5f5;
+      font-family: Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", ui-sans-serif, system-ui, sans-serif;
+      font-synthesis: none;
+    }
+    body { margin: 0; }
+    button, input, select, textarea { font: inherit; }
+    button { -webkit-tap-highlight-color: transparent; }
+    button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible {
+      outline: 2px solid #1976d2;
+      outline-offset: 2px;
+    }
+    button:disabled { cursor: default; }
+    h1, h2, h3, h4, p { margin: 0; }
+    code {
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      overflow-wrap: anywhere;
+    }
+    .icon {
+      display: block;
+      width: 18px;
+      height: 18px;
+      flex: 0 0 18px;
+      fill: currentColor;
+    }
+    .icon-small { width: 16px; height: 16px; flex-basis: 16px; }
+    .icon-large { width: 22px; height: 22px; flex-basis: 22px; }
+    .svg-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+    .prototype-bar {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 12px 20px;
+      color: #43474e;
+    }
+    .prototype-heading {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      margin-bottom: 10px;
+    }
+    .prototype-heading h1 { font-size: 15px; font-weight: 600; }
+    .prototype-tag {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 7px;
+      border: 1px solid #e0e0e0;
+      border-radius: 4px;
+      background: #fff;
+      color: #616161;
+      font-size: 11px;
+    }
+    .prototype-note { margin-left: auto; color: #74777f; font-size: 12px; }
+    .prototype-controls {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 10px 12px;
+      border: 1px solid #e0e0e0;
+      border-radius: 8px;
+      background: #fff;
+    }
+    .scenario-group { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+    .scenario-button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 32px;
+      padding: 5px 10px;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: transparent;
+      color: #616161;
+      font-size: 12px;
+      line-height: 20px;
+      cursor: pointer;
+    }
+    .scenario-button:hover { background: #f5f5f5; }
+    .scenario-button.active {
+      border-color: #bbdefb;
+      background: #e3f2fd;
+      color: #1565c0;
+      font-weight: 500;
+    }
+    .control-separator { width: 1px; height: 24px; margin: 0 4px; background: #e0e0e0; }
+    .control-field { display: inline-flex; align-items: center; gap: 6px; color: #616161; font-size: 12px; }
+    .control-field select {
+      min-height: 32px;
+      max-width: 156px;
+      padding: 4px 26px 4px 8px;
+      border: 1px solid #cfcfcf;
+      border-radius: 6px;
+      background: #fff;
+      color: #424242;
+      font-size: 12px;
+    }
+    .control-field select:disabled { background: #f5f5f5; color: #9e9e9e; }
+    .prototype-frame { max-width: 1440px; margin: 0 auto; padding: 0 20px 24px; }
+    .app {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      height: 790px;
+      min-height: 620px;
+      overflow: hidden;
+      border: 1px solid #e0e0e0;
+      border-radius: 8px;
+      background: #fff;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+    }
+    .prototype-frame.mobile { max-width: 410px; padding-right: 0; padding-left: 0; }
+    .prototype-frame.mobile .app { height: 780px; border-radius: 12px; }
+    .app-bar {
+      position: relative;
+      z-index: 20;
+      display: flex;
+      flex: 0 0 auto;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 56px;
+      padding: 8px 16px;
+      border-bottom: 1px solid #f0f0f0;
+      background: #fff;
+    }
+    .app-bar-left, .app-bar-right { display: flex; align-items: center; min-width: 0; gap: 12px; }
+    .app-bar-left { flex: 1 1 auto; }
+    .app-bar-title { min-width: 0; }
+    .app-bar-title h2 {
+      overflow: hidden;
+      color: #1a1c1e;
+      font-size: 16px;
+      font-weight: 500;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .app-bar-title p { margin-top: 2px; color: #74777f; font-size: 11px; }
+    .icon-button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 36px;
+      height: 36px;
+      flex: 0 0 36px;
+      padding: 0;
+      border: 0;
+      border-radius: 50%;
+      background: transparent;
+      color: #43474e;
+      cursor: pointer;
+    }
+    .icon-button:hover { background: #f5f5f5; }
+    .home-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      min-height: 26px;
+      padding: 3px 8px;
+      border-radius: 5px;
+      background: #e3f2fd;
+      color: #1565c0;
+      font-size: 11px;
+      white-space: nowrap;
+    }
+    .avatar {
+      display: grid;
+      width: 30px;
+      height: 30px;
+      flex: 0 0 30px;
+      place-items: center;
+      border-radius: 50%;
+      background: #ede7f6;
+      color: #5e35b1;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .mobile-workspaces { display: none; }
+    .studio-body { display: flex; flex: 1 1 auto; min-height: 0; }
+    .context-pane {
+      display: flex;
+      width: 342px;
+      flex: 0 0 342px;
+      flex-direction: column;
+      min-height: 0;
+      border-right: 1px solid #e0e0e0;
+      background: #fafafa;
+    }
+    .context-heading {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 14px 14px 8px;
+    }
+    .context-heading h3 { color: #1a1c1e; font-size: 14px; font-weight: 500; }
+    .context-heading .icon-button { width: 30px; height: 30px; flex-basis: 30px; margin-left: auto; }
+    .context-close { display: none; }
+    .context-intro { padding: 0 14px 12px; color: #74777f; font-size: 12px; line-height: 1.6; }
+    .workspace-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 10px 12px; }
+    .workspace-card {
+      margin-bottom: 8px;
+      padding: 11px 12px;
+      border: 1px solid #e0e0e0;
+      border-radius: 8px;
+      background: #fff;
+    }
+    .workspace-card.selected { border-color: #90caf9; box-shadow: inset 3px 0 0 #1976d2; }
+    .workspace-card.home { background: #f5f9ff; }
+    .workspace-card.removed { border-color: #ffcdd2; background: #fff8f8; }
+    .workspace-title { display: flex; align-items: center; gap: 7px; min-width: 0; }
+    .workspace-title .icon { color: #616161; }
+    .workspace-title h4 {
+      overflow: hidden;
+      flex: 1 1 auto;
+      min-width: 0;
+      color: #1a1c1e;
+      font-size: 13px;
+      font-weight: 500;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 20px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: #eeeeee;
+      color: #616161;
+      font-size: 10px;
+      font-weight: 500;
+      line-height: 16px;
+      white-space: nowrap;
+    }
+    .badge-home, .badge-editor { background: #e3f2fd; color: #1565c0; }
+    .badge-viewer { background: #f5f5f5; color: #616161; }
+    .badge-admin { background: #f3e5f5; color: #6a1b9a; }
+    .badge-target { border: 1px solid #e0e0e0; background: #fff; }
+    .role-line {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 5px 8px;
+      margin-top: 8px;
+      color: #74777f;
+      font-size: 11px;
+    }
+    .role-line code { color: #424242; font-size: 11px; }
+    .workspace-description { margin-top: 7px; color: #616161; font-size: 11px; line-height: 1.55; }
+    .workspace-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .capability-note {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 9px;
+      color: #455a64;
+      font-size: 11px;
+      line-height: 1.5;
+    }
+    .context-policy {
+      margin: 0 10px 10px;
+      padding: 12px;
+      border-top: 1px solid #e0e0e0;
+      color: #616161;
+      font-size: 11px;
+      line-height: 1.6;
+    }
+    .context-policy strong { display: block; margin-bottom: 4px; color: #424242; font-size: 12px; font-weight: 500; }
+    .agent-pane { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; background: #fff; }
+    .session-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 44px;
+      padding: 7px 12px;
+      border-bottom: 1px solid #f0f0f0;
+      color: #616161;
+      font-size: 12px;
+    }
+    .session-picker {
+      min-width: 0;
+      max-width: 112px;
+      padding: 4px 6px;
+      border: 1px solid #e0e0e0;
+      border-radius: 6px;
+      background: #fff;
+      color: #424242;
+      font-size: 12px;
+    }
+    .session-name { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
+    .new-chat {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      min-height: 30px;
+      margin-left: auto;
+      padding: 3px 4px;
+      border: 0;
+      background: transparent;
+      color: #1565c0;
+      font-size: 12px;
+      line-height: 20px;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .tabs {
+      display: flex;
+      flex: 0 0 auto;
+      align-items: stretch;
+      gap: 20px;
+      min-height: 42px;
+      padding: 0 12px;
+      border-bottom: 1px solid #e0e0e0;
+    }
+    .tab {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 0 2px;
+      border: 0;
+      background: transparent;
+      color: #616161;
+      font-size: 12px;
+      line-height: 20px;
+      cursor: pointer;
+    }
+    .tab.active { color: #1565c0; font-weight: 600; }
+    .tab.active::after { position: absolute; right: 0; bottom: -1px; left: 0; height: 2px; background: #1976d2; content: ""; }
+    .tab-count { min-width: 18px; padding: 1px 5px; border-radius: 9px; background: #eeeeee; font-size: 10px; line-height: 16px; text-align: center; }
+    .scope-note {
+      display: flex;
+      flex: 0 0 auto;
+      align-items: center;
+      gap: 8px;
+      margin: 8px 12px 0;
+      padding: 8px 10px;
+      border: 1px solid #ffecb3;
+      border-radius: 6px;
+      background: #fff8e1;
+      color: #7a5d00;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+    .messages {
+      display: flex;
+      flex: 1 1 auto;
+      flex-direction: column;
+      gap: 10px;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 12px;
+      scroll-behavior: smooth;
+    }
+    .bubble-user {
+      align-self: flex-end;
+      max-width: 92%;
+      padding: 8px 12px;
+      border-radius: 12px 12px 4px 12px;
+      background: #1976d2;
+      color: #fff;
+      font-size: 13px;
+      line-height: 1.6;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .bubble-agent { align-self: flex-start; max-width: 96%; color: #1a1c1e; font-size: 13px; line-height: 1.65; white-space: pre-wrap; }
+    .tool-call { align-self: stretch; overflow: hidden; border: 1px solid #e0e0e0; border-radius: 6px; background: #fafafa; }
+    .tool-call-summary { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 5px 9px; color: #424242; font-size: 12px; }
+    .tool-call-summary code { min-width: 0; color: #1565c0; overflow-wrap: anywhere; }
+    .tool-call-summary .tool-status { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; color: #2e7d32; white-space: nowrap; }
+    .tool-call-summary .tool-status.pending { color: #b26a00; }
+    .tool-call-detail { padding: 7px 9px; border-top: 1px solid #f0f0f0; color: #616161; font-size: 11px; line-height: 1.6; }
+    .request-card {
+      align-self: stretch;
+      min-width: 0;
+      padding: 10px 12px;
+      border: 1px solid #e0e0e0;
+      border-radius: 8px;
+      background: #fff;
+      color: #424242;
+      font-size: 12px;
+    }
+    .request-card.pending { border-color: #ef6c00; background: #fff3e0; }
+    .request-card.waiting { border-color: #ffe082; background: #fffde7; }
+    .request-card.success { border-color: #a5d6a7; background: #f1f8e9; }
+    .request-card.error { border-color: #ffcdd2; background: #fff5f5; }
+    .request-card.neutral { background: #fafafa; }
+    .request-heading { display: flex; align-items: flex-start; gap: 8px; }
+    .request-heading > .icon { margin-top: 1px; color: #b26a00; }
+    .request-card.success .request-heading > .icon { color: #2e7d32; }
+    .request-card.error .request-heading > .icon { color: #c62828; }
+    .request-heading-main { flex: 1 1 auto; min-width: 0; }
+    .request-title-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+    .request-title { color: #1a1c1e; font-size: 13px; font-weight: 600; line-height: 20px; }
+    .request-kind { color: #616161; font-size: 11px; }
+    .request-subtitle { margin-top: 3px; color: #616161; font-size: 11px; line-height: 1.55; }
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      min-height: 20px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: #fff7e6;
+      color: #b26a00;
+      font-size: 10px;
+      font-weight: 500;
+      line-height: 16px;
+      white-space: nowrap;
+    }
+    .status-badge.success { background: #e8f5e9; color: #2e7d32; }
+    .status-badge.error { background: #ffebee; color: #c62828; }
+    .status-badge.running { background: #e3f2fd; color: #1565c0; }
+    .status-badge.neutral { background: #eeeeee; color: #616161; }
+    .request-summary {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 1px;
+      margin-top: 10px;
+      overflow: hidden;
+      border: 1px solid rgba(224, 224, 224, 0.85);
+      border-radius: 6px;
+      background: #e0e0e0;
+    }
+    .route-endpoint { min-width: 0; padding: 9px 10px; background: rgba(255, 255, 255, 0.92); }
+    .route-endpoint .endpoint-label { display: flex; align-items: center; gap: 5px; color: #74777f; font-size: 10px; }
+    .route-endpoint strong { display: block; margin-top: 4px; color: #1a1c1e; font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
+    .route-endpoint p { margin-top: 4px; color: #616161; font-size: 11px; line-height: 1.5; }
+    .detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin-top: 10px; }
+    .detail-item { min-width: 0; }
+    .detail-item.full { grid-column: 1 / -1; }
+    .detail-label { display: block; margin-bottom: 3px; color: #74777f; font-size: 10px; }
+    .detail-value { display: block; color: #424242; font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; }
+    .detail-value code { font-size: 11px; }
+    .inline-warning, .inline-info, .inline-error {
+      display: flex;
+      align-items: flex-start;
+      gap: 7px;
+      margin-top: 10px;
+      padding: 8px 9px;
+      border: 1px solid #ffe0b2;
+      border-radius: 6px;
+      background: #fff8ec;
+      color: #7a5d00;
+      font-size: 11px;
+      line-height: 1.55;
+    }
+    .inline-info { border-color: #bbdefb; background: #e3f2fd; color: #0d47a1; }
+    .inline-error { border-color: #ffcdd2; background: #ffebee; color: #b71c1c; }
+    .inline-warning .icon, .inline-info .icon, .inline-error .icon { margin-top: 1px; }
+    .request-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid rgba(224, 224, 224, 0.9);
+    }
+    .request-actions .action-note { flex: 1 1 180px; color: #616161; font-size: 10px; line-height: 1.5; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 30px;
+      padding: 4px 12px;
+      border: 1px solid #cfcfcf;
+      border-radius: 6px;
+      background: #fff;
+      color: #424242;
+      font-size: 12px;
+      font-weight: 400;
+      line-height: 20px;
+      text-align: center;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .btn:hover:not(:disabled) { background: #f5f5f5; }
+    .btn:disabled { opacity: 0.5; }
+    .btn-primary { border-color: #1976d2; background: #1976d2; color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: #1565c0; }
+    .btn-outline { border-color: #cfcfcf; background: #fff; color: #424242; }
+    .btn-danger { border-color: #ffcdd2; background: #fff; color: #c62828; }
+    .btn-text { min-height: 28px; padding-right: 6px; padding-left: 6px; border-color: transparent; background: transparent; color: #1565c0; }
+    .btn-text:hover:not(:disabled) { background: #e3f2fd; }
+    .btn-small { min-height: 28px; padding: 3px 9px; font-size: 11px; line-height: 18px; }
+    .spinner {
+      display: inline-block;
+      width: 15px;
+      height: 15px;
+      flex: 0 0 15px;
+      border: 2px solid currentColor;
+      border-right-color: transparent;
+      border-radius: 50%;
+      animation: spin 0.9s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .status-line { align-self: center; max-width: 100%; color: #757575; font-size: 11px; line-height: 1.55; text-align: center; overflow-wrap: anywhere; }
+    .status-line.error { color: #c62828; }
+    .status-line.success { color: #2e7d32; }
+    .planning-card { align-self: stretch; padding: 12px; border: 1px solid #bbdefb; border-radius: 8px; background: #f5f9ff; }
+    .planning-heading { display: flex; align-items: center; gap: 8px; color: #0d47a1; font-size: 13px; font-weight: 500; }
+    .planning-card p { margin-top: 6px; color: #616161; font-size: 12px; line-height: 1.6; }
+    .planning-steps { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; }
+    .planning-steps li { display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; border-radius: 4px; background: #e3f2fd; color: #1565c0; font-size: 10px; }
+    .preview-section { margin-top: 12px; overflow: hidden; border: 1px solid #e0e0e0; border-radius: 6px; background: #fff; }
+    .preview-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 9px 10px; border-bottom: 1px solid #f0f0f0; }
+    .preview-heading strong { color: #1a1c1e; font-size: 12px; font-weight: 500; }
+    .preview-heading span { color: #74777f; font-size: 10px; }
+    .items-table-wrap { overflow-x: auto; }
+    .items-table { width: 100%; min-width: 560px; border-collapse: collapse; }
+    .items-table th { padding: 7px 9px; background: #fafafa; color: #74777f; font-size: 10px; font-weight: 500; text-align: left; }
+    .items-table td { padding: 8px 9px; border-top: 1px solid #f0f0f0; color: #424242; font-size: 11px; line-height: 1.45; }
+    .items-table td code { font-size: 10px; }
+    .pagination { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 8px 10px; border-top: 1px solid #f0f0f0; }
+    .pagination span { margin-right: auto; color: #616161; font-size: 11px; }
+    .composer-area { flex: 0 0 auto; padding: 6px 12px 10px; }
+    .composer {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 8px 10px 6px;
+      border: 1px solid #e3e6eb;
+      border-radius: 14px;
+      background: #fff;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.1);
+    }
+    .composer:focus-within { border-color: #90caf9; }
+    .composer textarea { width: 100%; min-height: 38px; padding: 0; resize: none; border: 0; outline: 0; color: #1a1c1e; font-size: 13px; line-height: 1.5; }
+    .composer textarea::placeholder { color: #9e9e9e; }
+    .composer-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; min-height: 30px; }
+    .composer-chip { display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding: 3px 6px; border-radius: 5px; background: #f5f5f5; color: #616161; font-size: 10px; line-height: 16px; }
+    .composer-chip span { overflow: hidden; max-width: 170px; text-overflow: ellipsis; white-space: nowrap; }
+    .send-button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 30px;
+      height: 30px;
+      flex: 0 0 30px;
+      margin-left: auto;
+      padding: 0;
+      border: 0;
+      border-radius: 50%;
+      background: #1976d2;
+      color: #fff;
+      cursor: pointer;
+    }
+    .send-button:disabled { background: #bbdefb; }
+    .empty-state { display: flex; flex: 1 1 auto; flex-direction: column; align-items: center; justify-content: center; min-height: 160px; padding: 24px 16px; color: #757575; font-size: 13px; line-height: 1.7; text-align: center; }
+    .empty-state .icon { width: 30px; height: 30px; margin-bottom: 10px; color: #9e9e9e; }
+    .empty-state strong { margin-bottom: 4px; color: #616161; font-weight: 500; }
+    .skeleton { position: relative; overflow: hidden; background: #eeeeee; }
+    .skeleton::after { position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgba(255,255,255,.65), transparent); animation: shimmer 1.4s infinite; content: ""; }
+    @keyframes shimmer { to { transform: translateX(100%); } }
+    .skeleton-card { height: 112px; margin-bottom: 8px; border-radius: 8px; }
+    .skeleton-line { width: 70%; height: 12px; border-radius: 4px; }
+    .error-banner { display: flex; align-items: center; gap: 8px; margin: 0 12px; padding: 8px 10px; border: 1px solid #ffcdd2; border-radius: 6px; background: #ffebee; color: #b71c1c; font-size: 12px; }
+    .error-banner .btn { margin-left: auto; }
+    .background-panel { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; overflow-y: auto; padding: 12px; background: #fafafa; }
+    .background-summary { margin-bottom: 12px; color: #616161; font-size: 12px; line-height: 1.6; }
+    .background-task { padding: 12px; border: 1px solid #e0e0e0; border-radius: 6px; background: #fff; }
+    .background-task-heading { display: flex; align-items: center; gap: 8px; }
+    .background-task-heading strong { color: #1a1c1e; font-size: 12px; font-weight: 500; }
+    .background-task p { margin-top: 8px; color: #616161; font-size: 11px; line-height: 1.6; }
+    .drawer-backdrop { display: none; }
+    .dialog-backdrop {
+      position: absolute;
+      z-index: 100;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: rgba(0, 0, 0, 0.5);
+    }
+    .dialog {
+      width: 560px;
+      max-width: 100%;
+      max-height: 100%;
+      overflow-y: auto;
+      border-radius: 4px;
+      background: #fff;
+      box-shadow: 0 11px 15px -7px rgba(0,0,0,.2), 0 24px 38px 3px rgba(0,0,0,.14), 0 9px 46px 8px rgba(0,0,0,.12);
+    }
+    .dialog-title { padding: 20px 24px 12px; color: #1a1c1e; font-size: 18px; font-weight: 500; line-height: 1.4; }
+    .dialog-content { padding: 0 24px 20px; }
+    .dialog-intro { margin-bottom: 12px; color: #616161; font-size: 13px; line-height: 1.6; }
+    .session-identity { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; padding: 9px 10px; border-radius: 6px; background: #f5f5f5; color: #424242; font-size: 12px; line-height: 1.5; }
+    .session-identity strong { font-weight: 500; }
+    .dialog-meta { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 8px; background: #f5f5f5; }
+    .dialog-meta-row { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 1.55; }
+    .dialog-meta-label { min-width: 132px; color: #616161; }
+    .dialog-meta-value { flex: 1 1 auto; min-width: 0; color: #1a1c1e; overflow-wrap: anywhere; }
+    .dialog-meta-value code { font-size: 11px; }
+    .dialog-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 8px 24px 20px; }
+    .dialog-actions .btn { min-height: 36px; padding: 6px 16px; border-radius: 4px; font-size: 13px; line-height: 22px; }
+    .toast {
+      position: absolute;
+      z-index: 150;
+      right: 20px;
+      bottom: 20px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      max-width: min(440px, calc(100% - 40px));
+      padding: 10px 14px;
+      border-radius: 6px;
+      background: #323232;
+      box-shadow: 0 4px 12px rgba(0,0,0,.24);
+      color: #fff;
+      font-size: 12px;
+      line-height: 1.55;
+    }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; clip-path: inset(50%); }
+    @media (max-width: 980px) {
+      .context-pane { width: 300px; flex-basis: 300px; }
+      .prototype-note { width: 100%; margin-left: 0; }
+      .request-summary { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (max-width: 720px) {
+      .prototype-bar { padding: 10px 12px; }
+      .prototype-frame { padding: 0 0 16px; }
+      .app { height: calc(100vh - 210px); min-height: 650px; border-right: 0; border-left: 0; border-radius: 0; }
+      .control-separator { display: none; }
+      .prototype-controls { gap: 6px; }
+      .scenario-group { width: 100%; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
+      .scenario-button { flex: 0 0 auto; }
+      .app-bar { padding: 8px 10px; }
+      .app-bar-right { gap: 6px; }
+      .home-chip { display: none; }
+      .app-bar-title h2 { font-size: 14px; }
+      .mobile-workspaces { display: inline-flex; }
+      .desktop-back { display: none; }
+      .context-pane {
+        position: absolute;
+        z-index: 60;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        display: none;
+        width: min(342px, calc(100% - 44px));
+        border-right: 1px solid #e0e0e0;
+        box-shadow: 4px 0 16px rgba(0,0,0,.16);
+      }
+      .app.drawer-open .context-pane { display: flex; }
+      .context-close { display: inline-flex; }
+      .app.drawer-open .drawer-backdrop { position: absolute; z-index: 50; inset: 0; display: block; border: 0; background: rgba(0,0,0,.32); }
+      .session-name { display: none; }
+      .scope-note { align-items: flex-start; }
+      .request-actions { align-items: stretch; }
+      .request-actions .action-note { flex-basis: 100%; }
+      .dialog-backdrop { align-items: flex-end; padding: 16px; }
+      .dialog { max-height: calc(100% - 16px); }
+      .dialog-title { padding: 18px 18px 10px; font-size: 17px; }
+      .dialog-content { padding: 0 18px 16px; }
+      .dialog-actions { padding: 8px 18px 18px; }
+      .dialog-meta-label { min-width: 106px; }
+    }
+    @media (max-width: 420px) {
+      .prototype-heading h1 { font-size: 14px; }
+      .control-field { flex: 1 1 calc(50% - 6px); align-items: flex-start; flex-direction: column; gap: 3px; }
+      .control-field select { width: 100%; max-width: none; }
+      .request-actions .btn:not(.btn-text) { width: 100%; min-height: 42px; }
+      .detail-grid { grid-template-columns: minmax(0, 1fr); }
+      .detail-item.full { grid-column: auto; }
+      .composer-chip:nth-child(2) { display: none; }
+      .dialog-actions .btn { flex: 1 1 0; }
+      .dialog-meta-row { flex-direction: column; gap: 2px; }
+      .dialog-meta-label { min-width: 0; }
+      .toast { right: 12px; bottom: 12px; max-width: calc(100% - 24px); }
+    }
+    .prototype-frame.mobile .desktop-back { display: none; }
+    .prototype-frame.mobile .mobile-workspaces { display: inline-flex; }
+    .prototype-frame.mobile .home-chip { display: none; }
+    .prototype-frame.mobile .app-bar { padding: 8px 10px; }
+    .prototype-frame.mobile .app-bar-title h2 { font-size: 14px; }
+    .prototype-frame.mobile .context-pane {
+      position: absolute;
+      z-index: 60;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      display: none;
+      width: min(342px, calc(100% - 44px));
+      box-shadow: 4px 0 16px rgba(0,0,0,.16);
+    }
+    .prototype-frame.mobile .app.drawer-open .context-pane { display: flex; }
+    .prototype-frame.mobile .context-close { display: inline-flex; }
+    .prototype-frame.mobile .app.drawer-open .drawer-backdrop { position: absolute; z-index: 50; inset: 0; display: block; border: 0; background: rgba(0,0,0,.32); }
+    .prototype-frame.mobile .session-name { display: none; }
+    .prototype-frame.mobile .request-summary { grid-template-columns: minmax(0, 1fr); }
+    .prototype-frame.mobile .request-actions { align-items: stretch; }
+    .prototype-frame.mobile .request-actions .action-note { flex-basis: 100%; }
+    .prototype-frame.mobile .request-actions .btn:not(.btn-text) { width: 100%; min-height: 42px; }
+    .prototype-frame.mobile .detail-grid { grid-template-columns: minmax(0, 1fr); }
+    .prototype-frame.mobile .detail-item.full { grid-column: auto; }
+    .prototype-frame.mobile .dialog-backdrop { align-items: flex-end; padding: 16px; }
+    .prototype-frame.mobile .dialog { max-height: calc(100% - 16px); }
+    .prototype-frame.mobile .dialog-title { padding: 18px 18px 10px; font-size: 17px; }
+    .prototype-frame.mobile .dialog-content { padding: 0 18px 16px; }
+    .prototype-frame.mobile .dialog-actions { padding: 8px 18px 18px; }
+    .prototype-frame.mobile .dialog-meta-row { flex-direction: column; gap: 2px; }
+    .prototype-frame.mobile .dialog-meta-label { min-width: 0; }
+    .prototype-frame.mobile .dialog-actions .btn { flex: 1 1 0; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+    }
+  </style>
+</head>
+<body>
+  <svg class="svg-sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-arrow-back" viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.42-1.41L7.83 13H20v-2z"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="m4 12 1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8h5z"/></symbol>
+    <symbol id="i-workspace" viewBox="0 0 24 24"><path d="M12 7V3H2v18h20V7H12zM6 19H4v-2h2v2zm0-4H4v-2h2v2zm0-4H4V9h2v2zm0-4H4V5h2v2zm4 12H8v-2h2v2zm0-4H8v-2h2v2zm0-4H8V9h2v2zm0-4H8V5h2v2zm10 12h-8v-2h2v-2h-2v-2h2v-2h-2V9h8v10zm-2-8h-2v2h2V11zm0 4h-2v2h2v-2z"/></symbol>
+    <symbol id="i-add" viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm-2 12H6v-2h12v2zm0-3H6V9h12v2zm0-3H6V6h12v2z"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81a3 3 0 1 0-3-3c0 .24.04.47.09.7L8.04 9.81A2.99 2.99 0 0 0 6 9a3 3 0 1 0 3 3c0-.24-.04-.47-.09-.7l7.12 4.16c-.05.21-.08.43-.08.65a2.92 2.92 0 1 0 3.05-2.03z"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7L8 5z"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/></symbol>
+    <symbol id="i-visibility" viewBox="0 0 24 24"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></symbol>
+    <symbol id="i-send-request" viewBox="0 0 24 24"><path d="M2.01 21 23 12 2.01 3 2 10l15 2-15 2 .01 7z"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><path d="M18 8h-1V6a5 5 0 0 0-10 0v2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2zm-6 9a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm3.1-9H8.9V6a3.1 3.1 0 0 1 6.2 0v2z"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><path d="M11 17h2v-6h-2v6zm0-8h2V7h-2v2zm1-7a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16z"/></symbol>
+    <symbol id="i-warning" viewBox="0 0 24 24"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></symbol>
+    <symbol id="i-error" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm5 13.59L15.59 17 12 13.41 8.41 17 7 15.59 10.59 12 7 8.41 8.41 7 12 10.59 15.59 7 17 8.41 13.41 12 17 15.59z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z"/></symbol>
+    <symbol id="i-check-circle" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 15-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41z"/></symbol>
+    <symbol id="i-person" viewBox="0 0 24 24"><path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10zm0 2c-3.33 0-10 1.67-10 5v3h20v-3c0-3.33-6.67-5-10-5z"/></symbol>
+    <symbol id="i-schedule" viewBox="0 0 24 24"><path d="M11.99 2A10 10 0 1 0 22 12 10 10 0 0 0 11.99 2zM12 20a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67V7z"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zm0-10v2h14V7H7z"/></symbol>
+    <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12l4.58-4.59z"/></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></symbol>
+    <symbol id="i-package" viewBox="0 0 24 24"><path d="m12 2-9 4.9v10.2l9 4.9 9-4.9V6.9L12 2zm0 2.24 6.68 3.64L12 11.52 5.32 7.88 12 4.24zM5 9.5l6 3.27v6.56l-6-3.27V9.5zm8 9.83v-6.56l6-3.27v6.56l-6 3.27z"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><path d="M6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></symbol>
+  </svg>
+
+  <section class="prototype-bar" aria-label="原型控制，非生产界面">
+    <div class="prototype-heading">
+      <h1>Studio Agent 跨 Workspace · #1569</h1>
+      <span class="prototype-tag">可交互 HTML 原型</span>
+      <span class="prototype-tag">不连接 API · 无真实副作用</span>
+      <p class="prototype-note">以下控制仅用于验收演练，不属于生产 UI。</p>
+    </div>
+    <div class="prototype-controls">
+      <div class="scenario-group" role="group" aria-label="选择原型场景">
+        <button class="scenario-button" type="button" data-action="scenario" data-scenario="discover"><svg class="icon icon-small"><use href="#i-workspace"/></svg>Workspace 发现</button>
+        <button class="scenario-button" type="button" data-action="scenario" data-scenario="share"><svg class="icon icon-small"><use href="#i-share"/></svg>Share 人工确认</button>
+        <button class="scenario-button" type="button" data-action="scenario" data-scenario="run"><svg class="icon icon-small"><use href="#i-play"/></svg>Run 两道确认</button>
+      </div>
+      <span class="control-separator" aria-hidden="true"></span>
+      <label class="control-field">当前用户
+        <select id="user-kind" aria-label="切换当前用户身份">
+          <option value="member">普通成员</option>
+          <option value="admin">全局 admin</option>
+        </select>
+      </label>
+      <label class="control-field">目标实时角色
+        <select id="target-role" aria-label="模拟目标 workspace 实时角色">
+          <option value="editor">editor</option>
+          <option value="viewer">viewer（降级）</option>
+          <option value="revoked">已撤权（404）</option>
+          <option value="notfound">目标不存在（404）</option>
+        </select>
+      </label>
+      <label class="control-field" id="data-state-field">数据状态
+        <select id="data-state" aria-label="切换原型数据状态"></select>
+      </label>
+      <button class="scenario-button" id="duplicate-control" type="button" data-action="duplicate"><svg class="icon icon-small"><use href="#i-refresh"/></svg>重复提交</button>
+      <button class="scenario-button" type="button" data-action="reset"><svg class="icon icon-small"><use href="#i-refresh"/></svg>重置原型</button>
+      <label class="control-field">视口
+        <select id="viewport" aria-label="切换原型视口">
+          <option value="desktop">桌面</option>
+          <option value="mobile">移动 390px</option>
+        </select>
+      </label>
+    </div>
+  </section>
+
+  <main class="prototype-frame" id="prototype-frame">
+    <div class="app" id="app">
+      <header class="app-bar">
+        <div class="app-bar-left">
+          <button class="icon-button desktop-back" type="button" aria-label="返回 workspace" data-action="back"><svg class="icon icon-large"><use href="#i-arrow-back"/></svg></button>
+          <button class="icon-button mobile-workspaces" type="button" aria-label="打开 Workspace 列表" data-action="open-drawer"><svg class="icon icon-large"><use href="#i-workspace"/></svg></button>
+          <div class="app-bar-title">
+            <h2>产品资料中心 / Workflow Studio</h2>
+            <p>跨 workspace 协作 · 当前会话</p>
+          </div>
+        </div>
+        <div class="app-bar-right">
+          <span class="home-chip"><svg class="icon icon-small"><use href="#i-home"/></svg><span id="home-chip-label">Home · editor</span></span>
+          <span class="avatar" aria-label="当前用户林然">林</span>
+        </div>
+      </header>
+      <div class="studio-body">
+        <button class="drawer-backdrop" type="button" aria-label="关闭 Workspace 列表" data-action="close-drawer"></button>
+        <aside class="context-pane" aria-label="可访问 Workspace">
+          <div class="context-heading">
+            <h3>Workspace</h3>
+            <span class="badge" id="workspace-count">0</span>
+            <button class="icon-button" type="button" aria-label="刷新 Workspace 列表" data-action="refresh-workspaces"><svg class="icon"><use href="#i-refresh"/></svg></button>
+            <button class="icon-button context-close" type="button" aria-label="关闭 Workspace 列表" data-action="close-drawer"><svg class="icon"><use href="#i-close"/></svg></button>
+          </div>
+          <p class="context-intro">按当前用户实时列出。Home 是本次 Studio 对话的绑定范围；Target 必须显式选择。</p>
+          <div class="workspace-scroll" id="workspace-list"></div>
+          <div class="context-policy">
+            <strong>权限边界</strong>
+            Viewer 仅只读；editor 可创建待确认请求。全局 admin 可发现全部 workspace，但 target 仍不开放直接 authoring 或发布入口。
+          </div>
+        </aside>
+        <section class="agent-pane" aria-label="Studio Agent 对话">
+          <div class="session-bar">
+            <select class="session-picker" aria-label="选择 Agent"><option>Kimi</option></select>
+            <span class="session-name">跨 workspace 协作</span>
+            <button class="icon-button" type="button" aria-label="会话选项" data-action="session-info"><svg class="icon"><use href="#i-more"/></svg></button>
+            <button class="new-chat" type="button" data-action="new-chat"><svg class="icon icon-small"><use href="#i-add"/></svg>新对话</button>
+          </div>
+          <div class="tabs" role="tablist" aria-label="Agent 面板">
+            <button class="tab active" id="chat-tab" type="button" role="tab" aria-selected="true" data-action="tab" data-tab="chat">对话</button>
+            <button class="tab" id="tasks-tab" type="button" role="tab" aria-selected="false" data-action="tab" data-tab="tasks">后台任务 <span class="tab-count" id="task-count">0</span></button>
+          </div>
+          <div class="scope-note"><svg class="icon icon-small"><use href="#i-lock"/></svg><span>Agent 可读取 target 或创建待确认请求；业务写入必须由完整登录会话逐次确认，不提供“本次全部允许”。</span></div>
+          <div class="messages" id="messages" role="tabpanel" aria-labelledby="chat-tab"></div>
+          <div class="background-panel" id="background-panel" role="tabpanel" aria-labelledby="tasks-tab" hidden></div>
+          <div class="composer-area" id="composer-area">
+            <form class="composer" id="composer-form">
+              <textarea id="composer-input" rows="2" aria-label="给 Studio Agent 发消息" placeholder="例如：列出我能访问的 workspace；分享发布包；运行 6 个条目"></textarea>
+              <div class="composer-toolbar">
+                <span class="composer-chip"><svg class="icon icon-small"><use href="#i-home"/></svg><span>Home · 产品资料中心</span></span>
+                <span class="composer-chip"><svg class="icon icon-small"><use href="#i-shield"/></svg><span>逐次人工确认</span></span>
+                <button class="send-button" type="submit" aria-label="发送消息"><svg class="icon"><use href="#i-arrow-up"/></svg></button>
+              </div>
+            </form>
+          </div>
+        </section>
+      </div>
+      <div id="dialog-root"></div>
+      <div id="toast-root" aria-live="polite"></div>
+    </div>
+  </main>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const icon = (name, extra = "") => `<svg class="icon ${extra}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+    const escapeHtml = (value) => String(value).replace(/[&<>'"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[char]);
+    const targets = [
+      { id: "regional-ops", name: "区域运营", member: true, baseRole: "editor", description: "显式 target · 可读取发布包与 workflow" },
+      { id: "template-library", name: "公共模板库", member: true, baseRole: "viewer", description: "显式 target · 共享模板的只读来源" },
+      { id: "data-governance", name: "数据治理", member: true, baseRole: "editor", description: "显式 target · 通用处理流程" },
+      { id: "archive-lab", name: "归档实验室", member: false, baseRole: "viewer", adminOnly: true, description: "仅全局 admin 可发现 · 非成员也可见" }
+    ];
+    const packageInfo = {
+      name: "标准内容处理包",
+      version: "v12",
+      packageHash: "sha256:9f2cb87a…a81e",
+      manifestHash: "sha256:4d710a92…c03b"
+    };
+    const items = [
+      { id: "item-001", source: "job-1042", params: "mode=standard · variant=A", hash: "84ad…21c0" },
+      { id: "item-002", source: "job-1042", params: "mode=standard · variant=B", hash: "b39e…887a" },
+      { id: "item-003", source: "job-1042", params: "mode=standard · variant=C", hash: "1ce4…9a02" },
+      { id: "item-004", source: "job-1097", params: "mode=standard · variant=A", hash: "77b0…d613" },
+      { id: "item-005", source: "job-1097", params: "mode=standard · variant=B", hash: "e812…06f4" },
+      { id: "item-006", source: "job-1097", params: "mode=standard · variant=C", hash: "32fa…c581" }
+    ];
+    const initialState = () => ({
+      scenario: "discover",
+      userKind: "member",
+      selectedTarget: "regional-ops",
+      targetRole: "editor",
+      dataState: "normal",
+      viewport: "desktop",
+      view: "chat",
+      drawer: false,
+      customQuery: "",
+      customFallback: false,
+      readTarget: null,
+      share: null,
+      run: null,
+      modal: null,
+      inFlight: false,
+      toast: "",
+      scrollOnRender: false
+    });
+    let state = initialState();
+    let planningTimer = null;
+    let confirmTimer = null;
+    let refreshTimer = null;
+    let toastTimer = null;
+
+    function homeRole() {
+      return state.userKind === "admin" ? "admin" : "editor";
+    }
+
+    function targetBase(id = state.selectedTarget) {
+      return targets.find((target) => target.id === id) || targets[0];
+    }
+
+    function targetAccess(id = state.selectedTarget) {
+      const target = targetBase(id);
+      if (state.userKind === "admin") return { status: "ok", role: "admin", target };
+      if (id === state.selectedTarget) {
+        if (state.targetRole === "revoked" || state.targetRole === "notfound") {
+          return { status: state.targetRole, role: null, target };
+        }
+        return { status: "ok", role: state.targetRole, target };
+      }
+      if (!target.member) return { status: "revoked", role: null, target };
+      return { status: "ok", role: target.baseRole, target };
+    }
+
+    function canRequest(role) {
+      return role === "editor" || role === "admin";
+    }
+
+    function roleBadge(role) {
+      return `<span class="badge badge-${role}">${role}</span>`;
+    }
+
+    function roleCapability(role) {
+      if (role === "viewer") return "只读 workflow、job、日志与文本产物";
+      if (role === "admin") return "只读 + 可发起请求 · 无 target 直接 authoring";
+      return "只读 + 可发起 Share / Run 请求";
+    }
+
+    function queryOr(fallback) {
+      return escapeHtml(state.customQuery.trim() || fallback);
+    }
+
+    function makeShare(attempt = 0) {
+      const access = targetAccess();
+      const suffix = attempt === 0 ? "" : `_r${attempt}`;
+      const base = {
+        id: `shr_01KJ7Y2M9Q${suffix}`,
+        idempotency: `share_7f3a91c2d4${suffix}`,
+        attempt,
+        targetId: access.target.id,
+        targetName: access.target.name,
+        sourceRole: homeRole(),
+        targetSnapshot: access.role,
+        status: "pending",
+        duplicate: false
+      };
+      if (access.status !== "ok") return { ...base, id: null, status: "notfound", initialError: true };
+      if (!canRequest(access.role)) return { ...base, id: null, status: "blocked", initialError: true };
+      if (state.dataState === "package404") return { ...base, id: null, status: "package404", initialError: true };
+      return base;
+    }
+
+    function makeRun(attempt = 0) {
+      const access = targetAccess();
+      const suffix = attempt === 0 ? "" : `_r${attempt}`;
+      const base = {
+        id: `runc_01KJ8A2C4E${suffix}`,
+        resumeId: `runr_01KJ8A2D9Q${suffix}`,
+        runId: `run_${2048 + attempt}`,
+        attempt,
+        targetId: access.target.id,
+        targetName: access.target.name,
+        sourceRole: homeRole(),
+        targetSnapshot: access.role,
+        status: "pending",
+        duplicate: false,
+        itemsPage: 0,
+        itemsTotal: 6,
+        previewHash: "sha256:b7f21a64…90ce"
+      };
+      if (access.status !== "ok") return { ...base, id: null, status: "notfound", initialError: true };
+      if (!canRequest(access.role)) return { ...base, id: null, status: "blocked", initialError: true };
+      return base;
+    }
+
+    function clearFlowTimers() {
+      window.clearTimeout(planningTimer);
+      window.clearTimeout(confirmTimer);
+      window.clearTimeout(refreshTimer);
+      planningTimer = null;
+      confirmTimer = null;
+      refreshTimer = null;
+    }
+
+    function startScenario(scenario, preserveQuery = false) {
+      clearFlowTimers();
+      window.clearTimeout(toastTimer);
+      state.toast = "";
+      const dataState = "normal";
+      state.scenario = scenario;
+      state.dataState = dataState;
+      state.view = "chat";
+      state.drawer = false;
+      state.readTarget = null;
+      state.customFallback = false;
+      state.modal = null;
+      state.inFlight = false;
+      if (!preserveQuery) state.customQuery = "";
+      state.share = scenario === "share" ? makeShare() : null;
+      state.run = scenario === "run" ? makeRun() : null;
+      state.scrollOnRender = true;
+      render();
+    }
+
+    function showToast(message) {
+      window.clearTimeout(toastTimer);
+      state.toast = message;
+      renderToast();
+      toastTimer = window.setTimeout(() => {
+        state.toast = "";
+        renderToast();
+      }, 3600);
+    }
+
+    function renderToast() {
+      $("toast-root").innerHTML = state.toast ? `<div class="toast" role="status">${icon("info")}<span>${escapeHtml(state.toast)}</span></div>` : "";
+    }
+
+    function renderControls() {
+      document.querySelectorAll("[data-scenario]").forEach((button) => {
+        button.classList.toggle("active", button.dataset.scenario === state.scenario);
+        button.setAttribute("aria-pressed", String(button.dataset.scenario === state.scenario));
+      });
+      $("user-kind").value = state.userKind;
+      const roleSelect = $("target-role");
+      if (state.userKind === "admin" && !roleSelect.querySelector('option[value="admin"]')) {
+        roleSelect.insertAdjacentHTML("afterbegin", '<option value="admin">admin（全局）</option>');
+      }
+      if (state.userKind !== "admin") roleSelect.querySelector('option[value="admin"]')?.remove();
+      roleSelect.value = state.userKind === "admin" ? "admin" : state.targetRole;
+      roleSelect.disabled = state.userKind === "admin";
+      roleSelect.title = state.userKind === "admin" ? "全局 admin 的 effective_role 固定为 admin；可先切回普通成员再模拟降级" : "在请求创建后切换，可演练确认时重新鉴权";
+      const options = state.scenario === "discover"
+        ? [["normal", "正常"], ["slow", "慢加载"], ["empty", "空 target"], ["error", "加载失败"]]
+        : state.scenario === "share"
+          ? [["normal", "正常"], ["package404", "发布包 404"]]
+          : [["normal", "正常"], ["slowPlanning", "慢 planning"]];
+      $("data-state").innerHTML = options.map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
+      $("data-state").value = state.dataState;
+      $("data-state-field").title = state.scenario === "discover" ? "演练 workspace 发现状态" : state.scenario === "share" ? "演练发布包读取失败" : "演练 planning 等待状态";
+      $("viewport").value = state.viewport;
+      const duplicate = $("duplicate-control");
+      duplicate.hidden = state.scenario === "discover";
+      duplicate.style.display = state.scenario === "discover" ? "none" : "inline-flex";
+      const flow = state.scenario === "share" ? state.share : state.run;
+      duplicate.disabled = !flow || !flow.id || ["blocked", "notfound", "package404", "cancelled", "create_denied", "resume_denied", "resume_notfound"].includes(flow.status);
+      duplicate.innerHTML = `${icon("refresh", "icon-small")}${state.scenario === "run" && flow?.status === "running" ? "重复确认" : "重复请求"}`;
+    }
+
+    function visibleTargetList() {
+      if (state.dataState === "empty" && state.scenario === "discover") return [];
+      return targets.filter((target) => {
+        if (state.userKind === "admin") return true;
+        if (!target.member) return false;
+        const access = targetAccess(target.id);
+        return access.status === "ok";
+      });
+    }
+
+    function renderHomeCard() {
+      const role = homeRole();
+      return `<article class="workspace-card home">
+        <div class="workspace-title">${icon("home")}<h4>产品资料中心</h4><span class="badge badge-home">Home</span>${roleBadge(role)}</div>
+        <div class="role-line"><span>effective_role</span><code>${role}</code><span>·</span><span>当前 Studio 绑定</span></div>
+        <p class="workspace-description">草稿、Skill 与现有发布流程只沿用 Home 上下文。</p>
+        <div class="capability-note">${icon("edit", "icon-small")}<span>Home authoring 入口保持不变</span></div>
+      </article>`;
+    }
+
+    function renderTargetCard(target) {
+      const access = targetAccess(target.id);
+      const selected = state.selectedTarget === target.id;
+      const role = access.role || "viewer";
+      const canCreate = access.status === "ok" && canRequest(access.role);
+      return `<article class="workspace-card ${selected ? "selected" : ""}" data-target="${target.id}">
+        <div class="workspace-title">${icon("workspace")}<h4>${target.name}</h4><span class="badge badge-target">Target</span>${access.status === "ok" ? roleBadge(role) : ""}</div>
+        <div class="role-line"><span>effective_role</span><code>${access.role || "不可访问"}</code>${target.adminOnly ? "<span>·</span><span>非成员</span>" : ""}</div>
+        <p class="workspace-description">${target.description}</p>
+        <div class="capability-note">${icon(access.role === "viewer" ? "visibility" : "shield", "icon-small")}<span>${access.status === "ok" ? roleCapability(access.role) : "实时权限已变化；既有请求确认时将返回 404"}</span></div>
+        <div class="workspace-actions">
+          <button class="btn btn-outline btn-small" type="button" data-action="read-target" data-target-id="${target.id}">${icon("visibility", "icon-small")}读取</button>
+          <button class="btn btn-outline btn-small" type="button" data-action="request-target" data-target-id="${target.id}" ${canCreate ? "" : 'disabled title="viewer 只能读取；需要 editor 才能发起请求"'}>${icon("send-request", "icon-small")}发起请求</button>
+          <button class="btn btn-text btn-small" type="button" data-action="select-target" data-target-id="${target.id}">选择</button>
+        </div>
+      </article>`;
+    }
+
+    function renderRemovedSelectedCard() {
+      const access = targetAccess();
+      if (access.status === "ok" || state.scenario === "discover") return "";
+      const flow = state.scenario === "share" ? state.share : state.run;
+      if (!flow || flow.initialError) return "";
+      return `<article class="workspace-card removed selected">
+        <div class="workspace-title">${icon("workspace")}<h4>${access.target.name}</h4><span class="badge badge-target">Target</span><span class="status-badge error">404</span></div>
+        <div class="role-line"><span>当前实时状态</span><code>${access.status === "revoked" ? "已撤权" : "目标不存在"}</code></div>
+        <p class="workspace-description">已创建的请求仍保留原快照；确认时重新鉴权并拒绝，不执行写入。</p>
+      </article>`;
+    }
+
+    function renderWorkspaces() {
+      const list = $("workspace-list");
+      if (state.scenario === "discover" && state.dataState === "slow") {
+        list.innerHTML = renderHomeCard() + '<div class="skeleton skeleton-card"></div><div class="skeleton skeleton-card"></div><div class="skeleton skeleton-card"></div>';
+        $("workspace-count").textContent = "…";
+        return;
+      }
+      const visible = visibleTargetList();
+      let html = renderHomeCard() + renderRemovedSelectedCard() + visible.map(renderTargetCard).join("");
+      if (state.scenario === "discover" && state.dataState === "error") {
+        html += `<div class="inline-error" role="alert">${icon("error", "icon-small")}<div><strong>Target 列表加载失败</strong><br>请重试；Home 会话不受影响。<br><button class="btn btn-text btn-small" type="button" data-action="retry-workspaces">重新加载</button></div></div>`;
+      } else if (state.scenario === "discover" && state.dataState === "empty") {
+        html += `<div class="empty-state">${icon("workspace")}<strong>没有可访问的 target</strong><span>当前只有 Home workspace。<br>成员被移除后不会继续出现在这里。</span></div>`;
+      } else if (state.scenario === "discover" && state.dataState === "normal" && visible.length === 0) {
+        html += `<div class="empty-state">${icon("visibility")}<strong>当前选中 target 不可访问</strong><span>撤权与未知目标统一按 404 处理。<br>可切换目标实时角色继续演练。</span></div>`;
+      }
+      list.innerHTML = html;
+      $("workspace-count").textContent = String(1 + visible.length);
+    }
+
+    function renderTool(name, status, detail) {
+      const pending = status === "pending";
+      const failed = status === "failed";
+      return `<div class="tool-call">
+        <div class="tool-call-summary">${pending ? '<span class="spinner"></span>' : icon(failed ? "error" : "check", "icon-small")}<code>${name}</code><span class="tool-status ${pending ? "pending" : ""}">${failed ? "失败" : pending ? "读取中" : "已完成"}</span></div>
+        <div class="tool-call-detail">${detail}</div>
+      </div>`;
+    }
+
+    function renderDiscover() {
+      const count = state.userKind === "admin" ? 5 : Math.max(1, visibleTargetList().length + 1);
+      let html = `<div class="bubble-user">${queryOr("列出我能访问的 workspace，并说明我在每个里面能做什么。")}</div>`;
+      if (state.customFallback) {
+        html += '<div class="bubble-agent">我可以按你的当前账号发现 workspace、读取 target，或创建需要人工确认的请求。下面先展示可访问范围与权限边界。</div>';
+      }
+      if (state.dataState === "slow") {
+        html += '<div class="bubble-agent">我正在按当前用户重新查询，不使用缓存角色决定权限。</div>';
+        html += renderTool("list_accessible_workspaces", "pending", "正在读取 workspace 与当前成员角色…");
+        html += '<div class="status-line"><span class="spinner"></span> 慢加载中；此时尚不展示 target 名称或角色</div>';
+        return html;
+      }
+      if (state.dataState === "error") {
+        html += '<div class="bubble-agent">Workspace 发现暂时失败。我没有沿用旧角色，也不会在加载失败时创建请求。</div>';
+        html += renderTool("list_accessible_workspaces", "failed", "模拟网络错误 · 可点击重新加载");
+        html += `<div class="request-card error"><div class="request-heading">${icon("error")}<div class="request-heading-main"><div class="request-title-line"><span class="request-title">无法获取可访问 workspace</span><span class="status-badge error">加载失败</span></div><p class="request-subtitle">请检查连接后重试；失败路径没有读取或写入副作用。</p></div></div><div class="request-actions"><button class="btn btn-primary" type="button" data-action="retry-workspaces">${icon("refresh", "icon-small")}重新加载</button></div></div>`;
+        return html;
+      }
+      html += `<div class="bubble-agent">我按你的当前账号实时查询了 workspace。Home 只是本次对话的绑定范围；target 需要显式指定，viewer 只能读取，editor 才能发起待确认请求。</div>`;
+      html += renderTool("list_accessible_workspaces", "success", state.dataState === "empty" ? "返回 Home · 0 个可访问 target" : `返回 ${count} 个 workspace · effective_role 实时计算`);
+      if (state.dataState === "empty") {
+        html += `<div class="request-card neutral"><div class="request-heading">${icon("info")}<div class="request-heading-main"><div class="request-title-line"><span class="request-title">仅发现 Home workspace</span><span class="status-badge neutral">空结果</span></div><p class="request-subtitle">没有可访问的 target。你仍可在 Home 使用现有 Studio 功能，不会出现虚构的 target 操作。</p></div></div></div>`;
+      }
+      if (state.userKind === "admin") {
+        html += `<div class="inline-info">${icon("shield", "icon-small")}<span>全局 admin 可发现全部 workspace（含非成员），但 target 仍只有读取与待确认请求；没有新增直接编辑、直接发布或自动确认入口。</span></div>`;
+      }
+      const access = targetAccess();
+      if (access.status !== "ok") {
+        html += `<div class="inline-error">${icon("error", "icon-small")}<span>当前选中 target 返回 404「Workspace not found」。撤权与未知目标使用相同外部结果，不泄露资源是否存在。</span></div>`;
+      } else if (access.role === "viewer") {
+        html += `<div class="inline-info">${icon("visibility", "icon-small")}<span>${access.target.name} 的 effective_role 为 viewer：可以读取，但 Share / Run 请求按钮不可用。</span></div>`;
+      }
+      if (state.readTarget) {
+        const readAccess = targetAccess(state.readTarget);
+        if (readAccess.status === "ok") {
+          html += renderTool("get_target_active_workflow", "success", `target=${readAccess.target.name} · 只读响应已裁剪`);
+          html += `<div class="request-card neutral"><div class="request-heading">${icon("visibility")}<div class="request-heading-main"><div class="request-title-line"><span class="request-title">${readAccess.target.name} · Active workflow</span><span class="status-badge neutral">只读</span></div><p class="request-subtitle">Revision 18 · 4 个节点 · 当前 effective_role=${readAccess.role}</p></div></div><div class="detail-grid"><div class="detail-item"><span class="detail-label">最近 job</span><span class="detail-value"><code>job-2081</code> · completed</span></div><div class="detail-item"><span class="detail-label">可继续读取</span><span class="detail-value">节点代码、日志、文本产物</span></div></div><div class="inline-info">${icon("lock", "icon-small")}<span>读取结果不包含授权元数据或下载凭据；此处没有 target 写操作。</span></div></div>`;
+        }
+      }
+      return html;
+    }
+
+    function renderRoute(sourceRole, targetName, targetSnapshot, currentAccess) {
+      return `<div class="request-summary">
+        <div class="route-endpoint"><span class="endpoint-label">${icon("home", "icon-small")}源 · Home</span><strong>产品资料中心</strong><p>请求时 effective_role=${sourceRole}<br>读取指定发布包</p></div>
+        <div class="route-endpoint"><span class="endpoint-label">${icon("workspace", "icon-small")}目标 · Target</span><strong>${targetName}</strong><p>请求时 effective_role=${targetSnapshot || "不可访问"}<br>当前=${currentAccess.role || "不可访问（404）"}</p></div>
+      </div>`;
+    }
+
+    function renderHashDetails(includePackage = true) {
+      if (!includePackage) return "";
+      return `<div class="detail-item full"><span class="detail-label">发布包校验 · Package SHA-256</span><span class="detail-value"><code>${packageInfo.packageHash}</code></span></div>
+        <div class="detail-item full"><span class="detail-label">文件清单校验 · Manifest SHA-256</span><span class="detail-value"><code>${packageInfo.manifestHash}</code></span></div>`;
+    }
+
+    function renderSharePending(share) {
+      const access = targetAccess(share.targetId);
+      const changed = access.role !== share.targetSnapshot || access.status !== "ok";
+      return `<div class="request-card pending">
+        <div class="request-heading">${icon("share")}<div class="request-heading-main"><div class="request-title-line"><span class="request-title">跨 Workspace 分享请求</span><span class="request-kind">Share request</span><span class="status-badge">awaiting_confirmation</span></div><p class="request-subtitle">请求已创建，尚未分享。只有你通过完整登录会话确认后才执行。</p></div></div>
+        ${renderRoute(share.sourceRole, share.targetName, share.targetSnapshot, access)}
+        <div class="detail-grid">
+          <div class="detail-item full"><span class="detail-label">发布包</span><span class="detail-value">${packageInfo.name} · ${packageInfo.version}</span></div>
+          ${renderHashDetails()}
+          <div class="detail-item"><span class="detail-label">Request ID</span><span class="detail-value"><code>${share.id}</code></span></div>
+          <div class="detail-item"><span class="detail-label">Idempotency key</span><span class="detail-value"><code>${share.idempotency}</code></span></div>
+        </div>
+        ${changed ? `<div class="inline-warning">${icon("warning", "icon-small")}<span>目标权限已从请求时的 ${share.targetSnapshot} 变为 ${access.role || "不可访问"}。确认时会按当前用户重新鉴权，预计拒绝；不会沿用旧快照放行。</span></div>` : ""}
+        ${share.duplicate ? `<div class="inline-info">${icon("check", "icon-small")}<span>重复请求已复用 <code>${share.id}</code>，没有创建第二条请求，也没有提前分享。</span></div>` : ""}
+        <div class="request-actions"><span class="action-note">确认绑定 source、target、两个内容哈希与 idempotency key。</span><button class="btn btn-danger" type="button" data-action="cancel-share">取消请求</button><button class="btn btn-primary" type="button" data-action="open-share-confirm">${icon("lock", "icon-small")}完整会话确认</button></div>
+      </div>`;
+    }
+
+    function renderShareTerminal(share) {
+      const access = targetAccess(share.targetId);
+      if (share.status === "shared") {
+        return `<div class="request-card success"><div class="request-heading">${icon("check-circle")}<div class="request-heading-main"><div class="request-title-line"><span class="request-title">发布包已分享</span><span class="status-badge success">completed</span></div><p class="request-subtitle">完整会话确认已完成；目标 workspace 已接收同一发布包。</p></div></div>${renderRoute(share.sourceRole, share.targetName, share.targetSnapshot, access)}<div class="detail-grid"><div class="detail-item"><span class="detail-label">Request ID</span><span class="detail-value"><code>${share.id}</code></span></div><div class="detail-item"><span class="detail-label">执行结果</span><span class="detail-value">同一 request 返回同一结果</span></div>${renderHashDetails()}</div>${share.duplicate ? `<div class="inline-info">${icon("check", "icon-small")}<span>重复提交已幂等返回原 request；没有重复复制或生成第二份分享记录。</span></div>` : ""}<div class="request-actions"><span class="action-note">请求已完成，确认按钮锁定。重复确认只返回原结果，不会再次执行。</span><button class="btn btn-primary" type="button" disabled>${icon("check", "icon-small")}已确认分享</button></div></div>`;
+      }
+      if (share.status === "cancelled") {
+        return `<div class="request-card neutral"><div class="request-heading">${icon("close")}<div class="request-heading-main"><div class="request-title-line"><span class="request-title">分享请求已取消</span><span class="status-badge neutral">cancelled</span></div><p class="request-subtitle">未执行分享。可重新发起；新请求仍需完整会话确认。</p></div></div><div class="request-actions"><button class="btn btn-primary" type="button" data-action="retry-share">${icon("refresh", "icon-small")}重新发起</button></div></div>`;
+      }
+      const notfound = share.status === "notfound";
+      const packageMissing = share.status === "package404";
+      const title = packageMissing ? "发布包不可访问" : notfound ? "目标 Workspace 不可访问" : share.status === "blocked" ? "当前角色只能读取" : "确认被拒绝：权限已降级";
+      const status = packageMissing || notfound ? "404" : share.status === "blocked" ? "viewer · read only" : "403";
+      const explanation = packageMissing
+        ? "指定发布包不存在或已不可访问。未创建 Share request，也没有 target 写入。"
+        : notfound
+          ? share.initialError ? "目标不存在或当前用户不可访问。统一返回 404，未创建 Share request。" : "确认时实时鉴权返回 404。目标可能已撤权或不存在；未执行分享，既有请求已失效。"
+          : share.status === "blocked" ? `你在 ${share.targetName} 的 effective_role=viewer，只能读取。需要 editor 才能创建请求；Agent 没有创建任何待确认记录。` : "目标 effective_role 已从 editor 降为 viewer。确认时没有沿用请求快照，未执行分享。";
+      return `<div class="request-card ${share.status === "blocked" ? "neutral" : "error"}"><div class="request-heading">${icon(share.status === "blocked" ? "visibility" : "error")}<div class="request-heading-main"><div class="request-title-line"><span class="request-title">${title}</span><span class="status-badge ${share.status === "blocked" ? "neutral" : "error"}">${status}</span></div><p class="request-subtitle">${explanation}</p></div></div>${share.initialError ? "" : renderRoute(share.sourceRole, share.targetName, share.targetSnapshot, access)}<div class="request-actions"><span class="action-note">拒绝路径零分享、零 revision、零目标运行副作用。</span><button class="btn btn-outline" type="button" data-action="read-target" data-target-id="${share.targetId}" ${access.status === "ok" ? "" : "disabled"}>${icon("visibility", "icon-small")}返回只读</button><button class="btn btn-primary" type="button" data-action="retry-share">${icon("refresh", "icon-small")}重新检查</button></div></div>`;
+    }
+
+    function renderShare() {
+      const share = state.share;
+      let html = `<div class="bubble-user">${queryOr(`把「${packageInfo.name} ${packageInfo.version}」从当前 Home 分享到「${targetBase().name}」。`)}</div>`;
+      if (share.status === "blocked") {
+        html += '<div class="bubble-agent">我已核对目标权限。viewer 可以读取，但不能创建 Share request；这次不会生成待确认记录。</div>';
+        html += renderTool("create_action_request · share", "failed", "目标实时角色 viewer · request 未创建");
+      } else if (share.status === "notfound" && share.initialError) {
+        html += '<div class="bubble-agent">目标 workspace 当前不可访问。我无法确认它是否存在，也不会创建请求。</div>';
+        html += renderTool("create_action_request · share", "failed", "404 Workspace not found · request 未创建");
+      } else if (share.status === "package404") {
+        html += '<div class="bubble-agent">指定发布包读取失败。我没有创建一个缺少内容身份的分享请求。</div>';
+        html += renderTool("get_release_package", "failed", "404 Release package not found · request 未创建");
+      } else {
+        html += '<div class="bubble-agent">我已核对源、目标和发布包内容身份，并创建待确认请求。Agent 不会直接分享；请核对两个哈希后通过完整登录会话确认。</div>';
+        html += renderTool("create_action_request · share", share.status === "pending" ? "success" : share.status === "shared" ? "success" : "failed", share.id ? `${share.id} · ${share.status === "shared" ? "confirmed" : share.status === "pending" ? "pending" : "rejected"}` : "未创建 request");
+      }
+      html += share.status === "pending" ? renderSharePending(share) : renderShareTerminal(share);
+      if (share.status === "shared") html += '<div class="status-line success">完整会话已确认 · confirmer=林然 · 同一 request 已完成</div>';
+      return html;
+    }
+
+    function renderRunCreatePending(run) {
+      const access = targetAccess(run.targetId);
+      const changed = access.role !== run.targetSnapshot || access.status !== "ok";
+      return `<div class="request-card pending">
+        <div class="request-heading">${icon("play")}<div class="request-heading-main"><div class="request-title-line"><span class="request-title">第 1 次确认 · 创建运行计划</span><span class="request-kind">run_create</span><span class="status-badge">awaiting_confirmation</span></div><p class="request-subtitle">此步只申请进入 planning；不会创建 items、jobs 或启动执行。</p></div></div>
+        ${renderRoute(run.sourceRole, run.targetName, run.targetSnapshot, access)}
+        <div class="detail-grid">
+          <div class="detail-item full"><span class="detail-label">输入发布包</span><span class="detail-value">${packageInfo.name} · ${packageInfo.version}</span></div>
+          ${renderHashDetails()}
+          <div class="detail-item"><span class="detail-label">Request ID</span><span class="detail-value"><code>${run.id}</code></span></div>
+          <div class="detail-item"><span class="detail-label">请求规模</span><span class="detail-value">6 个通用条目 · 标准参数</span></div>
+        </div>
+        ${changed ? `<div class="inline-warning">${icon("warning", "icon-small")}<span>目标权限已变为 ${access.role || "不可访问"}。第一次确认会重新鉴权，失败时不会进入 planning。</span></div>` : ""}
+        ${run.duplicate ? `<div class="inline-info">${icon("check", "icon-small")}<span>重复 run_create 已复用 <code>${run.id}</code>；没有重复启动 planning。</span></div>` : ""}
+        <div class="inline-info">${icon("info", "icon-small")}<span>第一次确认后才生成 items 预览；第二次确认前不会恢复运行。</span></div>
+        <div class="request-actions"><span class="action-note">重复 run_create 使用同一 idempotency 身份，planning 最多启动一次。</span><button class="btn btn-danger" type="button" data-action="cancel-run">取消请求</button><button class="btn btn-primary" type="button" data-action="open-run-create-confirm">${icon("lock", "icon-small")}确认并生成计划</button></div>
+      </div>`;
+    }
+
+    function renderRunFirstConfirmed(run) {
+      return `<div class="request-card success"><div class="request-heading">${icon("check-circle")}<div class="request-heading-main"><div class="request-title-line"><span class="request-title">第 1 次确认已完成</span><span class="request-kind">run_create</span><span class="status-badge success">confirmed</span></div><p class="request-subtitle"><code>${run.id}</code> · 完整会话 confirmer=林然</p></div></div><div class="inline-info">${icon("check", "icon-small")}<span>确认仅启动 planning。重复第一次确认会返回同一状态，不会再次 planning 或创建 job。</span></div></div>`;
+    }
+
+    function renderPlanning(run) {
+      return `<div class="planning-card"><div class="planning-heading"><span class="spinner"></span><span>planning · 正在生成执行计划</span><span class="status-badge running">planning</span></div><p>正在解析通用输入并冻结 items 预览。此时尚未创建 job，也不能进行第二次确认。</p><ol class="planning-steps"><li>${icon("check", "icon-small")}请求已确认</li><li><span class="spinner"></span>生成 items</li><li>${icon("schedule", "icon-small")}等待内容哈希</li></ol>${state.dataState === "slowPlanning" ? `<div class="request-actions"><span class="action-note">原型控制：慢 planning 保持等待，不会在定时后跳过确认。</span><button class="btn btn-outline btn-small" type="button" data-action="complete-planning">完成 planning（原型）</button></div>` : '<div class="status-line">正常场景会自动完成 planning；请等待 items 预览出现</div>'}</div>`;
+    }
+
+    function renderItemsPreview(run) {
+      const pageSize = 3;
+      const pageCount = Math.ceil(run.itemsTotal / pageSize);
+      const start = run.itemsPage * pageSize;
+      const visible = items.slice(start, start + pageSize);
+      return `<div class="preview-section">
+        <div class="preview-heading">${icon("list", "icon-small")}<strong>Items 预览</strong><span>通用条目 · 不含业务模板</span><span class="status-badge neutral">items_total=${run.itemsTotal}</span></div>
+        <div class="items-table-wrap"><table class="items-table"><thead><tr><th>条目</th><th>来源 Job</th><th>冻结参数</th><th>输入校验</th></tr></thead><tbody>${visible.map((item) => `<tr><td><code>${item.id}</code></td><td><code>${item.source}</code></td><td>${item.params}</td><td><code>${item.hash}</code></td></tr>`).join("")}</tbody></table></div>
+        <div class="pagination"><span>第 ${start + 1}–${Math.min(start + pageSize, run.itemsTotal)} 条 / 共 ${run.itemsTotal} 条</span><button class="btn btn-outline btn-small" type="button" aria-label="上一页 items" data-action="items-prev" ${run.itemsPage === 0 ? "disabled" : ""}>${icon("chevron-left", "icon-small")}上一页</button><button class="btn btn-outline btn-small" type="button" aria-label="下一页 items" data-action="items-next" ${run.itemsPage >= pageCount - 1 ? "disabled" : ""}>下一页${icon("chevron-right", "icon-small")}</button></div>
+      </div>`;
+    }
+
+    function renderRunSecondGate(run) {
+      const access = targetAccess(run.targetId);
+      const changed = access.role !== run.targetSnapshot || access.status !== "ok";
+      if (run.status === "running") {
+        return `<div class="request-card success"><div class="request-heading">${icon("check-circle")}<div class="request-heading-main"><div class="request-title-line"><span class="request-title">第 2 次确认已完成 · 运行已继续</span><span class="request-kind">run_expansion_resume</span><span class="status-badge running">running</span></div><p class="request-subtitle"><code>${run.runId}</code> · 已按冻结预览恢复执行</p></div></div>${renderItemsPreview(run)}<div class="detail-grid"><div class="detail-item full"><span class="detail-label">已绑定 Preview content SHA-256</span><span class="detail-value"><code>${run.previewHash}</code></span></div><div class="detail-item"><span class="detail-label">已绑定 items_total</span><span class="detail-value"><code>${run.itemsTotal}</code></span></div><div class="detail-item"><span class="detail-label">Resume request</span><span class="detail-value"><code>${run.resumeId}</code></span></div></div>${run.duplicate ? `<div class="inline-info">${icon("check", "icon-small")}<span>重复确认已返回 <code>${run.runId}</code>；没有新增 items 或 jobs。</span></div>` : ""}<div class="request-actions"><span class="action-note">第二次确认已锁定。重复 resume 幂等返回同一 run，不会再次执行。</span><button class="btn btn-primary" type="button" disabled>${icon("check", "icon-small")}已确认并继续</button></div></div>`;
+      }
+      if (run.status === "resume_denied" || run.status === "resume_notfound") {
+        const notfound = run.status === "resume_notfound";
+        return `<div class="request-card error"><div class="request-heading">${icon("error")}<div class="request-heading-main"><div class="request-title-line"><span class="request-title">第 2 次确认被拒绝</span><span class="request-kind">run_expansion_resume</span><span class="status-badge error">${notfound ? "404" : "403"}</span></div><p class="request-subtitle">${notfound ? "确认时目标已撤权或不存在；实时鉴权返回 404。" : "确认时目标 effective_role 已降为 viewer；请求快照不能替代当前权限。"} 未恢复运行，未创建 job。</p></div></div>${renderItemsPreview(run)}<div class="detail-grid"><div class="detail-item full"><span class="detail-label">拒绝的 Preview content SHA-256</span><span class="detail-value"><code>${run.previewHash}</code></span></div><div class="detail-item"><span class="detail-label">items_total</span><span class="detail-value"><code>${run.itemsTotal}</code></span></div><div class="detail-item"><span class="detail-label">当前目标角色</span><span class="detail-value">${access.role || "不可访问"}</span></div></div><div class="request-actions"><span class="action-note">权限恢复后需要重新检查计划；不会自动重放刚才的确认。</span><button class="btn btn-outline" type="button" data-action="retry-run">${icon("refresh", "icon-small")}重新检查</button></div></div>`;
+      }
+      return `<div class="request-card waiting"><div class="request-heading">${icon("schedule")}<div class="request-heading-main"><div class="request-title-line"><span class="request-title">第 2 次确认 · 按预览继续运行</span><span class="request-kind">run_expansion_resume</span><span class="status-badge">awaiting_confirmation</span></div><p class="request-subtitle">Planning 已完成。请逐项核对预览、内容哈希与条目总数；确认后才恢复执行。</p></div></div>${renderRoute(run.sourceRole, run.targetName, run.targetSnapshot, access)}${renderItemsPreview(run)}<div class="detail-grid"><div class="detail-item full"><span class="detail-label">Preview content SHA-256</span><span class="detail-value"><code>${run.previewHash}</code></span></div><div class="detail-item"><span class="detail-label">items_total</span><span class="detail-value"><code>${run.itemsTotal}</code></span></div><div class="detail-item"><span class="detail-label">Resume request</span><span class="detail-value"><code>${run.resumeId}</code></span></div></div>${changed ? `<div class="inline-warning">${icon("warning", "icon-small")}<span>目标权限已从 ${run.targetSnapshot} 变为 ${access.role || "不可访问"}。第二次确认将重新鉴权并拒绝，不会恢复执行。</span></div>` : ""}<div class="inline-info">${icon("lock", "icon-small")}<span>第二次确认同时绑定 preview content hash 与 <code>items_total=${run.itemsTotal}</code>；翻页只改变查看位置，不改变冻结内容。</span></div><div class="request-actions"><span class="action-note">此步之前没有目标 job。确认在途时按钮与关闭渠道都会锁定，防止双提交。</span><button class="btn btn-primary" type="button" data-action="open-run-resume-confirm">${icon("lock", "icon-small")}确认并继续运行</button></div></div>`;
+    }
+
+    function renderRunCreateError(run) {
+      const access = targetAccess(run.targetId);
+      if (run.status === "cancelled") {
+        return `<div class="request-card neutral"><div class="request-heading">${icon("close")}<div class="request-heading-main"><div class="request-title-line"><span class="request-title">运行请求已取消</span><span class="status-badge neutral">cancelled</span></div><p class="request-subtitle">第一次确认前取消，未进入 planning，也未创建 job。</p></div></div><div class="request-actions"><button class="btn btn-primary" type="button" data-action="retry-run">${icon("refresh", "icon-small")}重新发起</button></div></div>`;
+      }
+      const blocked = run.status === "blocked";
+      const notfound = run.status === "notfound";
+      const title = blocked ? "当前角色只能读取" : notfound ? "目标 Workspace 不可访问" : "第 1 次确认被拒绝：权限已降级";
+      const description = blocked
+        ? `你在 ${run.targetName} 的 effective_role=viewer，不能创建 run_create 请求。未进入 planning。`
+        : notfound
+          ? run.initialError ? "目标不存在或当前用户不可访问。统一返回 404，未创建 run_create 请求。" : "第一次确认时实时鉴权返回 404。未进入 planning，也未创建 job。"
+          : "目标 effective_role 已从 editor 降为 viewer。未进入 planning，也未创建 job。";
+      return `<div class="request-card ${blocked ? "neutral" : "error"}"><div class="request-heading">${icon(blocked ? "visibility" : "error")}<div class="request-heading-main"><div class="request-title-line"><span class="request-title">${title}</span><span class="status-badge ${blocked ? "neutral" : "error"}">${blocked ? "viewer · read only" : notfound ? "404" : "403"}</span></div><p class="request-subtitle">${description}</p></div></div>${run.initialError || blocked ? "" : renderRoute(run.sourceRole, run.targetName, run.targetSnapshot, access)}<div class="request-actions"><span class="action-note">拒绝路径没有 planning、items 或 jobs。</span><button class="btn btn-outline" type="button" data-action="retry-run">${icon("refresh", "icon-small")}重新检查</button></div></div>`;
+    }
+
+    function renderRun() {
+      const run = state.run;
+      let html = `<div class="bubble-user">${queryOr(`用「${packageInfo.name} ${packageInfo.version}」在「${targetBase().name}」处理 6 个条目，参数按标准配置。`)}</div>`;
+      if (["blocked", "notfound", "create_denied", "cancelled"].includes(run.status)) {
+        const initialBlocked = run.status === "blocked" || (run.status === "notfound" && run.initialError);
+        html += initialBlocked
+          ? `<div class="bubble-agent">我已核对目标权限，当前不能创建 run_create 请求。不会进入 planning。</div>${renderTool("create_action_request · run_create", "failed", run.status === "blocked" ? "viewer 只读 · request 未创建" : "404 Workspace not found · request 未创建")}`
+          : `<div class="bubble-agent">第一次确认没有通过或请求已取消；planning 尚未启动。</div>${renderTool("create_action_request · run_create", "failed", "确认未通过 · 零 planning 副作用")}`;
+        return html + renderRunCreateError(run);
+      }
+      html += '<div class="bubble-agent">我会把运行拆成两道人工门：第一次确认只生成计划；你核对通用 items 预览后，第二次确认才恢复执行。</div>';
+      html += renderTool("create_action_request · run_create", run.status === "pending" ? "success" : "success", `${run.id} · ${run.status === "pending" ? "pending" : "confirmed"}`);
+      if (run.status === "pending") return html + renderRunCreatePending(run);
+      html += renderRunFirstConfirmed(run);
+      if (run.status === "planning") {
+        html += '<div class="bubble-agent">第一次确认已记录。我现在只生成计划与预览，还不会创建目标 job。</div>';
+        return html + renderPlanning(run);
+      }
+      html += run.status === "running"
+        ? '<div class="bubble-agent">第二次确认已绑定冻结预览与 6 个条目，运行已继续。重复确认不会新增 job。</div>'
+        : run.status === "resume_denied" || run.status === "resume_notfound"
+          ? '<div class="bubble-agent">第二次确认时权限已变化，因此没有恢复运行。冻结预览仅保留用于核对。</div>'
+          : '<div class="bubble-agent">计划已生成，当前为 awaiting_confirmation。请检查 6 个通用条目；翻页不会改变用于第二次确认的内容哈希。</div>';
+      return html + renderRunSecondGate(run);
+    }
+
+    function renderBackground() {
+      const panel = $("background-panel");
+      const run = state.run;
+      if (!run || !["planning", "awaiting_confirmation", "running", "resume_denied", "resume_notfound"].includes(run.status)) {
+        panel.innerHTML = `<div class="empty-state">${icon("schedule")}<strong>暂无后台任务</strong><span>Run 第一次确认后，planning 会出现在这里。<br>待人工确认不等于已经在执行。</span></div>`;
+        return;
+      }
+      const statusLabel = run.status === "planning" ? "planning" : run.status === "awaiting_confirmation" ? "awaiting_confirmation" : run.status === "running" ? "running" : "permission_rejected";
+      const statusClass = run.status === "running" || run.status === "planning" ? "running" : run.status.includes("denied") || run.status.includes("notfound") ? "error" : "";
+      panel.innerHTML = `<p class="background-summary">后台任务只反映计划与执行状态；人工确认仍在对话中完成，不会在这里自动批准。</p><div class="background-task"><div class="background-task-heading">${icon("play")}<strong>${run.targetName} · 标准内容处理包 v12</strong><span class="status-badge ${statusClass}">${statusLabel}</span></div><p><code>${run.id}</code><br>${run.status === "planning" ? "正在生成 items；尚未创建 job。" : run.status === "awaiting_confirmation" ? `items_total=${run.itemsTotal} · 等待第二次人工确认。` : run.status === "running" ? `${run.runId} · 已按 ${run.itemsTotal} 个冻结条目继续执行。` : "权限变化导致确认拒绝；未恢复执行。"}</p><div class="request-actions"><button class="btn btn-outline btn-small" type="button" data-action="tab" data-tab="chat">返回对话核对</button></div></div>`;
+    }
+
+    function dialogMetaRow(label, value, isCode = false) {
+      return `<div class="dialog-meta-row"><span class="dialog-meta-label">${label}</span><span class="dialog-meta-value">${isCode ? `<code>${value}</code>` : value}</span></div>`;
+    }
+
+    function currentRoleSentence(access) {
+      if (access.status !== "ok") return "不可访问（确认将返回 404）";
+      return `${access.role}${access.role === "viewer" ? "（确认将返回 403）" : ""}`;
+    }
+
+    function renderDialog() {
+      if (!state.modal) {
+        $("dialog-root").innerHTML = "";
+        return;
+      }
+      const isShare = state.modal === "share";
+      const isCreate = state.modal === "run-create";
+      const flow = isShare ? state.share : state.run;
+      if (!flow) return;
+      const access = targetAccess(flow.targetId);
+      const title = isShare ? "确认跨 Workspace 分享" : isCreate ? "第 1 次确认 · 生成运行计划" : "第 2 次确认 · 按预览继续运行";
+      const intro = isShare
+        ? "确认后才会把指定发布包分享到目标 workspace。Agent 不能代替你确认。"
+        : isCreate
+          ? "确认后只进入 planning 并生成 items 预览；此步不会创建目标 job。"
+          : "确认后按下列冻结预览恢复运行。内容哈希或条目总数不一致时应拒绝，而不是自动接受新计划。";
+      let meta = dialogMetaRow("源 · 权限", `产品资料中心 · ${flow.sourceRole}`)
+        + dialogMetaRow("目标 · 请求时权限", `${flow.targetName} · ${flow.targetSnapshot}`)
+        + dialogMetaRow("目标 · 当前实时权限", currentRoleSentence(access))
+        + dialogMetaRow("发布包", `${packageInfo.name} · ${packageInfo.version}`)
+        + dialogMetaRow("Package SHA-256", packageInfo.packageHash, true)
+        + dialogMetaRow("Manifest SHA-256", packageInfo.manifestHash, true);
+      if (isShare) meta += dialogMetaRow("Request / Idempotency", `${flow.id} · ${flow.idempotency}`, true);
+      if (isCreate) meta += dialogMetaRow("run_create request", flow.id, true) + dialogMetaRow("确认后的状态", "planning（不是 running）");
+      if (!isShare && !isCreate) meta += dialogMetaRow("Preview content SHA-256", flow.previewHash, true) + dialogMetaRow("items_total", String(flow.itemsTotal), true) + dialogMetaRow("Resume request", flow.resumeId, true);
+      const primaryAction = isShare ? "confirm-share" : isCreate ? "confirm-run-create" : "confirm-run-resume";
+      const primaryLabel = isShare ? "确认分享" : isCreate ? "确认并生成计划" : "确认并继续运行";
+      $("dialog-root").innerHTML = `<div class="dialog-backdrop"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-intro">
+        <h3 class="dialog-title" id="dialog-title">${title}</h3>
+        <div class="dialog-content"><p class="dialog-intro" id="dialog-intro">${intro}</p><div class="session-identity">${icon("person")}<span>完整登录会话：<strong>林然</strong><br>仅确认这一条 request · 不扩展到后续操作</span></div><div class="dialog-meta">${meta}</div>${access.status !== "ok" || access.role === "viewer" ? `<div class="inline-warning">${icon("warning", "icon-small")}<span>当前权限已不满足确认条件。你仍可提交以演练服务端重新鉴权；预期拒绝且零写入。</span></div>` : `<div class="inline-info">${icon("lock", "icon-small")}<span>提交时在完整会话中重新检查源/目标权限、请求状态与内容哈希；在途期间禁止重复确认和关闭。</span></div>`}</div>
+        <div class="dialog-actions"><button class="btn btn-outline" type="button" data-action="close-modal" ${state.inFlight ? "disabled" : ""}>返回</button><button class="btn btn-primary" type="button" data-action="${primaryAction}" ${state.inFlight ? "disabled" : ""}>${state.inFlight ? '<span class="spinner"></span>确认中…' : `${icon("lock", "icon-small")}${primaryLabel}`}</button></div>
+      </section></div>`;
+      window.requestAnimationFrame(() => $("dialog-root").querySelector("[data-action='close-modal']")?.focus());
+    }
+
+    function render() {
+      renderControls();
+      renderWorkspaces();
+      $("prototype-frame").classList.toggle("mobile", state.viewport === "mobile");
+      $("app").classList.toggle("drawer-open", state.drawer);
+      $("home-chip-label").textContent = `Home · ${homeRole()}`;
+      document.querySelectorAll("[data-tab]").forEach((button) => {
+        if (!button.classList.contains("tab")) return;
+        const active = button.dataset.tab === state.view;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-selected", String(active));
+      });
+      const messages = $("messages");
+      messages.innerHTML = state.scenario === "discover" ? renderDiscover() : state.scenario === "share" ? renderShare() : renderRun();
+      messages.style.display = state.view === "chat" ? "flex" : "none";
+      $("background-panel").style.display = state.view === "tasks" ? "flex" : "none";
+      $("composer-area").style.display = state.view === "chat" ? "block" : "none";
+      $("task-count").textContent = state.run && ["planning", "awaiting_confirmation", "running", "resume_denied", "resume_notfound"].includes(state.run.status) ? "1" : "0";
+      renderBackground();
+      renderDialog();
+      renderToast();
+      if (state.scrollOnRender) {
+        state.scrollOnRender = false;
+        window.requestAnimationFrame(() => { messages.scrollTop = messages.scrollHeight; });
+      }
+    }
+
+    function completePlanning() {
+      if (!state.run || state.run.status !== "planning") return;
+      window.clearTimeout(planningTimer);
+      state.run.status = "awaiting_confirmation";
+      state.run.itemsPage = 0;
+      state.scrollOnRender = true;
+      render();
+      showToast("Planning 已完成：items_total=6，等待第二次人工确认");
+    }
+
+    function schedulePlanning() {
+      window.clearTimeout(planningTimer);
+      if (state.dataState === "slowPlanning") return;
+      planningTimer = window.setTimeout(completePlanning, 1200);
+    }
+
+    function finishConfirmation() {
+      state.inFlight = false;
+      state.modal = null;
+      state.scrollOnRender = true;
+    }
+
+    function confirmShare() {
+      if (state.inFlight || !state.share || state.share.status !== "pending") return;
+      const request = state.share;
+      state.inFlight = true;
+      render();
+      confirmTimer = window.setTimeout(() => {
+        if (state.share !== request || request.status !== "pending") return;
+        const access = targetAccess(request.targetId);
+        if (access.status !== "ok") request.status = "notfound";
+        else if (!canRequest(access.role)) request.status = "denied";
+        else request.status = "shared";
+        finishConfirmation();
+        render();
+        showToast(request.status === "shared" ? `分享完成 · ${request.id}` : request.status === "notfound" ? "确认被拒绝：Workspace not found（404），未分享" : "确认被拒绝：目标已降为 viewer（403），未分享");
+      }, 700);
+    }
+
+    function confirmRunCreate() {
+      if (state.inFlight || !state.run || state.run.status !== "pending") return;
+      const request = state.run;
+      state.inFlight = true;
+      render();
+      confirmTimer = window.setTimeout(() => {
+        if (state.run !== request || request.status !== "pending") return;
+        const access = targetAccess(request.targetId);
+        if (access.status !== "ok") request.status = "notfound";
+        else if (!canRequest(access.role)) request.status = "create_denied";
+        else request.status = "planning";
+        finishConfirmation();
+        render();
+        if (request.status === "planning") {
+          schedulePlanning();
+          showToast("第一次确认完成：仅进入 planning，尚未创建 job");
+        } else {
+          showToast(request.status === "notfound" ? "确认被拒绝：Workspace not found（404），未 planning" : "确认被拒绝：目标已降为 viewer（403），未 planning");
+        }
+      }, 700);
+    }
+
+    function confirmRunResume() {
+      if (state.inFlight || !state.run || state.run.status !== "awaiting_confirmation") return;
+      const request = state.run;
+      state.inFlight = true;
+      render();
+      confirmTimer = window.setTimeout(() => {
+        if (state.run !== request || request.status !== "awaiting_confirmation") return;
+        const access = targetAccess(request.targetId);
+        if (access.status !== "ok") request.status = "resume_notfound";
+        else if (!canRequest(access.role)) request.status = "resume_denied";
+        else request.status = "running";
+        finishConfirmation();
+        render();
+        showToast(request.status === "running" ? `第二次确认完成 · ${request.runId} 已继续，共 6 个条目` : request.status === "resume_notfound" ? "确认被拒绝：Workspace not found（404），未恢复运行" : "确认被拒绝：目标已降为 viewer（403），未恢复运行");
+      }, 700);
+    }
+
+    function refreshWorkspaces() {
+      window.clearTimeout(refreshTimer);
+      state.scenario = "discover";
+      state.share = null;
+      state.run = null;
+      state.readTarget = null;
+      state.dataState = "slow";
+      state.view = "chat";
+      state.drawer = false;
+      render();
+      refreshTimer = window.setTimeout(() => {
+        if (state.scenario !== "discover") return;
+        state.dataState = "normal";
+        render();
+        showToast("Workspace 与 effective_role 已按当前用户重新加载");
+      }, 1200);
+    }
+
+    function duplicateCurrent() {
+      const flow = state.scenario === "share" ? state.share : state.run;
+      if (!flow || !flow.id) return;
+      flow.duplicate = true;
+      state.scrollOnRender = true;
+      render();
+      if (state.scenario === "share") {
+        showToast(`幂等返回 ${flow.id} · 未创建重复 Share request`);
+      } else if (flow.status === "running") {
+        showToast(`重复确认幂等返回 ${flow.runId} · 未新增 items 或 jobs`);
+      } else {
+        showToast(`幂等返回 ${flow.id} · 未重复启动 planning`);
+      }
+    }
+
+    document.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-action]");
+      if (!button || button.disabled) return;
+      const action = button.dataset.action;
+      if (action === "scenario") startScenario(button.dataset.scenario);
+      else if (action === "reset") {
+        clearFlowTimers();
+        state = initialState();
+        $("composer-input").value = "";
+        render();
+        showToast("原型已重置为普通成员 · target editor · 桌面视口");
+      } else if (action === "viewport") return;
+      else if (action === "open-drawer") { state.drawer = true; render(); }
+      else if (action === "close-drawer") { state.drawer = false; render(); }
+      else if (action === "tab") { state.view = button.dataset.tab; render(); }
+      else if (action === "back") showToast("原型保持在当前 Studio 页面");
+      else if (action === "session-info") showToast("会话绑定 Home=产品资料中心；target 必须每次显式指定");
+      else if (action === "new-chat") { startScenario("discover"); $("composer-input").value = ""; showToast("已新建演示对话"); }
+      else if (action === "refresh-workspaces" || action === "retry-workspaces") refreshWorkspaces();
+      else if (action === "select-target" || action === "read-target" || action === "request-target") {
+        const id = button.dataset.targetId;
+        const target = targetBase(id);
+        state.selectedTarget = id;
+        state.targetRole = state.userKind === "admin" ? "admin" : target.baseRole;
+        if (action === "select-target") {
+          startScenario(state.scenario);
+          showToast(`已选择 target=${target.name}`);
+        } else if (action === "read-target") {
+          startScenario("discover");
+          state.readTarget = id;
+          render();
+          showToast(`已读取 ${target.name} 的 active workflow（只读）`);
+        } else {
+          startScenario("share");
+        }
+      } else if (action === "open-share-confirm") { state.modal = "share"; render(); }
+      else if (action === "open-run-create-confirm") { state.modal = "run-create"; render(); }
+      else if (action === "open-run-resume-confirm") { state.modal = "run-resume"; render(); }
+      else if (action === "close-modal") { if (!state.inFlight) { state.modal = null; render(); } }
+      else if (action === "confirm-share") confirmShare();
+      else if (action === "confirm-run-create") confirmRunCreate();
+      else if (action === "confirm-run-resume") confirmRunResume();
+      else if (action === "cancel-share") { if (state.share?.status === "pending") { state.share.status = "cancelled"; state.scrollOnRender = true; render(); showToast("Share request 已取消，未分享"); } }
+      else if (action === "cancel-run") { if (state.run?.status === "pending") { state.run.status = "cancelled"; state.scrollOnRender = true; render(); showToast("run_create 已取消，未进入 planning"); } }
+      else if (action === "retry-share") { const attempt = (state.share?.attempt ?? 0) + 1; state.dataState = "normal"; state.share = makeShare(attempt); state.scrollOnRender = true; render(); showToast("已生成新的 request 与 idempotency key；不会复用已终结请求"); }
+      else if (action === "retry-run") { const attempt = (state.run?.attempt ?? 0) + 1; state.dataState = "normal"; state.run = makeRun(attempt); state.scrollOnRender = true; render(); showToast("已生成新的 run_create request；仍需两道人工确认"); }
+      else if (action === "complete-planning") completePlanning();
+      else if (action === "items-prev") { if (state.run && state.run.itemsPage > 0) { state.run.itemsPage -= 1; render(); } }
+      else if (action === "items-next") { if (state.run && state.run.itemsPage < 1) { state.run.itemsPage += 1; render(); } }
+      else if (action === "duplicate") duplicateCurrent();
+    });
+
+    $("dialog-root").addEventListener("click", (event) => {
+      if (event.target.classList.contains("dialog-backdrop") && !state.inFlight) {
+        state.modal = null;
+        render();
+      }
+    });
+
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && state.modal && !state.inFlight) {
+        state.modal = null;
+        render();
+      }
+      if (event.key === "Escape" && state.drawer) {
+        state.drawer = false;
+        render();
+      }
+    });
+
+    $("user-kind").addEventListener("change", (event) => {
+      state.userKind = event.target.value;
+      state.targetRole = state.userKind === "admin" ? "admin" : targetBase().baseRole;
+      state.readTarget = null;
+      render();
+      showToast(state.userKind === "admin" ? "已切换全局 admin：发现全部 workspace，target 仍无直接 authoring" : "已切回普通成员：按 membership 计算 viewer / editor");
+    });
+
+    $("target-role").addEventListener("change", (event) => {
+      state.targetRole = event.target.value;
+      state.readTarget = null;
+      render();
+      const label = event.target.value === "viewer" ? "目标已降级为 viewer；已有请求将在确认时拒绝" : event.target.value === "editor" ? "目标已恢复 editor；可重新发起请求" : "目标将统一返回 404；已有请求确认时拒绝";
+      showToast(label);
+    });
+
+    $("data-state").addEventListener("change", (event) => {
+      state.dataState = event.target.value;
+      state.readTarget = null;
+      if (state.scenario === "share") {
+        clearFlowTimers();
+        state.share = makeShare();
+      }
+      if (state.scenario === "run" && state.run?.status === "planning" && state.dataState === "normal") schedulePlanning();
+      state.scrollOnRender = true;
+      render();
+    });
+
+    $("viewport").addEventListener("change", (event) => {
+      state.viewport = event.target.value;
+      state.drawer = false;
+      render();
+    });
+
+    $("composer-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      const input = $("composer-input");
+      const text = input.value.trim();
+      if (!text) {
+        showToast("请输入一个自然语言请求，例如“列出我能访问的 workspace”");
+        input.focus();
+        return;
+      }
+      const scenario = /分享|share/i.test(text) ? "share" : /运行|处理|run/i.test(text) ? "run" : "discover";
+      startScenario(scenario, true);
+      state.customQuery = text;
+      state.customFallback = scenario === "discover" && !/workspace|工作区|权限|列出|哪些/i.test(text);
+      input.value = "";
+      state.scrollOnRender = true;
+      render();
+    });
+
+    render();
+  </script>
+</body>
+</html>
