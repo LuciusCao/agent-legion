@@ -245,7 +245,8 @@ class PackageShareQueries:
             ):
                 return None
             package = conn.execute(
-                "select status, kind, package_manifest_hash from workspace_packages where workspace_id=%s and id=%s and package_manifest_hash=%s for update",
+                "select status, kind, package_manifest_hash, operation_id from workspace_packages"
+                " where workspace_id=%s and id=%s and package_manifest_hash=%s for update",
                 (
                     share["source_workspace_id"],
                     share["source_package_id"],
@@ -253,6 +254,13 @@ class PackageShareQueries:
                 ),
             ).fetchone()
             _require_shareable_package(_one(package))
+            operation_id = str(package["operation_id"] or "")
+            if operation_id:
+                operation = conn.execute(
+                    "select status from job_batch_operations where id=%s", (operation_id,)
+                ).fetchone()
+                if operation is not None and operation["status"] in {"failed", "cancelled"}:
+                    raise ConflictError("Package operation is not available for sharing")
             material_ids = publish_material_intents_tx(
                 conn,
                 str(share["target_workspace_id"]),

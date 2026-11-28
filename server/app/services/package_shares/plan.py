@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any
 
-from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
+from server.app.services.job_errors import ConflictError, InvalidOperationError
 from server.app.services.material_bundles import MAX_BUNDLE_MEMBERS, validate_member_path
 from server.app.services.verified_object_copy import ObjectCopySpec
 
@@ -47,16 +47,6 @@ def request_fingerprint(
     }
     raw = json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
-
-
-def require_shareable_package(package: dict[str, Any] | None) -> dict[str, Any]:
-    if package is None or package.get("kind") != "immutable":
-        raise NotFoundError("Immutable package not found")
-    if package.get("status") not in {"ready", "ready_with_failures"} or not package.get(
-        "package_manifest_hash"
-    ):
-        raise ConflictError("Only a ready immutable package can be shared")
-    return package
 
 
 def _member_path(item: dict[str, Any]) -> str:

@@ -9,6 +9,10 @@ from botocore.exceptions import ClientError
 
 from server.app.storage import ObjectHead
 from tests.fakes.storage import FakeObjectStorage
+from tests.routes.artifact_release.test_release_package_api import (
+    _completion_failure_setup,
+    _package_paths,
+)
 from tests.routes.shared_resources.helpers import create_user
 from tests.services.artifact_release.release_package_helpers import (
     create_job,
@@ -44,8 +48,8 @@ def _ready_package(client, storage: FakeObjectStorage) -> int:
     return int(response.json()["package_id"])
 
 
-def _share_url(package_id: int) -> str:
-    return f"/api/workspaces/{SOURCE_WS}/packages/{package_id}/shares"
+def _share_url(package_id: int, workspace_id: str = SOURCE_WS) -> str:
+    return f"/api/workspaces/{workspace_id}/packages/{package_id}/shares"
 
 
 def test_package_share_api_roundtrip_idempotency_and_provenance(client) -> None:
@@ -166,6 +170,95 @@ def test_cancelled_package_cannot_be_shared(client) -> None:
         assert conn.execute("select count(*) as n from materials").fetchone()["n"] == 0
 
 
+def _failed_ready_package(client, monkeypatch, workspace: str):
+    job_db, _service, feeder, operation, package_id = _completion_failure_setup(
+        client, monkeypatch, workspace
+    )
+
+    def fail_advance(_op_id, **_kwargs):
+        raise RuntimeError("advance failed before commit")
+
+    monkeypatch.setattr(job_db, "advance_job_batch_operation", fail_advance)
+    return job_db, feeder, operation, package_id
+
+
+def _assert_no_new_share_or_target(job_db, package_id: int, response) -> None:
+    assert response.status_code == 409, response.text
+    with job_db.read() as conn:
+        assert conn.execute("select count(*) as n from package_shares").fetchone()["n"] == 0
+        assert conn.execute("select count(*) as n from materials").fetchone()["n"] == 0
+        assert conn.execute("select count(*) as n from material_bundles").fetchone()["n"] == 0
+        assert conn.execute("select count(*) as n from material_provenances").fetchone()["n"] == 0
+        package = conn.execute(
+            "select status, path from workspace_packages where id=%s", (package_id,)
+        ).fetchone()
+    assert package["status"] == "failed"
+    assert package["path"] == ""
+
+
+def test_share_first_after_pre_cleanup_crash_reconciles_failed_operation(
+    client, monkeypatch
+) -> None:
+    workspace = "share-first-pre-cleanup-crash"
+    job_db, feeder, operation, package_id = _failed_ready_package(client, monkeypatch, workspace)
+    monkeypatch.setattr(
+        "server.app.services.job_batch_operations.feeder.fail_package_operation",
+        lambda *_args, **_kwargs: None,
+    )
+    assert feeder.consume_once() is True
+    assert job_db.get_job_batch_operation(operation["id"])["status"] == "failed"
+    assert job_db.get_workspace_package(workspace, package_id)["status"] == "ready"
+    _workspace(client, TARGET_WS)
+    client.app.state.materials_service.storage = client.app.state.job_artifact_objects.storage
+
+    response = client.post(
+        _share_url(package_id, workspace_id=workspace),
+        json={"target_workspace_id": TARGET_WS, "idempotency_key": "share-first-crash"},
+    )
+
+    _assert_no_new_share_or_target(job_db, package_id, response)
+    detail_url, legacy_url, zip_path = _package_paths(client, workspace, package_id)
+    assert client.get(f"{detail_url}/download").status_code == 409
+    assert client.get(legacy_url).status_code == 404
+    assert not zip_path.exists()
+
+
+def test_failed_cleanup_blocks_share_until_no_target_is_published(client, monkeypatch) -> None:
+    workspace = "share-waits-for-failed-cleanup"
+    job_db, feeder, operation, package_id = _failed_ready_package(client, monkeypatch, workspace)
+    cleanup_started = Event()
+    finish_cleanup = Event()
+
+    def blocked_cleanup(*_args, **_kwargs):
+        cleanup_started.set()
+        assert finish_cleanup.wait(timeout=10)
+
+    monkeypatch.setattr(
+        "server.app.services.job_batch_operations.feeder.fail_package_operation", blocked_cleanup
+    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        feeding = pool.submit(feeder.consume_once)
+        assert cleanup_started.wait(timeout=10)
+        assert job_db.get_job_batch_operation(operation["id"])["status"] == "failed"
+        assert job_db.get_workspace_package(workspace, package_id)["status"] == "ready"
+        _workspace(client, TARGET_WS)
+        client.app.state.materials_service.storage = client.app.state.job_artifact_objects.storage
+        sharing = pool.submit(
+            client.post,
+            _share_url(package_id, workspace_id=workspace),
+            json={"target_workspace_id": TARGET_WS, "idempotency_key": "share-waits-cleanup"},
+        )
+        finish_cleanup.set()
+        assert feeding.result(timeout=10) is True
+        response = sharing.result(timeout=10)
+
+    _assert_no_new_share_or_target(job_db, package_id, response)
+    detail_url, legacy_url, zip_path = _package_paths(client, workspace, package_id)
+    assert client.get(f"{detail_url}/download").status_code == 409
+    assert client.get(legacy_url).status_code == 404
+    assert not zip_path.exists()
+
+
 def test_cancel_committed_during_copy_rolls_back_publication(client, monkeypatch) -> None:
     storage = FakeObjectStorage()
     package_id = _ready_package(client, storage)
@@ -206,6 +299,57 @@ def test_cancel_committed_during_copy_rolls_back_publication(client, monkeypatch
     assert receipt.json()["share"]["status"] == "failed"
     assert row["status"] == "failed"
     assert row["error_code"] == "publication_failed"
+
+
+def test_operation_failure_during_active_copy_rolls_back_publication(client, monkeypatch) -> None:
+    workspace = "share-operation-fails-during-copy"
+    job_db, service, _feeder, operation, package_id = _completion_failure_setup(
+        client, monkeypatch, workspace
+    )
+    package_job = job_db.list_release_package_jobs(package_id)[0]
+    service.build_operation_chunk(workspace, package_id, [str(package_job["job_id"])])
+    service.complete_operation(workspace, package_id)
+    assert job_db.get_workspace_package(workspace, package_id)["status"] == "ready"
+    _workspace(client, TARGET_WS)
+    client.app.state.materials_service.storage = client.app.state.job_artifact_objects.storage
+    import importlib
+
+    module = importlib.import_module("server.app.services.package_shares.service")
+    original = module.copy_material_objects
+    copy_started = Event()
+    finish_copy = Event()
+
+    def blocked_copy(*args):
+        copy_started.set()
+        assert finish_copy.wait(timeout=10)
+        return original(*args)
+
+    monkeypatch.setattr(module, "copy_material_objects", blocked_copy)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        sharing = pool.submit(
+            client.post,
+            _share_url(package_id, workspace_id=workspace),
+            json={"target_workspace_id": TARGET_WS, "idempotency_key": "operation-fails-copy"},
+        )
+        assert copy_started.wait(timeout=10)
+        job_db.fail_job_batch_operation(str(operation["id"]), "injected operation failure")
+        finish_copy.set()
+        response = sharing.result(timeout=10)
+
+    assert response.status_code == 409, response.text
+    with job_db.read() as conn:
+        share = conn.execute("select id, status, error_code from package_shares").fetchone()
+        assert conn.execute("select count(*) as n from materials").fetchone()["n"] == 0
+        assert conn.execute("select count(*) as n from material_bundles").fetchone()["n"] == 0
+        assert conn.execute("select count(*) as n from material_provenances").fetchone()["n"] == 0
+    assert share["status"] == "failed"
+    assert share["error_code"] == "publication_failed"
+    package = service.records.reconcile(job_db.get_workspace_package(workspace, package_id))
+    assert package["status"] == "failed"
+    detail_url, legacy_url, zip_path = _package_paths(client, workspace, package_id)
+    assert client.get(f"{detail_url}/download").status_code == 409
+    assert client.get(legacy_url).status_code == 404
+    assert not zip_path.exists()
 
 
 def test_bound_machine_tokens_get_off_allowlist_404_for_share_reads(client) -> None:

@@ -82,6 +82,7 @@ def assemble_router(deps: RouterDeps) -> APIRouter:
         package_shares = PackageSharesService(
             deps.job_db,
             storage_provider=lambda: materials_service.storage,
+            records=deps.job_packages.records,
         )
         router.include_router(create_package_shares_router(package_shares))
     secured(create_packages_router(deps.job_db, deps.settings, deps.job_packages))

@@ -23,7 +23,6 @@ from server.app.services.material_copy_publish import (
 from server.app.services.package_shares.plan import (
     build_share_plan,
     request_fingerprint,
-    require_shareable_package,
     validate_bundle_fanout,
 )
 from server.app.services.package_shares.records import (
@@ -54,10 +53,11 @@ class PackageSharesService:
         storage: ObjectStorage | None = None,
         *,
         storage_provider: Callable[[], ObjectStorage | None] | None = None,
+        records: Any = None,
     ) -> None:
         self._job_db = job_db
         self._queries = PackageShareQueries(job_db)
-        self._storage = storage
+        self._storage, self._records = storage, records
         self._storage_provider = storage_provider
 
     def _require_storage(self) -> ObjectStorage:
@@ -98,7 +98,8 @@ class PackageSharesService:
         package, source_items = self._queries.load_source_package(
             source_workspace_id, source_package_id
         )
-        require_shareable_package(package)
+        if self._records is not None:
+            package = self._records.reconcile(package)
         validate_bundle_fanout(source_items)
         fingerprint = request_fingerprint(
             source_workspace_id=source_workspace_id,
