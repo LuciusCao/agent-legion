@@ -179,7 +179,11 @@ export function ReleasePackageDetails({
           包详情加载失败：{toErrorMessage(contentsQuery.error)}
         </Alert>
       ) : (
-        <ReleasePackageContents jobs={jobs} items={items} />
+        <ReleasePackageContents
+          jobs={jobs}
+          items={items}
+          packageStatus={pkg.package_status}
+        />
       )}
     </div>
   )

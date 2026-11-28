@@ -1,27 +1,38 @@
 import { Alert } from '@mui/material'
 import type {
+  ReleasePackage,
   ReleasePackageItem,
   ReleasePackageJob,
 } from '../../api/releasePackages'
 import { shortHash } from './packagePresentation'
 import {
   isReleasePackageItemFailed,
-  isReleasePackageItemPending,
   isReleasePackageJobFailed,
-  isReleasePackageJobPending,
 } from './releasePackageState'
+import {
+  releasePackageItemState,
+  releasePackageJobState,
+} from './releasePackageRowState'
 import { ReleasePackageJobsTable } from './ReleasePackageJobsTable'
+import { ReleasePackageRowStatus } from './ReleasePackageRowStatus'
 import styles from './ReleasePackages.module.css'
 
 export function ReleasePackageContents({
   jobs,
   items,
+  packageStatus,
 }: {
   jobs: ReleasePackageJob[]
   items: ReleasePackageItem[]
+  packageStatus: ReleasePackage['package_status']
 }) {
   const failedJobs = jobs.filter(isReleasePackageJobFailed)
-  const pendingJobs = jobs.filter(isReleasePackageJobPending)
+  const pendingJobs = jobs.filter(
+    (job) => releasePackageJobState(job, packageStatus) === 'pending'
+  )
+  const unprocessedJobs = jobs.filter(
+    (job) => releasePackageJobState(job, packageStatus) === 'unprocessed'
+  )
   const failedItems = items.filter(isReleasePackageItemFailed)
   return (
     <>
@@ -35,7 +46,13 @@ export function ReleasePackageContents({
           {pendingJobs.length} 个来源 Job 仍在创建，当前状态不是最终失败。
         </Alert>
       )}
-      <ReleasePackageJobsTable jobs={jobs} />
+      {unprocessedJobs.length > 0 && (
+        <Alert severity="info">
+          {unprocessedJobs.length} 个来源 Job 未执行，已随包终止；这不代表这些
+          Job 自身失败。
+        </Alert>
+      )}
+      <ReleasePackageJobsTable jobs={jobs} packageStatus={packageStatus} />
 
       <section>
         <h4>包内 Artifacts</h4>
@@ -51,42 +68,30 @@ export function ReleasePackageContents({
               </tr>
             </thead>
             <tbody>
-              {items.map((item) => (
-                <tr key={item.id}>
-                  <td data-label="Artifact">{item.artifact_name}</td>
-                  <td data-label="来源">
-                    {item.job_id} / {item.node_key}
-                  </td>
-                  <td data-label="版本 / Hash">
-                    <div>{item.artifact_version}</div>
-                    <code title={item.content_hash}>
-                      {shortHash(item.content_hash)}
-                    </code>
-                  </td>
-                  <td data-label="状态">
-                    <strong>
-                      {isReleasePackageItemPending(item)
-                        ? '创建中'
-                        : item.status === 'ready'
-                          ? '已冻结'
-                          : '失败'}
-                    </strong>
-                    {item.status !== 'ready' && (
-                      <span
-                        className={
-                          isReleasePackageItemPending(item)
-                            ? styles.muted
-                            : styles.failureText
-                        }
-                      >
-                        {[item.reason_code, item.message]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {items.map((item) => {
+                const state = releasePackageItemState(item, packageStatus)
+                return (
+                  <tr key={item.id}>
+                    <td data-label="Artifact">{item.artifact_name}</td>
+                    <td data-label="来源">
+                      {item.job_id} / {item.node_key}
+                    </td>
+                    <td data-label="版本 / Hash">
+                      <div>{item.artifact_version}</div>
+                      <code title={item.content_hash}>
+                        {shortHash(item.content_hash)}
+                      </code>
+                    </td>
+                    <td data-label="状态">
+                      <ReleasePackageRowStatus
+                        state={state}
+                        reasonCode={item.reason_code}
+                        message={item.message}
+                      />
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
           {items.length === 0 && (

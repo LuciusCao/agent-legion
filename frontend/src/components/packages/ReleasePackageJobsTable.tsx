@@ -1,12 +1,18 @@
-import type { ReleasePackageJob } from '../../api/releasePackages'
+import type {
+  ReleasePackage,
+  ReleasePackageJob,
+} from '../../api/releasePackages'
 import { shortHash } from './packagePresentation'
-import { isReleasePackageJobPending } from './releasePackageState'
+import { releasePackageJobState } from './releasePackageRowState'
+import { ReleasePackageRowStatus } from './ReleasePackageRowStatus'
 import styles from './ReleasePackages.module.css'
 
 export function ReleasePackageJobsTable({
   jobs,
+  packageStatus,
 }: {
   jobs: ReleasePackageJob[]
+  packageStatus: ReleasePackage['package_status']
 }) {
   return (
     <section>
@@ -22,41 +28,29 @@ export function ReleasePackageJobsTable({
             </tr>
           </thead>
           <tbody>
-            {jobs.map((job) => (
-              <tr key={`${job.seq}-${job.job_id}`}>
-                <td data-label="Job">{job.job_id}</td>
-                <td data-label="Workflow revision">
-                  {job.workflow_revision_id}
-                </td>
-                <td data-label="Workflow Hash">
-                  <code title={job.workflow_definition_hash}>
-                    {shortHash(job.workflow_definition_hash)}
-                  </code>
-                </td>
-                <td data-label="状态与失败原因">
-                  <strong>
-                    {isReleasePackageJobPending(job)
-                      ? '创建中'
-                      : job.status === 'succeeded'
-                        ? '成功'
-                        : '失败'}
-                  </strong>
-                  {(job.reason_code || job.message) && (
-                    <span
-                      className={
-                        isReleasePackageJobPending(job)
-                          ? styles.muted
-                          : styles.failureText
-                      }
-                    >
-                      {[job.reason_code, job.message]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </span>
-                  )}
-                </td>
-              </tr>
-            ))}
+            {jobs.map((job) => {
+              const state = releasePackageJobState(job, packageStatus)
+              return (
+                <tr key={`${job.seq}-${job.job_id}`}>
+                  <td data-label="Job">{job.job_id}</td>
+                  <td data-label="Workflow revision">
+                    {job.workflow_revision_id}
+                  </td>
+                  <td data-label="Workflow Hash">
+                    <code title={job.workflow_definition_hash}>
+                      {shortHash(job.workflow_definition_hash)}
+                    </code>
+                  </td>
+                  <td data-label="状态与失败原因">
+                    <ReleasePackageRowStatus
+                      state={state}
+                      reasonCode={job.reason_code}
+                      message={job.message}
+                    />
+                  </td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
         {jobs.length === 0 && <p className={styles.empty}>没有来源 Job 记录</p>}

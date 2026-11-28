@@ -343,6 +343,138 @@ describe('PackageHistoryDialog', () => {
     ).toBeGreaterThanOrEqual(2)
   })
 
+  it('marks pending rows as unprocessed when a queued package is cancelled', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let pkg = makeReleasePackage({
+      status: 'queued',
+      package_status: 'building',
+      package_manifest_hash: null,
+      succeeded_count: 0,
+      failed_count: 0,
+      shareable: false,
+      updated_at: '2026-11-28T00:00:00Z',
+      finished_at: null,
+    })
+    const jobs = [
+      makeReleasePackageJob({
+        status: 'failed',
+        reason_code: 'build_in_progress',
+        message: 'Package job has not finished building',
+      }),
+    ]
+    const items = [makeReleasePackageItem({ status: 'pending' })]
+    vi.mocked(fetchWorkspacePackages).mockResolvedValue({
+      packages: [makePackageSummary()],
+    })
+    vi.mocked(fetchReleasePackage).mockImplementation(async () => pkg)
+    vi.mocked(fetchAllReleasePackageJobs).mockResolvedValue(jobs)
+    vi.mocked(fetchAllReleasePackageItems).mockResolvedValue(items)
+    renderDialog()
+
+    fireEvent.click(await screen.findByText('发布批次'))
+    expect(await screen.findByText(/build_in_progress/)).toBeInTheDocument()
+    pkg = makeReleasePackage({
+      status: 'cancelled',
+      package_status: 'cancelled',
+      package_manifest_hash: null,
+      succeeded_count: 0,
+      failed_count: 0,
+      shareable: false,
+      updated_at: '2026-11-28T00:02:00Z',
+      finished_at: '2026-11-28T00:02:00Z',
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+
+    expect(await screen.findAllByText('随包终止')).toHaveLength(2)
+    expect(screen.getAllByText('未执行；该行没有独立失败原因。')).toHaveLength(
+      2
+    )
+    expect(screen.queryByText(/build_in_progress/)).not.toBeInTheDocument()
+    expect(screen.queryByText('创建中')).not.toBeInTheDocument()
+    expect(screen.queryByText(/未能完整打包/)).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/个 artifact 未写入发布包/)
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByText('成功 / 失败 Jobs').nextElementSibling
+    ).toHaveTextContent('0 / 0')
+  })
+
+  it('preserves real results while operation-failed terminates pending rows', async () => {
+    vi.mocked(fetchWorkspacePackages).mockResolvedValue({
+      packages: [makePackageSummary()],
+    })
+    vi.mocked(fetchReleasePackage).mockResolvedValue(
+      makeReleasePackage({
+        status: 'failed',
+        package_status: 'failed',
+        package_manifest_hash: null,
+        succeeded_count: 1,
+        failed_count: 1,
+        shareable: false,
+        error_message: 'Operation failed before all jobs completed',
+        updated_at: '2026-11-28T00:02:00Z',
+        finished_at: '2026-11-28T00:02:00Z',
+      })
+    )
+    vi.mocked(fetchAllReleasePackageJobs).mockResolvedValue([
+      makeReleasePackageJob({ job_id: 'success-job', seq: 0 }),
+      makeReleasePackageJob({
+        job_id: 'failed-job',
+        seq: 1,
+        status: 'failed',
+        reason_code: 'snapshot_write_failed',
+        message: 'Snapshot write failed',
+      }),
+      makeReleasePackageJob({
+        job_id: 'unprocessed-job',
+        seq: 2,
+        status: 'failed',
+        reason_code: 'build_in_progress',
+        message: 'Package job has not finished building',
+      }),
+    ])
+    vi.mocked(fetchAllReleasePackageItems).mockResolvedValue([
+      makeReleasePackageItem({ id: 'ready-item', job_id: 'success-job' }),
+      makeReleasePackageItem({
+        id: 'failed-item',
+        job_id: 'failed-job',
+        seq: 1,
+        status: 'failed',
+        reason_code: 'snapshot_write_failed',
+        message: 'Snapshot write failed',
+      }),
+      makeReleasePackageItem({
+        id: 'unprocessed-item',
+        job_id: 'unprocessed-job',
+        seq: 2,
+        status: 'pending',
+      }),
+    ])
+    renderDialog()
+
+    fireEvent.click(await screen.findByText('发布批次'))
+    expect(await screen.findByText('成功')).toBeInTheDocument()
+    expect(screen.getByText('已冻结')).toBeInTheDocument()
+    expect(screen.getAllByText(/snapshot_write_failed/).length).toBeGreaterThan(
+      0
+    )
+    expect(screen.getAllByText('随包终止')).toHaveLength(2)
+    expect(screen.queryByText(/build_in_progress/)).not.toBeInTheDocument()
+    expect(
+      screen.getByText('1 个来源 Job 未能完整打包；其他可用项仍保持冻结。')
+    ).toBeInTheDocument()
+    expect(screen.getByText('1 个 artifact 未写入发布包。')).toBeInTheDocument()
+    expect(
+      screen.queryByText(/仍在创建，当前状态不是最终失败/)
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByText('成功 / 失败 Jobs').nextElementSibling
+    ).toHaveTextContent('1 / 1')
+  })
+
   it('keeps delayed sharing mounted while polling preserves stale detail', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const ready = makeReleasePackage()

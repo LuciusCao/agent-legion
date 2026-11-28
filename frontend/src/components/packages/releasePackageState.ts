@@ -11,8 +11,20 @@ const TERMINAL_PACKAGE_STATUSES = new Set([
   'cancelled',
 ])
 
+export function isReleasePackageTerminalStatus(
+  status: ReleasePackage['package_status']
+) {
+  return TERMINAL_PACKAGE_STATUSES.has(status ?? '')
+}
+
+export function isReleasePackageStoppedStatus(
+  status: ReleasePackage['package_status']
+) {
+  return status === 'failed' || status === 'cancelled'
+}
+
 export function isReleasePackageTerminal(pkg: ReleasePackage) {
-  return TERMINAL_PACKAGE_STATUSES.has(pkg.package_status ?? '')
+  return isReleasePackageTerminalStatus(pkg.package_status)
 }
 
 export function isReleasePackageJobPending(job: ReleasePackageJob) {
