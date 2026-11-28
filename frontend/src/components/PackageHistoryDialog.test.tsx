@@ -343,6 +343,82 @@ describe('PackageHistoryDialog', () => {
     ).toBeGreaterThanOrEqual(2)
   })
 
+  it('derives partial building counts only after contents are loaded', async () => {
+    const jobs = [
+      makeReleasePackageJob({ job_id: 'success-job', seq: 0 }),
+      makeReleasePackageJob({
+        job_id: 'failed-job',
+        seq: 1,
+        status: 'failed',
+        reason_code: 'snapshot_write_failed',
+        message: 'Snapshot write failed',
+      }),
+      makeReleasePackageJob({
+        job_id: 'building-job',
+        seq: 2,
+        status: 'failed',
+        reason_code: 'build_in_progress',
+        message: 'Package job has not finished building',
+      }),
+    ]
+    let resolveJobs: ((value: typeof jobs) => void) | undefined
+    let resolveItems: (
+      value: ReturnType<typeof makeReleasePackageItem>[]
+    ) => void = () => {}
+    vi.mocked(fetchWorkspacePackages).mockResolvedValue({
+      packages: [makePackageSummary()],
+    })
+    vi.mocked(fetchReleasePackage).mockResolvedValue(
+      makeReleasePackage({
+        status: 'building',
+        package_status: 'building',
+        package_manifest_hash: null,
+        succeeded_count: 0,
+        failed_count: 0,
+        shareable: false,
+      })
+    )
+    vi.mocked(fetchAllReleasePackageJobs).mockReturnValue(
+      new Promise((resolve) => {
+        resolveJobs = resolve
+      })
+    )
+    vi.mocked(fetchAllReleasePackageItems).mockReturnValue(
+      new Promise((resolve) => {
+        resolveItems = resolve
+      })
+    )
+    renderDialog()
+
+    fireEvent.click(await screen.findByText('发布批次'))
+    expect(
+      await screen.findByText('正在加载来源 Jobs 与包详情…')
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('成功 / 失败 Jobs').nextElementSibling
+    ).toHaveTextContent('— / —')
+
+    await act(async () => {
+      resolveJobs?.(jobs)
+      resolveItems([])
+      await Promise.resolve()
+    })
+    expect(await screen.findByText('成功')).toBeInTheDocument()
+    expect(screen.getAllByText(/snapshot_write_failed/).length).toBeGreaterThan(
+      0
+    )
+    expect(screen.getByText(/build_in_progress/)).toBeInTheDocument()
+    expect(
+      screen.getByText('成功 / 失败 Jobs').nextElementSibling
+    ).toHaveTextContent('1 / 1')
+    expect(
+      screen.getByText('1 个来源 Job 未能完整打包；其他可用项仍保持冻结。')
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('1 个来源 Job 仍在创建，当前状态不是最终失败。')
+    ).toBeInTheDocument()
+  })
+
   it('marks pending rows as unprocessed when a queued package is cancelled', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let pkg = makeReleasePackage({
@@ -411,8 +487,8 @@ describe('PackageHistoryDialog', () => {
         status: 'failed',
         package_status: 'failed',
         package_manifest_hash: null,
-        succeeded_count: 1,
-        failed_count: 1,
+        succeeded_count: 0,
+        failed_count: 0,
         shareable: false,
         error_message: 'Operation failed before all jobs completed',
         updated_at: '2026-11-28T00:02:00Z',

@@ -11,10 +11,8 @@ import { triggerDownload } from '../../lib/download'
 import { formatBytes, formatRelativeTime } from '../../lib/formatters'
 import { toErrorMessage } from '../../lib/queryError'
 import { packageStatusLabel, shortHash } from './packagePresentation'
-import {
-  isReleasePackageJobFailed,
-  isReleasePackageTerminal,
-} from './releasePackageState'
+import { isReleasePackageTerminal } from './releasePackageState'
+import { releasePackageJobCounts } from './releasePackageCounts'
 import { ReleasePackageContents } from './ReleasePackageContents'
 import styles from './ReleasePackages.module.css'
 
@@ -51,7 +49,11 @@ export function ReleasePackageDetails({
   })
   const jobs = contentsQuery.data?.jobs ?? []
   const items = contentsQuery.data?.items ?? []
-  const failedJobs = jobs.filter(isReleasePackageJobFailed)
+  const jobCounts = releasePackageJobCounts(
+    pkg,
+    jobs,
+    Boolean(contentsQuery.data && !contentsQuery.error)
+  )
   const canDownload = Boolean(
     pkg.download_url ||
     pkg.package_status === 'ready' ||
@@ -132,10 +134,7 @@ export function ReleasePackageDetails({
         <div>
           <dt>成功 / 失败 Jobs</dt>
           <dd>
-            {pkg.succeeded_count ??
-              jobs.filter((j) => j.status === 'succeeded').length}
-            {' / '}
-            {pkg.failed_count ?? failedJobs.length}
+            {jobCounts.succeeded ?? '—'} / {jobCounts.failed ?? '—'}
           </dd>
         </div>
         <div>

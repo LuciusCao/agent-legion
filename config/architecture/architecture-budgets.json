@@ -261,6 +261,7 @@
     "frontend/src/components/packages/SharePackageDialog.tsx": 370,
     "frontend/src/components/packages/packagePresentation.ts": 38,
     "frontend/src/components/packages/packageShareErrors.ts": 20,
+    "frontend/src/components/packages/releasePackageCounts.ts": 25,
     "frontend/src/components/packages/releasePackageRowState.ts": 32,
     "frontend/src/components/packages/releasePackageState.ts": 33,
     "frontend/src/components/preview/ArtifactPreviewCard.module.css": 57,
