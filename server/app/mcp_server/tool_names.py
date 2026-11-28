@@ -70,5 +70,15 @@ AGENT_LEGION_MCP_TOOL_NAMES: frozenset[str] = frozenset(
         "read_artifact",
         "list_jobs",
         "compare_jobs",
+        # cross_workspace_tools.py: explicit target read-only discovery and
+        # workflow/node/job observation (#1569); target writes do not exist.
+        "list_accessible_workspaces",
+        "get_target_active_workflow",
+        "get_target_node_code",
+        "list_target_jobs",
+        "get_target_job_detail",
+        "get_target_node_logs",
+        "read_target_artifact",
+        "compare_target_jobs",
     }
 )
