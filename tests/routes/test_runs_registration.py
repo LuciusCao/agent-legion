@@ -17,6 +17,8 @@ def test_runs_helper_split_preserves_route_surface() -> None:
         ("create_run", "/workspaces/{workspace_id}/runs"),
         ("list_runs", "/workspaces/{workspace_id}/runs"),
         ("get_run", "/workspaces/{workspace_id}/runs/{run_id}"),
+        ("preview_run_expansion_items", "/workspaces/{workspace_id}/runs/{run_id}/items"),
+        ("get_job_input_sources", "/workspaces/{workspace_id}/jobs/{job_id}/input-sources"),
         ("pause_run_batch", "/workspaces/{workspace_id}/runs/{run_id}/pause"),
         ("resume_run_batch", "/workspaces/{workspace_id}/runs/{run_id}/resume"),
         ("cancel_run_batch", "/workspaces/{workspace_id}/runs/{run_id}/cancel"),

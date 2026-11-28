@@ -224,6 +224,8 @@ server/app/
 | GET | `/workspaces/{workspace_id}/run-batches` | `list_run_batches` | routes/run_batches.py |
 | POST | `/workspaces/{workspace_id}/run-batches/{run_id}/archive` | `archive_run_batch` | routes/run_batches.py |
 | GET | `/workspaces/{workspace_id}/shared-resource-run-confirmation` | `get_run_confirmation` | routes/run_shared_resources.py |
+| GET | `/workspaces/{workspace_id}/runs/{run_id}/items` | `preview_run_expansion_items` | routes/run_expansion.py |
+| GET | `/workspaces/{workspace_id}/jobs/{job_id}/input-sources` | `get_job_input_sources` | routes/run_expansion.py |
 | POST | `/workspaces/{workspace_id}/runs` | `create_run` | routes/runs.py |
 | GET | `/workspaces/{workspace_id}/runs` | `list_runs` | routes/runs.py |
 | GET | `/workspaces/{workspace_id}/runs/{run_id}` | `get_run` | routes/runs.py |
@@ -575,6 +577,10 @@ server/app/
 | RunAcceptedResponse | BaseModel | run: RunRecord, batch: RunBatchRecord | app/routes/run_contracts.py |
 | RunJobStats | BaseModel | total: int, by_status: dict[str, int] | app/routes/run_contracts.py |
 | RunDetailResponse | BaseModel | run: RunRecord, job_stats: RunJobStats, batch: RunBatchRecord | None | app/routes/run_contracts.py |
+| RunExpansionItemRecord | BaseModel | position: int, source_job_id: str, bundle_id: str, params: dict[str, Any] | app/routes/run_expansion_contracts.py |
+| RunExpansionItemsResponse | BaseModel | items: list[RunExpansionItemRecord], total: int, next_cursor: int | None | app/routes/run_expansion_contracts.py |
+| RunItemSourceRecord | BaseModel | source_workspace_id: str, source_package_id: int, source_package_item_id: str... | app/routes/run_expansion_contracts.py |
+| JobInputSourcesResponse | BaseModel | job_id: str, run_id: str, item_index: int | None, params: dict[str, Any], sou... | app/routes/run_expansion_contracts.py |
 | RunItemMaterial | BaseModel | type: Literal['material'], material_id: str, client_token: _ClientToken, para... | app/routes/run_item_contracts.py |
 | RunItemRef | BaseModel | type: Literal['ref'], connection_key: str, external_id: str, params: dict[str... | app/routes/run_item_contracts.py |
 | RunItemBundle | BaseModel | type: Literal['bundle'], bundle_id: str, client_token: _ClientToken, params: ... | app/routes/run_item_contracts.py |
@@ -1095,6 +1101,14 @@ Studio 分离改造把 workflow 编辑分成两条通道。**结构通道**（�
 - `package_shares` / `package_share_items` 固定源 workspace/package/job/workflow revision/node/artifact/version/hash 和各代次目标身份；源 package/job 不设 FK，源 rerun 或删除不影响目标。`material_provenances` 是通用 target-material provenance，以 `operation_id` 区分复用同一 material 的多次 Share，经 `GET /workspaces/{target_id}/materials/{material_id}/package-share-provenance` 反查源包与精确 artifact 版本，API 不暴露 source/target storage key、source ETag 或内部逐代次管理细节。
 - 每个源 job 对应一个普通 `material_bundles` 清单，bundle members 是普通 materials，另有一份描述整次 share 的普通 JSON manifest material；它们沿用现有 Host/Worker 物化、删除保护和内容寻址缓存，不新增 run item 类型，也不复用 Shared Resource 表、grant 或权限模型。每个源 job 的 member 数在任何 staging/对象 I/O 前必须满足普通 `MAX_BUNDLE_MEMBERS=1000` 上限；material intent 的 DROP/ready INSERT/冲突与 reuse 复核在同一事务内集合化执行，DB round trips 不随 intent 数逐条增长。目标按 `(workspace_id, content_hash)` 去重时复用 ready identity 并追加 provenance，不重写既有 material。公共错误与失败 receipt 只含稳定码和安全描述，完整 storage key/ETag 仅留服务端日志；machine token 对 receipt/provenance GET 与其他非 intake GET 一样返回 404。
 
+### 通用 run expansion 与 lineage（#1565，schema v111）
+
+start entry 的 `run_expansion {node, artifact}` 将一份 package-share manifest material 的提交转为既有 `run_batches` 的内部 planning：内部 run/job 以同一 frozen revision/config/code 执行 `until_node`，读取精确 `run_items.json`，原 batch 进入 `awaiting_confirmation`，再由既有 `resume` 确认并按 500/chunk 创建真实 jobs。planning run 不出现在普通 runs 列表，planning/bundle/manifest 都不是新用户资源。
+
+- 通用 descriptors 只包含 manifest 内的 `source_job_id` 和非敏感 `params`；平台不解析业务参数。确定性 client token 仅由 run id、item index、source job id 派生，dedup 继续执行同 token params 漂移检查。详见 [runs-async-mode.md](runs-async-mode.md) §7。
+- `GET /workspaces/{id}/runs/{run_id}/items` 提供 position keyset 预览；`GET /workspaces/{id}/jobs/{job_id}/input-sources` 返回 source package/job/artifact/version/hash → target bundle/material/hash 与 params，绝不返回 storage key。两者只继承 workspace 读权限，scoped Studio token 没有新增直接副作用权限。
+- `run_item_sources` 是不可变审计行；chunk 内 job commit 后在游标推进前补写/复验，崩溃重放经现有 dedup 与 `ON CONFLICT` 收敛。planning 瞬时存储故障按 `planning_not_before` 退避，malformed/hash 不符/未知 source job 确定性失败；pause/cancel 与 planning CAS 竞争不覆盖操作员意图。
+
 ## Database
 
 - PostgreSQL 服务 Agent Legion workflow 与平台状态（当前版本见 `server/app/db/schema.py` 的 `SCHEMA_VERSION`）：
@@ -1112,6 +1126,7 @@ Studio 分离改造把 workflow 编辑分成两条通道。**结构通道**（�
   - `ops_runtime_profile_samples` — 运行画像 L1 指标（schema v72，#359：ops-metrics 采样循环每分钟一行六段管线指标 + 瓶颈分类，retention 共用 `monitoring.retention_days`）
   - `run_job_status_counts` — run 级 job 状态计数快照（schema v73，#358：触发器维护，run 详情读取从 group-by 变 PK 点查）
   - `workspace_packages` — legacy ZIP 记录与不可变发布包 intent/状态/manifest hash（v109 扩列，不回填旧行）；`release_package_jobs` / `release_package_items` — 冻结的逐 job 结果与精确 raw artifact 身份，均不 FK 回源 job/artifact 清单；`package_shares` / `package_share_items` — 跨 workspace Share 的代次、目标身份与 receipt（schema v110，#1548）
+  - `run_item_sources` — 通用展开 lineage（schema v111，#1565）：run item/job → source package/job/artifact/version/hash → 普通 target bundle/material/hash 与 params 快照；job 删除级联清除，既有行禁止更新。`run_batches` 同版本只增加内部 planning 状态与退避列，不新增 RunPlan 表
 - 初始化器在 PostgreSQL advisory lock 下按版本应用 schema。数据迁移经
   `MIGRATIONS` 注册表按版本有序应用（定义在 `server/app/db/migration_chain.py`，
   v87 及以后的条目在 `migration_chain_recent.py` 的 `RECENT_MIGRATIONS` 并拼接到其尾部；

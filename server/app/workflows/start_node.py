@@ -21,7 +21,10 @@ from server.app.workflows.schema import (
     WorkflowNode,
     WorkflowTextInput,
 )
-from server.app.workflows.start_text_input import load_text_input
+from server.app.workflows.start_run_expansion import (
+    load_start_run_expansion,
+    validate_start_run_expansion,
+)
 
 START_NODE_TYPE = "start"
 _EXECUTION_FIELDS = ("capability", "execution", "shard", "reduce", "terminal", "skill")
@@ -33,7 +36,7 @@ _FORBIDDEN_START_FIELDS = _EXECUTION_FIELDS + _CONFIG_FIELDS
 def load_start_fields(
     raw_node: dict[str, Any], node_key: str
 ) -> tuple[str, tuple[str, ...], WorkflowTextInput | None]:
-    """Parse ``type``/``accepted_item_types``/``text_input``; enforce per-type field rules."""
+    """Parse start fields; the text-input carrier preserves the loader's legacy shape."""
     # ``code``/``agent`` are the explicit execution kinds (#284); ``node`` is
     # the legacy alias (also for an omitted type) and normalizes to ``code``.
     node_type = raw_node.get("type", "code")
@@ -45,12 +48,16 @@ def load_start_fields(
         )
     raw_types = raw_node.get("accepted_item_types")
     if node_type != START_NODE_TYPE:
+        if "run_expansion" in raw_node:
+            raise WorkflowDefinitionError(
+                f"Node {node_key}.run_expansion is only valid on a start node"
+            )
         validate_non_start_fields(raw_node, node_key, node_type, raw_types)
         return node_type, DEFAULT_ACCEPTED_ITEM_TYPES, None
     for forbidden in _FORBIDDEN_START_FIELDS:
         if forbidden in raw_node:
             raise WorkflowDefinitionError(f"Start node {node_key} must not declare {forbidden}")
-    text_input = load_text_input(raw_node.get("text_input"), node_key)
+    text_input = load_start_run_expansion(raw_node, node_key)
     if raw_types is None:
         return node_type, DEFAULT_ACCEPTED_ITEM_TYPES, text_input
     if (
@@ -91,6 +98,7 @@ def ensure_start_node(
         raise WorkflowDefinitionError(
             f"Start node {start_key} must not have conditional outgoing edges"
         )
+    validate_start_run_expansion(nodes, start_key)
     return nodes, edges
 
 

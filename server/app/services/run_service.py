@@ -48,6 +48,7 @@ from server.app.services import run_batch, run_item_params
 from server.app.services.job_creation_pipeline import JobCreationPipeline
 from server.app.services.job_errors import InvalidOperationError, NotFoundError
 from server.app.services.run_batches.feeding_gate import batch_with_feeding_gate
+from server.app.services.run_expansion import visible_run_rows
 from server.app.services.run_item_resolution import create_run_response, resolve_run_items
 from server.app.services.run_text_items import is_text_item, materialize_text_items
 from server.app.settings import Settings
@@ -122,9 +123,9 @@ class RunService:
         # #1117: the submission preamble (workspace/revision/definition +
         # cheap fail-fast item checks) is shared with the async accept path
         # and lives in run_batch.prepare_submission (file budget).
-        workspace, active_revision, definition, items = run_batch.prepare_submission(
-            self, workspace_id, workflow_key, items
-        )
+        workspace, active_revision, definition, items = run_batch.prepare_submission(self, workspace_id, workflow_key, items)  # fmt: skip
+        if definition.start_node.run_expansion is not None:
+            return self.create_run_async(workspace_id, workflow_key=workflow_key, items=items, created_by=created_by)  # fmt: skip
         # Validate everything (items, node config, pins) before the first
         # write so a rejected request leaves no half-created run behind.
         # Text items are the one exception: they become materials after the
@@ -255,8 +256,7 @@ class RunService:
         return create_run_response(_run_record(run), job_ids, len(items))
 
     def list_runs(self, workspace_id: str, *, limit: int = 100) -> list[dict[str, Any]]:
-        rows = self.job_db.list_runs(workspace_id, limit)
-        return [_run_record(row) for row in rows]
+        return [_run_record(row) for row in visible_run_rows(self.job_db.list_runs(workspace_id, limit))]  # fmt: skip
 
     def get_run(self, workspace_id: str, run_id: str) -> dict[str, Any]:
         row = self.job_db.get_run(run_id)

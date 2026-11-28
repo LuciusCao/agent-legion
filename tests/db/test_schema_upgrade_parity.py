@@ -43,20 +43,29 @@ from server.app.db.schema import SCHEMA_VERSION, init_db
 from server.app.db.transaction import read_connection, write_transaction
 from tests.postgres_support import BASE_DATABASE_URL, TEST_DATABASE_URL, TEST_SCHEMA
 
-# Effects the newest migration (v110, package_shares) must leave behind so
-# the undo step rewinds a current-shape database to exactly v109.
-_NEWEST_MIGRATION_TABLES: tuple[str, ...] = (
-    "material_provenances",
-    "package_share_items",
-    "package_shares",
+# Effects the newest migration (v111, run_expansion) must leave behind so
+# the undo step rewinds a current-shape database to exactly v110.
+_NEWEST_MIGRATION_TABLES: tuple[str, ...] = ("run_item_sources",)
+_NEWEST_MIGRATION_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("run_batches", "planning_run_id", "text"),
+    ("run_batches", "planning_job_id", "text"),
+    ("run_batches", "resume_status", "text"),
+    ("run_batches", "planning_not_before", "timestamp with time zone"),
 )
-_NEWEST_MIGRATION_COLUMNS: tuple[tuple[str, str, str], ...] = ()
-_NEWEST_MIGRATION_INDEXES: tuple[str, ...] = ()
-_NEWEST_MIGRATION_NAME = "package_shares"
+_NEWEST_MIGRATION_INDEXES: tuple[str, ...] = (
+    "idx_run_batches_planning_run",
+    "idx_run_batches_active",
+)
+_NEWEST_MIGRATION_NAME = "run_expansion"
 # (table, column DDL) pairs re-created by the undo step.
 _NEWEST_MIGRATION_COLUMNS_RESTORE: tuple[tuple[str, str], ...] = ()
 _NEWEST_MIGRATION_UNDO_DDL: tuple[str, ...] = (
-    "drop function if exists package_share_identity_immutable()",
+    "drop function if exists run_item_sources_immutable()",
+    "alter table run_batches drop constraint if exists run_batches_status_check",
+    "alter table run_batches add constraint run_batches_status_check "
+    "check(status in ('pending','running','paused','failed','completed','cancelled'))",
+    "create index idx_run_batches_active on run_batches(status) "
+    "where status in ('pending', 'running')",
 )
 
 # (table, column, data_type) and (table, index, indexdef) triples.

@@ -33,6 +33,7 @@ from server.app.jobs import JobQueries
 from server.app.scheduler_wakeup import notify_schedulable_work
 from server.app.services.job_creation_pipeline import JobCreationPipeline
 from server.app.services.run_batches.feeding_gate import run_batch_watermark, workspace_backlog
+from server.app.services.run_expansion import PlanningRetryError, RunExpansionService
 from server.app.services.run_item_resolution import resolve_run_items
 from server.app.services.run_text_items import is_text_item, materialize_text_items
 from server.app.settings import Settings
@@ -62,6 +63,7 @@ class RunBatchFeeder:
         # #724: dedup probe / insert / notify / event record are the shared
         # pipeline stages (buffer-only event wiring, the queue's precedent).
         self.pipeline = JobCreationPipeline(job_db, settings, job_event_buffer=job_event_buffer)
+        self.expansion = RunExpansionService(self)  # type: ignore[arg-type]
 
     def _watermark(self) -> int:
         return run_batch_watermark(self.settings)
@@ -75,6 +77,12 @@ class RunBatchFeeder:
             return False
         try:
             return self._consume_chunk(batch)
+        except PlanningRetryError as exc:
+            message = str(exc)[:1000]
+            self.expansion.batch_queries.release_planning(
+                str(batch["run_id"]), error_message=message
+            )
+            return False
         except Exception as exc:
             # #204 broad-except audit: batch-level containment, same shape as
             # JobIntakeQueue.consume_once. _consume_chunk's inner catch
@@ -98,7 +106,17 @@ class RunBatchFeeder:
         run_id = str(batch["run_id"])
         workspace_id = str(batch["workspace_id"])
         payload = json.loads(str(batch["target_spec_json"]))
-        items = payload["items"]
+        if payload.get("phase") == "planning":
+            result = self.expansion.poll_planning(batch)
+            if result == "completed":
+                self.job_db.update_intake_run(
+                    run_id,
+                    created_count=self.job_db.count_jobs_in_run(run_id),
+                    status="created",
+                    error_message="",
+                )
+            return result != "waiting"
+        items = payload["expanded_items"] if "expanded_items" in payload else payload["items"]
         start = int(batch["next_index"])
         end = min(start + RUN_BATCH_CHUNK_SIZE, len(items))
 
@@ -125,7 +143,9 @@ class RunBatchFeeder:
 
         chunk_errors = json.loads(str(batch["chunk_errors_json"] or "[]"))
         try:
-            self._create_chunk_jobs(batch, payload, definition, revision, items[start:end])
+            self._create_chunk_jobs(
+                batch, payload, definition, revision, items[start:end], start_index=start
+            )
         except Exception as exc:
             # A bad chunk (unknown material, disabled connection, text
             # materialization failure, DB hiccup mid-insert) must not fail
@@ -182,6 +202,8 @@ class RunBatchFeeder:
         definition: Any,
         revision: dict[str, Any],
         chunk: list[dict[str, Any]],
+        *,
+        start_index: int = 0,
     ) -> None:
         workspace_id = str(batch["workspace_id"])
         pins_hash = str(payload.get("resource_pins_hash") or "")
@@ -200,18 +222,19 @@ class RunBatchFeeder:
             )
         candidates = resolve_run_items(self.job_db, workspace_id, chunk)
         fresh = self.pipeline.collect_fresh_candidates(workspace_id, candidates, pins_hash)
-        if not fresh:
-            return
-        job_ids = self.pipeline.insert_jobs(
-            candidates=fresh,
-            workflow_key=workspace_id,
-            run_id=str(batch["run_id"]),
-            definition=definition,
-            workspace_id=workspace_id,
-            revision=revision,
-            node_config=payload.get("node_config") or {},
-            notify=notify_schedulable_work,
-            resource_pins_hash=pins_hash,
-        )
-        if job_ids:
-            self.pipeline.record_jobs_created(workspace_id, [str(job_id) for job_id in job_ids])
+        if fresh:
+            job_ids = self.pipeline.insert_jobs(
+                candidates=fresh,
+                workflow_key=workspace_id,
+                run_id=str(batch["run_id"]),
+                definition=definition,
+                workspace_id=workspace_id,
+                revision=revision,
+                node_config=payload.get("node_config") or {},
+                notify=notify_schedulable_work,
+                resource_pins_hash=pins_hash,
+            )
+            if job_ids:
+                self.pipeline.record_jobs_created(workspace_id, [str(job_id) for job_id in job_ids])
+        if "expanded_items" in payload:
+            self.expansion.ensure_lineage(batch, start_index, start_index + len(chunk))

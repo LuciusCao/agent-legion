@@ -2348,6 +2348,23 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/workspaces/{workspace_id}/jobs/{job_id}/input-sources': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Job Input Sources */
+    get: operations['get_job_input_sources_api_workspaces__workspace_id__jobs__job_id__input_sources_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/workspaces/{workspace_id}/jobs/{job_id}/nodes/{node_key}/approval': {
     parameters: {
       query?: never
@@ -3111,6 +3128,23 @@ export interface paths {
     put?: never
     /** Cancel Run Batch */
     post: operations['cancel_run_batch_api_workspaces__workspace_id__runs__run_id__cancel_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/runs/{run_id}/items': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Preview Run Expansion Items */
+    get: operations['preview_run_expansion_items_api_workspaces__workspace_id__runs__run_id__items_get']
+    put?: never
+    post?: never
     delete?: never
     options?: never
     head?: never
@@ -5489,6 +5523,21 @@ export interface components {
        */
       workflow_version_none: boolean
     }
+    /** JobInputSourcesResponse */
+    JobInputSourcesResponse: {
+      /** Item Index */
+      item_index?: number | null
+      /** Job Id */
+      job_id: string
+      /** Params */
+      params: {
+        [key: string]: unknown
+      }
+      /** Run Id */
+      run_id: string
+      /** Sources */
+      sources?: components['schemas']['RunItemSourceRecord'][]
+    }
     /** JobLogResponse */
     JobLogResponse: {
       /** Log */
@@ -7141,7 +7190,7 @@ export interface components {
       run_id: string
       /**
        * Status
-       * @description pending/running/paused/completed/failed/cancelled（语义见 runs-async-mode.md §2）
+       * @description pending/planning/running/awaiting_confirmation/paused/completed/failed/cancelled（语义见 runs-async-mode.md §2/§7）
        */
       status: string
       /** Updated At */
@@ -7214,7 +7263,7 @@ export interface components {
       run_id: string
       /**
        * Status
-       * @description pending/running/paused/completed/failed/cancelled（语义见 runs-async-mode.md §2）
+       * @description pending/planning/running/awaiting_confirmation/paused/completed/failed/cancelled（语义见 runs-async-mode.md §2/§7）
        */
       status: string
       /** Updated At */
@@ -7279,6 +7328,28 @@ export interface components {
       job_stats: components['schemas']['RunJobStats']
       run: components['schemas']['RunRecord']
     }
+    /** RunExpansionItemRecord */
+    RunExpansionItemRecord: {
+      /** Bundle Id */
+      bundle_id: string
+      /** Params */
+      params: {
+        [key: string]: unknown
+      }
+      /** Position */
+      position: number
+      /** Source Job Id */
+      source_job_id: string
+    }
+    /** RunExpansionItemsResponse */
+    RunExpansionItemsResponse: {
+      /** Items */
+      items: components['schemas']['RunExpansionItemRecord'][]
+      /** Next Cursor */
+      next_cursor?: number | null
+      /** Total */
+      total: number
+    }
     /** RunItemBundle */
     RunItemBundle: {
       /** Bundle Id */
@@ -7338,6 +7409,35 @@ export interface components {
        * @enum {string}
        */
       type: 'ref'
+    }
+    /** RunItemSourceRecord */
+    RunItemSourceRecord: {
+      /** Created At */
+      created_at?: string | null
+      /** Source Artifact Name */
+      source_artifact_name: string
+      /** Source Artifact Version */
+      source_artifact_version: string
+      /** Source Content Hash */
+      source_content_hash: string
+      /** Source Job Id */
+      source_job_id: string
+      /** Source Node Key */
+      source_node_key: string
+      /** Source Package Id */
+      source_package_id: number
+      /** Source Package Item Id */
+      source_package_item_id: string
+      /** Source Workflow Revision Id */
+      source_workflow_revision_id: string
+      /** Source Workspace Id */
+      source_workspace_id: string
+      /** Target Bundle Id */
+      target_bundle_id: string
+      /** Target Content Hash */
+      target_content_hash: string
+      /** Target Material Id */
+      target_material_id: string
     }
     /**
      * RunItemText
@@ -15005,6 +15105,38 @@ export interface operations {
       }
     }
   }
+  get_job_input_sources_api_workspaces__workspace_id__jobs__job_id__input_sources_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        job_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['JobInputSourcesResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
   decide_approval_api_workspaces__workspace_id__jobs__job_id__nodes__node_key__approval_post: {
     parameters: {
       query?: never
@@ -16891,6 +17023,41 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['RunBatchResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  preview_run_expansion_items_api_workspaces__workspace_id__runs__run_id__items_get: {
+    parameters: {
+      query?: {
+        cursor?: number
+        limit?: number
+      }
+      header?: never
+      path: {
+        workspace_id: string
+        run_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['RunExpansionItemsResponse']
         }
       }
       /** @description Validation Error */

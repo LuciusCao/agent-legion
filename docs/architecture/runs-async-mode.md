@@ -83,6 +83,9 @@ run_batches(
 apply fn（postgres_schema.sql 体积预算上限，v76 先例），fresh 与升级库同
 路径，parity 测试钉两边一致。
 
+v111 仅为 `run_expansion` 增加 `planning` 与 `awaiting_confirmation` 两个状态及内部
+planning/退避列；上表是普通 async items run 的既有状态机，展开专用转换见 §7。
+
 `target_spec_json` 冻结面：`items`（原始提交条目，text 条目按原文携带）、
 `workflow_revision_id`、`node_config`、`node_code_versions`、
 `text_default_filename`——受理时解析一次，feeder 不再回读 live 配置（与同步路径的
@@ -161,8 +164,9 @@ Studio 任务中心（`/workspaces/:id/tasks`）以 `run_batches` 为唯一数�
 同时开放给 #626 机器通道（「提交 → 轮询 → 取消 → 归档」闭环收尾臂）：
 
 - `GET /workspaces/{id}/run-batches?view=active|ended|archived&limit&cursor`：
-  三视图。`active` = pending/running/paused（进行中按发起时间倒序、排队按
-  提交顺序；全量不分页，响应恒带 `active_count` 徽标计数）；`ended` = 终态
+  三视图。`active` = pending/running/paused，v111 起也包括 expansion 的
+  planning/awaiting_confirmation（进行中按发起时间倒序、排队按提交顺序；
+  全量不分页，响应恒带 `active_count` 徽标计数）；`ended` = 终态
   且未归档且仍在自动归档窗口内（finished_at ≥ now−7d），keyset
   (finished_at desc, run_id desc)；`archived` = 终态且（`archived_at` 置位
   或 finished_at < now−7d），keyset (coalesce(archived_at, finished_at)
@@ -183,3 +187,41 @@ Studio 任务中心（`/workspaces/:id/tasks`）以 `run_batches` 为唯一数�
 - 卡片数据模型 source-agnostic（`kind: run-batch | job-batch-op`）；本切片
   只接 run_batches，job_batch_operations 的任务中心接入复用同一页面与卡片
   组件（前端 `features/taskCenter`）。
+
+## 7. 通用批量展开与 lineage（#1565，schema v111）
+
+目标 workflow 的唯一 start entry 可声明 `run_expansion: {node, artifact}`。`node`
+必须是可执行节点，`artifact` 必须逐字等于该节点 `outputs` 中的一项。提交仍走
+`POST /workspaces/{id}/runs`（sync/async 都返回 202），但输入必须且只能是一份由
+#1548 生成的 package-share manifest material；平台校验 manifest 字节 hash、ready
+receipt、source package/job/artifact、普通 bundle 与 material provenance 的一致性，
+不接受任意 material/bundle id 作为展开描述符来源。
+
+- 原 run 仍只有一条 `run_batches` 行，不引入 RunPlan、planning 列表或新的用户资源。
+  内部 planning run 使用 `source_kind=run_expansion_planning`，普通 runs 列表将其过滤。
+  planning job 使用同一 frozen revision/config/code，以 `until_node` 执行声明节点；
+  execution mode 在 `create_jobs_bulk` 的 INSERT 内原子确定，不存在先 full 后切换的调度窗口。
+- planning 阶段为 `planning → running（单 tick）→ awaiting_confirmation`；目标节点以
+  既有 `paused/target_reached` 或 `completed` 收尾后，feeder 读取**该节点该名称**的精确
+  artifact（对象副本校验 SHA256；无对象清单时只允许新 job 的受控本地副本），上限 64 MiB。
+  存储瞬时故障释放为 `planning` 并写 `planning_not_before`， malformed、hash 不符、节点失败、
+  缺失 artifact 均为确定性 `failed`。
+- `run_items.json` 只接受 `{format: "agent-legion-run-items-v1", items: [...]}`。每个
+  descriptor 只允许 `source_job_id` 与可选 `params`；非空、去重、上限为
+  `min(workflows.max_items_per_run, 30000)`（配置 0 时取 30000）。`source_job_id` 必须属于
+  manifest，平台把它映射为该 share 已发布的普通 bundle。`params` 原样冻结并复用 §1 的
+  非敏感 JSON 限制；平台不解释任何业务键。
+- `GET /workspaces/{id}/runs/{run_id}/items?cursor&limit` 从 `awaiting_confirmation`
+  起可分页预览（limit ≤ 500，position keyset）。`resume` 从 `awaiting_confirmation` 进入 `pending`
+  即完成确认并开始按 500/chunk 创建真实 jobs；`pause` 可作用于 planning、awaiting 与 feeding，
+  `resume_status` 使暂停后恢复先回到原阶段。重复 resume 在未暂停/非 awaiting 时仍为 409。
+  `cancel` 只终止原 batch 后续推进，不取消已经创建的 planning 或真实 jobs。
+- 展开 item 的 `client_token` 是 `sha256(run_id, item_index, source_job_id)` 的 64 字符
+  不透明编码，不含 params 或变体名。重放保持同一 job id；同 token params 漂移继续由 M53
+  dedup 复检拒绝。每个 chunk 在 job 写入后重建缺失 lineage，再推进游标；崩在 job commit
+  与游标之间时，dedup + lineage `ON CONFLICT` 重放，不会双建或改写来源。
+- `run_item_sources` 固定 run item/job 到 source workspace/package/job/artifact/version/hash
+  与普通 target bundle/material/hash 的关系，params 快照与 job input 同步核对，行更新由 DB
+  trigger 拒绝。`GET /workspaces/{id}/jobs/{job_id}/input-sources` 返回该通用来源链和 params，
+  不暴露 storage key；普通 job 返回空 sources。上述两个新 GET 只继承普通 workspace 读权限，
+  不扩大 Studio scoped token 的直接副作用面。

@@ -1,0 +1,326 @@
+from __future__ import annotations
+
+import hashlib
+import json
+
+import pytest
+
+from server.app.services.job_errors import ConflictError, NotFoundError
+from server.app.services.node_codes import NodeCodeService
+from server.app.services.run_batch_feeder import RunBatchFeeder
+from server.app.services.run_expansion import PlanningRetryError
+from tests.fakes.storage import FakeObjectStorage
+from tests.services.run_expansion.helpers import (
+    complete_planning_with_items,
+    drain_feeder,
+    expansion_service,
+    input_sources,
+    manifest_item,
+    preview_items,
+    publish_expansion_workflow,
+    seed_share,
+    upload_planning_artifact,
+)
+
+
+def _accept(job_db, settings, storage, *, source="exp-source", target="exp-target"):
+    receipt, jobs = seed_share(
+        job_db, settings, storage, source_workspace_id=source, target_workspace_id=target
+    )
+    revision = publish_expansion_workflow(job_db, target)
+    service = expansion_service(job_db, settings, storage)
+    accepted = service.create_run_async(
+        target, workflow_key=target, items=[manifest_item(receipt, jobs)], created_by="user:test"
+    )
+    assert accepted["batch"]["status"] == "planning"
+    batch = job_db.get_run_batch(accepted["run"]["id"])
+    return service, receipt, jobs, revision, accepted, batch
+
+
+def _descriptors(jobs):
+    return [
+        {"source_job_id": str(job["id"]), "params": {"variant": variant, "ordinal": index}}
+        for job in jobs
+        for index, variant in enumerate(("v-a", "v-b", "v-c"))
+    ]
+
+
+def _run_jobs(job_db, run_id):
+    with job_db.read() as conn:
+        rows = conn.execute(
+            "select * from jobs where run_id=%s order by source_id", (run_id,)
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def test_confirmation_preview_resume_and_immutable_lineage(job_db, settings, monkeypatch) -> None:
+    monkeypatch.setattr(settings.executor_runtime.workflows, "custom_nodes_enabled", True)
+    storage = FakeObjectStorage()
+    service, receipt, jobs, revision, accepted, batch = _accept(job_db, settings, storage)
+    run_id = accepted["run"]["id"]
+    planning = job_db.get_job(batch["planning_job_id"])
+    assert planning["execution_mode"] == "until_node"
+    assert planning["target_node_key"] == "prepare"
+    assert planning["workflow_revision_id"] == revision["id"]
+    assert [row["id"] for row in service.list_runs("exp-target")] == [run_id]
+
+    with pytest.raises(ConflictError):
+        preview_items(service, "exp-target", run_id)
+    complete_planning_with_items(job_db, settings, batch, _descriptors(jobs))
+    feeder = RunBatchFeeder(job_db, settings, materials_service=service.materials_service)
+    assert feeder.consume_once() is True
+    batch = job_db.get_run_batch(run_id)
+    assert batch["status"] == "awaiting_confirmation"
+    assert batch["items_total"] == 6
+
+    first = preview_items(service, "exp-target", run_id, cursor=0, limit=4)
+    second = preview_items(service, "exp-target", run_id, cursor=first["next_cursor"], limit=4)
+    assert first["total"] == second["total"] == 6
+    assert len(first["items"]) == 4 and len(second["items"]) == 2
+    assert second["next_cursor"] is None
+    assert [item["position"] for item in first["items"] + second["items"]] == list(range(6))
+    assert first["items"][1]["params"] == {"variant": "v-b", "ordinal": 1}
+
+    paused = service.pause_run_batch("exp-target", run_id)
+    assert paused["batch"]["status"] == "paused"
+    assert (
+        service.resume_run_batch("exp-target", run_id)["batch"]["status"] == "awaiting_confirmation"
+    )
+    assert service.resume_run_batch("exp-target", run_id)["batch"]["status"] == "pending"
+    retried = service.create_run_async(
+        "exp-target",
+        workflow_key="exp-target",
+        items=[manifest_item(receipt, jobs)],
+        created_by="user:test",
+    )
+    assert retried["run"]["id"] == run_id and retried["batch"]["status"] == "pending"
+
+    drain_feeder(feeder)
+    created = _run_jobs(job_db, run_id)
+    assert len(created) == 6
+    assert {job["execution_mode"] for job in created} == {"full"}
+    assert {job["workflow_revision_id"] for job in created} == {revision["id"]}
+    expected_by_job = {
+        str(job["id"]): payload
+        for job, payload in zip(jobs, (b"first-source", b"second-source"), strict=True)
+    }
+    seen = set()
+    for job in created:
+        input_doc = json.loads(job["input_json"])
+        lineage = input_sources(service, "exp-target", str(job["id"]))
+        assert len(lineage["sources"]) == 1
+        source = lineage["sources"][0]
+        seen.add((source["source_job_id"], input_doc["params"]["variant"]))
+        assert (
+            source["source_content_hash"]
+            == hashlib.sha256(expected_by_job[source["source_job_id"]]).hexdigest()
+        )
+        assert source["target_bundle_id"] == input_doc["bundle_id"]
+        assert source["target_content_hash"] == source["source_content_hash"]
+        assert input_doc["params"]["variant"] not in job["source_id"]
+        with job_db.read() as conn:
+            material = conn.execute(
+                "select storage_key from materials where id=%s", (source["target_material_id"],)
+            ).fetchone()
+        assert (
+            hashlib.sha256(storage.objects[material["storage_key"]]).hexdigest()
+            == source["source_content_hash"]
+        )
+    assert len(seen) == 6
+
+    batch = job_db.get_run_batch(run_id)
+    assert batch["status"] == "completed" and batch["jobs_created"] == 6
+    with pytest.raises(ConflictError):
+        service.resume_run_batch("exp-target", run_id)
+    feeder.expansion.ensure_lineage(batch, 0, 6)
+    assert len(_run_jobs(job_db, run_id)) == 6
+
+
+def test_failed_planning_hash_retries_a_new_attempt_with_frozen_revision(
+    job_db, settings, monkeypatch
+) -> None:
+    monkeypatch.setattr(settings.executor_runtime.workflows, "custom_nodes_enabled", True)
+    storage = FakeObjectStorage()
+    service, receipt, jobs, revision, accepted, batch = _accept(job_db, settings, storage)
+    run_id = accepted["run"]["id"]
+    planning = job_db.get_job(batch["planning_job_id"])
+    upload_planning_artifact(job_db, storage, planning, b"{}", content_hash="0" * 64)
+    job_db.pause_job(str(planning["id"]), "target_reached")
+    with job_db.write() as conn:
+        conn.execute("update jobs set status='paused' where id=%s", (planning["id"],))
+    feeder = RunBatchFeeder(job_db, settings, materials_service=service.materials_service)
+
+    assert feeder.consume_once() is True
+    assert job_db.get_run_batch(run_id)["status"] == "failed"
+    assert job_db.get_run(run_id)["status"] == "failed"
+
+    codes = NodeCodeService(job_db)
+    codes.save_draft(
+        "exp-target", "exp-target", "prepare", "def run():\n    return True\n", "user:test"
+    )
+    codes.publish("exp-target", "exp-target", "prepare")
+    retried = service.create_run_async(
+        "exp-target",
+        workflow_key="exp-target",
+        items=[manifest_item(receipt, jobs)],
+        created_by="user:test",
+    )
+    new_batch = job_db.get_run_batch(run_id)
+    assert retried["batch"]["status"] == "planning"
+    assert new_batch["planning_job_id"] != batch["planning_job_id"]
+    new_planning = job_db.get_job(new_batch["planning_job_id"])
+    assert new_planning["workflow_revision_id"] == revision["id"]
+    assert json.loads(new_planning["frozen_config_json"]) == json.loads(
+        planning["frozen_config_json"]
+    )
+    payload = json.loads(new_batch["target_spec_json"])
+    assert payload["planning_attempt"] == 2
+    assert payload["workflow_revision_id"] == revision["id"]
+
+
+def test_planning_artifact_cannot_escape_its_job_prefix(job_db, settings) -> None:
+    storage = FakeObjectStorage()
+    service, _receipt, jobs, _revision, accepted, batch = _accept(job_db, settings, storage)
+    planning = job_db.get_job(batch["planning_job_id"])
+    payload = json.dumps(
+        {"format": "agent-legion-run-items-v1", "items": [{"source_job_id": str(jobs[0]["id"])}]}
+    ).encode()
+    upload_planning_artifact(job_db, storage, planning, payload)
+    with job_db.write() as conn:
+        conn.execute(
+            "update job_artifacts set storage_key='jobs/other-workspace/other-job/run_items.json'"
+            " where job_id=%s and node_key='prepare' and name='run_items.json'",
+            (planning["id"],),
+        )
+        conn.execute(
+            "update jobs set status='paused', execution_paused=1, pause_reason='target_reached'"
+            " where id=%s",
+            (planning["id"],),
+        )
+    feeder = RunBatchFeeder(job_db, settings, materials_service=service.materials_service)
+
+    assert feeder.consume_once() is True
+    assert job_db.get_run_batch(accepted["run"]["id"])["status"] == "failed"
+    assert _run_jobs(job_db, accepted["run"]["id"]) == []
+
+
+def test_planning_retry_backoff_and_pause_cas_preserve_operator_intent(
+    job_db, settings, monkeypatch
+) -> None:
+    storage = FakeObjectStorage()
+    service, _receipt, jobs, _revision, accepted, batch = _accept(job_db, settings, storage)
+    run_id = accepted["run"]["id"]
+    complete_planning_with_items(job_db, settings, batch, _descriptors(jobs))
+    feeder = RunBatchFeeder(job_db, settings, materials_service=service.materials_service)
+    original = feeder.expansion._read_planning_artifact
+
+    def transient(job, node, name):
+        raise PlanningRetryError("temporary storage outage")
+
+    monkeypatch.setattr(feeder.expansion, "_read_planning_artifact", transient)
+    assert feeder.consume_once() is False
+    paused_batch = job_db.get_run_batch(run_id)
+    assert paused_batch["status"] == "planning"
+    assert paused_batch["planning_not_before"] is not None
+    assert job_db.get_run(run_id)["status"] != "failed"
+    with job_db.write() as conn:
+        conn.execute(
+            "update run_batches set planning_not_before=current_timestamp - interval '1 second' where run_id=%s",
+            (run_id,),
+        )
+
+    def pause_then_read(job, node, name):
+        service.pause_run_batch("exp-target", run_id)
+        return original(job, node, name)
+
+    monkeypatch.setattr(feeder.expansion, "_read_planning_artifact", pause_then_read)
+    assert feeder.consume_once() is True
+    current = job_db.get_run_batch(run_id)
+    assert current["status"] == "paused"
+    assert json.loads(current["target_spec_json"])["phase"] == "planning"
+    assert service.resume_run_batch("exp-target", run_id)["batch"]["status"] == "planning"
+
+
+def test_blind_accept_retry_preserves_original_run_and_planning_freeze(
+    job_db, settings, monkeypatch
+) -> None:
+    monkeypatch.setattr(settings.executor_runtime.workflows, "custom_nodes_enabled", True)
+    storage = FakeObjectStorage()
+    service, receipt, jobs, _revision, accepted, batch = _accept(job_db, settings, storage)
+    run_id = accepted["run"]["id"]
+    codes = NodeCodeService(job_db)
+    codes.save_draft(
+        "exp-target", "exp-target", "prepare", "def run():\n    return True\n", "user:test"
+    )
+    codes.publish("exp-target", "exp-target", "prepare")
+
+    retried = service.create_run_async(
+        "exp-target",
+        workflow_key="exp-target",
+        items=[manifest_item(receipt, jobs)],
+        created_by="user:test",
+    )
+
+    assert retried["run"]["id"] == run_id
+    current = job_db.get_run_batch(run_id)
+    assert current["planning_job_id"] == batch["planning_job_id"]
+    for frozen_run_id in (run_id, batch["planning_run_id"]):
+        pins = json.loads(job_db.get_run(frozen_run_id)["frozen_pins_json"])
+        assert pins["node_code_versions"]["prepare"]["version"] == 1
+
+
+def test_tampered_target_material_is_rejected_before_accept(job_db, settings) -> None:
+    storage = FakeObjectStorage()
+    receipt, jobs = seed_share(
+        job_db,
+        settings,
+        storage,
+        source_workspace_id="tampered-source",
+        target_workspace_id="tampered-target",
+    )
+    publish_expansion_workflow(job_db, "tampered-target")
+    with job_db.write() as conn:
+        target = conn.execute(
+            "select target_material_id from package_share_items where share_id=%s"
+            " and item_kind='artifact' order by seq limit 1",
+            (receipt["id"],),
+        ).fetchone()
+        conn.execute(
+            "update materials set status='failed' where id=%s", (target["target_material_id"],)
+        )
+    service = expansion_service(job_db, settings, storage)
+
+    with pytest.raises(ConflictError, match="does not match"):
+        service.create_run_async(
+            "tampered-target",
+            workflow_key="tampered-target",
+            items=[manifest_item(receipt, jobs)],
+            created_by="user:test",
+        )
+    assert service.list_runs("tampered-target") == []
+
+
+def test_cross_workspace_manifest_and_unknown_source_job_leave_no_real_jobs(
+    job_db, settings
+) -> None:
+    storage = FakeObjectStorage()
+    _service, receipt, jobs, _revision, _accepted, _batch = _accept(job_db, settings, storage)
+    job_db.create_workspace("other-target")
+    publish_expansion_workflow(job_db, "other-target")
+    outsider = expansion_service(job_db, settings, storage)
+    with pytest.raises(NotFoundError):
+        outsider.create_run_async(
+            "other-target",
+            workflow_key="other-target",
+            items=[manifest_item(receipt, jobs)],
+            created_by="user:test",
+        )
+    assert outsider.list_runs("other-target") == []
+
+    service = expansion_service(job_db, settings, storage)
+    batch = job_db.get_run_batch(_accepted["run"]["id"])
+    complete_planning_with_items(job_db, settings, batch, [{"source_job_id": "not-in-share"}])
+    feeder = RunBatchFeeder(job_db, settings, materials_service=service.materials_service)
+    assert feeder.consume_once() is True
+    assert job_db.get_run_batch(_accepted["run"]["id"])["status"] == "failed"
+    assert _run_jobs(job_db, _accepted["run"]["id"]) == []

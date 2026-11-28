@@ -1633,6 +1633,33 @@ invariants:
         target: tests/services/test_run_payload.py
         gate: quick
 
+  - id: RUN-EXPANSION-001
+    statement: "Generic run expansion (#1565) reuses run_batches rather than adding a RunPlan entity: a start-only run_expansion {node,artifact} declaration accepts exactly one verified package-share manifest, an internal until_node planning job uses the same frozen revision/config/code, and only bounded source_job_id+params descriptors may enter awaiting_confirmation before the existing resume/500-chunk feeder creates real jobs. Planning runs stay out of ordinary run lists; exact artifact hash, share/source/material consistency, non-secret params, opaque deterministic client tokens, CAS operator intent, durable retry backoff and crash-safe lineage revalidation are mandatory. run_item_sources is immutable audit lineage and input-sources responses never expose storage keys or expand scoped-token side effects."
+    owner: workspace-executor
+    risk: high
+    evidence:
+      - kind: contract
+        target: tests/services/run_expansion/test_run_item_descriptors.py
+        gate: quick
+      - kind: integration
+        target: tests/services/run_expansion/test_run_expansion_lifecycle.py
+        gate: quick
+      - kind: integration
+        target: tests/services/run_expansion/test_run_expansion_scale.py
+        gate: quick
+      - kind: integration
+        target: tests/services/run_expansion/test_run_expansion_code_e2e.py
+        gate: quick
+      - kind: integration
+        target: tests/services/run_expansion/test_run_expansion_task_center.py
+        gate: quick
+      - kind: integration
+        target: tests/routes/run_expansion/test_run_expansion_api.py
+        gate: quick
+      - kind: integration
+        target: tests/db/run_expansion/test_run_expansion_migration.py
+        gate: quick
+
   - id: EXEC-ARTIFACT-STORE-001
     statement: "The durable copy of every declared job artifact lives in the instance object store under the jobs/{workspace_id}/{job_id}/ prefix with job_artifacts (schema v54) as the authoritative manifest; since #853 every write (local mirror upload, reconciler/approval direct write, Worker-result promote) lands on an immutable per-write version key jobs/{workspace_id}/{job_id}/.v/{version}/{name} (+ the #338 .gz form marker; version = the invocation's attempt uuid; the dot-prefixed .v segment can never be a servable artifact name) and NEVER overwrites an existing object — a re-registration of the same (job, node, name) retargets the manifest row to the new key, the previously referenced key is read inside the registration transaction (select ... for update) and, only after the registration commits, removed under the shared artifact-authority:<key> try-lock with an in-lock manifest liveness re-check (a key still referenced by any row of the job, e.g. a pre-#853 cross-node shared legacy key, is kept; a failed or lock-skipped removal leaves an unreferenced object holding only the OLD bytes for the GC/lifecycle backstop), so a presigned direct URL minted for an earlier row returns that row's bytes or 404 and never a later run's bytes while the raw endpoint keeps serving the current row; pre-#853 rows keep their fixed jobs/{workspace_id}/{job_id}/{name} key (read as-is via storage_key, no migration, never written again); the local job_dir is execution staging plus an evictable cache — eviction (AGENT_LEGION_JOB_CACHE_MAX_BYTES, server/app/services/job_artifact_maintenance.py) only ever unlinks a file whose manifest row exists, whose recorded size still matches the local file, and whose content_hash (when the row carries one) re-verifies against the local sha256; immediately before each file's unlink it re-checks that the job is still completed with no active lease. Read paths (JobArtifactService, artifact listing, workspace packages) resolve local-cache-first with an object-storage fallback so legacy jobs that were never uploaded keep working without data migration; quality artifact_contents is a deliberate manifest-first exception (server/app/services/quality_artifact_contents.py) that reads the persisted object-storage record and never the local job_dir, so quality review reflects the durable record. Worker uploads never write the authority key directly: they PUT to a per-execution jobs-staging/{workspace_id}/{job_id}/{execution_id}/{name} key and the Host promotes server-side after verification, so a stale Worker's late PUT cannot overwrite the authority copy; the shared promote primitive stays layout-agnostic — should a pre-existing authority object exist at the target key it is first backed up to a rollback key under the execution's staging prefix and restored on a mid-batch copy failure (backups are cleaned up once the state they guard is resolved), an arm that fresh version keys never trigger in production and that tests keep covering by pinning keys back to the fixed layout (tests/fakes/artifact_keys.py)."
     owner: workspace-executor
