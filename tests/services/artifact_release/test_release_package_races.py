@@ -511,8 +511,13 @@ def test_zip_write_path_lock_matrix_covers_finalize_rebuild_reconcile_and_delete
     for method_name in ("_finalize_claimed", "rebuild_download", "cancel", "fail"):
         source = inspect.getsource(getattr(ReleasePackageBuildService, method_name))
         assert "with self.package_lock" in source, method_name
-    reconcile = inspect.getsource(ReleasePackageRecordService._reconcile)
+    reconcile = inspect.getsource(ReleasePackageRecordService.reconcile)
     assert "self.builder.cancel" in reconcile
     assert "self.builder.fail" in reconcile
     deletion = inspect.getsource(WorkspacePackageLifecycleMixin.delete_workspace_package)
     assert "with self.builder.package_lock" in deletion
+    from server.app.services.workspace_package_artifacts import resolve_immutable_download
+
+    download = inspect.getsource(resolve_immutable_download)
+    assert "with service.builder.package_lock" in download
+    assert "service.records.reconcile" in download

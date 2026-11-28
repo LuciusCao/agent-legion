@@ -14,7 +14,7 @@ class ReleasePackageRecordService:
         self.job_db = job_db
         self.builder = builder
 
-    def _reconcile(self, package: dict[str, Any]) -> dict[str, Any]:
+    def reconcile(self, package: dict[str, Any]) -> dict[str, Any]:
         if package.get("kind") != "immutable" or package["status"] not in {
             "queued",
             "building",
@@ -40,7 +40,7 @@ class ReleasePackageRecordService:
 
     def list(self, workspace_id: str, limit: int) -> list[dict[str, Any]]:
         return [
-            self._reconcile(package)
+            self.reconcile(package)
             for package in self.job_db.list_workspace_packages(workspace_id, limit=limit)
         ]
 
@@ -48,7 +48,7 @@ class ReleasePackageRecordService:
         package = self.job_db.get_workspace_package(workspace_id, package_id)
         if package is None:
             raise WorkspacePackageNotFoundError(f"Package {package_id} not found")
-        return self.record(self._reconcile(package))
+        return self.record(self.reconcile(package))
 
     @staticmethod
     def record(package: dict[str, Any]) -> dict[str, Any]:

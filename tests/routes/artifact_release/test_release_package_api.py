@@ -669,11 +669,12 @@ def test_post_finalize_failure_revokes_ready_output_and_downloads(
         assert not zip_path.exists()
 
 
+@pytest.mark.parametrize("cache_hit", [True, False])
 def test_advance_commit_with_uncertain_result_preserves_completed_output_and_replay(
-    client_factory, monkeypatch
+    client_factory, monkeypatch, cache_hit: bool
 ) -> None:
     with client_factory(fresh=True) as client:
-        workspace = "release-advance-after-commit"
+        workspace = f"release-advance-after-commit-{'hit' if cache_hit else 'miss'}"
         job_db, service, feeder, operation, package_id = _completion_failure_setup(
             client, monkeypatch, workspace
         )
@@ -701,11 +702,15 @@ def test_advance_commit_with_uncertain_result_preserves_completed_output_and_rep
         assert output["package_filename"].endswith(".zip")
         assert job_db.get_workspace_package(workspace, package_id)["status"] == "ready"
         detail_url, legacy_url, zip_path = _package_paths(client, workspace, package_id)
+        if cache_hit:
+            assert zip_path.exists()
+        else:
+            zip_path.unlink()
+        assert client.get(f"{detail_url}/download").status_code == 200
+        assert zip_path.exists()
         detail = client.get(detail_url)
         assert detail.json()["status"] == "ready"
         assert detail.json()["shareable"] is True
-        assert zip_path.exists()
-        assert client.get(f"{detail_url}/download").status_code == 200
         assert client.get(legacy_url).status_code == 404
 
         monkeypatch.setattr(job_db, "advance_job_batch_operation", original_advance)
@@ -718,11 +723,12 @@ def test_advance_commit_with_uncertain_result_preserves_completed_output_and_rep
         assert zip_path.exists()
 
 
-def test_records_reconcile_ready_package_left_by_pre_cleanup_crash(
-    client_factory, monkeypatch
+@pytest.mark.parametrize("first_access", ["detail", "download_hit", "download_miss"])
+def test_download_and_records_reconcile_ready_package_left_by_pre_cleanup_crash(
+    client_factory, monkeypatch, first_access: str
 ) -> None:
     with client_factory(fresh=True) as client:
-        workspace = "release-pre-cleanup-crash"
+        workspace = f"release-pre-cleanup-crash-{first_access}"
         job_db, _service, feeder, operation, package_id = _completion_failure_setup(
             client, monkeypatch, workspace
         )
@@ -741,6 +747,11 @@ def test_records_reconcile_ready_package_left_by_pre_cleanup_crash(
         detail_url, legacy_url, zip_path = _package_paths(client, workspace, package_id)
         assert zip_path.exists()
 
+        if first_access == "download_miss":
+            zip_path.unlink()
+        if first_access != "detail":
+            assert client.get(f"{detail_url}/download").status_code == 409
+            assert not zip_path.exists()
         first = client.get(detail_url)
         assert first.json()["status"] == "failed"
         assert first.json()["shareable"] is False

@@ -4,12 +4,13 @@ from pathlib import Path
 from typing import Any, cast
 
 from server.app.jobs import JobQueries
+from server.app.services.workspace_package_artifacts import resolve_immutable_download
+from server.app.services.workspace_package_contracts import (
+    WorkspacePackageLifecycleError,
+    WorkspacePackageNotReadyError,  # noqa: F401
+)
 from server.app.settings import Settings
 from server.app.storage_paths import resolve_data_path
-
-
-class WorkspacePackageLifecycleError(Exception):
-    pass
 
 
 class WorkspacePackageLockedError(WorkspacePackageLifecycleError):
@@ -17,10 +18,6 @@ class WorkspacePackageLockedError(WorkspacePackageLifecycleError):
 
 
 class WorkspacePackageNotFoundError(WorkspacePackageLifecycleError):
-    pass
-
-
-class WorkspacePackageNotReadyError(WorkspacePackageLifecycleError):
     pass
 
 
@@ -81,8 +78,6 @@ class WorkspacePackageLifecycleMixin:
         if package.get("kind") != "immutable":
             self._require_legacy_file(package, package_path)
             return package, cast(Path, package_path)
-        if package["status"] not in {"ready", "ready_with_failures"}:
-            raise WorkspacePackageNotReadyError("Package is not ready for download")
-        if package_path is not None and package_path.exists():
-            return package, package_path
-        return package, self.builder.rebuild_download(workspace_id, package_id)
+        return resolve_immutable_download(
+            cast(Any, self), workspace_id, package_id, package, package_path
+        )
