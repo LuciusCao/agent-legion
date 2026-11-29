@@ -1,0 +1,104 @@
+"""Real-API coverage for full-session Studio chat workspace reads."""
+
+from __future__ import annotations
+
+from server.app.auth.scoped_tokens import mint_scoped_token
+
+
+def _member(client, username: str):
+    password = "member-password-1"
+    response = client.post("/api/users", json={"username": username, "password": password})
+    assert response.status_code == 201, response.text
+    user_id = response.json()["id"]
+    session = client.__class__(client.app)
+    response = session.post("/api/auth/login", json={"username": username, "password": password})
+    assert response.status_code == 200, response.text
+    session.headers["x-agent-legion-request"] = "1"
+    return session, user_id
+
+
+def _workspace(client, workspace_id: str, name: str) -> None:
+    response = client.post("/api/workspaces", json={"id": workspace_id, "name": name})
+    assert response.status_code == 200, response.text
+
+
+def test_workspace_discovery_and_request_reads_recheck_current_roles(client, job_db) -> None:
+    _workspace(client, "studio_home", "Studio Home")
+    _workspace(client, "studio_target", "Studio Target")
+    editor, editor_id = _member(client, "studio-editor")
+    viewer, viewer_id = _member(client, "studio-viewer")
+    for workspace_id in ("studio_home", "studio_target"):
+        job_db.upsert_workspace_member(workspace_id, editor_id, "editor")
+        job_db.upsert_workspace_member(workspace_id, viewer_id, "viewer")
+
+    for session, role in ((editor, "editor"), (viewer, "viewer")):
+        response = session.get("/api/workspaces/studio_home/studio-chat/accessible-workspaces")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["home_workspace_id"] == "studio_home"
+        assert {row["id"]: row["effective_role"] for row in body["workspaces"]} == {
+            "studio_home": role,
+            "studio_target": role,
+        }
+        workflow = session.get(
+            "/api/workspaces/studio_home/studio-chat/target-workspaces/studio_target/workflow/active"
+        )
+        assert workflow.status_code == 200, workflow.text
+        assert workflow.json()["state"] == "empty"
+
+    admin = client.get("/api/workspaces/studio_home/studio-chat/accessible-workspaces")
+    assert admin.status_code == 200
+    assert all(row["effective_role"] == "admin" for row in admin.json()["workspaces"])
+
+    token = mint_scoped_token(job_db, editor_id, workspace_id="studio_home")
+    created = editor.post(
+        "/api/studio-agent/tools/target-workspaces/studio_target/action-requests",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "action": {
+                "kind": "run_create",
+                "items": [{"type": "text", "filename": "one.txt", "content": "one"}],
+            },
+            "idempotency_key": "studio-chat-workspace-read-v1",
+        },
+    )
+    assert created.status_code == 200, created.text
+    request_id = created.json()["request"]["id"]
+    path = f"/api/workspaces/studio_home/studio-chat/action-requests/{request_id}"
+    assert editor.get(path).status_code == 200
+    assert viewer.get(path).status_code == 404
+    assert client.get(path).status_code == 404
+
+    job_db.upsert_workspace_member("studio_target", editor_id, "viewer")
+    downgraded = editor.get(path)
+    assert downgraded.status_code == 200
+    confirm = editor.post(
+        f"/api/studio-agent/action-requests/{request_id}/confirm",
+        json={
+            "expected_payload_hash": downgraded.json()["request"]["payload_hash"],
+            "expected_version": downgraded.json()["request"]["version"],
+            "confirmation_key": "downgraded-confirm-v1",
+        },
+    )
+    assert confirm.status_code == 403
+
+    job_db.delete_workspace_member("studio_target", editor_id)
+    assert editor.get(path).status_code == 404
+    assert (
+        viewer.get(
+            "/api/workspaces/studio_home/studio-chat/target-workspaces/missing/workflow/active"
+        ).status_code
+        == 404
+    )
+
+
+def test_scoped_token_cannot_use_full_session_workspace_reads(client, job_db) -> None:
+    _workspace(client, "studio_home", "Studio Home")
+    editor, editor_id = _member(client, "studio-scoped-reader")
+    job_db.upsert_workspace_member("studio_home", editor_id, "editor")
+    token = mint_scoped_token(job_db, editor_id, workspace_id="studio_home")
+    response = editor.get(
+        "/api/workspaces/studio_home/studio-chat/accessible-workspaces",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 403

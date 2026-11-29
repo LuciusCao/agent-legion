@@ -8,7 +8,7 @@ through get_studio_context.
 
 from fastapi import APIRouter, Depends
 
-from server.app.auth.dependencies import reject_studio_agent_scope
+from server.app.auth.dependencies import reject_studio_agent_scope, require_admin
 from server.app.routes.studio_chat_contracts import (
     StudioChatContextUpdateRequest,
     StudioChatSessionRecord,
@@ -18,7 +18,7 @@ from server.app.studio_chat.service import StudioChatService
 
 
 def create_studio_chat_context_router(service: StudioChatService) -> APIRouter:
-    router = APIRouter(dependencies=[Depends(reject_studio_agent_scope)])
+    router = APIRouter(dependencies=[Depends(reject_studio_agent_scope), Depends(require_admin)])
 
     @router.put(
         "/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/context",

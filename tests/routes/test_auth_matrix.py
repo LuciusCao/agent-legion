@@ -261,7 +261,7 @@ def test_studio_authoring_surface_is_admin_only(client, workspace_id, job_db) ->
         editor.get("/api/agent-definitions", params={"workspace_id": workspace_id}).status_code
         == 403
     )
-    assert editor.get(f"/api/workspaces/{workspace_id}/studio-chat/sessions").status_code == 403
+    assert editor.get(f"/api/workspaces/{workspace_id}/studio-chat/sessions").status_code == 200
     assert editor.get("/api/studio-agent-tokens").status_code == 403
 
 

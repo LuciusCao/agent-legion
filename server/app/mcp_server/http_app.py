@@ -23,17 +23,52 @@ from collections.abc import Callable
 
 import anyio
 from mcp.server.fastmcp import FastMCP
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from server.app.auth.scoped_tokens import STUDIO_AGENT_SCOPE, authenticate_scoped_token
 from server.app.jobs import JobQueries
 from server.app.mcp_server.config import McpServerConfig
+from server.app.mcp_server.member_access import member_tool_call_error
 from server.app.mcp_server.server import create_mcp_server
 
 # Mounted at MCP_MOUNT_PATH inside the FastAPI app; the FastMCP route keeps
 # its default inner path, so agents connect to MCP_URL_PATH.
 MCP_MOUNT_PATH = "/api/studio-agent"
 MCP_URL_PATH = f"{MCP_MOUNT_PATH}/mcp"
+
+
+async def _buffered_receive(receive: Receive) -> tuple[bytes, Receive]:
+    body = b""
+    while True:
+        message = await receive()
+        if message["type"] != "http.request":
+            return body, receive
+        body += message.get("body", b"")
+        if not message.get("more_body"):
+            break
+
+    sent = False
+
+    async def replay() -> Message:
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        return await receive()
+
+    return body, replay
+
+
+async def _send_json_error(send: Send, status: int, detail: str) -> None:
+    body = json.dumps({"detail": detail, "code": "studio_agent_member_forbidden"}).encode()
+    await send(
+        {
+            "type": "http.response.start",
+            "status": status,
+            "headers": [(b"content-type", b"application/json")],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
 
 
 class _ScopedTokenAuthApp:
@@ -76,6 +111,27 @@ class _ScopedTokenAuthApp:
                 }
             )
             await send({"type": "http.response.body", "body": body})
+            return
+        if user.get("role") != "admin" and scope.get("method") == "POST":
+            request_body, replay = await _buffered_receive(receive)
+            try:
+                payload = json.loads(request_body or b"{}")
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                payload = None
+            error = (
+                member_tool_call_error(
+                    self._db,
+                    user,
+                    headers.get("x-agent-legion-mcp-session-id"),
+                    payload,
+                )
+                if isinstance(payload, dict)
+                else None
+            )
+            if error is not None:
+                await _send_json_error(send, *error)
+                return
+            await self._app(scope, replay, send)
             return
         await self._app(scope, receive, send)
 

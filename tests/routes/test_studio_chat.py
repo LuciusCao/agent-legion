@@ -175,36 +175,43 @@ def test_non_member_gets_404(client, job_db, tmp_path) -> None:
     )
 
 
-def test_non_admin_member_gets_403(client, job_db, tmp_path) -> None:
-    """Studio chat is part of the Studio authoring surface (P4): a workspace
-    member — even an editor — gets 403 on reads and writes alike; only
-    admins (and scoped tokens under STUDIO-AGENT-001) may use it."""
+def test_member_sessions_are_owner_scoped_and_viewer_read_only(client, job_db, tmp_path) -> None:
     _register_fake_agent(client, tmp_path)
     workspace_id = _create_workspace(client)
     session_id = _create_session(client, workspace_id)
-    member, member_id = _member_client(client)
-    job_db.upsert_workspace_member(workspace_id, member_id, "editor")
+    editor, editor_id = _member_client(client, username="chat-editor")
+    viewer, viewer_id = _member_client(client, username="chat-viewer")
+    job_db.upsert_workspace_member(workspace_id, editor_id, "editor")
+    job_db.upsert_workspace_member(workspace_id, viewer_id, "viewer")
+    base = f"/api/workspaces/{workspace_id}/studio-chat"
     try:
-        base = f"/api/workspaces/{workspace_id}/studio-chat"
-        assert member.get(f"{base}/sessions").status_code == 403
-        assert member.get(f"{base}/sessions/{session_id}").status_code == 403
-        assert member.get(f"{base}/sessions/{session_id}/messages").status_code == 403
-        assert member.get(f"{base}/agents").status_code == 403
+        for member in (editor, viewer):
+            assert member.get(f"{base}/agents").status_code == 200
+            response = member.get(f"{base}/sessions")
+            assert response.status_code == 200
+            assert response.json()["sessions"] == []
+            assert member.get(f"{base}/sessions/{session_id}").status_code == 404
+            assert member.get(f"{base}/sessions/{session_id}/messages").status_code == 404
         assert (
-            member.post(f"{base}/sessions/{session_id}/messages", json={"text": "hi"}).status_code
-            == 403
+            editor.post(f"{base}/sessions/{session_id}/messages", json={"text": "hi"}).status_code
+            == 404
         )
-        assert member.post(f"{base}/sessions/{session_id}/cancel").status_code == 403
+        assert editor.post(f"{base}/sessions/{session_id}/cancel").status_code == 404
         assert (
-            member.put(
+            editor.put(
                 f"{base}/sessions/{session_id}/context", json={"selected_node_key": "n"}
             ).status_code
-            == 403
+            == 404
         )
         assert (
-            member.post(
+            editor.post(
                 f"{base}/sessions/{session_id}/permissions/allow-all", json={"enabled": True}
             ).status_code
+            == 404
+        )
+        assert viewer.post(f"{base}/sessions", json={"agent_id": "fake-agent"}).status_code == 403
+        assert (
+            viewer.post(f"{base}/sessions/{session_id}/messages", json={"text": "hi"}).status_code
             == 403
         )
     finally:

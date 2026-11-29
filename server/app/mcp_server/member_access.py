@@ -1,0 +1,71 @@
+"""Call-layer member restrictions for the in-app Studio MCP transport."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from server.app.mcp_server.tool_names import AGENT_LEGION_MCP_TOOL_NAMES
+
+_MEMBER_REQUEST_TOOLS = frozenset(
+    {
+        "request_release_manifest_update",
+        "request_release_package_create",
+        "request_package_share",
+        "request_run_create",
+        "request_run_expansion_resume",
+    }
+)
+_MEMBER_AUTHORING_TOOLS = frozenset(
+    {
+        "save_node_code_draft",
+        "save_skill_version",
+        "create_skill",
+        "save_shared_materials",
+        "sync_shared_materials",
+        "save_node_prompt",
+        "request_workflow_publish",
+        "save_workflow_draft",
+        "save_preview_panel_draft",
+    }
+)
+_MEMBER_READ_TOOLS = AGENT_LEGION_MCP_TOOL_NAMES.difference(
+    _MEMBER_AUTHORING_TOOLS, _MEMBER_REQUEST_TOOLS
+)
+_LOCAL_STAGING_ARGUMENTS = frozenset({"output_path", "files_path"})
+
+
+def member_tool_call_error(
+    job_db: Any,
+    user: dict[str, Any],
+    session_id: str | None,
+    payload: dict[str, Any],
+) -> tuple[int, str] | None:
+    """Authorize one tools/call before any tool function or local file runs."""
+    if user.get("role") == "admin":
+        return None
+    if payload.get("method") != "tools/call":
+        return None
+    workspace_id = str(user.get("scoped_workspace_id") or "")
+    if session_id:
+        session = job_db.get_studio_chat_session(session_id)
+        if session is None or str(session["user_id"]) != str(user["id"]):
+            return 404, "Chat session not found"
+        if workspace_id and str(session["workspace_id"]) != workspace_id:
+            return 404, "Chat session not found"
+        workspace_id = str(session["workspace_id"])
+    if not workspace_id:
+        return 403, "Studio member tool access requires a workspace binding"
+    role = job_db.get_workspace_role(workspace_id, str(user["id"]))
+    if role is None:
+        return 404, "Workspace not found"
+    params = payload.get("params")
+    name = str(params.get("name") or "") if isinstance(params, dict) else ""
+    allowed = _MEMBER_READ_TOOLS if role == "viewer" else _MEMBER_READ_TOOLS | _MEMBER_REQUEST_TOOLS
+    if name not in allowed:
+        return 403, "Insufficient workspace role"
+    arguments = params.get("arguments") if isinstance(params, dict) else None
+    if isinstance(arguments, dict) and any(
+        arguments.get(key) is not None for key in _LOCAL_STAGING_ARGUMENTS
+    ):
+        return 403, "Local staging is unavailable to workspace members"
+    return None

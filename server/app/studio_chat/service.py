@@ -89,6 +89,10 @@ class StudioChatService:
     def db(self) -> JobQueries:
         return self._db
 
+    @property
+    def settings(self) -> Settings:
+        return self._settings
+
     def runtime(self, session_id: str) -> SessionRuntime | None:
         with self._runtimes_lock:
             return self._runtimes.get(session_id)
@@ -168,8 +172,13 @@ class StudioChatService:
         self.store.publish_session(session_id)
         return self.get_session(session_id)
 
-    def list_sessions(self, workspace_id: str, *, archived: bool = False) -> list[dict[str, Any]]:
-        return self._db.list_studio_chat_sessions(workspace_id, archived=archived)
+    def list_sessions(
+        self, workspace_id: str, *, archived: bool = False, user_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        rows = self._db.list_studio_chat_sessions(workspace_id, archived=archived)
+        if user_id is None:
+            return rows
+        return [row for row in rows if str(row["user_id"]) == user_id]
 
     def retention_days(self) -> int:
         """Instance chat retention window (#1041; 0 = disabled), read fresh."""

@@ -12,7 +12,7 @@ self-approve its own permissions nor steer its own model/thinking level.
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from server.app.auth.dependencies import reject_studio_agent_scope
+from server.app.auth.dependencies import reject_studio_agent_scope, require_admin
 from server.app.routes.studio_chat_contracts import (
     StudioChatSessionRecord,
     StudioChatSessionResponse,
@@ -47,7 +47,7 @@ class StudioChatSetConfigOptionRequest(BaseModel):
 
 
 def create_studio_chat_config_router(service: StudioChatService) -> APIRouter:
-    router = APIRouter(dependencies=[Depends(reject_studio_agent_scope)])
+    router = APIRouter(dependencies=[Depends(reject_studio_agent_scope), Depends(require_admin)])
 
     def _session_response(session: dict) -> StudioChatSessionResponse:
         return StudioChatSessionResponse(session=StudioChatSessionRecord.model_validate(session))
