@@ -78,12 +78,12 @@ job 观测组没有任何生效工具：重跑类动作由 agent 引用 `suggest
 - `get_target_active_workflow` / `get_target_node_code`：读取显式 target 的 active workflow 与节点代码。active-workflow 仅返回 `state/revision/workflow` 的公开结构化内容，省略 home authoring 的 `definition_yaml` 与 `workflow_key`，不返回 vault `secret_ref` 或 secret config_schema。
 - `list_target_jobs` / `get_target_job_detail` / `get_target_node_logs` / `read_target_artifact` / `compare_target_jobs`：读取显式 target 的 job 列表、详情、消毒日志、文本产物和同 workspace 对比；target job detail 不含 `suggested_actions`。产物名支持 `reports/final.json` 等合法嵌套相对路径，MCP 的 `%2F` 编码由 `{artifact_name:path}` 路由承接；`..`、绝对路径、反斜杠与编码 traversal 仍由现有白名单拒绝，不存在的合法名称返回 404。
 - `get_target_release_manifest` / `list_target_release_manifest_revisions`：读取 release manifest 当前值与不可变历史；`get_target_release_package` / `list_target_release_package_jobs` / `list_target_release_package_items`：读取裁剪后的不可变包与冻结 job/artifact 身份，不含本地 path、storage key 或下载 URL。
-- `preview_target_run_expansion` / `get_target_job_input_sources`：读取 planning 完成后的分页 preview 与 target-owned lineage；source 标识不构成二跳授权。
+- `preview_target_run_expansion` / `get_target_job_input_sources`：读取 planning 完成后的分页 preview 与 target-owned lineage；preview 同 payload 返回 `planning_content_hash` 和 `items_total` 供第二道 request 精确绑定，不返回内部 planning spec；source 标识不构成二跳授权。
 - `request_release_manifest_update` / `request_release_package_create` / `request_package_share` / `request_run_create` / `request_run_expansion_resume`：只创建严格 kind + payload/hash + TTL 绑定的 pending request。viewer 不能创建，editor/admin 也没有直接业务副作用；Share 要求 source viewer + target editor。run expansion 的第一次 full-session confirm 才 planning，第二次 confirm 绑定 planning content hash + items_total 后才 resume。
 - `get_target_action_request`：读取发起人自己的 request 状态与裁剪后的 result；MCP 不注册 confirm/cancel，二者只能由 full-session human 调独立后端路由并完成 CSRF/权限/hash/CAS 复核。
 - 每个 target 工具的 `target_workspace_id` 必传，每次按该 target 的当前 membership 实时鉴权。non-member 与 unknown target 同形 404，foreign 与 unknown job 同形 404；viewer/editor/admin 的只读能力相同，写意图权限按上述 request 协议单独判定。
 
-**权限边界**：MCP server 只是薄转发，真正的约束在后端——scoped token 只能走工具面（草稿/校验/读取，外加上文 Skill 写工具对本地 skill 仓库的提交——它们对 `latest` 节点立即生效），workflow 发布、回滚、归档与预览面板发布等生效操作永远由人在 Studio 里完成（STUDIO-AGENT-001）。token 只存 sha256 digest，明文只在铸造时返回一次。Studio 对话内铸造的 run token（origin='run'）还绑定会话所在 workspace（schema v45，绑定与 token 行同一条 INSERT 原子写入）：legacy home workspace 路径的工具端点对其它 workspace 一律 403；显式 `target-workspaces` 读取与 pending-request 子面按目标 workspace 的实时 membership 鉴权，non-member/unknown 同形 404，不改变 home 草稿、Skill 与 local repo 写语义；release/package/Share/run 的实际副作用只能由 full-session confirm 触发。自助 token（origin='user'，本文档流程铸造的）不带绑定，按 workspace 成员关系校验（成员/admin 放行，非成员 404）。注意铸造端点自 P4 起 admin-only——「自助」仅指 admin 用户自助，member 无法铸造新 token（已铸造未过期的 token 在 TTL 内仍可用）。
+**权限边界**：MCP server 只是薄转发，真正的约束在后端——scoped token 只能走工具面（草稿/校验/读取，外加上文 Skill 写工具对本地 skill 仓库的提交——它们对 `latest` 节点立即生效），workflow 发布、回滚、归档与预览面板发布等生效操作永远由人在 Studio 里完成（STUDIO-AGENT-001）。token 只存 sha256 digest，明文只在铸造时返回一次。Studio 对话内铸造的 run token（origin='run'）还绑定会话所在 workspace（schema v45，绑定与 token 行同一条 INSERT 原子写入）：legacy home workspace 路径的工具端点对其它 workspace 一律 403；显式 `target-workspaces` 读取与 pending-request 子面按目标 workspace 的实时 membership 鉴权，non-member/unknown 同形 404；admin 的 home 草稿、Skill 与 local repo 写语义不变，普通 member 仅能读取与对话，editor 另可创建 pending request，legacy home authoring 写路由和 MCP authoring 工具均 fail-closed；release/package/Share/run 的实际副作用只能由 full-session confirm 触发。自助 token（origin='user'，本文档流程铸造的）不带绑定，按 workspace 成员关系校验（成员/admin 放行，非成员 404）。注意铸造端点自 P4 起 admin-only——「自助」仅指 admin 用户自助，member 无法铸造新 token（已铸造未过期的 token 在 TTL 内仍可用）。
 
 ## 大文件的字节精确编辑（#767/#768）
 
@@ -109,7 +109,7 @@ skill/shared 的路径导出使用后端 `for_edit=true` 编辑快照，不能�
 忽略未暂存的构建残留，提交只含本次声明的文件。
 
 路径只允许该 workspace 暂存目录内的普通 UTF-8 文件，禁止越界与链接。
-导出不会覆盖已有文件，读取后仍走原来的权限和内容校验；不会直接发布。
+导出不会覆盖已有文件，读取后仍走原来的权限和内容校验；不会直接发布。普通 member 的 in-app MCP 调用层禁止 `output_path` 与 `files_path`，即使对应读取工具本身允许使用，也不能经本地 staging 绕过只读边界。
 Skill 是增量更新，导出后只保留要提交的非共享映射文件；映射文件应通过
 共享材料工具修改其来源。共享材料仍需提交完整文件集，skill 已存在的 tag 仍返回冲突。远程 agent
 若无法访问 MCP 主机文件系统，应继续使用 inline 参数。完整操作顺序见

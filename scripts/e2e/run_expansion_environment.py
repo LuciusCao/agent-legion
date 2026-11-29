@@ -33,7 +33,8 @@ from scripts.e2e._expansion_process import (  # noqa: E402
     terminate_group as _terminate_group,
 )
 from scripts.e2e._expansion_seed import seed_expansion_environment  # noqa: E402
-from scripts.e2e._s3 import TemporaryObjectStorage  # noqa: E402
+from scripts.e2e._s3 import TemporaryObjectStorage, ensure_object_storage  # noqa: E402
+from scripts.e2e._studio_agent_seed import seed_studio_agent_environment  # noqa: E402
 from scripts.e2e._worker import ensure_velites_binary  # noqa: E402
 from scripts.e2e.run_browser_smoke import (  # noqa: E402
     _backend_command,
@@ -75,6 +76,10 @@ def _print_runtime(runtime: dict) -> None:
         "admin": runtime["admin"],
         "viewer": runtime["viewer"],
         **({"editor": runtime["editor"]} if runtime.get("editor") else {}),
+        "studio": {
+            "session_id": runtime["studio"]["session_id"],
+            "requests": runtime["studio"]["requests"],
+        },
         "workspaces": {
             "source": runtime["seed"]["source_workspace_id"],
             "target": runtime["seed"]["target_workspace_id"],
@@ -161,8 +166,10 @@ def _initialize() -> int:
             viewer_username="accept-viewer",
             viewer_password=viewer_password,
         )
-        ensure_acceptance_editor(
+        studio = seed_studio_agent_environment(
+            PROJECT_ROOT,
             backend_url,
+            seed,
             admin_username="accept-admin",
             admin_password=admin_password,
             editor_username="accept-editor",
@@ -181,6 +188,7 @@ def _initialize() -> int:
             "viewer": {"username": "accept-viewer", "password": viewer_password},
             "editor": {"username": "accept-editor", "password": editor_password},
             "seed": seed,
+            "studio": studio,
         }
         _write_runtime(runtime)
         _print_runtime(runtime)

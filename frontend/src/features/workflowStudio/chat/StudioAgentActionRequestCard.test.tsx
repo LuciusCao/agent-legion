@@ -27,8 +27,10 @@ vi.mock('../../../api/studioAgentWorkspace', async (importOriginal) => ({
   fetchStudioExpansionItems: api.items,
 }))
 
-function renderCard(request = makeStudioActionRequest()) {
-  api.request.mockImplementation(() => Promise.resolve({ request }))
+function renderCard(request = makeStudioActionRequest(), readError?: Error) {
+  api.request.mockImplementation(() =>
+    readError ? Promise.reject(readError) : Promise.resolve({ request })
+  )
   return render(
     <TestQueryProvider>
       <StudioWorkspaceAccessProvider workspaceId="home">
@@ -183,6 +185,15 @@ describe('StudioAgentActionRequestCard', () => {
     expect(
       screen.queryByRole('button', { name: '重复确认（幂等）' })
     ).not.toBeInTheDocument()
+  })
+
+  it('does not confirm from a stale pending snapshot after request read failure', async () => {
+    renderCard(makeStudioActionRequest(), new Error('backend unavailable'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /backend unavailable/
+    )
+    expect(screen.getByRole('button', { name: '完整会话确认' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '取消请求' })).toBeDisabled()
   })
 
   it('locks the second run gate when preview items_total changes', async () => {

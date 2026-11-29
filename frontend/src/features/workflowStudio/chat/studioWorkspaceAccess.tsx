@@ -28,6 +28,7 @@ export type StudioWorkspaceAccess = {
   nameFor: (workspaceId: string) => string
   canRequest: (workspaceId: string) => boolean
   refresh: () => Promise<void>
+  enableDiscovery: () => void
   setActiveConfirmationId: (requestId: string | null) => void
 }
 
@@ -35,18 +36,22 @@ const Context = createContext<StudioWorkspaceAccess | null>(null)
 
 export function StudioWorkspaceAccessProvider({
   workspaceId,
+  defer = false,
   children,
 }: {
   workspaceId: string
+  defer?: boolean
   children: ReactNode
 }) {
   const [activeConfirmationId, setActiveConfirmationId] = useState<
     string | null
   >(null)
+  const [enabled, setEnabled] = useState(!defer)
   const query = useQuery({
     queryKey: ['studio-chat-accessible-workspaces', workspaceId],
     queryFn: ({ signal }) =>
       fetchStudioAccessibleWorkspaces(workspaceId, signal),
+    enabled,
     refetchOnWindowFocus: false,
     retry: false,
   })
@@ -79,7 +84,8 @@ export function StudioWorkspaceAccessProvider({
       isFetching,
       error,
       discoveryReady: ready,
-      interactionLocked: isFetching || isError || activeConfirmationId !== null,
+      interactionLocked:
+        enabled && (isFetching || isError || activeConfirmationId !== null),
       activeConfirmationId,
       roleFor,
       nameFor: (targetId) =>
@@ -89,10 +95,12 @@ export function StudioWorkspaceAccessProvider({
         return role === 'editor' || role === 'admin'
       },
       refresh,
+      enableDiscovery: () => setEnabled(true),
       setActiveConfirmationId,
     }
   }, [
     activeConfirmationId,
+    enabled,
     data,
     error,
     isError,

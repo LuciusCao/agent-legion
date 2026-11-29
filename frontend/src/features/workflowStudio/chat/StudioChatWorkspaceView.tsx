@@ -46,7 +46,10 @@ export function StudioChatWorkspaceView({
           <button
             type="button"
             aria-label="打开 Workspace 发现"
-            onClick={() => setDiscoveryOpen(true)}
+            onClick={() => {
+              access.enableDiscovery()
+              setDiscoveryOpen(true)
+            }}
             disabled={access.activeConfirmationId !== null}
           >
             <WorkspacesOutlinedIcon fontSize="inherit" />

@@ -70,7 +70,8 @@ export function StudioAgentActionRequestCard({
   )
   const inFlight = useRef(false)
   const preview = requestPreview(request)
-  const canRequest = access.canRequest(request.target_workspace_id)
+  const canRequest =
+    access.canRequest(request.target_workspace_id) && !query.isError
   const busy = confirming || cancelling
   const canConfirm =
     request.status === 'pending' ||
@@ -144,6 +145,7 @@ export function StudioAgentActionRequestCard({
     }
   }
 
+  const shownError = error ?? (query.error ? failureMessage(query.error) : null)
   const terminal =
     request.status === 'cancelled' || request.status === 'expired'
   const tone = terminal
@@ -216,10 +218,10 @@ export function StudioAgentActionRequestCard({
           non-member 不能确认或取消；服务端会重新鉴权。
         </div>
       )}
-      {error && (
+      {shownError && (
         <div className={styles.inlineError} role="alert">
           <ErrorOutlineOutlinedIcon fontSize="small" />
-          <span>{error}</span>
+          <span>{shownError}</span>
         </div>
       )}
       {idempotentReplay && (

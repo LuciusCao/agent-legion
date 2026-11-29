@@ -25,7 +25,10 @@ export function StudioChatPanel(props: Props) {
     return <div className={shellStyles.emptyState}>未选择 workspace</div>
   }
   return (
-    <StudioWorkspaceAccessProvider workspaceId={workspaceId}>
+    <StudioWorkspaceAccessProvider
+      workspaceId={workspaceId}
+      defer={!props.memberMode}
+    >
       <StudioChatPanelBody {...props} workspaceId={workspaceId} />
     </StudioWorkspaceAccessProvider>
   )
