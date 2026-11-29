@@ -9,12 +9,10 @@ from botocore.exceptions import ClientError
 
 from server.app.storage import ObjectHead
 from tests.fakes.storage import FakeObjectStorage
-from tests.routes.artifact_release.test_release_package_api import (
-    _completion_failure_setup,
-    _package_paths,
-)
 from tests.routes.shared_resources.helpers import create_user
 from tests.services.artifact_release.release_package_helpers import (
+    _completion_failure_setup,
+    _package_paths,
     create_job,
     make_service,
     put_artifact,
