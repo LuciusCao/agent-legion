@@ -193,15 +193,10 @@ class RunExpansionService:
                 status="created",
                 node_code_versions=node_code_versions,
             )
-            planning_run, _ = accept_items_run(
-                self.job_db,
-                definition=definition,
+            planning_run = self.batch_queries.accept_planning_run(
+                run,
                 workspace_id=workspace_id,
                 workflow_key=workflow_key,
-                source_kind=PLANNING_SOURCE_KIND,
-                digest_payload={"parent_run_id": str(run["id"])},
-                status="created",
-                node_code_versions=node_code_versions,
             )
             run_id = str(run["id"])
             planning_run_id = str(planning_run["id"])

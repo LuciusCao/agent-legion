@@ -7,6 +7,7 @@ from typing import Any
 
 from server.app.jobs.queries.run_healing import deterministic_run_id
 from server.app.jobs.queries.shared_resources.run_accept import resolve_current_resource_pins_tx
+from server.app.workflows.shared_resources import resource_freeze_from_run, resource_pins_hash
 
 
 class RunExpansionBatchQueries:
@@ -29,6 +30,28 @@ class RunExpansionBatchQueries:
                 freeze = resolve_current_resource_pins_tx(conn, workspace_id, declarations)
             digest["shared_resource_pins"] = freeze["pins_hash"]
         return deterministic_run_id(workspace_id, workflow_key, source_kind, digest)
+
+    def accept_planning_run(
+        self,
+        parent_run: dict[str, Any],
+        *,
+        workspace_id: str,
+        workflow_key: str,
+    ) -> dict[str, Any]:
+        """Accept an internal planning run with the parent's exact complete freeze."""
+        pins_hash = resource_pins_hash(resource_freeze_from_run(parent_run))
+        digest_payload = {"parent_run_id": str(parent_run["id"])}
+        if pins_hash:
+            digest_payload["shared_resource_pins"] = pins_hash
+        result: dict[str, Any] = self._job_db.create_run(
+            workflow_key,
+            "run_expansion_planning",
+            digest_payload,
+            workspace_id=workspace_id,
+            status="created",
+            frozen_pins=json.loads(str(parent_run["frozen_pins_json"] or "{}")),
+        )
+        return result
 
     def transition_run_batch(
         self, run_id: str, *, from_statuses: tuple[str, ...], to_status: str

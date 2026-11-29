@@ -63,11 +63,14 @@ CONSUME_CODE = textwrap.dedent(
 )
 
 
-def publish_expansion_workflow(job_db: Any, workspace_id: str) -> dict[str, Any]:
+def publish_expansion_workflow(
+    job_db: Any, workspace_id: str, *, shared_resource_id: str = ""
+) -> dict[str, Any]:
     codes = NodeCodeService(job_db)
     for node_key, code in (("prepare", PLANNING_CODE), ("consume", CONSUME_CODE)):
         codes.save_draft(workspace_id, workspace_id, node_key, code, "user:test")
         codes.publish(workspace_id, workspace_id, node_key)
+    shared_resources = [shared_resource_id] if shared_resource_id else []
     raw = {
         "key": workspace_id,
         "label": workspace_id,
@@ -77,8 +80,16 @@ def publish_expansion_workflow(job_db: Any, workspace_id: str) -> dict[str, Any]
                 "accepted_item_types": ["material", "bundle"],
                 "run_expansion": {"node": "prepare", "artifact": "run_items.json"},
             },
-            "prepare": {"type": "code", "outputs": ["run_items.json"]},
-            "consume": {"type": "code", "outputs": ["output.json"]},
+            "prepare": {
+                "type": "code",
+                "outputs": ["run_items.json"],
+                "shared_resources": shared_resources,
+            },
+            "consume": {
+                "type": "code",
+                "outputs": ["output.json"],
+                "shared_resources": shared_resources,
+            },
         },
         "edges": [
             {"source": "start", "target": "prepare"},
