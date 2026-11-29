@@ -1,32 +1,20 @@
 import styles from './TaskCenterPage.module.css'
 import { MaterialIcon } from '../../components/MaterialIcon'
-import {
-  formatDayTime,
-  type TaskCardModel,
-  type TaskCardStatus,
-} from './taskCardModel'
+import { formatDayTime, type TaskCardModel } from './taskCardModel'
 import { TaskCardFooter, type TaskCardActions } from './TaskCardFooter'
 import { TaskCardRunGate } from './TaskCardRunGate'
+import {
+  COUNT_PREFIX,
+  expansionCountLine,
+  STATUS_LABEL,
+  taskCardCssStatus,
+} from './taskCardStatus'
 
 export type { TaskCardActions } from './TaskCardFooter'
 
-const STATUS_LABEL: Record<TaskCardStatus, string> = {
-  running: '进行中',
-  queued: '排队中',
-  paused: '已暂停',
-  done: '已完成',
-  partial: '部分完成',
-  failed: '失败',
-  cancelled: '已取消',
-}
-
-const COUNT_PREFIX: Partial<Record<TaskCardStatus, string>> = {
-  paused: '暂停前已处理',
-  cancelled: '取消前已处理',
-  failed: '失败前已处理',
-}
-
 function countLine(card: TaskCardModel): string {
+  const expansionLine = expansionCountLine(card)
+  if (expansionLine) return expansionLine
   if (card.selectionComplete === false) {
     const known = `已知 ${card.total.toLocaleString()}+ 条`
     const prefix = COUNT_PREFIX[card.status] ?? '已处理'
@@ -71,7 +59,7 @@ export function TaskCard({
   const percent =
     Math.min(100, Math.round((card.processed / card.total) * 100)) || 0
   const terminal = card.status === 'done' || card.status === 'partial'
-  const displayStatus = selecting ? 'selecting' : card.status
+  const displayStatus = taskCardCssStatus(card.status, selecting)
   const text = selecting ? '选择计算中' : STATUS_LABEL[card.status]
   const width = card.selectionComplete === false ? undefined : `${percent}%`
   return (
@@ -89,7 +77,7 @@ export function TaskCard({
           {card.title}
           <span className={styles.tcType}>{card.subtitle}</span>
         </span>
-        <span className={`${styles.st} ${styles[card.status]}`}>
+        <span className={`${styles.st} ${styles[displayStatus]}`}>
           <span className={styles.dot} />
           {text}
         </span>

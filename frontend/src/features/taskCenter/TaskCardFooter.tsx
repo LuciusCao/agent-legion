@@ -1,4 +1,5 @@
 import styles from './TaskCenterPage.module.css'
+import { TaskExpansionActions } from './TaskExpansionActions'
 import {
   estimateRemaining,
   formatDayTime,
@@ -9,6 +10,8 @@ import {
 export type TaskCardActions = {
   onPause?: (id: string) => void
   onResume?: (id: string) => void
+  onConfirm?: (id: string) => void
+  confirmPending?: boolean
   onCancel?: (id: string) => void
   onArchive?: (id: string) => void
   onViewJobs?: (id: string) => void
@@ -20,6 +23,10 @@ function footerLine(card: TaskCardModel, nowMs: number): string {
   const startedMs = card.startedAt ? Date.parse(card.startedAt) : null
   const finishedMs = card.finishedAt ? Date.parse(card.finishedAt) : null
   switch (card.status) {
+    case 'planning':
+      return '正在准备条目；可暂停或取消，准备完成后需确认'
+    case 'awaiting':
+      return '条目已准备好；确认预览后才开始创建任务'
     case 'running': {
       const elapsed = startedMs ? (nowMs - startedMs) / 1000 : 0
       if (card.selectionComplete === false) {
@@ -98,6 +105,7 @@ export function TaskCardFooter({
           下载打包
         </a>
       )}
+      <TaskExpansionActions card={card} readonly={readonly} actions={actions} />
       {!readonly && card.controllable && card.status === 'running' && (
         <>
           <button

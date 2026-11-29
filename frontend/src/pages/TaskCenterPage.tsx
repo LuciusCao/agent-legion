@@ -8,6 +8,8 @@ import { useJobBatchOpArchive } from '../features/taskCenter/useJobBatchOpListin
 import { useJobBatchOpCardActions } from '../features/taskCenter/useJobBatchOpActions'
 import { JobBatchOpControlDialog } from '../features/taskCenter/JobBatchOpControlDialog'
 import { useTaskCenterCards } from '../features/taskCenter/useTaskCenterCards'
+import { taskCardActiveCounts } from '../features/taskCenter/taskCardStatus'
+import { expansionConfirmationActions } from '../features/taskCenter/taskExpansionConfirmation'
 import { TaskOpResultsDialog } from '../features/taskCenter/TaskOpResultsDialog'
 import { useWorkerPausedStatus } from '../hooks/useWorkerPausedStatus'
 import { AppShell } from '../layouts/AppShell'
@@ -60,6 +62,7 @@ export default function TaskCenterPage() {
       ? {
           onPause: (id) => runBatchActions.pause.mutate(id),
           onResume: (id) => runBatchActions.resume.mutate(id),
+          ...expansionConfirmationActions(card, runBatchActions.resume),
           onCancel: (id) => runBatchActions.cancel.mutate(id),
           onArchive: (id) =>
             runBatchActions.archive.mutate(id, { onSuccess: onArchived }),
@@ -146,10 +149,7 @@ export default function TaskCenterPage() {
     )
   }
 
-  const runningCount = cards.activeCards.filter(
-    (card) => card.status === 'running' || card.status === 'paused'
-  ).length
-  const queuedCount = cards.activeCards.length - runningCount
+  const counts = taskCardActiveCounts(cards.activeCards)
   const showEmpty =
     !cards.isLoading &&
     cards.activeCards.length === 0 &&
@@ -160,10 +160,10 @@ export default function TaskCenterPage() {
       <div className={styles.summary}>
         <div className={styles.chips}>
           <span>
-            进行中 <b>{runningCount}</b>
+            进行中 <b>{counts.running}</b>
           </span>
           <span>
-            排队中 <b>{queuedCount}</b>
+            排队中 <b>{counts.queued}</b>
           </span>
         </div>
         <span className={styles.summaryNote}>结束超过 7 天自动归档 ·</span>
