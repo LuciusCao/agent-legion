@@ -49,3 +49,35 @@ git 评审文件）；它们与其他 code 节点一样在 velites 沙箱内执�
 因此运行示例的 Host 需要 velites 二进制在 PATH（或用
 `scripts/ensure-velites.sh` 安装到 `data/bin/`）且 macOS `sandbox-exec` /
 Linux `bwrap` 可用。
+
+## Artifact handoff（通用跨 Workspace 展开）
+
+`artifact-handoff/` 提供轻量源/目标 workflow 与代码，验证不可变发布包分享、配置驱动展开、通用 params 和来源追踪。默认两个源 Jobs 展开为六个目标 Jobs，不包含任何视频、语言或专用业务概念。文件与发布方式见 [artifact-handoff/README.md](artifact-handoff/README.md)。
+
+### 隔离验收环境
+
+```bash
+# 初始化：独立 PostgreSQL 数据库、随机端口、独立 SeaweedFS bucket 与运行期数据目录
+uv run python scripts/e2e/run_expansion_environment.py init
+
+# 查看 URL、登录方式与预置 run（密码只存在于未跟踪的运行期 environment.json）
+uv run python scripts/e2e/run_expansion_environment.py status
+
+# 停止进程与 S3 容器，清空专用数据库并删除运行期数据
+uv run python scripts/e2e/run_expansion_environment.py cleanup
+```
+
+`init` 在已有健康环境时直接返回同一 URL，不重复播种；需要全新环境时先执行 `cleanup`。环境强制使用独立 S3 容器，因此需要 Docker，不复用开发或生产 bucket。预置数据包括：
+
+- `handoff_source` / `handoff_target` 两个 workspace、两个已完成源 Jobs 和不可变发布包分享；
+- 来源与目标资源库中的 M45 共享资源「验收共享规则」；
+- 目标 Task Center 中一个 `awaiting_confirmation` run，包含 2 × 3 共 6 条可分页预览的条目；
+- admin 与 viewer 两个运行期账号。viewer 可读取来源与 Job lineage，但不能创建 run。
+
+建议验收顺序：在来源 workspace 检查发布包和重复分享回执 → 在目标 workspace 打开「添加」检查 schema 配置与共享包 → 在 Task Center 预览两页、暂停/继续并确认 → 检查六个 Jobs 的 `output.json` 和「输入与来源」→ rerun 一个源 Job 后确认目标 lineage 不变 → 用 viewer 登录核对只读与 403 → 在 390px 视口复查对话框、按钮、图标中线和分割线间距。
+
+真实自动化回归使用：
+
+```bash
+uv run python scripts/e2e/run_browser_smoke.py smoke-run-expansion
+```

@@ -1,20 +1,18 @@
-import { useQuery } from '@tanstack/react-query'
-import { fetchJobInputSources } from '../../api/runExpansionApi'
 import { MaterialIcon } from '../../components/MaterialIcon'
+import { useJobInputSources } from './useJobInputSources'
 import { toErrorMessage } from '../../lib/queryError'
 import styles from './JobInputSourcesPanel.module.css'
 
 export function JobInputSourcesPanel({
   workspaceId,
   jobId,
+  sourceType,
 }: {
   workspaceId: string
   jobId: string
+  sourceType?: string
 }) {
-  const query = useQuery({
-    queryKey: ['job-input-sources', workspaceId, jobId],
-    queryFn: () => fetchJobInputSources(workspaceId, jobId),
-  })
+  const query = useJobInputSources(workspaceId, jobId, sourceType)
   const data = query.data
   const sources = data?.sources ?? []
   const hasParams = Object.keys(data?.params ?? {}).length > 0
