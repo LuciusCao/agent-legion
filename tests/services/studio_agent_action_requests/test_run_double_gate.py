@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from urllib.parse import quote
 
+from server.app.auth import scoped_tokens
 from server.app.services.materials import MaterialsService
 from server.app.services.run_batch_feeder import RunBatchFeeder
 from server.app.services.shared_resources.service import SharedResourcesService
@@ -12,7 +13,6 @@ from server.app.services.workflow_revisions import WorkflowRevisionService
 from server.app.workflows.definition import workflow_definition_from_dict
 from tests.fakes.storage import FakeObjectStorage
 from tests.routes.shared_resources.helpers import create_user
-from tests.routes.test_studio_agent_action_requests import _confirm, _scoped
 from tests.services.run_expansion.helpers import (
     complete_planning_with_items,
     drain_feeder,
@@ -24,6 +24,23 @@ from tests.services.shared_resources.helpers import create_resource, ready_mater
 
 SOURCE = "agent-run-source"
 TARGET = "agent-run-target"
+
+
+def _scoped(client, job_db, user_id: str):
+    token = scoped_tokens.mint_scoped_token(job_db, user_id)
+    scoped = client.__class__(client.app)
+    scoped.headers["authorization"] = f"Bearer {token}"
+    return scoped
+
+
+def _confirm(client, request: dict, **overrides):
+    body = {
+        "expected_payload_hash": request["payload_hash"],
+        "expected_version": request["version"],
+        "confirmation_key": "confirm-1",
+    }
+    body.update(overrides)
+    return client.post(f"/api/studio-agent/action-requests/{request['id']}/confirm", json=body)
 
 
 def _create(scoped, action: dict, key: str):

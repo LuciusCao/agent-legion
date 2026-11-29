@@ -12,7 +12,6 @@ from server.app.auth import scoped_tokens
 from server.app.services.workspace_release_manifests import WorkspaceReleaseManifestsService
 from tests.fakes.storage import FakeObjectStorage
 from tests.routes.shared_resources.helpers import create_user
-from tests.routes.test_studio_agent_action_requests import _confirm, _scoped
 from tests.services.artifact_release.release_package_helpers import (
     create_job,
     put_artifact,
@@ -22,6 +21,23 @@ from tests.services.artifact_release.release_package_helpers import (
 SOURCE = "agent-release-source"
 TARGET = "agent-release-target"
 OTHER = "agent-release-other"
+
+
+def _scoped(client, job_db, user_id: str):
+    token = scoped_tokens.mint_scoped_token(job_db, user_id)
+    scoped = client.__class__(client.app)
+    scoped.headers["authorization"] = f"Bearer {token}"
+    return scoped
+
+
+def _confirm(client, request: dict, key: str = "confirm-1", **overrides):
+    body = {
+        "expected_payload_hash": request["payload_hash"],
+        "expected_version": request["version"],
+        "confirmation_key": key,
+    }
+    body.update(overrides)
+    return client.post(f"/api/studio-agent/action-requests/{request['id']}/confirm", json=body)
 
 
 def _workspaces(client) -> None:
