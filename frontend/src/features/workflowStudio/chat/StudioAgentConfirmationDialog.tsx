@@ -20,6 +20,7 @@ export function StudioAgentConfirmationDialog({
   busy,
   onClose,
   onConfirm,
+  onRestoreFocus,
 }: {
   request: StudioActionRequest
   homeWorkspaceId: string
@@ -27,6 +28,7 @@ export function StudioAgentConfirmationDialog({
   busy: boolean
   onClose: () => void
   onConfirm: () => void
+  onRestoreFocus: () => void
 }) {
   const user = useAuthStore((state) => state.user)
   const duplicate = request.status === 'confirmed'
@@ -37,6 +39,7 @@ export function StudioAgentConfirmationDialog({
         if (!busy) onClose()
       }}
       disableEscapeKeyDown={busy}
+      TransitionProps={{ onExited: onRestoreFocus }}
       fullWidth
       maxWidth="sm"
       aria-labelledby="studio-action-confirm-title"

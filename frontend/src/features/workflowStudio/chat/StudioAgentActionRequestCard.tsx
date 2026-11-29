@@ -83,14 +83,13 @@ export function StudioAgentActionRequestCard({
   }, [])
 
   function restoreTriggerFocus() {
-    window.requestAnimationFrame(() => confirmTriggerRef.current?.focus())
+    confirmTriggerRef.current?.focus()
   }
 
   function closeDialog() {
     if (inFlight.current) return
     setDialogOpen(false)
     access.setActiveConfirmationId(null)
-    restoreTriggerFocus()
   }
 
   function openDialog() {
@@ -123,12 +122,10 @@ export function StudioAgentActionRequestCard({
       setIdempotentReplay(replay)
       setDialogOpen(false)
       access.setActiveConfirmationId(null)
-      restoreTriggerFocus()
     } catch (cause) {
       setError(failureMessage(cause))
       setDialogOpen(false)
       access.setActiveConfirmationId(null)
-      restoreTriggerFocus()
       await query.refetch()
     } finally {
       inFlight.current = false
@@ -298,6 +295,7 @@ export function StudioAgentActionRequestCard({
         busy={confirming}
         onClose={closeDialog}
         onConfirm={() => void confirm()}
+        onRestoreFocus={restoreTriggerFocus}
       />
     </article>
   )
