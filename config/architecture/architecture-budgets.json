@@ -1681,6 +1681,7 @@
     "server/app/routes/package_history_contracts.py": 31,
     "server/app/routes/package_share_contracts.py": 52,
     "server/app/routes/package_shares.py": 95,
+    "server/app/routes/package_shares_registration.py": 22,
     "server/app/routes/packages.py": 106,
     "server/app/routes/preview_panels.py": 70,
     "server/app/routes/quality.py": 115,

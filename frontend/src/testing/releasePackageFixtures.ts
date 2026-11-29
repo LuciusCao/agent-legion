@@ -12,6 +12,7 @@ export function makePackageSummary(
 ): WorkspacePackageItem {
   return {
     id: 7,
+    kind: 'legacy',
     name: '发布批次',
     path: '/data/packages/workspace-ws1/legacy.zip',
     video_count: 2,

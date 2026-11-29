@@ -21,7 +21,7 @@ from .instance_settings import create_instance_settings_router
 from .job_route_group import include_job_routes
 from .materials import create_materials_router
 from .metrics import create_metrics_router
-from .package_shares import create_package_shares_router
+from .package_shares_registration import register_package_shares
 from .packages import create_packages_router
 from .preview_panels import create_preview_panels_router
 from .quality import create_quality_router
@@ -78,7 +78,7 @@ def assemble_router(deps: RouterDeps) -> APIRouter:
     router.include_router(create_infra_connections_router(deps.job_db))
     materials_service = deps.materials_service
     if materials_service is not None:
-        router.include_router(create_package_shares_router(deps))
+        register_package_shares(router, deps)
     secured(create_packages_router(deps.job_db, deps.settings, deps.job_packages))
     secured(
         create_workspace_release_manifests_router(WorkspaceReleaseManifestsService(deps.job_db))
