@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 
+from server.app.services.materials import MaterialsService
 from server.app.services.run_batch_feeder import RunBatchFeeder
+from server.app.services.shared_resources.service import SharedResourcesService
 from tests.fakes.storage import FakeObjectStorage
 from tests.routes.shared_resources.helpers import create_user
 from tests.routes.test_studio_agent_action_requests import _confirm, _scoped
@@ -15,6 +17,7 @@ from tests.services.run_expansion.helpers import (
     publish_expansion_workflow,
     seed_share,
 )
+from tests.services.shared_resources.helpers import create_resource, ready_material
 
 SOURCE = "agent-run-source"
 TARGET = "agent-run-target"
@@ -212,3 +215,79 @@ def test_run_create_receipt_crash_does_not_duplicate_planning(client, monkeypatc
     assert recovered.json()["request"]["result"]["batch_status"] == "planning"
     assert {row["id"] for row in job_db.list_runs(TARGET, 100)} == before_run_ids
     assert _target_job_count(job_db) == 1
+
+
+def test_shared_resource_switch_between_gates_keeps_parent_planning_and_jobs_on_v1(
+    client, monkeypatch
+) -> None:
+    job_db, settings, storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    materials = MaterialsService(job_db, storage)
+    shared = SharedResourcesService(job_db, storage)
+    source_material = ready_material(materials, storage, SOURCE, b"rules-v1", "rules-v1.txt")
+    resource = create_resource(shared, SOURCE, "material", source_material)
+    resource_id = str(resource["id"])
+    shared.share(SOURCE, resource_id, target_workspace_id=TARGET, actor_id="owner")
+    second_material = ready_material(materials, storage, SOURCE, b"rules-v2", "rules-v2.txt")
+    shared.create_version(
+        SOURCE,
+        resource_id,
+        source_type="material",
+        source_id=second_material,
+        idempotency_key="action-gates-create-v2",
+        created_by="owner",
+    )
+    publish_expansion_workflow(job_db, TARGET, shared_resource_id=resource_id)
+    first_request = _create(
+        scoped,
+        {"kind": "run_create", "items": [manifest_item(receipt, jobs)]},
+        "run-create-shared-freeze",
+    ).json()["request"]
+
+    first = _confirm(client, first_request)
+
+    assert first.status_code == 200, first.text
+    run_id = first.json()["request"]["result"]["run_id"]
+    batch = job_db.get_run_batch(run_id)
+    parent_run = job_db.get_run(run_id)
+    planning_run = job_db.get_run(str(batch["planning_run_id"]))
+    parent_freeze = json.loads(str(parent_run["frozen_pins_json"]))
+    assert parent_freeze["shared_resources"]["pins"][0]["version"] == 1
+    assert json.loads(str(planning_run["frozen_pins_json"])) == parent_freeze
+    v1_manifest = parent_freeze["shared_resources"]["pins"][0]["manifest_hash"]
+    complete_planning_with_items(
+        job_db,
+        settings,
+        batch,
+        [{"source_job_id": str(job["id"])} for job in jobs],
+    )
+    feeder = RunBatchFeeder(job_db, settings, materials_service=client.app.state.materials_service)
+    assert feeder.consume_once() is True
+    batch = job_db.get_run_batch(run_id)
+    assert batch["status"] == "awaiting_confirmation"
+    shared.select_version(TARGET, resource_id, version=2, expected_revision=1, actor_id="editor")
+    spec = json.loads(str(batch["target_spec_json"]))
+    second_request = _create(
+        scoped,
+        {
+            "kind": "run_expansion_resume",
+            "run_id": run_id,
+            "planning_content_hash": spec["planning_artifact"]["content_hash"],
+            "items_total": int(batch["items_total"]),
+        },
+        "run-resume-shared-freeze",
+    ).json()["request"]
+
+    second = _confirm(client, second_request)
+
+    assert second.status_code == 200, second.text
+    drain_feeder(feeder)
+    with job_db.read() as conn:
+        rows = conn.execute("select id from jobs where run_id=%s", (run_id,)).fetchall()
+    assert len(rows) == len(jobs)
+    for row in rows:
+        pins = job_db.get_job_shared_resource_pins(str(row["id"]))
+        assert len(pins) == 1
+        assert pins[0]["version"] == 1
+        assert pins[0]["manifest_hash"] == v1_manifest
+    assert json.loads(str(job_db.get_run(run_id)["frozen_pins_json"])) == parent_freeze
+    assert json.loads(str(planning_run["frozen_pins_json"])) == parent_freeze
