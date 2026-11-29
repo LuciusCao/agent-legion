@@ -52,6 +52,7 @@ _FACTORY_NAMES = [
     "create_studio_agent_tools_router",
     "create_studio_agent_job_tools_router",
     "create_studio_agent_cross_workspace_tools_router",
+    "create_studio_agent_action_requests_router",
     "create_studio_agent_context_router",
     "create_studio_agent_tokens_router",
     "create_studio_agents_admin_router",
@@ -165,6 +166,7 @@ def test_route_assembly_preserves_mount_order_and_auth_scope(monkeypatch) -> Non
     assert _dependencies(router, "/api/create_shared_resource_share_router") == []
     assert _dependencies(router, "/api/create_package_shares_router") == []
     assert _dependencies(router, "/api/create_studio_agent_cross_workspace_tools_router") == []
+    assert _dependencies(router, "/api/create_studio_agent_action_requests_router") == []
     assert _dependencies(router, "/api/job-group") == [require_job_workspace_access]
 
 

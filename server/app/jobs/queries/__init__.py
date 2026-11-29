@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import server.app.jobs.queries.job_batch_operations as batch_ops
+import server.app.jobs.queries.studio_agent_action_requests as action_requests
 import server.app.jobs.queries.studio_agent_workspace_roles as roles
 from server.app.jobs.queries.artifact_dangling import ArtifactDanglingQueriesMixin  # #1019
 from server.app.jobs.queries.base import JobQueriesBase
@@ -54,6 +55,7 @@ class JobQueries(
     JobBatchOperationListingQueriesMixin,
     # #1019: read-only artifact recovery dry-run scans.
     ArtifactDanglingQueriesMixin,
+    action_requests.StudioAgentActionRequestQueriesMixin,
     roles.StudioAgentWorkspaceRoleQueriesMixin,
     JobQueriesBase,
 ):

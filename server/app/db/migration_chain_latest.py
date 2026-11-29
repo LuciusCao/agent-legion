@@ -16,6 +16,9 @@ from server.app.db.migrations.release_manifest import migrate_release_manifest
 from server.app.db.migrations.release_packages import migrate_release_packages
 from server.app.db.migrations.run_expansion import migrate_run_expansion
 from server.app.db.migrations.shared_resources import migrate_shared_resources
+from server.app.db.migrations.studio_agent_action_requests import (
+    migrate_studio_agent_action_requests,
+)
 from server.app.db.migrations.workflow_execution_defaults_retirement import (
     migrate_workflow_execution_defaults_retirement as migrate_105,
 )
@@ -61,4 +64,6 @@ LATEST_MIGRATIONS: list[SchemaMigration] = [
     SchemaMigration(110, "package_shares", migrate_package_shares),
     # v111 (#1565): internal expansion planning on run_batches plus immutable lineage.
     SchemaMigration(111, "run_expansion", migrate_run_expansion),
+    # v112 (#1569): scoped intents plus full-session confirmation leases.
+    SchemaMigration(112, "studio_agent_action_requests", migrate_studio_agent_action_requests),
 ]

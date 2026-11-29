@@ -7,7 +7,7 @@ from server.app.db.schema import SCHEMA_VERSION, init_db
 
 
 def test_v110_schema_contains_share_receipt_items_and_generic_provenance(job_db) -> None:
-    assert SCHEMA_VERSION == 111
+    assert SCHEMA_VERSION >= 110
     with job_db.read() as conn:
         tables = {
             row["table_name"]
