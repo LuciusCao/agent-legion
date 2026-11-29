@@ -60,6 +60,7 @@ export function TaskCard({
     Math.min(100, Math.round((card.processed / card.total) * 100)) || 0
   const terminal = card.status === 'done' || card.status === 'partial'
   const displayStatus = taskCardCssStatus(card.status, selecting)
+  const badgeStatus = taskCardCssStatus(card.status, false)
   const text = selecting ? '选择计算中' : STATUS_LABEL[card.status]
   const width = card.selectionComplete === false ? undefined : `${percent}%`
   return (
@@ -77,7 +78,7 @@ export function TaskCard({
           {card.title}
           <span className={styles.tcType}>{card.subtitle}</span>
         </span>
-        <span className={`${styles.st} ${styles[displayStatus]}`}>
+        <span className={`${styles.st} ${styles[badgeStatus]}`}>
           <span className={styles.dot} />
           {text}
         </span>
