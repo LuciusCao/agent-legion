@@ -20,6 +20,12 @@ type JobInputSourcesResponse = components['schemas']['JobInputSourcesResponse']
 type WorkspaceReleaseManifestRecord =
   components['schemas']['WorkspaceReleaseManifestRecord']
 
+test.use({
+  viewport: { width: 1440, height: 900 },
+  deviceScaleFactor: 2,
+  locale: 'zh-CN',
+})
+
 async function capture(page: Page, filename: string, selector?: string) {
   const output = process.env.UI_ACCEPTANCE_DIR
   if (!output) return
@@ -198,6 +204,17 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
   await expect(runCard.getByText('共 6 条 · 等待确认')).toBeVisible()
   await expect(runCard.getByText(sourceJobs[0]).first()).toBeVisible()
   await capture(page, '02-awaiting-confirmation-desktop')
+  await capture(
+    page,
+    '02-awaiting-confirmation-card-desktop',
+    `[data-testid="task-card-${runId}"]`
+  )
+  await runCard.evaluate((element) => element.scrollIntoView({ block: 'end' }))
+  await capture(
+    page,
+    '02c-confirmation-controls-desktop',
+    `[data-testid="task-card-${runId}"]`
+  )
   await runCard.getByRole('button', { name: '暂停' }).click()
   await expect(runCard.getByRole('button', { name: '继续' })).toBeVisible()
   await runCard.getByRole('button', { name: '继续' }).click()
@@ -272,6 +289,11 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
   await expect(page.getByText('接收字节与来源一致').first()).toBeVisible()
   await capture(page, '03-job-input-sources-desktop')
 
+  const pauseTarget = await page.request.post(
+    `/api/worker/pause?workspace_id=${targetId}`,
+    { headers: CSRF_HEADERS }
+  )
+  expect(pauseTarget.ok()).toBeTruthy()
   await page.goto(`/workspaces/${targetId}`)
   await page.getByRole('button', { name: '添加', exact: true }).click()
   const cancelDialog = page.getByRole('dialog', { name: '创建运行' })
@@ -301,6 +323,13 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
   expect(secondAccepted.run.id).not.toBe(runId)
   await page.goto(`/workspaces/${targetId}/tasks`)
   const secondCard = page.getByTestId(`task-card-${secondAccepted.run.id}`)
+  await expect(secondCard.getByText('准备中', { exact: true })).toBeVisible()
+  await capture(
+    page,
+    '02b-planning-card-desktop',
+    `[data-testid="task-card-${secondAccepted.run.id}"]`
+  )
+  await resumeWorkspace(page, targetId)
   await expect(secondCard.getByText('共 8 条 · 等待确认')).toBeVisible({
     timeout: 120_000,
   })
@@ -376,5 +405,10 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
     )
   ).toBe(true)
   await capture(viewerPage, '04-viewer-job-mobile')
+  await capture(
+    viewerPage,
+    '04-viewer-input-sources-mobile',
+    'section[aria-label="输入与来源"]'
+  )
   await viewerContext.close()
 })
