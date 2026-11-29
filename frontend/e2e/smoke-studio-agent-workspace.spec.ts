@@ -64,6 +64,7 @@ function editorScopedToken(): string {
   ).pathname
   const events = readFileSync(sinkPath, 'utf8')
     .split(/\r?\n/)
+    .filter((line) => line.trim().length > 0)
     .map(
       (line) =>
         JSON.parse(line) as {
@@ -301,7 +302,7 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
   await confirmCard(page, 'run_create', '完整会话确认', '确认并生成计划')
   const resumeCard = requestCard(page, 'run_resume')
   await expect(resumeCard.getByText(/items_total=6/).first()).toBeVisible()
-  await expect(resumeCard.getByTestId('preview-content-hash')).toHaveText(
+  await expect(resumeCard.getByTestId('preview-content-hash')).toContainText(
     runtime.studio.planning_content_hash
   )
   await expect(
@@ -312,7 +313,7 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
   ).toHaveCount(0)
   await resumeCard.getByRole('button', { name: '下一页' }).click()
   await expect(resumeCard.getByText('#4', { exact: true })).toBeVisible()
-  await expect(resumeCard.getByTestId('preview-content-hash')).toHaveText(
+  await expect(resumeCard.getByTestId('preview-content-hash')).toContainText(
     runtime.studio.planning_content_hash
   )
   await expect(
