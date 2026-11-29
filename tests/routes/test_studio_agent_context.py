@@ -217,10 +217,7 @@ def test_unbound_self_service_token_keeps_legacy_behaviour(client, job_db, tmp_p
         client.delete(f"/api/workspaces/{workspace_id}/studio-chat/sessions/{session_id}")
 
 
-def test_unbound_token_requires_workspace_membership(client, job_db, tmp_path) -> None:
-    """P0-1: an unbound self-service token is not a free pass — a non-member
-    holder gets 404 (session ids cannot be probed), a workspace member (even
-    a viewer) reads the context."""
+def test_unbound_token_requires_membership_and_session_ownership(client, job_db, tmp_path) -> None:
     _register_fake_agent(client, tmp_path)
     workspace_id = _create_workspace(client)
     session_id = _create_session(client, workspace_id)
@@ -230,9 +227,16 @@ def test_unbound_token_requires_workspace_membership(client, job_db, tmp_path) -
         f"Bearer {scoped_tokens.mint_scoped_token(job_db, outsider_id, origin='user')}"
     )
     try:
-        assert outsider.get(_context_url(session_id)).status_code == 404
+        non_member = outsider.get(_context_url(session_id))
+        assert non_member.status_code == 404
         job_db.upsert_workspace_member(workspace_id, outsider_id, "viewer")
-        response = outsider.get(_context_url(session_id))
+        non_owner = outsider.get(_context_url(session_id))
+        unknown = outsider.get(_context_url("no-such-session"))
+        assert non_owner.status_code == unknown.status_code == 404
+        assert non_owner.json() == unknown.json() == {"detail": "Chat session not found"}
+
+        own_session = job_db.create_studio_chat_session(workspace_id, outsider_id, "agent-x")
+        response = outsider.get(_context_url(own_session))
         assert response.status_code == 200, response.text
         assert response.json()["workspace_id"] == workspace_id
     finally:
@@ -315,3 +319,26 @@ def test_bound_admin_token_follows_demotion_and_current_membership(client, job_d
     restored = scoped.get(_context_url(session_id))
     assert restored.status_code == 200, restored.text
     assert restored.json()["draft_yaml"] == "private: admin-draft\n"
+
+
+@pytest.mark.parametrize("bound", [True, False], ids=["bound", "unbound"])
+def test_context_non_owner_and_unknown_sessions_share_404(client, job_db, bound: bool) -> None:
+    workspace_id = _create_workspace(client)
+    scoped, _attacker_id = _member_scoped_client(client, job_db, workspace_id, bound=bound)
+    victim_id = str(job_db.create_user("ctx-victim", password_hash=None)["id"])
+    victim_session = job_db.create_studio_chat_session(workspace_id, victim_id, "agent-x")
+    job_db.update_studio_chat_session(victim_session, draft_yaml="private: victim-draft\n")
+
+    response = scoped.get(_context_url(victim_session))
+    unknown = scoped.get(_context_url("no-such-session"))
+    assert response.status_code == unknown.status_code == 404
+    assert response.json() == unknown.json() == {"detail": "Chat session not found"}
+    assert "victim-draft" not in response.text
+
+    admin_id = str(job_db.get_user_credentials("admin")["id"])
+    admin_token = scoped_tokens.mint_scoped_token(job_db, admin_id, origin="user")
+    admin = client.__class__(client.app)
+    admin.headers["authorization"] = f"Bearer {admin_token}"
+    allowed = admin.get(_context_url(victim_session))
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["draft_yaml"] == "private: victim-draft\n"

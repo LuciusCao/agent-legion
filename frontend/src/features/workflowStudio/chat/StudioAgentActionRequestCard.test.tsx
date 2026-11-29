@@ -27,9 +27,15 @@ vi.mock('../../../api/studioAgentWorkspace', async (importOriginal) => ({
   fetchStudioExpansionItems: api.items,
 }))
 
-function renderCard(request = makeStudioActionRequest(), readError?: Error) {
-  api.request.mockImplementation(() =>
-    readError ? Promise.reject(readError) : Promise.resolve({ request })
+function renderCard(
+  request = makeStudioActionRequest(),
+  readError?: Error,
+  readImplementation?: () => Promise<unknown>
+) {
+  api.request.mockImplementation(
+    readImplementation ??
+      (() =>
+        readError ? Promise.reject(readError) : Promise.resolve({ request }))
   )
   return render(
     <TestQueryProvider>
@@ -72,7 +78,12 @@ describe('StudioAgentActionRequestCard', () => {
         }),
       })
     )
-    api.items.mockResolvedValue({ items: [], total: 6, next_cursor: null })
+    api.items.mockResolvedValue({
+      items: [],
+      total: 6,
+      next_cursor: null,
+      planning_content_hash: 'b'.repeat(64),
+    })
   })
 
   it('confirms with the current full session, traps focus and replays idempotently', async () => {
@@ -170,6 +181,47 @@ describe('StudioAgentActionRequestCard', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
+  it('waits for the first BFF success and uses its divergent hash/version', async () => {
+    let resolveRead: ((value: unknown) => void) | undefined
+    const user = userEvent.setup()
+    renderCard(
+      makeStudioActionRequest(),
+      undefined,
+      () =>
+        new Promise((resolve) => {
+          resolveRead = resolve
+        })
+    )
+    const trigger = await screen.findByRole('button', {
+      name: '完整会话确认',
+    })
+    expect(trigger).toBeDisabled()
+    expect(screen.getByRole('button', { name: '取消请求' })).toBeDisabled()
+    const bffRequest = makeStudioActionRequest({
+      payload_hash: 'c'.repeat(64),
+      version: 7,
+    })
+    await act(async () => {
+      resolveRead?.({ request: bffRequest })
+    })
+    await waitFor(() => expect(trigger).toBeEnabled())
+    await user.click(trigger)
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getAllByText('c'.repeat(64)).length).toBeGreaterThan(
+      0
+    )
+    await user.click(
+      within(dialog).getByRole('button', { name: '完整会话确认' })
+    )
+    expect(api.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payload_hash: 'c'.repeat(64),
+        version: 7,
+      }),
+      expect.any(String)
+    )
+  })
+
   it('cancels with the current hash/version and disables terminal repeats', async () => {
     const user = userEvent.setup()
     renderCard()
@@ -207,6 +259,23 @@ describe('StudioAgentActionRequestCard', () => {
     expect(api.confirm).not.toHaveBeenCalled()
   })
 
+  it('locks the second run gate when preview planning hash changes', async () => {
+    api.items.mockResolvedValue({
+      items: [],
+      total: 6,
+      next_cursor: null,
+      planning_content_hash: 'c'.repeat(64),
+    })
+    renderCard(makeRunResumeRequest())
+    expect(
+      await screen.findByText(/服务端 preview hash 已变化/)
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: '确认并继续运行' })
+    ).toBeDisabled()
+    expect(api.confirm).not.toHaveBeenCalled()
+  })
+
   it('keeps preview hash and total stable across item pages without internal ids', async () => {
     const user = userEvent.setup()
     api.items.mockImplementation((_home, _target, _run, options) =>
@@ -221,6 +290,7 @@ describe('StudioAgentActionRequestCard', () => {
         ],
         total: 6,
         next_cursor: options.cursor === 0 ? 3 : null,
+        planning_content_hash: 'b'.repeat(64),
       })
     )
     renderCard(makeRunResumeRequest())
@@ -232,6 +302,9 @@ describe('StudioAgentActionRequestCard', () => {
     await user.click(screen.getByRole('button', { name: '下一页' }))
     expect(await screen.findByText('job-3')).toBeInTheDocument()
     expect(screen.getByText(/items_total=6/)).toBeInTheDocument()
+    expect(screen.getByTestId('preview-content-hash')).toHaveTextContent(
+      'b'.repeat(64)
+    )
     expect(screen.getAllByText('b'.repeat(64)).length).toBeGreaterThan(0)
     expect(api.items).toHaveBeenLastCalledWith(
       'home',

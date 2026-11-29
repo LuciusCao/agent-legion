@@ -19,6 +19,7 @@ type Runtime = {
   seed: { source_workspace_id: string; target_workspace_id: string }
   studio: {
     session_id: string
+    agent_id: string
     home_workspace_id: string
     source_workspace_id: string
     share_target_workspace_id: string
@@ -54,6 +55,36 @@ async function login(page: Page, credentials: Credentials) {
     data: credentials,
   })
   expect(response.ok()).toBeTruthy()
+}
+
+function editorScopedToken(): string {
+  const sinkPath = new URL(
+    '../../data/e2e-run-expansion/studio-agent-main.json.sink.jsonl',
+    import.meta.url
+  ).pathname
+  const events = readFileSync(sinkPath, 'utf8')
+    .split(/\r?\n/)
+    .map(
+      (line) =>
+        JSON.parse(line) as {
+          received?: {
+            method?: string
+            params?: {
+              mcpServers: { headers: { name: string; value: string }[] }[]
+            }
+          }
+        }
+    )
+  const sessionNew = events.find(
+    (event) => event.received?.method === 'session/new'
+  )!
+  const headers = sessionNew.received!.params.mcpServers[0].headers as {
+    name: string
+    value: string
+  }[]
+  return headers
+    .find((header) => header.name === 'Authorization')!
+    .value.replace(/^Bearer /, '')
 }
 
 async function capture(page: Page, filename: string, selector?: string) {
@@ -159,6 +190,57 @@ async function createMemberContext(
   return { context, page }
 }
 
+async function assertLegacySessionGuards(page: Page, adminPage: Page) {
+  const token = editorScopedToken()
+  const authorization = { Authorization: `Bearer ${token}` }
+  const own = await page.request.get(
+    `/api/studio-agent/tools/chat-sessions/${runtime.studio.session_id}/context`,
+    { headers: authorization }
+  )
+  expect(own.status()).toBe(200)
+
+  const created = await adminPage.request.post(
+    `/api/workspaces/${runtime.studio.home_workspace_id}/studio-chat/sessions`,
+    {
+      headers: CSRF,
+      data: {
+        agent_id: runtime.studio.agent_id,
+        title: 'admin private session',
+      },
+    }
+  )
+  expect(created.ok()).toBeTruthy()
+  const victimId = (await created.json()).session.id as string
+  const nonOwner = await page.request.get(
+    `/api/studio-agent/tools/chat-sessions/${victimId}/context`,
+    { headers: authorization }
+  )
+  const unknown = await page.request.get(
+    '/api/studio-agent/tools/chat-sessions/no-such-session/context',
+    { headers: authorization }
+  )
+  expect(nonOwner.status()).toBe(404)
+  expect(unknown.status()).toBe(404)
+  expect(await nonOwner.json()).toEqual(await unknown.json())
+
+  const jobs = await adminPage.request.get(
+    `/api/workspaces/${runtime.studio.home_workspace_id}/jobs?limit=1`
+  )
+  expect(jobs.ok()).toBeTruthy()
+  const jobId = (await jobs.json()).jobs[0].id as string
+  const nonOwnerJob = await page.request.get(
+    `/api/studio-agent/tools/chat-sessions/${victimId}/job-context?job_id=${encodeURIComponent(jobId)}`,
+    { headers: authorization }
+  )
+  expect(nonOwnerJob.status()).toBe(404)
+  expect(await nonOwnerJob.json()).toEqual({ detail: 'Chat session not found' })
+  const closed = await adminPage.request.delete(
+    `/api/workspaces/${runtime.studio.home_workspace_id}/studio-chat/sessions/${victimId}`,
+    { headers: CSRF }
+  )
+  expect(closed.ok()).toBeTruthy()
+}
+
 test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动布局', async ({
   page,
   browser,
@@ -219,6 +301,9 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
   await confirmCard(page, 'run_create', '完整会话确认', '确认并生成计划')
   const resumeCard = requestCard(page, 'run_resume')
   await expect(resumeCard.getByText(/items_total=6/).first()).toBeVisible()
+  await expect(resumeCard.getByTestId('preview-content-hash')).toHaveText(
+    runtime.studio.planning_content_hash
+  )
   await expect(
     resumeCard.getByText(runtime.studio.planning_content_hash).first()
   ).toBeVisible()
@@ -227,6 +312,9 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
   ).toHaveCount(0)
   await resumeCard.getByRole('button', { name: '下一页' }).click()
   await expect(resumeCard.getByText('#4', { exact: true })).toBeVisible()
+  await expect(resumeCard.getByTestId('preview-content-hash')).toHaveText(
+    runtime.studio.planning_content_hash
+  )
   await expect(
     resumeCard.getByText(runtime.studio.planning_content_hash).first()
   ).toBeVisible()
@@ -312,6 +400,8 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
     browser,
     runtime.admin
   )
+  await assertLegacySessionGuards(page, adminPage)
+
   const outsiderCredentials = {
     username: 'accept-outsider',
     password: 'accept-outsider-password-1',

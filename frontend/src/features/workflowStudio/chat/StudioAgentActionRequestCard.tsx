@@ -71,8 +71,12 @@ export function StudioAgentActionRequestCard({
   const inFlight = useRef(false)
   const confirmTriggerRef = useRef<HTMLButtonElement>(null)
   const preview = requestPreview(request)
+  const hasAuthoritativeSnapshot =
+    query.isSuccess && query.isFetchedAfterMount && !query.isError
   const canRequest =
-    access.canRequest(request.target_workspace_id) && !query.isError
+    access.canRequest(request.target_workspace_id) &&
+    hasAuthoritativeSnapshot &&
+    !query.isError
   const busy = confirming || cancelling
   const canConfirm =
     request.status === 'pending' ||
@@ -108,7 +112,7 @@ export function StudioAgentActionRequestCard({
   }
 
   async function confirm() {
-    if (inFlight.current || !dialogOpen) return
+    if (inFlight.current || !dialogOpen || !hasAuthoritativeSnapshot) return
     inFlight.current = true
     setConfirming(true)
     setError(null)
@@ -212,10 +216,16 @@ export function StudioAgentActionRequestCard({
             targetWorkspaceId={request.target_workspace_id}
             runId={preview.runId}
             expectedTotal={preview.itemsTotal}
+            expectedPlanningHash={preview.planningHash}
             required={request.action.kind === 'run_expansion_resume'}
             onValidationChange={onPreviewValidation}
           />
         )}
+      {!hasAuthoritativeSnapshot && !query.isError && (
+        <div className={styles.inlineInfo} role="status">
+          正在核对 full-session request 快照；首次读取成功前不能确认或取消。
+        </div>
+      )}
       {!canRequest && !terminal && (
         <div className={styles.inlineWarning} role="note">
           目标当前角色为{' '}

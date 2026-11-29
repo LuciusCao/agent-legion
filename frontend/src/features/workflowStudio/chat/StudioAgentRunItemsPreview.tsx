@@ -11,6 +11,7 @@ export function StudioAgentRunItemsPreview({
   targetWorkspaceId,
   runId,
   expectedTotal,
+  expectedPlanningHash,
   required,
   onValidationChange,
 }: {
@@ -18,6 +19,7 @@ export function StudioAgentRunItemsPreview({
   targetWorkspaceId: string
   runId: string
   expectedTotal: number | null
+  expectedPlanningHash: string | null
   required: boolean
   onValidationChange: (valid: boolean) => void
 }) {
@@ -41,7 +43,12 @@ export function StudioAgentRunItemsPreview({
   })
   const totalMatches =
     expectedTotal === null || query.data?.total === expectedTotal
-  const valid = Boolean(query.data && totalMatches && !query.isError)
+  const hashMatches =
+    expectedPlanningHash === null ||
+    query.data?.planning_content_hash === expectedPlanningHash
+  const valid = Boolean(
+    query.data && totalMatches && hashMatches && !query.isError
+  )
   useEffect(() => {
     onValidationChange(required ? valid : true)
   }, [onValidationChange, required, valid])
@@ -56,6 +63,12 @@ export function StudioAgentRunItemsPreview({
             : '正在读取冻结条目'}
         </span>
       </div>
+      {query.data && (
+        <div className={styles.hash} data-testid="preview-content-hash">
+          Preview content SHA-256：
+          <code>{query.data.planning_content_hash}</code>
+        </div>
+      )}
       {query.isLoading && <p className={styles.status}>正在加载条目…</p>}
       {query.error && (
         <div className={styles.error} role="alert">
@@ -69,6 +82,13 @@ export function StudioAgentRunItemsPreview({
         <p className={styles.error} role="alert">
           服务端条目总数已变化（期望 {expectedTotal}，实际 {query.data.total}
           ）。确认已锁定，请让 Agent 重新创建第二道请求。
+        </p>
+      )}
+      {query.data && !hashMatches && (
+        <p className={styles.error} role="alert">
+          服务端 preview hash 已变化（期望 {expectedPlanningHash}，实际{' '}
+          {query.data.planning_content_hash}）。确认已锁定，请让 Agent
+          重新创建第二道请求。
         </p>
       )}
       {query.data && (

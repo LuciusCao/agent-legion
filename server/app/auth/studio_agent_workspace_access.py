@@ -30,3 +30,12 @@ def may_read_studio_agent_workspace(
     if scoped_binding_mismatch(user, workspace_id):
         return False
     return current_workspace_role(job_db, workspace_id, user) is not None
+
+
+def may_read_studio_chat_session(
+    job_db: JobQueries, session: dict[str, Any], user: dict[str, Any]
+) -> bool:
+    """Require current membership, then admin or the session's current sender."""
+    if not may_read_studio_agent_workspace(job_db, str(session["workspace_id"]), user):
+        return False
+    return user.get("role") == "admin" or str(session["user_id"]) == str(user["id"])
