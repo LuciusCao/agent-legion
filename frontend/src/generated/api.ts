@@ -9750,6 +9750,13 @@ export interface components {
        */
       severity: 'none' | 'info' | 'warning' | 'breaking'
     }
+    /** WorkflowRunExpansionResponse */
+    WorkflowRunExpansionResponse: {
+      /** Artifact */
+      artifact: string
+      /** Node */
+      node: string
+    }
     /** WorkflowRuntimeRollbackRequest */
     WorkflowRuntimeRollbackRequest: {
       /** Version */
@@ -9792,6 +9799,9 @@ export interface components {
        * @default
        */
       label: string
+      run_expansion?:
+        | components['schemas']['WorkflowRunExpansionResponse']
+        | null
       /**
        * Template
        * @default
