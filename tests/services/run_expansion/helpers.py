@@ -64,7 +64,12 @@ CONSUME_CODE = textwrap.dedent(
 
 
 def publish_expansion_workflow(
-    job_db: Any, workspace_id: str, *, shared_resource_id: str = ""
+    job_db: Any,
+    workspace_id: str,
+    *,
+    shared_resource_id: str = "",
+    planning_config_schema: dict[str, Any] | None = None,
+    with_expansion: bool = True,
 ) -> dict[str, Any]:
     codes = NodeCodeService(job_db)
     for node_key, code in (("prepare", PLANNING_CODE), ("consume", CONSUME_CODE)):
@@ -78,12 +83,17 @@ def publish_expansion_workflow(
             "start": {
                 "type": "start",
                 "accepted_item_types": ["material", "bundle"],
-                "run_expansion": {"node": "prepare", "artifact": "run_items.json"},
+                **(
+                    {"run_expansion": {"node": "prepare", "artifact": "run_items.json"}}
+                    if with_expansion
+                    else {}
+                ),
             },
             "prepare": {
                 "type": "code",
                 "outputs": ["run_items.json"],
                 "shared_resources": shared_resources,
+                "config_schema": planning_config_schema or {},
             },
             "consume": {
                 "type": "code",

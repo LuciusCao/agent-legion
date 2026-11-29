@@ -1,9 +1,17 @@
 from __future__ import annotations
 
+import pytest
+
+from server.app.services.job_errors import NotFoundError
+from server.app.services.job_patch_queries import JobPatchQueryService
+from server.app.services.preview_panels import get_preview_context
 from server.app.services.run_batch_feeder import RunBatchFeeder
+from server.app.services.studio_agent_job_tools import StudioAgentJobToolsService
 from tests.fakes.storage import FakeObjectStorage
+from tests.routes.shared_resources.helpers import create_user
 from tests.services.run_expansion.helpers import (
     complete_planning_with_items,
+    create_plain_job,
     drain_feeder,
     manifest_item,
     publish_expansion_workflow,
@@ -50,8 +58,12 @@ def test_expansion_http_preview_resume_lineage_and_hidden_planning(client, monke
     first = client.get(f"/api/workspaces/route-exp-target/runs/{run_id}/items?limit=4")
     assert first.status_code == 200, first.text
     assert first.json()["total"] == 6 and first.json()["next_cursor"] == 4
+    assert len(first.json()["planning_content_hash"]) == 64
+    assert "planning_artifact" not in first.json()
+    assert "target_spec" not in first.json()
     second = client.get(f"/api/workspaces/route-exp-target/runs/{run_id}/items?cursor=4&limit=4")
     assert len(second.json()["items"]) == 2 and second.json()["next_cursor"] is None
+    assert second.json()["planning_content_hash"] == first.json()["planning_content_hash"]
     assert (
         client.get(f"/api/workspaces/route-exp-target/runs/{run_id}/items?limit=0").status_code
         == 422
@@ -120,3 +132,163 @@ def test_expansion_http_preview_resume_lineage_and_hidden_planning(client, monke
 def test_expansion_read_endpoints_require_auth(anon_client) -> None:
     assert anon_client.get("/api/workspaces/ws/runs/run/items").status_code == 401
     assert anon_client.get("/api/workspaces/ws/jobs/job/input-sources").status_code == 401
+    assert anon_client.get("/api/workspaces/ws/run-expansion").status_code == 401
+
+
+def test_run_expansion_runtime_projection_is_member_readable_and_secret_safe(client) -> None:
+    job_db = client.app.state.job_db
+    for workspace_id in ("runtime-target", "runtime-other", "runtime-empty"):
+        response = client.post("/api/workspaces", json={"id": workspace_id, "name": workspace_id})
+        assert response.status_code == 200, response.text
+    publish_expansion_workflow(
+        job_db,
+        "runtime-target",
+        planning_config_schema={
+            "type": "object",
+            "properties": {
+                "variant": {
+                    "type": "string",
+                    "description": "Public variant",
+                    "default": "v-a",
+                    "enum": ["v-a", "v-b"],
+                },
+                "credential": {"type": "string", "secret": True},
+                "vault_reference": {"type": "string", "secret_ref": True},
+            },
+            "required": ["variant", "credential", "vault_reference"],
+        },
+    )
+    editor, _ = create_user(client, "runtime-editor", {"runtime-target": "editor"})
+    viewer, _ = create_user(client, "runtime-viewer", {"runtime-target": "viewer"})
+    outsider, _ = create_user(client, "runtime-outsider", {"runtime-other": "editor"})
+
+    for member in (client, editor, viewer):
+        response = member.get("/api/workspaces/runtime-target/run-expansion")
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert set(payload) == {"run_expansion", "node"}
+        assert payload["run_expansion"] == {"node": "prepare", "artifact": "run_items.json"}
+        assert set(payload["node"]) == {"key", "label", "config_schema"}
+        assert payload["node"]["key"] == "prepare"
+        assert payload["node"]["label"] == "prepare"
+        assert payload["node"]["config_schema"] == {
+            "type": "object",
+            "properties": {
+                "variant": {
+                    "type": "string",
+                    "description": "Public variant",
+                    "default": "v-a",
+                    "enum": ["v-a", "v-b"],
+                }
+            },
+            "required": ["variant"],
+        }
+        assert "credential" not in response.text
+        assert "vault_reference" not in response.text
+        assert "definition_yaml" not in payload
+        assert "execution" not in payload["node"]
+        assert "config" not in payload["node"]
+
+    assert outsider.get("/api/workspaces/runtime-target/run-expansion").status_code == 404
+    assert editor.get("/api/workspaces/runtime-target/workflow-revisions/active").status_code == 403
+    missing = client.get("/api/workspaces/runtime-empty/run-expansion")
+    assert missing.status_code == 404
+    assert missing.json()["detail"] == "No active workflow revision"
+
+
+def test_run_expansion_runtime_projection_returns_null_without_declaration(client) -> None:
+    response = client.post("/api/workspaces", json={"id": "runtime-plain", "name": "runtime-plain"})
+    assert response.status_code == 200, response.text
+    publish_expansion_workflow(client.app.state.job_db, "runtime-plain", with_expansion=False)
+
+    response = client.get("/api/workspaces/runtime-plain/run-expansion")
+    assert response.status_code == 200, response.text
+    assert response.json() == {"run_expansion": None, "node": None}
+
+
+def test_planning_job_is_hidden_from_unfiltered_job_surfaces_and_operations(
+    client, monkeypatch
+) -> None:
+    job_db = client.app.state.job_db
+    settings = client.app.state.settings
+    monkeypatch.setattr(settings.executor_runtime.workflows, "custom_nodes_enabled", True)
+    storage = FakeObjectStorage()
+    client.app.state.materials_service.storage = storage
+    receipt, source_jobs = seed_share(
+        job_db,
+        settings,
+        storage,
+        source_workspace_id="visibility-source",
+        target_workspace_id="visibility-target",
+    )
+    publish_expansion_workflow(job_db, "visibility-target")
+    accepted = client.post(
+        "/api/workspaces/visibility-target/runs",
+        json={"items": [manifest_item(receipt, source_jobs)]},
+    )
+    assert accepted.status_code == 202, accepted.text
+    batch = job_db.get_run_batch(accepted.json()["run"]["id"])
+    planning_id = str(batch["planning_job_id"])
+    ordinary = create_plain_job(job_db, "visibility-target", "ordinary-visible")
+    ordinary_id = str(ordinary["id"])
+
+    legacy = client.get("/api/workspaces/visibility-target/jobs?limit=100")
+    assert legacy.status_code == 200, legacy.text
+    assert {job["id"] for job in legacy.json()["jobs"]} == {ordinary_id}
+    snapshot = client.get("/api/workspaces/visibility-target/jobs/snapshot?limit=100")
+    assert snapshot.status_code == 200, snapshot.text
+    assert {job["id"] for job in snapshot.json()["jobs"]} == {ordinary_id}
+    assert snapshot.json()["total"] == 1
+    assert snapshot.json()["stats"] == {"pending": 1}
+    facets = client.get("/api/workspaces/visibility-target/jobs/facets")
+    assert facets.status_code == 200, facets.text
+    assert facets.json()["total"] == 1
+    assert facets.json()["status_counts"] == {"pending": 1}
+    stats = client.get("/api/workspaces/visibility-target/stats")
+    assert stats.status_code == 200, stats.text
+    assert stats.json()["job_stats"] == {"pending": 1}
+
+    patch_queries = JobPatchQueryService(job_db, settings)
+    patched = patch_queries.list_patch_summaries("visibility-target", [planning_id, ordinary_id])
+    assert {job["id"] for job in patched} == {ordinary_id}
+    studio = StudioAgentJobToolsService(job_db, settings)
+    assert {job["id"] for job in studio.list_jobs("visibility-target")["jobs"]} == {ordinary_id}
+    with pytest.raises(NotFoundError, match="Job not found"):
+        studio.get_job_detail("visibility-target", planning_id)
+    with pytest.raises(NotFoundError, match="Job not found"):
+        get_preview_context(job_db, settings, "visibility-target", planning_id)
+
+    for path in (
+        f"/api/jobs/{planning_id}",
+        f"/api/workspaces/visibility-target/jobs/{planning_id}",
+        f"/api/jobs/{planning_id}/artifacts/run_items.json",
+        f"/api/workspaces/visibility-target/jobs/{planning_id}/input-sources",
+    ):
+        response = client.get(path)
+        assert response.status_code == 404, (path, response.text)
+    assert client.get(f"/api/jobs/{ordinary_id}").status_code == 200
+    for path, payload in (
+        (f"/api/jobs/{planning_id}/run-to", {"target_node_key": "missing"}),
+        (f"/api/jobs/{planning_id}/nodes/missing/rerun", None),
+        (f"/api/jobs/{planning_id}/continue", {}),
+        (f"/api/jobs/{planning_id}/upgrade-workflow", {}),
+    ):
+        response = client.post(path, json=payload)
+        assert response.status_code == 404, (path, response.text)
+
+    deleted = client.delete(f"/api/jobs/{planning_id}")
+    assert deleted.status_code == 404, deleted.text
+    assert job_db.get_job(planning_id) is not None
+
+    batch_pause = client.post(
+        "/api/workspaces/visibility-target/jobs/batch-pause",
+        json={"job_ids": [planning_id]},
+    )
+    assert batch_pause.status_code == 200, batch_pause.text
+    assert batch_pause.json()["results"] == []
+    assert not job_db.get_job(planning_id)["execution_paused"]
+
+    assert job_db.get_job(planning_id) is not None
+    assert job_db.list_jobs_by_ids("visibility-target", [planning_id]) == []
+    internal = job_db.list_jobs_by_ids("visibility-target", [planning_id], include_internal=True)
+    assert [job["id"] for job in internal] == [planning_id]

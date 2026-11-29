@@ -226,6 +226,7 @@ server/app/
 | GET | `/workspaces/{workspace_id}/shared-resource-run-confirmation` | `get_run_confirmation` | routes/run_shared_resources.py |
 | GET | `/workspaces/{workspace_id}/runs/{run_id}/items` | `preview_run_expansion_items` | routes/run_expansion.py |
 | GET | `/workspaces/{workspace_id}/jobs/{job_id}/input-sources` | `get_job_input_sources` | routes/run_expansion.py |
+| GET | `/workspaces/{workspace_id}/run-expansion` | `get_run_expansion_runtime` | routes/run_expansion.py |
 | POST | `/workspaces/{workspace_id}/runs` | `create_run` | routes/runs.py |
 | GET | `/workspaces/{workspace_id}/runs` | `list_runs` | routes/runs.py |
 | GET | `/workspaces/{workspace_id}/runs/{run_id}` | `get_run` | routes/runs.py |
@@ -577,8 +578,10 @@ server/app/
 | RunAcceptedResponse | BaseModel | run: RunRecord, batch: RunBatchRecord | app/routes/run_contracts.py |
 | RunJobStats | BaseModel | total: int, by_status: dict[str, int] | app/routes/run_contracts.py |
 | RunDetailResponse | BaseModel | run: RunRecord, job_stats: RunJobStats, batch: RunBatchRecord | None | app/routes/run_contracts.py |
+| RunExpansionRuntimeNodeResponse | BaseModel | key: str, label: str, config_schema: dict[str, Any] | app/routes/run_expansion_contracts.py |
+| RunExpansionRuntimeResponse | BaseModel | run_expansion: WorkflowRunExpansionResponse | None, node: RunExpansionRuntime... | app/routes/run_expansion_contracts.py |
 | RunExpansionItemRecord | BaseModel | position: int, source_job_id: str, bundle_id: str, params: dict[str, Any] | app/routes/run_expansion_contracts.py |
-| RunExpansionItemsResponse | BaseModel | items: list[RunExpansionItemRecord], total: int, next_cursor: int | None | app/routes/run_expansion_contracts.py |
+| RunExpansionItemsResponse | BaseModel | items: list[RunExpansionItemRecord], total: int, next_cursor: int | None, pla... | app/routes/run_expansion_contracts.py |
 | RunItemSourceRecord | BaseModel | source_workspace_id: str, source_package_id: int, source_package_item_id: str... | app/routes/run_expansion_contracts.py |
 | JobInputSourcesResponse | BaseModel | job_id: str, run_id: str, item_index: int | None, params: dict[str, Any], sou... | app/routes/run_expansion_contracts.py |
 | RunItemMaterial | BaseModel | type: Literal['material'], material_id: str, client_token: _ClientToken, para... | app/routes/run_item_contracts.py |

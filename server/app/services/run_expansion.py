@@ -43,6 +43,7 @@ from server.app.storage_paths import resolve_job_dir
 from server.app.workflows.definition import workflow_definition_from_dict
 from server.app.workflows.shared_resource_run import accept_items_run
 from server.app.workflows.shared_resources import declarations_for
+from server.app.workflows.start_run_expansion import public_config_schema
 
 if TYPE_CHECKING:
     from server.app.services.run_service import RunService
@@ -399,6 +400,25 @@ class RunExpansionService:
             raise InvalidOperationError("Planning artifact exceeds the size limit")
         return payload, digest
 
+    def runtime_declaration(self, workspace_id: str) -> dict[str, Any]:
+        revision = self.job_db.get_active_workflow_revision(workspace_id, workspace_id)
+        if revision is None:
+            raise NotFoundError("No active workflow revision")
+        definition = workflow_definition_from_dict(json.loads(str(revision["definition_json"])))
+        start = definition.start_node
+        expansion = start.run_expansion if start is not None else None
+        if expansion is None:
+            return {"run_expansion": None, "node": None}
+        node = definition.nodes[str(expansion.node)]
+        return {
+            "run_expansion": asdict(expansion),
+            "node": {
+                "key": node.key,
+                "label": node.label or node.key,
+                "config_schema": public_config_schema(node.config_schema),
+            },
+        }
+
     def preview(self, workspace_id: str, run_id: str, *, cursor: int, limit: int) -> dict[str, Any]:
         run = self.job_db.get_run(run_id)
         batch = self.job_db.get_run_batch(run_id)
@@ -422,6 +442,7 @@ class RunExpansionService:
             ],
             "total": len(items),
             "next_cursor": next_cursor if next_cursor < len(items) else None,
+            "planning_content_hash": str(payload["planning_artifact"]["content_hash"]),
         }
 
     def ensure_lineage(self, batch: dict[str, Any], start: int, end: int) -> None:

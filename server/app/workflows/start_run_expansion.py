@@ -59,6 +59,24 @@ def load_start_run_expansion(raw_node: dict[str, Any], node_key: str) -> Workflo
     )
 
 
+def public_config_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Runtime-form schema without credential-bearing or vault-reference fields."""
+    if not schema:
+        return {}
+    raw_properties = schema.get("properties")
+    properties = raw_properties if isinstance(raw_properties, dict) else {}
+    visible = {
+        name: dict(prop)
+        for name, prop in properties.items()
+        if isinstance(prop, dict) and not prop.get("secret") and not prop.get("secret_ref")
+    }
+    projected = {key: schema[key] for key in ("type",) if key in schema}
+    projected["properties"] = visible
+    if "required" in schema:
+        projected["required"] = [name for name in schema["required"] if name in visible]
+    return projected
+
+
 def validate_start_run_expansion(nodes: dict[str, WorkflowNode], start_key: str) -> None:
     expansion = nodes[start_key].run_expansion
     if expansion is None:

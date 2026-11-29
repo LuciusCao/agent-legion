@@ -1466,6 +1466,7 @@
     "server/app/jobs/queries/job_scan_delta.py": 28,
     "server/app/jobs/queries/job_scan_marks.py": 36,
     "server/app/jobs/queries/job_shard_reads.py": 21,
+    "server/app/jobs/queries/job_visibility.py": 56,
     "server/app/jobs/queries/material_claim_gate.py": 44,
     "server/app/jobs/queries/material_etag_identity.py": 35,
     "server/app/jobs/queries/material_inline.py": 18,

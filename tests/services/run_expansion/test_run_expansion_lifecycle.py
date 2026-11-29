@@ -19,6 +19,7 @@ from tests.services.run_expansion.helpers import (
     preview_items,
     publish_expansion_workflow,
     seed_share,
+    source_rows,
     upload_planning_artifact,
 )
 
@@ -324,3 +325,94 @@ def test_cross_workspace_manifest_and_unknown_source_job_leave_no_real_jobs(
     assert feeder.consume_once() is True
     assert job_db.get_run_batch(_accepted["run"]["id"])["status"] == "failed"
     assert _run_jobs(job_db, _accepted["run"]["id"]) == []
+
+
+def _awaiting_one_item_feeder(job_db, settings, storage):
+    service, receipt, jobs, _revision, accepted, batch = _accept(job_db, settings, storage)
+    run_id = accepted["run"]["id"]
+    complete_planning_with_items(
+        job_db,
+        settings,
+        batch,
+        [{"source_job_id": str(jobs[0]["id"]), "params": {"variant": "v-a"}}],
+    )
+    feeder = RunBatchFeeder(job_db, settings, materials_service=service.materials_service)
+    assert feeder.consume_once() is True
+    assert service.resume_run_batch("exp-target", run_id)["batch"]["status"] == "pending"
+    return service, receipt, jobs, run_id, feeder
+
+
+def test_post_commit_lineage_failure_replays_dedup_without_advancing(
+    job_db, settings, monkeypatch
+) -> None:
+    storage = FakeObjectStorage()
+    service, receipt, jobs, run_id, feeder = _awaiting_one_item_feeder(job_db, settings, storage)
+    original = feeder.expansion.ensure_lineage
+
+    def transient(_batch, _start, _end):
+        raise RuntimeError("transient lineage DB failure")
+
+    monkeypatch.setattr(feeder.expansion, "ensure_lineage", transient)
+    assert feeder.consume_once() is True
+    failed = job_db.get_run_batch(run_id)
+    assert failed["status"] == "failed"
+    assert failed["next_index"] == 0
+    assert failed["finished_at"] is not None
+    assert job_db.get_run(run_id)["status"] == "failed"
+    committed = _run_jobs(job_db, run_id)
+    assert len(committed) == 1
+    assert source_rows(job_db, committed[0]["id"]) == []
+
+    monkeypatch.setattr(feeder.expansion, "ensure_lineage", original)
+    retried = service.create_run_async(
+        "exp-target",
+        workflow_key="exp-target",
+        items=[manifest_item(receipt, jobs)],
+        created_by="user:test",
+    )
+    assert retried["batch"]["status"] == "pending"
+    assert retried["batch"]["processed_count"] == 0
+    assert feeder.consume_once() is True
+
+    completed = job_db.get_run_batch(run_id)
+    assert completed["status"] == "completed"
+    assert completed["next_index"] == 1
+    assert job_db.get_run(run_id)["status"] == "completed"
+    replayed = _run_jobs(job_db, run_id)
+    assert [job["id"] for job in replayed] == [committed[0]["id"]]
+    lineage = source_rows(job_db, committed[0]["id"])
+    assert len(lineage) == 1
+    assert lineage[0]["run_id"] == run_id
+    assert lineage[0]["item_index"] == 0
+
+
+def test_deterministic_lineage_conflict_never_completes_or_advances(
+    job_db, settings, monkeypatch
+) -> None:
+    storage = FakeObjectStorage()
+    service, receipt, jobs, run_id, feeder = _awaiting_one_item_feeder(job_db, settings, storage)
+
+    def conflict(_batch, _start, _end):
+        raise ConflictError("lineage revalidation conflict")
+
+    monkeypatch.setattr(feeder.expansion, "ensure_lineage", conflict)
+    for attempt in range(2):
+        if attempt:
+            retried = service.create_run_async(
+                "exp-target",
+                workflow_key="exp-target",
+                items=[manifest_item(receipt, jobs)],
+                created_by="user:test",
+            )
+            assert retried["batch"]["status"] == "pending"
+        assert feeder.consume_once() is True
+        current = job_db.get_run_batch(run_id)
+        assert current["status"] == "failed"
+        assert current["next_index"] == 0
+        assert current["status"] != "completed"
+        assert job_db.get_run(run_id)["status"] == "failed"
+        assert len(_run_jobs(job_db, run_id)) == 1
+
+    job = _run_jobs(job_db, run_id)[0]
+    assert source_rows(job_db, job["id"]) == []
+    assert feeder.consume_once() is False

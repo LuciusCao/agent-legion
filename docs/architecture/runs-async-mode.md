@@ -198,7 +198,10 @@ receipt、source package/job/artifact、普通 bundle 与 material provenance �
 不接受任意 material/bundle id 作为展开描述符来源。
 
 - 原 run 仍只有一条 `run_batches` 行，不引入 RunPlan、planning 列表或新的用户资源。
-  内部 planning run 使用 `source_kind=run_expansion_planning`，普通 runs 列表将其过滤。
+  内部 planning run 使用 `source_kind=run_expansion_planning`，普通 runs 列表将其过滤；
+  planning job 同样从普通 Jobs 列表、snapshot、facets、统计与事件 patch 中排除，直接详情、
+  产物、日志、input-sources 与操作路由统一 404，显式/筛选批量选择也不能变更它。scheduler、
+  feeder 与内部 artifact 核查继续走原始 `get_job` 或显式 `include_internal=True`。
   planning job 使用同一 frozen revision/config/code，以 `until_node` 执行声明节点；
   execution mode 在 `create_jobs_bulk` 的 INSERT 内原子确定，不存在先 full 后切换的调度窗口。
 - planning 阶段为 `planning → running（单 tick）→ awaiting_confirmation`；目标节点以
@@ -211,15 +214,23 @@ receipt、source package/job/artifact、普通 bundle 与 material provenance �
   `min(workflows.max_items_per_run, 30000)`（配置 0 时取 30000）。`source_job_id` 必须属于
   manifest，平台把它映射为该 share 已发布的普通 bundle。`params` 原样冻结并复用 §1 的
   非敏感 JSON 限制；平台不解释任何业务键。
+- `GET /workspaces/{id}/run-expansion` 复用 run-confirmation 的 workspace-member 只读边界，
+  仅投影 `{run_expansion, node:{key,label,config_schema}}`；`secret`/`secret_ref` 字段及其 required
+  引用被移除，无展开声明时两个字段均为 null。它不返回完整 authoring YAML、节点执行档案、配置值
+  或 secret，也不放宽 `/workflow-revisions/active` 的 admin-only 权限。
 - `GET /workspaces/{id}/runs/{run_id}/items?cursor&limit` 从 `awaiting_confirmation`
-  起可分页预览（limit ≤ 500，position keyset）。`resume` 从 `awaiting_confirmation` 进入 `pending`
+  起可分页预览（limit ≤ 500，position keyset），响应同时投影同一 payload 快照中的
+  `planning_content_hash` 供确认前内容校验，但不暴露 `target_spec` 或 storage key。
+  `resume` 从 `awaiting_confirmation` 进入 `pending`
   即完成确认并开始按 500/chunk 创建真实 jobs；`pause` 可作用于 planning、awaiting 与 feeding，
   `resume_status` 使暂停后恢复先回到原阶段。重复 resume 在未暂停/非 awaiting 时仍为 409。
   `cancel` 只终止原 batch 后续推进，不取消已经创建的 planning 或真实 jobs。
 - 展开 item 的 `client_token` 是 `sha256(run_id, item_index, source_job_id)` 的 64 字符
   不透明编码，不含 params 或变体名。重放保持同一 job id；同 token params 漂移继续由 M53
-  dedup 复检拒绝。每个 chunk 在 job 写入后重建缺失 lineage，再推进游标；崩在 job commit
-  与游标之间时，dedup + lineage `ON CONFLICT` 重放，不会双建或改写来源。
+  dedup 复检拒绝。每个 expansion chunk 在 job 写入后重建缺失 lineage，再推进游标；任何可能
+  发生在 job commit 后的创建/lineage 异常都使 batch `failed` 且游标不动，瞬时错误与确定性复验
+  冲突均不得 record-and-skip 或完成。相同输入重提交后，dedup + lineage `ON CONFLICT` 重放补齐
+  同一 job 的来源链，不会双建或改写来源；普通非展开 run 的 chunk 容错语义不变。
 - `run_item_sources` 固定 run item/job 到 source workspace/package/job/artifact/version/hash
   与普通 target bundle/material/hash 的关系，params 快照与 job input 同步核对，行更新由 DB
   trigger 拒绝。`GET /workspaces/{id}/jobs/{job_id}/input-sources` 返回该通用来源链和 params，

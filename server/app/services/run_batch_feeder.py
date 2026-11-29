@@ -16,7 +16,9 @@ Crash/replay idempotency: a chunk that committed jobs but died before the
 cursor advance is replayed on the stale reclaim; the per-chunk dedup probe
 plus create_jobs_bulk's ON CONFLICT ownership absorb the re-walk, and
 ``jobs_created`` is recomputed as ``count_jobs_in_run`` at every advance
-rather than incremented.
+rather than incremented. Expansion chunks instead fail the batch on any
+creation/lineage error: an identical resubmission replays dedup plus lineage
+and can never advance past a committed job whose lineage is still missing.
 
 runs.status discipline: async runs only ever take created/completed/failed —
 never queued/processing, which ``claim_intake_run`` would pick up as an
@@ -89,7 +91,9 @@ class RunBatchFeeder:
             # already contains per-chunk item failures; what reaches here is
             # the batch bookkeeping itself failing (corrupt target_spec_json,
             # a workflow revision deleted after accept, a DB failure mid
-            # status update). The claimed batch must be recorded failed (or
+            # status update), or an expansion chunk failing before its cursor
+            # advance so dedup + lineage must be replayed. The claimed batch
+            # must be recorded failed (or
             # it would be re-claimed forever); if the fail-write itself
             # raises, that propagates to the background loop's backoff arm
             # and the row stays claimable for a retry — both correct.
@@ -147,6 +151,12 @@ class RunBatchFeeder:
                 batch, payload, definition, revision, items[start:end], start_index=start
             )
         except Exception as exc:
+            if "expanded_items" in payload:
+                # A post-commit failure may leave real jobs whose lineage is
+                # not durable yet. The outer batch-failure arm preserves the
+                # cursor so resubmission replays dedup + ensure_lineage;
+                # record-and-skip would complete with a permanent audit gap.
+                raise
             # A bad chunk (unknown material, disabled connection, text
             # materialization failure, DB hiccup mid-insert) must not fail
             # the whole batch: record the error, skip these items, let the
@@ -157,15 +167,11 @@ class RunBatchFeeder:
             # genuinely mixed (InvalidOperationError/NotFoundError contract
             # errors, storage transport errors, psycopg surfaces) and all
             # take the same record-and-skip path because the cursor is the
-            # recovery mechanism; the outer catch contains what this misses.
+            # recovery mechanism; expansion failures re-raise above instead,
+            # and the outer catch contains what this misses.
             logger.exception("run batch %s chunk [%s:%s] failed", run_id, start, end)
             if len(chunk_errors) < MAX_CHUNK_ERRORS:
-                chunk_errors.append(
-                    {
-                        "chunk_start": start,
-                        "error": str(exc)[:300],
-                    }
-                )
+                chunk_errors.append({"chunk_start": start, "error": str(exc)[:300]})
 
         done = end >= len(items)
         error_message = "; ".join(

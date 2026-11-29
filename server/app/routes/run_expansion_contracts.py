@@ -6,6 +6,19 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from server.app.routes.workflow_node_contracts import WorkflowRunExpansionResponse
+
+
+class RunExpansionRuntimeNodeResponse(BaseModel):
+    key: str
+    label: str
+    config_schema: dict[str, Any]
+
+
+class RunExpansionRuntimeResponse(BaseModel):
+    run_expansion: WorkflowRunExpansionResponse | None = None
+    node: RunExpansionRuntimeNodeResponse | None = None
+
 
 class RunExpansionItemRecord(BaseModel):
     position: int = Field(ge=0)
@@ -18,6 +31,7 @@ class RunExpansionItemsResponse(BaseModel):
     items: list[RunExpansionItemRecord]
     total: int = Field(ge=0)
     next_cursor: int | None = Field(default=None, ge=0)
+    planning_content_hash: str
 
 
 class RunItemSourceRecord(BaseModel):

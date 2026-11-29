@@ -10,6 +10,7 @@ from server.app.auth.api_scope_surface import API_SCOPE_INTAKE_TAG
 from server.app.routes.run_expansion_contracts import (
     JobInputSourcesResponse,
     RunExpansionItemsResponse,
+    RunExpansionRuntimeResponse,
 )
 from server.app.services.run_expansion import RunExpansionService
 from server.app.services.run_service import RunService
@@ -39,4 +40,13 @@ def register_run_expansion_routes(router: APIRouter, service: RunService) -> Non
     def get_job_input_sources(workspace_id: str, job_id: str) -> JobInputSourcesResponse:
         return JobInputSourcesResponse(
             **RunExpansionService(service).input_sources(workspace_id, job_id)
+        )
+
+    @router.get(
+        "/workspaces/{workspace_id}/run-expansion",
+        response_model=RunExpansionRuntimeResponse,
+    )
+    def get_run_expansion_runtime(workspace_id: str) -> RunExpansionRuntimeResponse:
+        return RunExpansionRuntimeResponse(
+            **RunExpansionService(service).runtime_declaration(workspace_id)
         )

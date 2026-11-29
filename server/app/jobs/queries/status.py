@@ -5,25 +5,45 @@ from server.app.jobs.queries.connection import ConnectionQueriesMixin
 
 class JobStatusQueriesMixin(ConnectionQueriesMixin):
     def count_jobs_by_status(self, workspace_id: str) -> dict[str, int]:
-        # Read the compact base plus its normally tiny pending delta tail,
-        # never a group-by over the workspace's whole jobs slice.
+        # Read the compact base plus its normally tiny pending delta tail and
+        # subtract internal planning in the same MVCC snapshot, never a
+        # group-by over the workspace's whole jobs slice.
         with self._connect_read() as conn:
             rows = conn.execute(
-                "select status, sum(cnt) as cnt from ("
+                "with counts as ("
                 " select status, cnt from workspace_job_status_counts where workspace_id=%s"
                 " union all"
                 " select status, delta as cnt from workspace_job_status_count_deltas"
-                " where workspace_id=%s"
-                ") counts group by status having sum(cnt)<>0",
-                (workspace_id, workspace_id),
+                " where workspace_id=%s), internal_planning as ("
+                " select jobs.status, count(*) as cnt from jobs"
+                " join runs on runs.id=jobs.run_id"
+                " where jobs.workspace_id=%s and runs.source_kind='run_expansion_planning'"
+                " group by jobs.status)"
+                " select status, sum(cnt) as cnt from ("
+                " select status, cnt from counts union all select status, -cnt from internal_planning"
+                ") visible_counts group by status having sum(cnt)<>0",
+                (workspace_id, workspace_id, workspace_id),
             )
-            result: dict[str, int] = {}
-            for row in rows:
-                status = row["status"]
-                if status == "queued":
-                    status = "pending"
-                result[status] = result.get(status, 0) + int(row["cnt"])
-            return result
+            return self._fold_job_status_counts(rows)
+
+    def count_internal_planning_jobs_by_status(self, workspace_id: str) -> dict[str, int]:
+        """Internal complement that restores the raw scheduler backlog."""
+        with self._connect_read() as conn:
+            rows = conn.execute(
+                "select jobs.status, count(*) as cnt from jobs join runs on runs.id=jobs.run_id"
+                " where jobs.workspace_id=%s and runs.source_kind='run_expansion_planning'"
+                " group by jobs.status",
+                (workspace_id,),
+            )
+            return self._fold_job_status_counts(rows)
+
+    @staticmethod
+    def _fold_job_status_counts(rows) -> dict[str, int]:
+        result: dict[str, int] = {}
+        for row in rows:
+            status = "pending" if row["status"] == "queued" else row["status"]
+            result[status] = result.get(status, 0) + int(row["cnt"])
+        return result
 
     def count_workspace_job_nodes_by_status(
         self, workspace_id: str, workflow_key: str
