@@ -16,6 +16,9 @@ import pytest
 
 from server.app.mcp_server.config import McpServerConfig
 from server.app.mcp_server.server import create_mcp_server
+from server.app.routes.studio_agent_action_requests import (
+    create_studio_agent_action_requests_router,
+)
 from server.app.routes.studio_agent_context import create_studio_agent_context_router
 from server.app.routes.studio_agent_cross_workspace_tools import (
     create_studio_agent_cross_workspace_tools_router,
@@ -61,7 +64,7 @@ def test_mcp_tools_match_the_real_tool_router(monkeypatch, tmp_path) -> None:
     # 工具面清单变化时同步这里与工具文档（docs/studio-agent-mcp.md）。
     # get_authoring_guide / get_preview_guide 是本地静态工具（不发 HTTP），
     # 不影响下方 recorded == table 的路由比对。
-    assert len(tools) == 41
+    assert len(tools) == 54
     for tool in tools:
         schema = tool.inputSchema
         args = {}
@@ -70,7 +73,12 @@ def test_mcp_tools_match_the_real_tool_router(monkeypatch, tmp_path) -> None:
                 continue
             # "{参数名}" 占位只用于字符串参数（让记录的 path 即路由模板）；
             # 非字符串参数给类型合法的空值（不影响 method+path 比对）。
-            args[name] = f"{{{name}}}" if prop.get("type") in (None, "string") else []
+            if prop.get("type") in (None, "string"):
+                args[name] = f"{{{name}}}"
+            elif prop.get("type") == "integer":
+                args[name] = 1
+            else:
+                args[name] = []
         # Path-based authoring makes the inline branch optional in JSON Schema;
         # the tool still requires one branch. Exercise inline without disk I/O.
         if tool.name == "save_node_code_draft":
@@ -100,17 +108,21 @@ def test_mcp_tools_match_the_real_tool_router(monkeypatch, tmp_path) -> None:
     _RETIRED_ALIAS = "/workflows/{workflow_key}/nodes/"
     table = {
         # `{param:path}` 转换器归一化为 `{param}`：工具侧占位不含转换器后缀。
-        (method, re.sub(r"\{(\w+):\w+\}", r"{\1}", route.path))
+        (
+            method,
+            re.sub(r"\{(\w+):\w+\}", r"{\1}", route.path).replace("{package_id}", "1"),
+        )
         for router_ in (
             router,
             create_studio_agent_context_router(None),
             # #329 job 观测工具组：只读端点，枚举同样不触 DB。
             create_studio_agent_job_tools_router(None, settings),
             create_studio_agent_cross_workspace_tools_router(None, settings),
+            create_studio_agent_action_requests_router(None, settings, None),
         )
         for route in router_.routes
         for method in (route.methods or set()) & _ROUTE_METHODS
-        if _RETIRED_ALIAS not in route.path
+        if _RETIRED_ALIAS not in route.path and route.path.startswith("/studio-agent/tools/")
     }
 
     recorded = {

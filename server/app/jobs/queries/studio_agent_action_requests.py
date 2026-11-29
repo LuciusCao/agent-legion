@@ -6,7 +6,9 @@ import json
 import uuid
 from typing import Any
 
-from server.app.jobs.queries.connection import ConnectionQueriesMixin
+from server.app.jobs.queries.studio_agent_workspace_roles import (
+    StudioAgentWorkspaceRoleQueriesMixin,
+)
 
 _COLUMNS = (
     "id, target_workspace_id, kind, requested_by, idempotency_key, payload_json,"
@@ -20,7 +22,7 @@ def _row(value: Any) -> dict[str, Any] | None:
     return dict(value) if value is not None else None
 
 
-class StudioAgentActionRequestQueriesMixin(ConnectionQueriesMixin):
+class StudioAgentActionRequestQueriesMixin(StudioAgentWorkspaceRoleQueriesMixin):
     def get_studio_agent_action_request(self, request_id: str) -> dict[str, Any] | None:
         with self.read() as conn:
             row = _row(

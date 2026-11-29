@@ -30,6 +30,7 @@ from mcp.server.fastmcp import FastMCP
 # groups likewise live in cohesive sibling modules (file-size budget).
 from server.app.mcp_server import (
     agent_tools,
+    cross_workspace_action_tools,
     cross_workspace_tools,
     draft_tools,
     job_tools,
@@ -111,6 +112,7 @@ def create_mcp_server(config: McpServerConfig | ConfigResolver) -> FastMCP:
     # context/detail/logs/artifacts/list/compare; no effecting operations.
     job_tools.register_job_tools(mcp, _client, session_bound=session_bound)
     cross_workspace_tools.register_cross_workspace_tools(mcp, _client)
+    cross_workspace_action_tools.register_cross_workspace_action_tools(mcp, _client)
 
     # #660 phase A2: cosmetic de-fatting of the FastMCP-generated input
     # schemas (per-parameter titles, explicit null defaults). tools/call

@@ -1,0 +1,214 @@
+"""Run create and expansion resume are independent human gates (#1569)."""
+
+from __future__ import annotations
+
+import json
+
+from server.app.services.run_batch_feeder import RunBatchFeeder
+from tests.fakes.storage import FakeObjectStorage
+from tests.routes.shared_resources.helpers import create_user
+from tests.routes.test_studio_agent_action_requests import _confirm, _scoped
+from tests.services.run_expansion.helpers import (
+    complete_planning_with_items,
+    drain_feeder,
+    manifest_item,
+    publish_expansion_workflow,
+    seed_share,
+)
+
+SOURCE = "agent-run-source"
+TARGET = "agent-run-target"
+
+
+def _create(scoped, action: dict, key: str):
+    return scoped.post(
+        f"/api/studio-agent/tools/target-workspaces/{TARGET}/action-requests",
+        json={"action": action, "idempotency_key": key},
+    )
+
+
+def _setup(client, monkeypatch):
+    job_db = client.app.state.job_db
+    settings = client.app.state.settings
+    monkeypatch.setattr(settings.executor_runtime.workflows, "custom_nodes_enabled", True)
+    storage = FakeObjectStorage()
+    client.app.state.materials_service.storage = storage
+    client.app.state.job_artifact_objects.storage = storage
+    receipt, jobs = seed_share(
+        job_db,
+        settings,
+        storage,
+        source_workspace_id=SOURCE,
+        target_workspace_id=TARGET,
+    )
+    publish_expansion_workflow(job_db, TARGET)
+    admin_id = str(job_db.get_user_credentials("admin")["id"])
+    scoped = _scoped(client, job_db, admin_id)
+    return job_db, settings, storage, receipt, jobs, scoped
+
+
+def _target_job_count(job_db) -> int:
+    with job_db.read() as conn:
+        return int(
+            conn.execute(
+                "select count(*) as n from jobs where workspace_id=%s", (TARGET,)
+            ).fetchone()["n"]
+        )
+
+
+def test_run_expansion_requires_two_confirmations_and_binds_exact_preview(
+    client, monkeypatch
+) -> None:
+    job_db, settings, storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    before_objects = dict(storage.objects)
+    before_jobs = _target_job_count(job_db)
+    create_action = {"kind": "run_create", "items": [manifest_item(receipt, jobs)]}
+
+    created = _create(scoped, create_action, "run-create-gate")
+
+    assert created.status_code == 200, created.text
+    first_request = created.json()["request"]
+    assert first_request["status"] == "pending"
+    assert storage.objects == before_objects
+    assert _target_job_count(job_db) == before_jobs == 0
+    assert job_db.list_runs(TARGET, 100) == []
+    assert (
+        scoped.post(
+            f"/api/workspaces/{TARGET}/runs", json={"items": create_action["items"]}
+        ).status_code
+        == 403
+    )
+
+    first = _confirm(client, first_request)
+
+    assert first.status_code == 200, first.text
+    first_result = first.json()["request"]["result"]
+    run_id = first_result["run_id"]
+    assert first_result["batch_status"] == "planning"
+    batch = job_db.get_run_batch(run_id)
+    assert batch["planning_job_id"]
+    assert _target_job_count(job_db) == 1
+    assert job_db.get_job(batch["planning_job_id"])["run_id"] == batch["planning_run_id"]
+    assert (
+        scoped.get(
+            f"/api/studio-agent/tools/target-workspaces/{TARGET}/runs/{run_id}/items"
+        ).status_code
+        == 409
+    )
+
+    complete_planning_with_items(
+        job_db,
+        settings,
+        batch,
+        [
+            {"source_job_id": str(job["id"]), "params": {"variant": f"v-{index}"}}
+            for index, job in enumerate(jobs)
+        ],
+    )
+    feeder = RunBatchFeeder(job_db, settings, materials_service=client.app.state.materials_service)
+    assert feeder.consume_once() is True
+    batch = job_db.get_run_batch(run_id)
+    assert batch["status"] == "awaiting_confirmation"
+    assert _target_job_count(job_db) == 1
+
+    preview = scoped.get(
+        f"/api/studio-agent/tools/target-workspaces/{TARGET}/runs/{run_id}/items?limit=1"
+    )
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["total"] == len(jobs)
+    assert len(preview.json()["items"]) == 1
+    assert "target_spec" not in preview.text
+    spec = json.loads(str(batch["target_spec_json"]))
+    resume_action = {
+        "kind": "run_expansion_resume",
+        "run_id": run_id,
+        "planning_content_hash": spec["planning_artifact"]["content_hash"],
+        "items_total": int(batch["items_total"]),
+    }
+    tampered = _create(scoped, {**resume_action, "items_total": len(jobs) + 1}, "resume-tampered")
+    assert tampered.status_code == 409
+    assert job_db.get_run_batch(run_id)["status"] == "awaiting_confirmation"
+
+    second_request = _create(scoped, resume_action, "run-resume-gate").json()["request"]
+    assert second_request["status"] == "pending"
+    assert job_db.get_run_batch(run_id)["status"] == "awaiting_confirmation"
+    assert scoped.post(f"/api/workspaces/{TARGET}/runs/{run_id}/resume").status_code == 403
+    assert _confirm(client, second_request, expected_payload_hash="0" * 64).status_code == 409
+    assert job_db.get_run_batch(run_id)["status"] == "awaiting_confirmation"
+
+    second = _confirm(client, second_request)
+
+    assert second.status_code == 200, second.text
+    assert second.json()["request"]["result"]["batch_status"] == "pending"
+    assert job_db.get_run_batch(run_id)["status"] == "pending"
+    replay = _confirm(client, second_request)
+    assert replay.status_code == 200
+    assert job_db.get_run_batch(run_id)["next_index"] == 0
+    drain_feeder(feeder)
+    assert _target_job_count(job_db) == 1 + len(jobs)
+
+    with job_db.read() as conn:
+        expanded = conn.execute(
+            "select id from jobs where run_id=%s order by id limit 1", (run_id,)
+        ).fetchone()
+    lineage = scoped.get(
+        f"/api/studio-agent/tools/target-workspaces/{TARGET}/jobs/{expanded['id']}/input-sources"
+    )
+    assert lineage.status_code == 200, lineage.text
+    assert len(lineage.json()["sources"]) == 1
+    assert "storage_key" not in lineage.text
+
+    _viewer_session, viewer_id = create_user(
+        client, "run-lineage-target-viewer", {TARGET: "viewer"}
+    )
+    viewer = _scoped(client, job_db, viewer_id)
+    assert (
+        viewer.get(
+            f"/api/studio-agent/tools/target-workspaces/{TARGET}/jobs/{expanded['id']}/input-sources"
+        ).status_code
+        == 200
+    )
+    source_job_id = lineage.json()["sources"][0]["source_job_id"]
+    second_hop = viewer.get(
+        f"/api/studio-agent/tools/target-workspaces/{SOURCE}/jobs/{source_job_id}"
+    )
+    assert second_hop.status_code == 404
+
+
+def test_run_create_receipt_crash_does_not_duplicate_planning(client, monkeypatch) -> None:
+    job_db, _settings, _storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    request = _create(
+        scoped,
+        {"kind": "run_create", "items": [manifest_item(receipt, jobs)]},
+        "run-create-crash",
+    ).json()["request"]
+    app_db = client.app.state.job_db
+    original = app_db.resolve_studio_agent_action_request
+
+    def crash_resolve(*args, **kwargs):
+        raise RuntimeError("simulated post-planning crash")
+
+    monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", crash_resolve)
+    try:
+        _confirm(client, request)
+    except RuntimeError as exc:
+        assert str(exc) == "simulated post-planning crash"
+    else:
+        raise AssertionError("post-planning crash was not injected")
+    before_run_ids = {row["id"] for row in job_db.list_runs(TARGET, 100)}
+    assert len(before_run_ids) == 2
+    assert _target_job_count(job_db) == 1
+    monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", original)
+    with job_db.write() as conn:
+        conn.execute(
+            "update studio_agent_action_requests"
+            " set claim_expires_at=current_timestamp - interval '1 second' where id=%s",
+            (request["id"],),
+        )
+
+    recovered = _confirm(client, request)
+
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["request"]["result"]["batch_status"] == "planning"
+    assert {row["id"] for row in job_db.list_runs(TARGET, 100)} == before_run_ids
+    assert _target_job_count(job_db) == 1

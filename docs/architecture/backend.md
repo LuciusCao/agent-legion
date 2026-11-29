@@ -1011,8 +1011,9 @@ loader 校验、旧 snapshot、lease/no-lease PostgreSQL、declared/已知规则
   `authorize_worker`）与 Studio MCP mount（ASGI 级 scoped-token 检查，Mount 绕过
   路由层依赖，STUDIO-AGENT-001）。显式 target 跨 workspace 只读面是独立
   例外：`studio_agent_cross_workspace_tools` 不经过 home binding，每次按 target
-  实时检查当前用户的 viewer membership；它不注册写操作，也不改变 legacy home
-  工具绑定（STUDIO-AGENT-003，详见 studio-agent-cross-workspace-access.md）。
+  实时检查当前用户的 viewer membership；直接业务写仍不存在，editor/admin 只能经
+  `studio_agent_action_requests` 落 pending intent，full-session confirm/cancel 才重查权限并复用业务
+  service（STUDIO-AGENT-003/004，详见 studio-agent-cross-workspace-access.md）。legacy home 工具绑定不变。
 - `server.app.auth.workspace_access` 负责 generic/job 路由入口；两者在 API-scope
   与绑定裁决后共用 `dependencies.require_workspace_role`，但保留各自的 403/404
   防枚举形状。`server.app.auth.skill_access` 统一 skill key/绝对路径归属与 group
@@ -1126,6 +1127,7 @@ start entry 的 `run_expansion {node, artifact}` 将一份 package-share manifes
 
 - 通用 descriptors 只包含 manifest 内的 `source_job_id` 和非敏感 `params`；平台不解析业务参数。确定性 client token 仅由 run id、item index、source job id 派生，dedup 继续执行同 token params 漂移检查。详见 [runs-async-mode.md](runs-async-mode.md) §7。
 - `GET /workspaces/{id}/runs/{run_id}/items` 提供 position keyset 预览；`GET /workspaces/{id}/jobs/{job_id}/input-sources` 返回 source package/job/artifact/version/hash → target bundle/material/hash 与 params，绝不返回 storage key。两者只继承 workspace 读权限，scoped Studio token 没有新增直接副作用权限。
+- Studio Agent 的 `run_create` 与 `run_expansion_resume` 是两条独立 pending intent：第一次 full-session confirm 才创建 planning，第二次 confirm 绑定 planning content hash + items_total 后才 resume。target preview/lineage 复用同一受限 DTO，source 标识不构成跨 workspace 二跳授权（STUDIO-AGENT-004）。
 - `run_item_sources` 是不可变审计行；chunk 内 job commit 后在游标推进前补写/复验，崩溃重放经现有 dedup 与 `ON CONFLICT` 收敛。planning 瞬时存储故障按 `planning_not_before` 退避，malformed/hash 不符/未知 source job 确定性失败；pause/cancel 与 planning CAS 竞争不覆盖操作员意图。
 
 ## Database

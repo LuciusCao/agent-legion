@@ -8,12 +8,14 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.exceptions import HTTPException
+from pydantic import TypeAdapter
 
 from server.app.auth.dependencies import reject_studio_agent_scope, require_studio_agent_scope
 from server.app.auth.studio_agent_workspace_access import current_workspace_role
 from server.app.jobs import JobQueries
 from server.app.routes.job_http import raise_job_http_error
 from server.app.routes.studio_agent_action_request_contracts import (
+    StudioAgentAction,
     StudioAgentActionRequestCancel,
     StudioAgentActionRequestConfirm,
     StudioAgentActionRequestCreate,
@@ -27,6 +29,7 @@ from server.app.routes.studio_agent_action_request_contracts import (
     StudioAgentRunExpansionItemsResponse,
 )
 from server.app.routes.studio_agent_cross_workspace_tools import (
+    create_studio_agent_cross_workspace_tools_router,
     require_studio_agent_target_workspace,
 )
 from server.app.services.job_errors import JobServiceError
@@ -114,7 +117,13 @@ def create_studio_agent_action_requests_router(
         if materials_service is not None
         else None
     )
-    actions = StudioAgentActionRequestsService(job_db, job_packages, run_service, shares)
+    actions = StudioAgentActionRequestsService(
+        job_db,
+        job_packages,
+        run_service,
+        shares,
+        TypeAdapter(StudioAgentAction).validate_python,
+    )
     release_reads = StudioAgentReleaseReads(job_db, job_packages, run_service)
 
     @reads.get(
@@ -273,3 +282,21 @@ def create_studio_agent_action_requests_router(
     router.include_router(reads)
     router.include_router(writes)
     return router
+
+
+def mount_studio_agent_target_routers(router: APIRouter, deps: Any) -> None:
+    router.include_router(
+        create_studio_agent_cross_workspace_tools_router(
+            deps.job_db, deps.settings, object_store=deps.job_artifact_objects
+        )
+    )
+    router.include_router(
+        create_studio_agent_action_requests_router(
+            deps.job_db,
+            deps.settings,
+            deps.job_packages,
+            materials_service=deps.materials_service,
+            job_event_manager=deps.job_event_manager,
+            job_event_buffer=deps.job_event_buffer,
+        )
+    )

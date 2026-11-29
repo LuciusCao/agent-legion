@@ -12,24 +12,15 @@ import json
 import logging
 import threading
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from pydantic import TypeAdapter
-
 from server.app.auth.studio_agent_workspace_access import current_workspace_role
 from server.app.db.rowmap import iso_optional
+from server.app.jobs.queries.job_filtering import JobListFilter
 from server.app.jobs.queries.package_shares import PackageShareQueries
 from server.app.jobs.queries.workspace_release_manifests import release_manifest_hash
-from server.app.routes.studio_agent_action_request_contracts import (
-    StudioAgentAction,
-    StudioAgentActionRequestCancel,
-    StudioAgentActionRequestConfirm,
-    StudioAgentActionRequestCreate,
-    StudioAgentReleasePackageCreateAction,
-    StudioAgentRunCreateAction,
-)
 from server.app.services.job_artifact_names import canonical_downloadable_artifact_names
 from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
 from server.app.services.studio_agent_cross_workspace_reads import has_control_characters
@@ -37,18 +28,11 @@ from server.app.services.studio_agent_release_reads import StudioAgentReleaseRea
 from server.app.services.workspace_release_manifests import WorkspaceReleaseManifestsService
 
 logger = logging.getLogger(__name__)
-_ACTION: TypeAdapter[Any] = TypeAdapter(StudioAgentAction)
 _ROLE_RANK = {"viewer": 1, "editor": 2, "admin": 3}
 
 
 class StudioAgentActionRequestForbiddenError(Exception):
     pass
-
-
-def _canonical_action(value: Any) -> tuple[dict[str, Any], str]:
-    action = _ACTION.validate_python(value).model_dump(mode="json", exclude_none=True)
-    document = json.dumps(action, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return action, document
 
 
 def _payload_hash(target_workspace_id: str, action: dict[str, Any]) -> str:
@@ -101,12 +85,21 @@ class StudioAgentActionRequestsService:
         job_packages: Any,
         run_service: Any,
         package_shares: Any,
+        action_validator: Callable[[Any], Any],
     ) -> None:
         self._job_db = job_db
         self._job_packages = job_packages
         self._run_service = run_service
         self._package_shares = package_shares
+        self._action_validator = action_validator
         self._reads = StudioAgentReleaseReads(job_db, job_packages, run_service)
+
+    def _canonical_action(self, value: Any) -> tuple[dict[str, Any], str]:
+        action = self._action_validator(value).model_dump(
+            mode="json", exclude_none=True, exclude_unset=True
+        )
+        document = json.dumps(action, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return action, document
 
     def _role(self, workspace_id: str, user: dict[str, Any], minimum: str) -> None:
         if has_control_characters(workspace_id):
@@ -131,7 +124,7 @@ class StudioAgentActionRequestsService:
             raw = json.loads(str(row["payload_json"]))
         except (TypeError, json.JSONDecodeError):
             raise ConflictError("Action request payload integrity check failed") from None
-        action, _document = _canonical_action(raw)
+        action, _document = self._canonical_action(raw)
         expected = _payload_hash(str(row["target_workspace_id"]), action)
         if action["kind"] != row["kind"] or expected != row["payload_hash"]:
             raise ConflictError("Action request payload integrity check failed")
@@ -169,10 +162,10 @@ class StudioAgentActionRequestsService:
     def create(
         self,
         target_workspace_id: str,
-        payload: StudioAgentActionRequestCreate,
+        payload: Any,
         user: dict[str, Any],
     ) -> dict[str, Any]:
-        action, document = _canonical_action(payload.action)
+        action, document = self._canonical_action(payload.action)
         self._authorize(target_workspace_id, action, user)
         key = payload.idempotency_key.strip()
         if not key or has_control_characters(key):
@@ -325,14 +318,16 @@ class StudioAgentActionRequestsService:
                 "manifest_hash": str(manifest["manifest_hash"]),
             }
         if kind == "release_package_create":
-            selection = StudioAgentReleasePackageCreateAction.model_validate(action)
+            job_filter = (
+                JobListFilter(**action["filter"]) if action.get("filter") is not None else None
+            )
             dispatched = self._job_packages.package_dispatch(
                 target,
-                job_ids=selection.job_ids,
-                job_filter=selection.resolved_filter(),
-                exclude_ids=selection.exclude_ids,
-                expected_manifest_revision=selection.expected_release_manifest_revision,
-                expected_manifest_hash=selection.expected_release_manifest_hash,
+                job_ids=action.get("job_ids"),
+                job_filter=job_filter,
+                exclude_ids=action.get("exclude_ids", []),
+                expected_manifest_revision=action["expected_release_manifest_revision"],
+                expected_manifest_hash=action["expected_release_manifest_hash"],
                 idempotency_key=self._business_key(row),
                 created_by=created_by,
             )
@@ -372,9 +367,8 @@ class StudioAgentActionRequestsService:
                 "share_status": str(receipt["status"]),
             }
         if kind == "run_create":
-            request = StudioAgentRunCreateAction.model_validate(action)
-            items = [item.model_dump(mode="json", exclude_unset=True) for item in request.items]
-            if request.mode == "async":
+            items = list(action["items"])
+            if action.get("mode") == "async":
                 response = self._run_service.create_run_async(
                     target, workflow_key=target, items=items, created_by=created_by
                 )
@@ -421,9 +415,7 @@ class StudioAgentActionRequestsService:
             return _run_result(run, batch)
         raise ConflictError("Run expansion is not awaiting confirmation")
 
-    def confirm(
-        self, request_id: str, payload: StudioAgentActionRequestConfirm, user: dict[str, Any]
-    ) -> dict[str, Any]:
+    def confirm(self, request_id: str, payload: Any, user: dict[str, Any]) -> dict[str, Any]:
         row = self._get(request_id)
         action = self._action(row)
         self._authorize(str(row["target_workspace_id"]), action, user)
@@ -469,9 +461,7 @@ class StudioAgentActionRequestsService:
                 )
             raise
 
-    def cancel(
-        self, request_id: str, payload: StudioAgentActionRequestCancel, user: dict[str, Any]
-    ) -> dict[str, Any]:
+    def cancel(self, request_id: str, payload: Any, user: dict[str, Any]) -> dict[str, Any]:
         row = self._get(request_id)
         action = self._action(row)
         self._authorize(str(row["target_workspace_id"]), action, user)

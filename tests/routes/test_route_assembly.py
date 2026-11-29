@@ -111,10 +111,18 @@ def test_route_assembly_preserves_mount_order_and_auth_scope(monkeypatch) -> Non
             from server.app.routes import package_shares_registration as registration
 
             monkeypatch.setattr(registration, name, fake_factory(name))
-        elif name == "create_studio_agent_cross_workspace_tools_router":
-            monkeypatch.setattr(assembly, "cw", fake_factory(name))
-        else:
+        elif hasattr(assembly, name):
             monkeypatch.setattr(assembly, name, fake_factory(name))
+
+    def fake_mount_target_routers(router, deps) -> None:
+        del deps
+        for name in (
+            "create_studio_agent_cross_workspace_tools_router",
+            "create_studio_agent_action_requests_router",
+        ):
+            router.include_router(fake_factory(name)())
+
+    monkeypatch.setattr(assembly, "mount_studio_agent_target_routers", fake_mount_target_routers)
 
     def fake_job_routes(group: APIRouter, *args, **kwargs) -> None:
         async def endpoint() -> None:

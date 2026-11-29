@@ -1,6 +1,6 @@
 # Studio Agent 跨 workspace 只读访问
 
-#1569 为 Studio Agent 增加显式 target workspace 的发现与只读观测面。它解决「home workspace 中的 agent 需要了解另一个 workspace」的场景，同时保留现有 home 绑定、草稿/Skill/local repo 写语义；本面不包含业务写 request、生产 UI、发布、执行或文件导出。
+#1569 为 Studio Agent 增加显式 target workspace 的发现、只读观测面与 request → full-session 人工确认协议。它解决「home workspace 中的 agent 需要了解另一个 workspace，并按当前用户权限提出业务操作」的场景，同时保留现有 home 绑定、草稿/Skill/local repo 写语义。scoped token 只能落 pending request；revision/package/material/bundle/share/run/job/S3/local repo 业务副作用只能由 full-session human confirm 触发。本 mission 不新增生产 UI 或文件导出。
 
 ## 身份与授权
 
@@ -8,7 +8,7 @@
 - run token 的 `scoped_workspace_id` 仍是 home，只作为发现结果中的 `home_workspace_id` 返回。legacy `/studio-agent/tools/workspaces/{workspace_id}/...` 路径继续执行 home 绑定，foreign home 调用仍是 403。
 - 新 target 路由在通用 `secured()` 挂载之外。每次调用都先确认 target workspace 存在，再以当前 token 对应的用户实时调用 M59 共享的 `current_workspace_role(job_db, target_workspace_id, user)`；该 helper 不做 home binding，角色不缓存进 token 或 discovery 结果供后续授权复用。带 home binding 的 `may_read_studio_agent_workspace` 不用于此 target 面。
 - 普通用户只发现其 member workspaces，`effective_role` 为当前 `viewer` / `editor`。全局 admin 与现有人工读面一致，可发现全部 workspace，`effective_role=admin`。admin 降级或成员撤权/降级在下一次请求立即生效。
-- non-member target 与 unknown target 都返回 `404 {"detail":"Workspace not found"}`；target 路径中的 foreign job 与 unknown job 同样返回 404。含 NUL/控制字符的 target workspace ID 在首次 DB 查询前拒绝，node key 在委托前拒绝，job ID 与 compare 两侧复用 `is_plausible_job_id` 在委托前拒绝，均映射为本面 404，避免 psycopg DataError/500；合法历史 Unicode/空格/标点 ID 不新增格式限制，artifact-name 仍走现有 400 白名单。viewer/editor/admin 在本面获得相同的只读能力，不出现 target 写路由。
+- non-member target 与 unknown target 都返回 `404 {"detail":"Workspace not found"}`；target 路径中的 foreign job 与 unknown job 同样返回 404。含 NUL/控制字符的 target workspace ID 在首次 DB 查询前拒绝，node key 在委托前拒绝，job ID 与 compare 两侧复用 `is_plausible_job_id` 在委托前拒绝，均映射为本面 404，避免 psycopg DataError/500；合法历史 Unicode/空格/标点 ID 不新增格式限制，artifact-name 仍走现有 400 白名单。viewer/editor/admin 在只读面获得相同能力；target 写意图只能走 editor/admin 的 pending action-request，不存在 scoped 直接业务写路由。
 
 ## API 与 MCP 工具
 
@@ -24,8 +24,24 @@ REST 前缀均为 `/api/studio-agent/tools`，MCP server 只薄转发并仍由�
 | 节点日志 | `GET /target-workspaces/{target_workspace_id}/jobs/{job_id}/logs` | `get_target_node_logs(target_workspace_id, job_id, ...)` |
 | 文本产物 | `GET /target-workspaces/{target_workspace_id}/jobs/{job_id}/artifacts/{artifact_name:path}` | `read_target_artifact(target_workspace_id, job_id, artifact_name)` |
 | job 对比 | `GET /target-workspaces/{target_workspace_id}/jobs/compare` | `compare_target_jobs(target_workspace_id, job_id_a, job_id_b)` |
+| release manifest | `GET /target-workspaces/{target_workspace_id}/release-manifest[/revisions]` | `get_target_release_manifest` / `list_target_release_manifest_revisions` |
+| release package | `GET /target-workspaces/{target_workspace_id}/packages/{package_id}[/jobs|/items]` | `get_target_release_package` / `list_target_release_package_jobs` / `list_target_release_package_items` |
+| expansion preview | `GET /target-workspaces/{target_workspace_id}/runs/{run_id}/items` | `preview_target_run_expansion` |
+| target-owned lineage | `GET /target-workspaces/{target_workspace_id}/jobs/{job_id}/input-sources` | `get_target_job_input_sources` |
+| pending action request | `POST /target-workspaces/{target_workspace_id}/action-requests` | `request_release_manifest_update` / `request_release_package_create` / `request_package_share` / `request_run_create` / `request_run_expansion_resume` |
+| request status | `GET /target-workspaces/{target_workspace_id}/action-requests/{request_id}` | `get_target_action_request` |
 
-`target_workspace_id` 对所有 target 工具必传，不以 home、session context 或资源 ID 反推授权域。job compare 的两个 ID 必须属于同一个显式 target。
+`target_workspace_id` 对所有 target 工具必传，不以 home、session context 或资源 ID 反推授权域。job compare 的两个 ID 必须属于同一个显式 target。request status 只允许发起人读取，避免其他成员通过 request ID 探测 payload。
+
+## Action request 与 full-session 人工确认
+
+- `POST .../action-requests` 的 `action` 是以 `kind` 判别的严格 union：`release_manifest_update`、`release_package_create`、`package_share_create`、`run_create`、`run_expansion_resume`。各层均 `extra=forbid`；target 与规范化 action 一起计算 `payload_hash`，同 user/target/kind/key 同 payload 幂等，不同 payload/hash 409。TTL 为 60–86400 秒，默认 3600 秒。
+- viewer 不能创建，editor/admin 只能落 `pending`。Share 的 target 是目标 workspace，创建与确认都要求 source viewer + target editor；其余 kind 要求 target editor。non-member/unknown target 继续同形 404。
+- request 阶段只读检查当前 release manifest/package hash 或 expansion binding，不调用业务写 service，不产生 revision/package/material/bundle/share/run/job/S3/local repo 副作用。
+- full-session `POST /api/studio-agent/action-requests/{request_id}/confirm|cancel` 独立挂载并拒绝一切 scoped identity；cookie mutation 仍要求 `x-agent-legion-request: 1`。confirm 携带 `expected_payload_hash`、`expected_version`、`confirmation_key`，按当前 human 重查角色与业务 hash/CAS 并记录 `confirmed_by`；cancel 只接受 pending。
+- confirm 使用原子 `pending → confirming → confirmed` CAS、300 秒租约与 heartbeat。业务执行后的回执失败保留 confirming，过期后同 `confirmation_key` 可恢复；所有业务写都复用现有 service 和请求级稳定幂等身份，双 confirm 与崩溃恢复不得产生第二份效果。执行前校验失败回 pending，拒绝路径无业务副作用。
+- `run_create` 第一次确认才走现有 run service；run expansion 仅创建内部 planning run/job。planning 完成后 Agent 可读分页 preview 与 target-owned lineage，第二请求 `run_expansion_resume` 必须绑定精确 `planning_artifact.content_hash` 和 `items_total`，第二次 full-session confirm 才调用既有 resume。lineage 只是审计元数据，不授予 source workspace 二跳读取权限。
+- action result 只含 manifest/package/share/run 的 allowlisted 标识与状态，不返回本地 path、storage key、signed URL、secret descriptor 或内部 planning spec。
 
 ## 数据访问与响应边界
 
@@ -38,5 +54,7 @@ REST 前缀均为 `/api/studio-agent/tools`，MCP server 只薄转发并仍由�
 
 - `tests/routes/test_studio_agent_cross_workspace_reads.py` 覆盖批量发现、viewer/editor/admin/non-member、撤权/降级/禁用、bound-home 与 legacy 行为、真实 MCP→API 调用、IDOR、响应裁剪和拒绝零服务调用。
 - `tests/routes/test_route_assembly.py` 钉住新面不挂通用 home guard；新 API 测试另钉住全部 target 路由只有 GET 且显式 target guard 存在。
-- `tests/mcp_server/test_tool_names.py`、`test_router_contract.py`、`test_tools.py` 钉住注册清单、真实路由模板、工具数量和 async loopback 约束。
-- 合并依赖中的 membership revocation 改动后，应重跑同一权限矩阵及 quick gate；独立对抗评审按 IDOR、confused deputy、撤权和敏感元数据四类攻击面复验。
+- `tests/mcp_server/test_tool_names.py`、`test_router_contract.py`、`test_tools.py` 与 `test_action_tools.py` 钉住注册清单、真实路由模板、工具数量、严格 payload forwarding 和 async loopback 约束。
+- `tests/db/studio_agent_action_requests/` 覆盖 immutable intent、TTL、幂等、CAS、租约恢复与 migration rewind；`tests/routes/test_studio_agent_action_requests.py` 覆盖匿名/non-member/viewer/editor/admin、撤权降级、IDOR、hash 篡改、双 confirm、CSRF 与拒绝零副作用。
+- `tests/routes/test_studio_agent_cross_workspace_release.py` 用真实 package/Share service 与对象存储仿真覆盖 package 创建、source viewer+target editor、S3/material 零副作用、confused deputy 和回执崩溃恢复；`tests/services/studio_agent_action_requests/test_run_double_gate.py` 真实走 planning → preview → resume → lineage，并验证 planning 不重复。
+- 合并依赖中的 membership revocation 改动后，应重跑同一权限矩阵及 quick gate；独立对抗评审按 IDOR、confused deputy、撤权、payload/hash 篡改、并发双确认、崩溃恢复和敏感元数据攻击面复验。
