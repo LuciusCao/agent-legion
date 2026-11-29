@@ -41,6 +41,7 @@ from server.app.studio_chat.registry import StudioAgentRegistryStore
 from server.app.studio_chat.resume import resume_session
 from server.app.studio_chat.retention import studio_chat_retention_days
 from server.app.studio_chat.runtime import SessionRuntime
+from server.app.studio_chat.session_access import StudioChatSessionAccessMixin
 from server.app.studio_chat.session_archive import archive_session, unarchive_session
 from server.app.studio_chat.session_close import close_session
 from server.app.studio_chat.session_delete import delete_session
@@ -62,7 +63,7 @@ logger = logging.getLogger(__name__)
 MAX_ACTIVE_STUDIO_CHAT_SESSIONS = 32
 
 
-class StudioChatService:
+class StudioChatService(StudioChatSessionAccessMixin):
     def __init__(
         self,
         job_db: JobQueries,
@@ -88,10 +89,6 @@ class StudioChatService:
     @property
     def db(self) -> JobQueries:
         return self._db
-
-    @property
-    def settings(self) -> Settings:
-        return self._settings
 
     def runtime(self, session_id: str) -> SessionRuntime | None:
         with self._runtimes_lock:
@@ -171,14 +168,6 @@ class StudioChatService:
         )
         self.store.publish_session(session_id)
         return self.get_session(session_id)
-
-    def list_sessions(
-        self, workspace_id: str, *, archived: bool = False, user_id: str | None = None
-    ) -> list[dict[str, Any]]:
-        rows = self._db.list_studio_chat_sessions(workspace_id, archived=archived)
-        if user_id is None:
-            return rows
-        return [row for row in rows if str(row["user_id"]) == user_id]
 
     def retention_days(self) -> int:
         """Instance chat retention window (#1041; 0 = disabled), read fresh."""

@@ -1,9 +1,9 @@
 """Studio chat context route (schema v45): human-side canvas state push.
 
 Split from studio_chat.py (file budget); create_studio_chat_router mounts it.
-The route lives on the guarded surface (reject_studio_agent_scope,
-STUDIO-AGENT-001): an agent must not rewrite the context it later reads back
-through get_studio_context.
+The route lives on the admin-only guarded surface (reject_studio_agent_scope +
+require_admin): an agent or member must not rewrite the Studio canvas context
+it later reads back through get_studio_context.
 """
 
 from fastapi import APIRouter, Depends

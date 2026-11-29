@@ -3,6 +3,7 @@ import {
   permissionActions,
   permissionPresentation,
 } from './studioChatPermissionPresentation'
+import { StudioChatPermissionActions } from './StudioChatPermissionActions'
 import styles from './StudioChatPermission.module.css'
 
 type Props = {
@@ -57,45 +58,15 @@ export function StudioChatPermission(props: Props) {
           {state ? ` · ${state}` : ''}
         </div>
       ) : (
-        <>
-          <div className={styles.permissionActions}>
-            {actions.map((action) => (
-              <button
-                key={action.optionId || action.kind}
-                type="button"
-                className={
-                  action.deny ? styles.permissionDeny : styles.permissionAllow
-                }
-                disabled={
-                  props.disabled || (!action.deny && props.approvalsDisabled)
-                }
-                onClick={() =>
-                  props.onAnswer(
-                    permission.requestId,
-                    action.deny
-                      ? { deny: true }
-                      : { option_id: action.optionId }
-                  )
-                }
-              >
-                {action.name}
-              </button>
-            ))}
-          </div>
-          {!props.approvalsDisabled && (
-            <label className={styles.allowAll}>
-              <input
-                type="checkbox"
-                checked={props.allowAll}
-                disabled={props.disabled}
-                onChange={(event) =>
-                  props.onToggleAllowAll(event.target.checked)
-                }
-              />
-              本次对话全部允许（仍仅限草稿类操作）
-            </label>
-          )}
-        </>
+        <StudioChatPermissionActions
+          actions={actions}
+          requestId={permission.requestId}
+          allowAll={props.allowAll}
+          disabled={props.disabled}
+          approvalsDisabled={props.approvalsDisabled ?? false}
+          onAnswer={props.onAnswer}
+          onToggleAllowAll={props.onToggleAllowAll}
+        />
       )}
     </div>
   )

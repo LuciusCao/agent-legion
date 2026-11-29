@@ -14,14 +14,10 @@ import type {
 import type { QueuedMessageState } from './studioChatTurnRecovery'
 import { StatusLine } from './StudioChatStatusLine'
 import { StudioChatTextBubble } from './StudioChatTextBubble'
-import { StudioChatToolCallCard } from './StudioChatToolCallCard'
 import { StudioChatPermission } from './StudioChatPermission'
 import { StudioChatThought } from './StudioChatThought'
 import { DraftMessageCards } from './DraftMessageCards'
-import { NodeCodeDraftCard } from './StudioChatDraftCards'
-import { WorkflowProposalCards } from './RuntimeConfigCard'
-import { actionRequestFromToolCall } from './studioAgentActionRequests'
-import { StudioAgentActionRequestCard } from './StudioAgentActionRequestCard'
+import { StudioToolCallMessage } from './StudioToolCallMessage'
 import styles from './StudioChatPanel.module.css'
 
 export type MessageItemProps = {
@@ -37,7 +33,6 @@ export type MessageItemProps = {
   allowAllPermissions: boolean
   permissionDisabled: boolean
   allowAuthoring?: boolean
-  allowPermissionApprovals?: boolean
   workspaceId: string
   onApplyWorkflowDraft: (yaml: string) => void
   onSelectNode?: (nodeKey: string) => void
@@ -67,7 +62,6 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
     allowAllPermissions,
     permissionDisabled,
     allowAuthoring = true,
-    allowPermissionApprovals = true,
     workspaceId,
     onApplyWorkflowDraft,
     onSelectNode,
@@ -90,40 +84,17 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   }
   if (message.kind === 'tool_call') {
     if (!toolCall) return null
-    const actionRequest = actionRequestFromToolCall(toolCall)
     return (
-      <div className={styles.toolCallGroup}>
-        <StudioChatToolCallCard call={toolCall} />
-        {actionRequest && (
-          <StudioAgentActionRequestCard
-            key={actionRequest.id}
-            initialRequest={actionRequest}
-            homeWorkspaceId={workspaceId}
-          />
-        )}
-        {allowAuthoring &&
-          workflowDraft &&
-          draftAnchorId === toolCall.toolCallId && (
-            // M65 拆卡：与 DraftMessageCards 合成消息路径同序（运行配置卡
-            // 在前、结构草稿卡在后）。
-            <WorkflowProposalCards
-              draft={workflowDraft}
-              workspaceId={workspaceId}
-              onApply={onApplyWorkflowDraft}
-            />
-          )}
-        {allowAuthoring &&
-          nodeDrafts
-            .filter((draft) => draft.toolCallId === toolCall.toolCallId)
-            .map((draft) => (
-              <NodeCodeDraftCard
-                key={draft.toolCallId}
-                draft={draft}
-                workspaceId={workspaceId}
-                onSelectNode={onSelectNode}
-              />
-            ))}
-      </div>
+      <StudioToolCallMessage
+        toolCall={toolCall}
+        draftAnchorId={draftAnchorId}
+        workflowDraft={workflowDraft}
+        nodeDrafts={nodeDrafts}
+        allowAuthoring={allowAuthoring}
+        workspaceId={workspaceId}
+        onApplyWorkflowDraft={onApplyWorkflowDraft}
+        onSelectNode={onSelectNode}
+      />
     )
   }
   // #1123：合成 draft_saved 事件的消息行——卡片只在其胜出锚点上渲染。
@@ -169,7 +140,7 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
         permission={permission}
         allowAll={allowAllPermissions}
         disabled={permissionDisabled}
-        approvalsDisabled={!allowPermissionApprovals}
+        approvalsDisabled={!allowAuthoring}
         onAnswer={(requestId, answer) =>
           void onAnswerPermission(requestId, answer)
         }

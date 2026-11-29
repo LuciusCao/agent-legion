@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
+
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from server.app.mcp_server.tool_names import AGENT_LEGION_MCP_TOOL_NAMES
 
@@ -69,3 +72,61 @@ def member_tool_call_error(
     ):
         return 403, "Local staging is unavailable to workspace members"
     return None
+
+
+async def buffered_receive(receive: Receive) -> tuple[bytes, Receive]:
+    body = b""
+    while True:
+        message = await receive()
+        if message["type"] != "http.request":
+            return body, receive
+        body += message.get("body", b"")
+        if not message.get("more_body"):
+            break
+    sent = False
+
+    async def replay() -> Message:
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        return await receive()
+
+    return body, replay
+
+
+async def send_member_json_error(send: Send, status: int, detail: str) -> None:
+    body = json.dumps({"detail": detail, "code": "studio_agent_member_forbidden"}).encode()
+    await send(
+        {
+            "type": "http.response.start",
+            "status": status,
+            "headers": [(b"content-type", b"application/json")],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
+
+
+async def handle_member_request(
+    app: ASGIApp,
+    job_db: Any,
+    scope: Scope,
+    receive: Receive,
+    send: Send,
+    user: dict[str, Any],
+    session_id: str | None,
+) -> None:
+    request_body, replay = await buffered_receive(receive)
+    try:
+        payload = json.loads(request_body or b"{}")
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        payload = None
+    error = (
+        member_tool_call_error(job_db, user, session_id, payload)
+        if isinstance(payload, dict)
+        else None
+    )
+    if error is not None:
+        await send_member_json_error(send, *error)
+        return
+    await app(scope, replay, send)

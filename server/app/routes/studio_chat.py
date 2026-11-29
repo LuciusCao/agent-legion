@@ -29,10 +29,10 @@ from server.app.routes.studio_chat_contracts import (
     StudioChatSessionCreateRequest,
     StudioChatSessionRecord,
     StudioChatSessionResponse,
-    StudioChatSessionsResponse,
 )
 from server.app.routes.studio_chat_events import create_studio_chat_events_router
 from server.app.routes.studio_chat_message_read import create_studio_chat_message_read_router
+from server.app.routes.studio_chat_session_list import create_studio_chat_session_list_router
 from server.app.routes.studio_chat_session_manage import create_studio_chat_session_manage_router
 from server.app.routes.studio_chat_workspace import create_studio_chat_workspace_router
 from server.app.studio_chat.service import StudioChatService
@@ -72,27 +72,6 @@ def create_studio_chat_router(
         if payload.title:
             session = service.rename_session(session["id"], workspace_id, payload.title)
         return StudioChatSessionResponse(session=StudioChatSessionRecord.model_validate(session))
-
-    @router.get(
-        "/workspaces/{workspace_id}/studio-chat/sessions",
-        response_model=StudioChatSessionsResponse,
-    )
-    def list_sessions(
-        workspace_id: str, user: scoped_read, archived: bool = False
-    ) -> StudioChatSessionsResponse:
-        # archived=true is the archive view (#924); the default list hides
-        # archived sessions. Non-admin identities never receive another sender's rows.
-        sessions = [
-            StudioChatSessionRecord.model_validate(row)
-            for row in service.list_sessions(
-                workspace_id,
-                archived=archived,
-                user_id=None if user.get("role") == "admin" else str(user["id"]),
-            )
-        ]
-        return StudioChatSessionsResponse(
-            sessions=sessions, retention_days=service.retention_days()
-        )
 
     @router.get(
         "/workspaces/{workspace_id}/studio-chat/sessions/{session_id}",
@@ -204,6 +183,7 @@ def create_studio_chat_router(
     # must register before guarded's permissions/{request_id} template, or
     # FastAPI would swallow the toggle as request_id="allow-all" (pinned by
     # test_allow_all_route_registers_before_permission_answer).
+    router.include_router(create_studio_chat_session_list_router(service))
     router.include_router(create_studio_chat_workspace_router(service))
     router.include_router(create_studio_chat_config_router(service))
     router.include_router(create_studio_chat_context_router(service))

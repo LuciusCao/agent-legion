@@ -622,3 +622,38 @@ def test_get_message_by_id_wrong_workspace_is_404(client, job_db) -> None:
 def test_get_message_by_id_requires_auth(anon_client) -> None:
     response = anon_client.get("/api/workspaces/ws/studio-chat/sessions/s-1/messages/m-1")
     assert response.status_code == 401
+
+
+def test_member_allow_all_and_permission_approval_fail_closed(client, job_db, tmp_path) -> None:
+    _register_fake_agent(client, tmp_path, HUMAN_PERMISSION_SCRIPT)
+    workspace_id = _create_workspace(client)
+    editor, editor_id = _member_client(client, username="chat-demoted-editor")
+    job_db.upsert_workspace_member(workspace_id, editor_id, "editor")
+    session_id = _create_session(editor, workspace_id)
+    job_db.update_studio_chat_session(session_id, allow_all_permissions=True)
+    url = _session_url(workspace_id, session_id)
+
+    response = editor.post(f"{url}/messages", json={"text": "run local command"})
+    assert response.status_code == 200, response.text
+
+    def permission_pending() -> bool:
+        messages = editor.get(f"{url}/messages").json()["messages"]
+        return any(
+            message["kind"] == "permission" and message["content"].get("status") == "pending"
+            for message in messages
+        )
+
+    _wait_for(permission_pending)
+    pending = next(
+        message
+        for message in editor.get(f"{url}/messages").json()["messages"]
+        if message["kind"] == "permission" and message["content"].get("status") == "pending"
+    )
+    request_id = pending["content"]["request_id"]
+    assert (
+        editor.post(f"{url}/permissions/{request_id}", json={"option_id": "allow"}).status_code
+        == 403
+    )
+    assert editor.post(f"{url}/permissions/allow-all", json={"enabled": True}).status_code == 403
+    assert editor.put(f"{url}/context", json={"draft_yaml": "key: x"}).status_code == 403
+    assert editor.post(f"{url}/permissions/{request_id}", json={"deny": True}).status_code == 200

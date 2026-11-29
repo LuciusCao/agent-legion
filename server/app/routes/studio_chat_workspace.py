@@ -14,6 +14,7 @@ from server.app.routes.studio_agent_cross_workspace_contracts import (
     StudioAgentTargetActiveWorkflowResponse,
 )
 from server.app.studio_chat.service import StudioChatService
+from server.app.studio_chat.session_access import studio_chat_settings
 from server.app.studio_chat.workspace_access import StudioChatWorkspaceAccess
 
 
@@ -22,7 +23,7 @@ def create_studio_chat_workspace_router(service: StudioChatService) -> APIRouter
     user_dependency = Annotated[dict[str, Any], Depends(reject_studio_agent_scope)]
 
     def _access() -> StudioChatWorkspaceAccess:
-        return StudioChatWorkspaceAccess(service.db, service.settings)
+        return StudioChatWorkspaceAccess(service.db, studio_chat_settings(service))
 
     @router.get(
         "/workspaces/{workspace_id}/studio-chat/accessible-workspaces",

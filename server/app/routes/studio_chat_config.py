@@ -4,9 +4,9 @@ Split from studio_chat.py (file budget); create_studio_chat_router mounts it.
 Two independent layers live side by side here — the platform-side allow-all
 permission switch (studio policy, enforced by the backend) and the agent-side
 mode / config option switches (ACP protocol, agent self-restraint); neither
-setting rewrites the other. All three live on the guarded surface
-(reject_studio_agent_scope, STUDIO-AGENT-001): a scoped token must not
-self-approve its own permissions nor steer its own model/thinking level.
+setting rewrites the other. All three live on the admin-only guarded surface
+(reject_studio_agent_scope + require_admin): a scoped token or workspace member
+must not self-approve permissions nor steer the agent's execution controls.
 """
 
 from fastapi import APIRouter, Depends

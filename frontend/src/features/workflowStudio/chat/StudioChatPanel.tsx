@@ -4,7 +4,7 @@ import { useStudioChat } from './useStudioChat'
 import { useStudioContextSync } from './useStudioContextSync'
 import { useStudioDraftSync } from './useStudioDraftSync'
 import { useStudioChatSessionManage } from './useStudioChatSessionManage'
-import { StudioChatView } from './StudioChatView'
+import { StudioChatWorkspaceView } from './StudioChatWorkspaceView'
 import {
   StudioWorkspaceAccessProvider,
   useStudioWorkspaceAccess,
@@ -33,18 +33,17 @@ export function StudioChatPanel(props: Props) {
 
 function StudioChatPanelBody(props: Props & { workspaceId: string }) {
   const { workspaceId } = props
-  const memberMode = props.memberMode ?? false
   const access = useStudioWorkspaceAccess()
   const chat = useStudioChat(workspaceId)
   const manage = useStudioChatSessionManage(workspaceId, chat.selectSession)
   const sessionId = chat.activeSessionId
   useStudioContextSync(
-    memberMode ? undefined : workspaceId,
+    props.memberMode ? undefined : workspaceId,
     sessionId,
     props.selectedNodeKey ?? null
   )
   useStudioDraftSync(
-    memberMode ? undefined : workspaceId,
+    props.memberMode ? undefined : workspaceId,
     sessionId,
     props.definitionYaml ?? null
   )
@@ -54,7 +53,7 @@ function StudioChatPanelBody(props: Props & { workspaceId: string }) {
     chat.agents.some((agent) => agent.id === chosenAgentId)
       ? chosenAgentId
       : (chat.agents[0]?.id ?? '')
-  const readOnly = memberMode && access.homeRole === 'viewer'
+  const readOnly = props.memberMode && access.homeRole === 'viewer'
 
   if (chat.agentsError) {
     return (
@@ -72,7 +71,7 @@ function StudioChatPanelBody(props: Props & { workspaceId: string }) {
   }
 
   return (
-    <StudioChatView
+    <StudioChatWorkspaceView
       chat={chat}
       manage={manage}
       workspaceId={workspaceId}
@@ -80,7 +79,7 @@ function StudioChatPanelBody(props: Props & { workspaceId: string }) {
       onSelectAgent={setChosenAgentId}
       onApplyWorkflowDraft={props.onApplyWorkflowDraft}
       onSelectNode={props.onSelectNode}
-      memberMode={memberMode}
+      memberMode={props.memberMode}
       readOnly={readOnly}
     />
   )

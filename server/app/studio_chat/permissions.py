@@ -76,7 +76,8 @@ def handle_permission_request(
             cwd=runtime.handle.cwd,
         ):
             return auto_approve(backend, session_id, tool_call, options, decision="auto_read_only")
-        if session.get("allow_all_permissions"):
+        owner = backend.db.get_user(str(session.get("user_id") or ""))
+        if session.get("allow_all_permissions") and owner and owner.get("role") == "admin":
             return auto_approve(backend, session_id, tool_call, options, decision="allow_all")
         runtime.pending_permissions[request_id] = pending
         try:

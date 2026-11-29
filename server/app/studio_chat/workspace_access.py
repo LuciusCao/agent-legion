@@ -7,7 +7,6 @@ from typing import Any
 from pydantic import TypeAdapter
 
 from server.app.auth.studio_agent_workspace_access import current_workspace_role
-from server.app.routes.studio_agent_action_request_contracts import StudioAgentAction
 from server.app.services.job_errors import NotFoundError
 from server.app.services.run_service import RunService
 from server.app.services.studio_agent_action_requests import StudioAgentActionRequestsService
@@ -20,6 +19,8 @@ from server.app.services.studio_agent_release_reads import StudioAgentReleaseRea
 
 class StudioChatWorkspaceAccess:
     def __init__(self, job_db: Any, settings: Any) -> None:
+        from server.app.routes.studio_agent_action_request_contracts import StudioAgentAction
+
         self._job_db = job_db
         self._reads = StudioAgentCrossWorkspaceReads(job_db, settings)
         self._release_reads = StudioAgentReleaseReads(job_db, None, RunService(job_db, settings))
