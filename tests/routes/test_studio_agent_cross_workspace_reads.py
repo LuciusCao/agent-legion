@@ -707,15 +707,12 @@ def test_external_id_shape_gate_does_not_narrow_legal_historical_ids() -> None:
         assert job_artifact_names.is_plausible_job_id(value)
 
 
-def test_target_route_inventory_is_get_only_and_uses_the_explicit_target_guard(
-    client,
-) -> None:
+def test_target_route_inventory_scopes_reads_and_pending_request(client) -> None:
     target_routes = [
         route for route in client.app.routes if "target-workspaces" in getattr(route, "path", "")
     ]
-    assert len(target_routes) == 7
+    assert len(target_routes) == 16
     for route in target_routes:
-        assert route.methods == {"GET"}
         names = []
         stack = [route.dependant]
         while stack:
@@ -723,14 +720,19 @@ def test_target_route_inventory_is_get_only_and_uses_the_explicit_target_guard(
             if node.call is not None:
                 names.append(getattr(node.call, "__name__", str(node.call)))
             stack.extend(node.dependencies)
-        assert "require_studio_agent_target_workspace" in names
+        if route.methods == {"POST"}:
+            assert route.path.endswith("/action-requests")
+            assert "require_studio_agent_target_editor" in names
+        else:
+            assert route.methods == {"GET"}
+            assert "require_studio_agent_target_workspace" in names
         assert "require_studio_agent_scope" in names
         assert "require_workspace_access" not in names
 
     paths = client.app.openapi()["paths"]
     for path, operations in paths.items():
         if "target-workspaces" in path:
-            assert set(operations) == {"get"}
+            assert set(operations) == ({"post"} if path.endswith("/action-requests") else {"get"})
     detail_schema = client.app.openapi()["components"]["schemas"]["StudioAgentTargetJobDetail"]
     assert set(detail_schema["properties"]) == {"job", "nodes", "runs", "artifacts"}
     active_schema = client.app.openapi()["components"]["schemas"][
