@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
 
+from server.app.auth import scoped_tokens
+from server.app.services.workspace_release_manifests import WorkspaceReleaseManifestsService
 from tests.fakes.storage import FakeObjectStorage
 from tests.routes.shared_resources.helpers import create_user
 from tests.routes.test_studio_agent_action_requests import _confirm, _scoped
@@ -292,3 +296,63 @@ def test_share_confused_deputy_and_scoped_direct_write_are_refused(client, job_d
     assert storage.objects == before_objects
     assert _domain_counts(job_db)["package_shares"] == 0
     assert _domain_counts(job_db)["materials"] == 0
+
+
+def test_mcp_manifest_request_uses_real_api_and_still_needs_human_confirm(
+    client, job_db, monkeypatch
+) -> None:
+    _workspaces(client)
+    _job, manifest, _storage_ = _seed_job(client)
+    admin_id = str(job_db.get_user_credentials("admin")["id"])
+    token = scoped_tokens.mint_scoped_token(job_db, admin_id)
+    from server.app.mcp_server.config import McpServerConfig
+    from server.app.mcp_server.server import create_mcp_server
+
+    api_base = "http://action-request.test"
+
+    class LoopbackClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def request(self, method, url, json=None, headers=None):
+            response = client.request(
+                method, url.removeprefix(api_base), json=json, headers=headers
+            )
+            return SimpleNamespace(status_code=response.status_code, text=response.text)
+
+    monkeypatch.setattr("server.app.mcp_server.tool_client.httpx.AsyncClient", LoopbackClient)
+    server = create_mcp_server(McpServerConfig(api_base=api_base, token=token))
+
+    def call(name: str, args: dict) -> dict:
+        blocks = asyncio.run(server.call_tool(name, args))
+        text = "".join(block.text for block in blocks if block.type == "text")
+        return json.loads(text)
+
+    response = call(
+        "request_release_manifest_update",
+        {
+            "target_workspace_id": SOURCE,
+            "artifact_names": ["result.json", "report.md"],
+            "expected_revision": manifest["revision"],
+            "expected_manifest_hash": manifest["manifest_hash"],
+            "idempotency_key": "real-mcp-manifest",
+        },
+    )
+
+    request = response["request"]
+    assert request["status"] == "pending"
+    assert len(WorkspaceReleaseManifestsService(job_db).list_revisions(SOURCE)) == 1
+    status = call(
+        "get_target_action_request",
+        {"target_workspace_id": SOURCE, "request_id": request["id"]},
+    )
+    assert status["request"]["id"] == request["id"]
+    confirmed = _confirm(client, request)
+    assert confirmed.status_code == 200, confirmed.text
+    assert len(WorkspaceReleaseManifestsService(job_db).list_revisions(SOURCE)) == 2

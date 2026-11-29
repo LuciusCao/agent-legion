@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+
 import pytest
 from pydantic import ValidationError
 
@@ -9,6 +12,7 @@ from server.app.auth import scoped_tokens
 from server.app.auth.passwords import hash_password
 from server.app.jobs.queries.workspace_release_manifests import release_manifest_hash
 from server.app.routes.studio_agent_action_request_contracts import StudioAgentActionRequestCreate
+from server.app.services.workspace_release_manifests import WorkspaceReleaseManifestsService
 
 TARGET = "action-target"
 OTHER = "action-other"
@@ -220,6 +224,9 @@ def test_demotion_blocks_confirm_until_current_role_is_restored(client, job_db) 
     session = _session(client, "action-demoted")
     request = _create(scoped, _manifest_action(), "demotion").json()["request"]
 
+    session.headers.pop("x-agent-legion-request")
+    assert _confirm(session, request).status_code == 403
+    session.headers["x-agent-legion-request"] = "1"
     job_db.upsert_workspace_member(TARGET, user_id, "viewer")
     assert _confirm(session, request).status_code == 403
     assert _counts(job_db)["workspace_release_manifests"] == 0
@@ -266,3 +273,35 @@ def test_scoped_direct_business_api_stays_forbidden(client, job_db) -> None:
     )
     assert response.status_code == 403
     assert _counts(job_db)["workspace_release_manifests"] == 0
+
+
+def test_concurrent_double_confirm_has_one_winner_and_one_revision(
+    client, job_db, monkeypatch
+) -> None:
+    _workspace(job_db)
+    admin_id = str(job_db.get_user_credentials("admin")["id"])
+    scoped = _scoped(client, job_db, admin_id)
+    request = _create(scoped, _manifest_action(), "concurrent-confirm").json()["request"]
+    original = WorkspaceReleaseManifestsService.update
+    update_started = Event()
+    finish_update = Event()
+
+    def blocked_update(self, *args, **kwargs):
+        update_started.set()
+        assert finish_update.wait(timeout=10)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(WorkspaceReleaseManifestsService, "update", blocked_update)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(_confirm, client, request)
+        assert update_started.wait(timeout=10)
+        second = pool.submit(_confirm, client, request)
+        loser = second.result(timeout=10)
+        assert loser.status_code == 409
+        finish_update.set()
+        winner = first.result(timeout=10)
+
+    assert winner.status_code == 200, winner.text
+    assert _counts(job_db)["workspace_release_manifests"] == 1
+    current = job_db.get_studio_agent_action_request(request["id"])
+    assert current["status"] == "confirmed"
