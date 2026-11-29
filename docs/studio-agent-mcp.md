@@ -7,7 +7,7 @@ workflow、预览面板与节点代码 / prompt 相关工具都是**读取 / 校
 **创作指引与会话上下文**
 
 - `get_authoring_guide`：内置创作 playbook（本地静态资源，不发 HTTP）。默认返回全文，可传 `section` 按章取：`tool-map` / `flow` / `yaml` / `capabilities` / `agents` / `skills` / `errors`。
-- `get_studio_context`：读会话上下文，含画布当前未发布的 draft YAML（仅 Studio 对话内绑定会话时注册）。
+- `get_studio_context`：读会话上下文，含画布当前未发布的 draft YAML（仅 Studio 对话内绑定会话时注册）。先检查 binding + 实时 membership，再要求 admin 或 session owner；non-owner 与 unknown 同形 404。
 
 **Workflow（读取、草稿、发布请求）**
 
@@ -54,7 +54,7 @@ Agent 定义在本工具面只有只读历史视图；agent 节点的执行档�
 
 **Job 观测**（#329，全部只读）
 
-- `get_job_context`：会话绑定的 job 上下文——job 详情 + 关注节点 + 该节点其它 job 的近期失败 + 建议动作 payload（仅绑定会话时注册）。
+- `get_job_context`：会话绑定的 job 上下文——job 详情 + 关注节点 + 该节点其它 job 的近期失败 + 建议动作 payload（仅绑定会话时注册）。与 `get_studio_context` 共用 session owner 判定，member 不能读取其他 member/admin 的会话。
 - `get_job_detail`：节点状态/错误、run 清单、产物名清单、声明的 inputs/outputs。
 - `get_node_logs`：默认取最近失败 run，路径与密钥已消毒，尾截限幅。
 - `read_artifact`：读产物内容，头截限幅。

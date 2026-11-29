@@ -9,6 +9,7 @@
 - 新 target 路由在通用 `secured()` 挂载之外。每次调用都先确认 target workspace 存在，再以当前 token 对应的用户实时调用 M59 共享的 `current_workspace_role(job_db, target_workspace_id, user)`；该 helper 不做 home binding，角色不缓存进 token 或 discovery 结果供后续授权复用。带 home binding 的 `may_read_studio_agent_workspace` 不用于此 target 面。
 - 普通用户只发现其 member workspaces，`effective_role` 为当前 `viewer` / `editor`。全局 admin 与现有人工读面一致，可发现全部 workspace，`effective_role=admin`。admin 降级或成员撤权/降级在下一次请求立即生效。
 - non-member target 与 unknown target 都返回 `404 {"detail":"Workspace not found"}`；target 路径中的 foreign job 与 unknown job 同样返回 404。含 NUL/控制字符的 target workspace ID 在首次 DB 查询前拒绝，node key 在委托前拒绝，job ID 与 compare 两侧复用 `is_plausible_job_id` 在委托前拒绝，均映射为本面 404，避免 psycopg DataError/500；合法历史 Unicode/空格/标点 ID 不新增格式限制，artifact-name 仍走现有 400 白名单。viewer/editor/admin 在只读面获得相同能力；target 写意图只能走 editor/admin 的 pending action-request，不存在 scoped 直接业务写路由。
+- member 的 Studio chat 与 admin authoring 分离：viewer 只能读取自己的会话和 discovery，editor 可对话并创建 pending request；非 admin 的每个 session 请求都校验 `session.user_id`，列表也只返回当前发送者。legacy `chat-sessions/{session_id}/context` 与 `job-context` 也先检查 binding + 实时 membership，再要求 admin 或 session owner，non-owner 与 unknown 同形 404。legacy home draft/Skill/preview/publish-request 写路由对 member fail-closed，只保留读取与 editor 的无状态 validate/compare；MCP 调用层另挡 authoring 工具及 `output_path` / `files_path` 本地 staging，不能只靠隐藏按钮。
 
 ## API 与 MCP 工具
 
@@ -49,6 +50,7 @@ REST 前缀均为 `/api/studio-agent/tools`，MCP server 只薄转发并仍由�
 - workflow、node code 与 job 读取复用 `StudioAgentToolsService` / `StudioAgentJobToolsService`，包括现有 workspace/job 归属检查、日志限幅和 secret/path 消毒、产物文本限幅与对象存储归属防线。
 - DTO 是显式 allowlist。target active-workflow 仅含 `state/revision/workflow`，不含 home authoring 的 `definition_yaml` 或 `workflow_key`，因此 vault `secret_ref` 与 secret config_schema 不会经不透明 YAML 字符串泄露；公开 DAG/节点结构保留。target job detail 仅含 `job/nodes/runs/artifacts`，不含 home 诊断面的 `suggested_actions`；响应元数据不含本地 path、run_dir、storage key、signed URL、secret 值或 input/config 快照。workflow 中的业务相对 artifact path 和 artifact/log 的用户内容仍按原读取语义返回，不能把内容本身当作授权元数据。
 - 拒绝在 target guard 完成，未授权请求不会构造读服务，更不会产生 revision、draft、job、S3 或 local repo 副作用。
+
 
 ## Quality Impact
 
