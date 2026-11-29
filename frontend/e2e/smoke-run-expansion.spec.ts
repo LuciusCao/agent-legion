@@ -202,6 +202,7 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
     timeout: 120_000,
   })
   await expect(runCard.getByText('共 6 条 · 等待确认')).toBeVisible()
+  await expect(runCard.getByText(/准备内容 Hash [0-9a-f]{12}…/)).toBeVisible()
   await expect(runCard.getByText(sourceJobs[0]).first()).toBeVisible()
   await capture(page, '02-awaiting-confirmation-desktop')
   await capture(
@@ -289,6 +290,10 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
   await expect(page.getByText('接收字节与来源一致').first()).toBeVisible()
   await capture(page, '03-job-input-sources-desktop')
 
+  await page.goto(`/workspaces/${targetId}`)
+  await expect(page.locator('[data-job]')).toHaveCount(6)
+  await capture(page, '03b-unfiltered-jobs-desktop')
+
   const pauseTarget = await page.request.post(
     `/api/worker/pause?workspace_id=${targetId}`,
     { headers: CSRF_HEADERS }
@@ -340,6 +345,97 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
   )
   expect(await listRunJobs(page, targetId, runId)).toHaveLength(6)
 
+  const editorUsername = `e2e-handoff-editor-${suffix}`
+  const editorPassword = 'e2e-handoff-editor-password-1'
+  const editorResponse = await page.request.post('/api/users', {
+    headers: CSRF_HEADERS,
+    data: {
+      username: editorUsername,
+      password: editorPassword,
+      display_name: 'E2E Handoff Editor',
+      role: 'member',
+    },
+  })
+  expect(editorResponse.ok()).toBeTruthy()
+  const editor =
+    (await editorResponse.json()) as components['schemas']['UserResponse']
+  const editorMembership = await page.request.put(
+    `/api/workspaces/${targetId}/members`,
+    {
+      headers: CSRF_HEADERS,
+      data: { user_id: editor.id, role: 'editor' },
+    }
+  )
+  expect(editorMembership.ok()).toBeTruthy()
+  const editorContext = await browser.newContext({
+    baseURL: new URL(page.url()).origin,
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: 2,
+    locale: 'zh-CN',
+  })
+  const editorPage = await editorContext.newPage()
+  const editorLogin = await editorPage.request.post('/api/auth/login', {
+    headers: CSRF_HEADERS,
+    data: { username: editorUsername, password: editorPassword },
+  })
+  expect(editorLogin.ok()).toBeTruthy()
+  const editorActiveRevision = await editorPage.request.get(
+    `/api/workspaces/${targetId}/workflow-revisions/active`
+  )
+  expect(editorActiveRevision.status()).toBe(403)
+  const editorRuntime = await editorPage.request.get(
+    `/api/workspaces/${targetId}/run-expansion`
+  )
+  expect(editorRuntime.ok()).toBeTruthy()
+  const runtimeProjection = (await editorRuntime.json()) as Record<
+    string,
+    unknown
+  >
+  expect(JSON.stringify(runtimeProjection)).toContain('variant_count')
+  expect(JSON.stringify(runtimeProjection)).not.toContain('definition_yaml')
+
+  await editorPage.goto(`/workspaces/${targetId}`)
+  await editorPage.getByRole('button', { name: '添加', exact: true }).click()
+  const editorDialog = editorPage.getByRole('dialog', { name: '创建运行' })
+  await expect(
+    editorDialog.getByRole('radio', {
+      name: `来源 ${sourceId} 发布包 ${packageId}`,
+    })
+  ).toBeChecked()
+  await expect(editorDialog.getByRole('tab')).toHaveCount(0)
+  await editorDialog
+    .getByRole('spinbutton', { name: 'variant_count' })
+    .fill('2')
+  await capture(editorPage, '05-editor-run-config-desktop', '[role="dialog"]')
+  await editorDialog.getByRole('button', { name: '保存配置' }).click()
+  const createEditorRun = editorDialog.getByRole('button', { name: '创建运行' })
+  await expect(createEditorRun).toBeEnabled()
+  const [editorAcceptedResponse] = await Promise.all([
+    editorPage.waitForResponse(
+      (response) =>
+        response.url().includes(`/api/workspaces/${targetId}/runs`) &&
+        response.request().method() === 'POST'
+    ),
+    createEditorRun.click(),
+  ])
+  expect(editorAcceptedResponse.status()).toBe(202)
+  const editorAccepted =
+    (await editorAcceptedResponse.json()) as RunAcceptedResponse
+  expect(editorAccepted.run.id).not.toBe(runId)
+  expect(editorAccepted.run.id).not.toBe(secondAccepted.run.id)
+  await editorPage.goto(`/workspaces/${targetId}/tasks`)
+  const editorCard = editorPage.getByTestId(
+    `task-card-${editorAccepted.run.id}`
+  )
+  await expect(editorCard.getByText('共 4 条 · 等待确认')).toBeVisible({
+    timeout: 120_000,
+  })
+  await expect(
+    editorCard.getByRole('button', { name: '确认并创建' })
+  ).toBeVisible()
+  await capture(editorPage, '06-editor-awaiting-desktop')
+  await editorContext.close()
+
   const username = `e2e-handoff-viewer-${suffix}`
   const password = 'e2e-handoff-viewer-password-1'
   const userResponse = await page.request.post('/api/users', {
@@ -374,6 +470,27 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
     data: { username, password },
   })
   expect(login.ok()).toBeTruthy()
+  await viewerPage.goto(`/workspaces/${targetId}/tasks`)
+  const viewerRunCard = viewerPage.getByTestId(
+    `task-card-${editorAccepted.run.id}`
+  )
+  await expect(viewerRunCard.getByText('共 4 条 · 等待确认')).toBeVisible()
+  await expect(viewerRunCard.getByText(sourceJobs[0]).first()).toBeVisible()
+  await expect(
+    viewerRunCard.getByRole('button', { name: '确认并创建' })
+  ).toHaveCount(0)
+  await expect(viewerRunCard.getByRole('button', { name: '暂停' })).toHaveCount(
+    0
+  )
+  await expect(viewerRunCard.getByRole('button', { name: '取消' })).toHaveCount(
+    0
+  )
+  await expect(
+    viewerRunCard.getByRole('button', { name: '下一页' })
+  ).toBeVisible()
+  await capture(viewerPage, '07-viewer-task-center-mobile')
+  await viewerPage.goto(`/workspaces/${targetId}`)
+  await expect(viewerPage.locator('[data-job]')).toHaveCount(6)
   await viewerPage.goto(`/workspaces/${targetId}/jobs/${targetJobs[0].id}`)
   await expect(
     viewerPage.getByRole('heading', { name: '输入与来源' })
@@ -411,4 +528,89 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
     'section[aria-label="输入与来源"]'
   )
   await viewerContext.close()
+
+  await page.goto(`/workspaces/${targetId}`)
+  await page.getByRole('button', { name: '添加', exact: true }).click()
+  const failureDialog = page.getByRole('dialog', { name: '创建运行' })
+  await expect(
+    failureDialog.getByRole('radio', {
+      name: `来源 ${sourceId} 发布包 ${packageId}`,
+    })
+  ).toBeChecked()
+  await failureDialog
+    .getByRole('checkbox', { name: 'invalid_descriptor' })
+    .check()
+  await failureDialog.getByRole('button', { name: '保存配置' }).click()
+  const createFailureRun = failureDialog.getByRole('button', {
+    name: '创建运行',
+  })
+  await expect(createFailureRun).toBeEnabled()
+  const [failureAcceptedResponse] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.url().includes(`/api/workspaces/${targetId}/runs`) &&
+        response.request().method() === 'POST'
+    ),
+    createFailureRun.click(),
+  ])
+  expect(failureAcceptedResponse.status()).toBe(202)
+  const failureAccepted =
+    (await failureAcceptedResponse.json()) as RunAcceptedResponse
+  await expect(async () => {
+    const detail = await page.request.get(
+      `/api/workspaces/${targetId}/runs/${failureAccepted.run.id}`
+    )
+    expect(detail.ok()).toBeTruthy()
+    expect((await detail.json()).batch.status).toBe('failed')
+  }).toPass({ timeout: 120_000, intervals: [500, 1_000, 2_000] })
+
+  const failureRuns = await page.request.get(
+    `/api/workspaces/${targetId}/failed-node-runs?category=technical`
+  )
+  expect(failureRuns.ok()).toBeTruthy()
+  expect((await failureRuns.json()).runs).toEqual([])
+  const dag = await page.request.get(`/api/workspaces/${targetId}/dag`)
+  expect(dag.ok()).toBeTruthy()
+  const dagBody = (await dag.json()) as {
+    nodes: { key: string; status_counts: Record<string, number> }[]
+  }
+  for (const node of dagBody.nodes) {
+    expect(node.status_counts.failed ?? 0).toBe(0)
+  }
+  const planningOnlyRerun = await page.request.post(
+    `/api/workspaces/${targetId}/jobs/rerun-by-failure`,
+    {
+      headers: CSRF_HEADERS,
+      data: { category: 'technical', strategy: 'rerun_self', filter: {} },
+    }
+  )
+  expect(planningOnlyRerun.ok()).toBeTruthy()
+  const planningOnlyResults = (await planningOnlyRerun.json()).results as {
+    status: string
+    reason_code: string
+  }[]
+  expect(planningOnlyResults).toHaveLength(6)
+  for (const result of planningOnlyResults) {
+    expect(result.status).toBe('skipped')
+    expect(result.reason_code).toBe('no_matching_failure')
+  }
+  const emptySelectionRerun = await page.request.post(
+    `/api/workspaces/${targetId}/jobs/rerun-by-failure`,
+    {
+      headers: CSRF_HEADERS,
+      data: {
+        category: 'technical',
+        strategy: 'rerun_self',
+        filter: { search: 'definitely-not-a-real-job' },
+      },
+    }
+  )
+  expect(emptySelectionRerun.ok()).toBeTruthy()
+  expect((await emptySelectionRerun.json()).results).toEqual([])
+  expect((await waitForJobStatus(page, targetJobs[0].id)).job.status).toBe(
+    'completed'
+  )
+  await page.goto(`/workspaces/${targetId}`)
+  await expect(page.locator('[data-job]')).toHaveCount(6)
+  await capture(page, '08-failed-planning-hidden-desktop')
 })

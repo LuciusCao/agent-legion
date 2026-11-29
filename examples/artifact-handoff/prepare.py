@@ -9,6 +9,8 @@ def run(ctx: NodeContext) -> None:
     candidate = ctx.batch_payload["task_candidates"][0]
     if candidate["type"] == "bundle":
         items = []
+    elif ctx.config.get("invalid_descriptor"):
+        raise RuntimeError("review planning failure marker")
     else:
         material = ctx.material or {}
         document = json.loads(Path(str(material["path"])).read_text(encoding="utf-8"))

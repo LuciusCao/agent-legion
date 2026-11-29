@@ -18,6 +18,7 @@ describe('RunExpansionPreview', () => {
       return Promise.resolve({
         total: 4,
         next_cursor: cursor === 0 ? 3 : null,
+        planning_content_hash: 'a'.repeat(64),
         items: Array.from({ length: cursor === 0 ? 3 : 1 }, (_, offset) => ({
           position: cursor + offset,
           source_job_id: `source-job-${cursor + offset}`,
@@ -40,6 +41,7 @@ describe('RunExpansionPreview', () => {
     expect(screen.queryByText('source-job-3')).not.toBeInTheDocument()
     expect(screen.queryByText(/internal-bundle/)).not.toBeInTheDocument()
     expect(screen.getByText('共 4 条 · 确认后创建任务')).toBeInTheDocument()
+    expect(screen.getByText('准备内容 Hash aaaaaaaaaaaa…')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: '下一页' }))
     expect(await screen.findByText('source-job-3')).toBeInTheDocument()

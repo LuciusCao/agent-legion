@@ -45,7 +45,11 @@ vi.mock('../api/runExpansionApi', () => ({
 vi.mock('../hooks/useWorkerPausedStatus', () => ({
   useWorkerPausedStatus: () => ({ data: false }),
 }))
+vi.mock('../features/sharedResources/useWorkspaceAccess', () => ({
+  useWorkspaceAccess: () => accessState,
+}))
 
+const accessState = { canEdit: true, isLoading: false }
 const mockList = vi.mocked(listRunBatches)
 const mockPause = vi.mocked(pauseRunBatch)
 const mockResume = vi.mocked(resumeRunBatch)
@@ -75,6 +79,7 @@ function batch(runId: string, status: string, total = 0) {
 describe('TaskCenterPage run expansion', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    accessState.canEdit = true
     mockList.mockImplementation((_workspaceId, options) =>
       Promise.resolve({
         batches:
@@ -151,5 +156,40 @@ describe('TaskCenterPage run expansion', () => {
     await waitFor(() =>
       expect(mockCancel).toHaveBeenCalledWith('target', 'run-planning')
     )
+  })
+
+  it('keeps preview readable for viewers but hides confirmation and run controls', async () => {
+    accessState.canEdit = false
+    render(
+      <TestQueryProvider>
+        <MemoryRouter initialEntries={['/workspaces/target/tasks']}>
+          <Routes>
+            <Route
+              path="/workspaces/:workspaceId/tasks"
+              element={<TaskCenterPage />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </TestQueryProvider>
+    )
+
+    const planning = await screen.findByTestId('task-card-run-planning')
+    const awaiting = await screen.findByTestId('task-card-run-awaiting')
+    expect(await within(awaiting).findByText('source-0')).toBeInTheDocument()
+    expect(
+      within(awaiting).queryByRole('button', { name: '确认并创建' })
+    ).not.toBeInTheDocument()
+    expect(
+      within(planning).queryByRole('button', { name: '暂停' })
+    ).not.toBeInTheDocument()
+    expect(
+      within(planning).queryByRole('button', { name: '取消' })
+    ).not.toBeInTheDocument()
+    expect(
+      within(awaiting).getByRole('button', { name: '下一页' })
+    ).toBeInTheDocument()
+    expect(mockResume).not.toHaveBeenCalled()
+    expect(mockPause).not.toHaveBeenCalled()
+    expect(mockCancel).not.toHaveBeenCalled()
   })
 })

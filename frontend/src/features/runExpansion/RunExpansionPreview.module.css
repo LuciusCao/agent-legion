@@ -17,6 +17,14 @@
   font-weight: 600;
 }
 
+.hash {
+  color: #6b7077;
+  font:
+    11px/1.4 ui-monospace,
+    monospace;
+  overflow-wrap: anywhere;
+}
+
 .items {
   display: grid;
   gap: 8px;

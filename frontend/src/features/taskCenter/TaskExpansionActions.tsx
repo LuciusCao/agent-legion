@@ -5,13 +5,15 @@ import styles from './TaskCenterPage.module.css'
 export function TaskExpansionActions({
   card,
   readonly,
+  controlsAllowed,
   actions,
 }: {
   card: TaskCardModel
   readonly: boolean
+  controlsAllowed: boolean
   actions: TaskCardActions
 }) {
-  if (readonly || !card.controllable) return null
+  if (readonly || !controlsAllowed || !card.controllable) return null
   if (card.status !== 'planning' && card.status !== 'awaiting') return null
   return (
     <>

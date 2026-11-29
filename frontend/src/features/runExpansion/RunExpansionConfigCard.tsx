@@ -104,16 +104,14 @@ function ConfigForm({
 }
 
 export function RunExpansionConfigCard(
-  props: Omit<ConfigFormProps, 'schema' | 'initialValues'>
+  props: Omit<ConfigFormProps, 'initialValues'>
 ) {
   const settingsQuery = useWorkspaceSettingsQuery(props.workspaceId)
-  const schema = settingsQuery.data?.settings.nodeConfigSchemas?.[props.nodeKey]
-  if (!schema) return null
   return (
     <ConfigForm
       {...props}
       key={`${props.workspaceId}:${props.nodeKey}`}
-      schema={schema}
+      schema={props.schema}
       initialValues={
         settingsQuery.data?.settings.nodeConfig?.[props.nodeKey] ?? {}
       }

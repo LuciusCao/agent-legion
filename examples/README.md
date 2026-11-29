@@ -60,6 +60,9 @@ Linux `bwrap` 可用。
 # 初始化：独立 PostgreSQL 数据库、随机端口、独立 SeaweedFS bucket 与运行期数据目录
 uv run python scripts/e2e/run_expansion_environment.py init
 
+# 应用新版本并复用现有 URL、账号、数据库与 S3 数据
+uv run python scripts/e2e/run_expansion_environment.py refresh
+
 # 查看 URL、登录方式与预置 run（密码只存在于未跟踪的运行期 environment.json）
 uv run python scripts/e2e/run_expansion_environment.py status
 
@@ -72,7 +75,7 @@ uv run python scripts/e2e/run_expansion_environment.py cleanup
 - `handoff_source` / `handoff_target` 两个 workspace、两个已完成源 Jobs 和不可变发布包分享；
 - 来源与目标资源库中的 M45 共享资源「验收共享规则」；
 - 目标 Task Center 中一个 `awaiting_confirmation` run，包含 2 × 3 共 6 条可分页预览的条目；
-- admin 与 viewer 两个运行期账号。viewer 可读取来源与 Job lineage，但不能创建 run。
+- admin、editor 与 viewer 三个运行期账号。editor 可在目标 workspace 使用配置驱动展开 UI；viewer 可读取来源、items 与 Job lineage，但不能创建 run，Task Center 不显示确认/暂停/取消按钮。
 
 建议验收顺序：在来源 workspace 检查发布包和重复分享回执 → 在目标 workspace 打开「添加」检查 schema 配置与共享包 → 在 Task Center 预览两页、暂停/继续并确认 → 检查六个 Jobs 的 `output.json` 和「输入与来源」→ rerun 一个源 Job 后确认目标 lineage 不变 → 用 viewer 登录核对只读与 403 → 在 390px 视口复查对话框、按钮、图标中线和分割线间距。
 

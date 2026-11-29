@@ -8,13 +8,16 @@ import {
 } from '@mui/material'
 import { useQueryClient } from '@tanstack/react-query'
 import { createRunAsync } from '../../api'
-import { useWorkflowDefinitionQuery } from '../../hooks/useWorkflowDefinitionQuery'
+import type {
+  RunExpansionRuntimeNodeResponse,
+  WorkflowRunExpansionResponse,
+} from '../../api/runExpansionApi'
+import type { ConfigSchema } from '../../types'
 import { useRunSharedResources } from '../sharedResources/useRunSharedResources'
 import { SharedResourceRunConfirmation } from '../sharedResources/SharedResourceRunConfirmation'
 import { runBatchKeys } from '../taskCenter/useRunBatches'
 import { useTaskCenterStore } from '../../stores/taskCenterStore'
 import { toErrorMessage } from '../../lib/queryError'
-import type { RunExpansionDeclaration } from './runExpansionDefinition'
 import { RunExpansionSourcePanel } from './RunExpansionSourcePanel'
 import {
   RunExpansionConfigCard,
@@ -27,17 +30,18 @@ export function RunExpansionDialog({
   onClose,
   workspaceId,
   declaration,
+  node,
 }: {
   open: boolean
   onClose: () => void
   workspaceId: string
-  declaration: RunExpansionDeclaration
+  declaration: WorkflowRunExpansionResponse
+  node: RunExpansionRuntimeNodeResponse
 }) {
   const queryClient = useQueryClient()
   const showAcceptedNotice = useTaskCenterStore(
     (state) => state.showAcceptedNotice
   )
-  const workflowQuery = useWorkflowDefinitionQuery(workspaceId)
   const sharedResources = useRunSharedResources(workspaceId, open)
   const [selectedId, setSelectedId] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -46,9 +50,6 @@ export function RunExpansionDialog({
     dirty: false,
     saving: false,
   })
-  const node = workflowQuery.data?.nodes.find(
-    (item) => item.key === declaration.node
-  )
   const handleSelect = useCallback((materialId: string) => {
     setSelectedId(materialId)
     setError('')
@@ -117,7 +118,8 @@ export function RunExpansionDialog({
           <RunExpansionConfigCard
             workspaceId={workspaceId}
             nodeKey={declaration.node}
-            label={node?.label ?? declaration.node}
+            label={node.label}
+            schema={node.config_schema as ConfigSchema}
             onStateChange={handleConfigState}
           />
           <SharedResourceRunConfirmation state={sharedResources} />

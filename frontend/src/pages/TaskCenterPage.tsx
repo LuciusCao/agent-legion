@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useUiStore } from '../stores/uiStore'
 import type { TaskCardModel } from '../features/taskCenter/taskCardModel'
@@ -8,25 +8,18 @@ import { useJobBatchOpArchive } from '../features/taskCenter/useJobBatchOpListin
 import { useJobBatchOpCardActions } from '../features/taskCenter/useJobBatchOpActions'
 import { JobBatchOpControlDialog } from '../features/taskCenter/JobBatchOpControlDialog'
 import { useTaskCenterCards } from '../features/taskCenter/useTaskCenterCards'
+import { useTaskCenterClock } from '../features/taskCenter/useTaskCenterClock'
 import { taskCardActiveCounts } from '../features/taskCenter/taskCardStatus'
 import { expansionConfirmationActions } from '../features/taskCenter/taskExpansionConfirmation'
 import { TaskOpResultsDialog } from '../features/taskCenter/TaskOpResultsDialog'
 import { useWorkerPausedStatus } from '../hooks/useWorkerPausedStatus'
+import {
+  notifyTaskArchived,
+  useTaskCenterControlsAllowed,
+} from '../features/taskCenter/useTaskCenterPermissions'
 import { AppShell } from '../layouts/AppShell'
 import { AppBar } from '../components/AppBar'
 import styles from '../features/taskCenter/TaskCenterPage.module.css'
-
-/** 卡片底部「已进行 / 等待」行的重绘节拍（数据本身由查询轮询刷新）。 */
-const CLOCK_TICK_MS = 10_000
-
-function useNowMs(): number {
-  const [nowMs, setNowMs] = useState(() => Date.now())
-  useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), CLOCK_TICK_MS)
-    return () => window.clearInterval(timer)
-  }, [])
-  return nowMs
-}
 
 /**
  * 任务中心（#1157 phase3 + #946）：workspace 级批量操作进度页。run_batches
@@ -38,9 +31,10 @@ export default function TaskCenterPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
   const { showToast } = useUiStore()
-  const nowMs = useNowMs()
+  const nowMs = useTaskCenterClock()
   const archivedView = searchParams.get('view') === 'archived'
   const workerPaused = useWorkerPausedStatus(workspaceId, !archivedView)
+  const controlsAllowed = useTaskCenterControlsAllowed(workspaceId)
 
   const cards = useTaskCenterCards(workspaceId, archivedView)
   const runBatchActions = useRunBatchActions(workspaceId)
@@ -51,11 +45,7 @@ export default function TaskCenterPage() {
     title: string
   } | null>(null)
 
-  const onArchived = () =>
-    showToast(
-      '已归档。记录移到任务中心右上角「已归档」，随时可以查看。',
-      'success'
-    )
+  const onArchived = () => notifyTaskArchived(showToast)
 
   const actionsFor = (card: TaskCardModel): TaskCardActions =>
     card.kind === 'run-batch'
@@ -84,6 +74,7 @@ export default function TaskCenterPage() {
           nowMs={nowMs}
           readonly={readonly}
           workspacePaused={workerPaused.data === true}
+          controlsAllowed={controlsAllowed}
           actions={readonly ? {} : actionsFor(card)}
         />
       ))}

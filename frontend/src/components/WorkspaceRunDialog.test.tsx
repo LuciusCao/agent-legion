@@ -3,7 +3,10 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { WorkspaceRunDialog } from './WorkspaceRunDialog'
 import { api, createRunAsync, fetchActiveWorkflowRevision } from '../api'
 import { fetchSharedResourceRunConfirmation } from '../api/sharedResources'
-import { fetchPackageShareProvenance } from '../api/runExpansionApi'
+import {
+  fetchPackageShareProvenance,
+  fetchRunExpansionRuntime,
+} from '../api/runExpansionApi'
 import { useWorkspaceSettingsQuery } from '../hooks/useWorkspaceSettingsQuery'
 import { useTaskCenterStore } from '../stores/taskCenterStore'
 import { TestQueryProvider } from '../testing/testQueryClient'
@@ -18,6 +21,7 @@ vi.mock('../api/sharedResources', () => ({
 }))
 vi.mock('../api/runExpansionApi', () => ({
   fetchPackageShareProvenance: vi.fn(),
+  fetchRunExpansionRuntime: vi.fn(),
 }))
 vi.mock('../hooks/useWorkspaceSettingsQuery', () => ({
   useWorkspaceSettingsQuery: vi.fn(),
@@ -27,6 +31,7 @@ const mockApi = vi.mocked(api)
 const mockCreate = vi.mocked(createRunAsync)
 const mockRevision = vi.mocked(fetchActiveWorkflowRevision)
 const mockProvenance = vi.mocked(fetchPackageShareProvenance)
+const mockRuntime = vi.mocked(fetchRunExpansionRuntime)
 const mockSettings = vi.mocked(useWorkspaceSettingsQuery)
 
 const settingsSnapshot = {
@@ -56,34 +61,15 @@ describe('WorkspaceRunDialog expansion flow', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     useTaskCenterStore.setState({ acceptedNotice: null })
-    mockRevision.mockResolvedValue({
-      definition_yaml: `
-key: target
-nodes:
-  start:
-    type: start
-    accepted_item_types: [material]
-    run_expansion: {node: prepare, artifact: run_items.json}
-  prepare:
-    type: code
-    outputs: [run_items.json]
-`,
-      revision: { id: 'revision-1' },
-      workflow: {
-        key: 'target',
-        label: 'Target',
-        intake: { modes: [] },
-        nodes: [
-          {
-            key: 'prepare',
-            label: '准备条目',
-            capability: '',
-            after: [],
-            inputs: [],
-            outputs: ['run_items.json'],
-          },
-        ],
-        edges: [],
+    mockRevision.mockRejectedValue(
+      Object.assign(new Error('active revision is admin-only'), { status: 403 })
+    )
+    mockRuntime.mockResolvedValue({
+      run_expansion: { node: 'prepare', artifact: 'run_items.json' },
+      node: {
+        key: 'prepare',
+        label: '准备条目',
+        config_schema: settingsSnapshot.settings.nodeConfigSchemas.prepare,
       },
     } as never)
     vi.mocked(fetchSharedResourceRunConfirmation).mockResolvedValue({
@@ -182,5 +168,7 @@ nodes:
       preparing: true,
     })
     expect(onClose).toHaveBeenCalledOnce()
+    expect(mockRuntime).toHaveBeenCalledWith('target')
+    expect(mockRevision).not.toHaveBeenCalled()
   })
 })

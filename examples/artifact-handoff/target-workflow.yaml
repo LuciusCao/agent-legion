@@ -24,6 +24,10 @@ nodes:
           type: string
           default: variant
           description: Prefix used in each generated variant label
+        invalid_descriptor:
+          type: boolean
+          default: false
+          description: Fail the planning node to test failure visibility and rerun handling
   consume:
     type: code
     outputs: [output.json]

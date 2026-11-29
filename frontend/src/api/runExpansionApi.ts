@@ -7,9 +7,23 @@ export type RunExpansionItemsResponse = ApiSchemas['RunExpansionItemsResponse']
 export type JobInputSourcesResponse = ApiSchemas['JobInputSourcesResponse']
 export type MaterialProvenanceResponse =
   ApiSchemas['MaterialProvenanceResponse']
+export type RunExpansionRuntimeResponse =
+  ApiSchemas['RunExpansionRuntimeResponse']
+export type RunExpansionRuntimeNodeResponse =
+  ApiSchemas['RunExpansionRuntimeNodeResponse']
+export type WorkflowRunExpansionResponse =
+  ApiSchemas['WorkflowRunExpansionResponse']
 
 const workspacePath = (workspaceId: string) =>
   `/api/workspaces/${encodeURIComponent(workspaceId)}`
+
+export function fetchRunExpansionRuntime(
+  workspaceId: string
+): Promise<RunExpansionRuntimeResponse> {
+  return api<RunExpansionRuntimeResponse>(
+    `${workspacePath(workspaceId)}/run-expansion`
+  )
+}
 
 export function fetchRunExpansionItems(
   workspaceId: string,

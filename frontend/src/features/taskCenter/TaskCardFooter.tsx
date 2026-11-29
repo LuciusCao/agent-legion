@@ -82,11 +82,13 @@ export function TaskCardFooter({
   card,
   nowMs,
   readonly,
+  controlsAllowed = true,
   actions,
 }: {
   card: TaskCardModel
   nowMs: number
   readonly: boolean
+  controlsAllowed?: boolean
   actions: TaskCardActions
 }) {
   const terminal = card.status === 'done' || card.status === 'partial'
@@ -105,7 +107,12 @@ export function TaskCardFooter({
           下载打包
         </a>
       )}
-      <TaskExpansionActions card={card} readonly={readonly} actions={actions} />
+      <TaskExpansionActions
+        card={card}
+        readonly={readonly}
+        controlsAllowed={controlsAllowed}
+        actions={actions}
+      />
       {!readonly && card.controllable && card.status === 'running' && (
         <>
           <button

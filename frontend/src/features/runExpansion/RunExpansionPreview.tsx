@@ -35,6 +35,11 @@ export function RunExpansionPreview({
             : '正在读取'}
         </span>
       </div>
+      {data?.planning_content_hash && (
+        <div className={styles.hash} title={data.planning_content_hash}>
+          准备内容 Hash {data.planning_content_hash.slice(0, 12)}…
+        </div>
+      )}
       {query.isLoading && <p className={styles.status}>正在加载条目…</p>}
       {query.error && (
         <div>

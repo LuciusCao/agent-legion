@@ -46,12 +46,14 @@ export function TaskCard({
   nowMs,
   readonly = false,
   workspacePaused = false,
+  controlsAllowed = true,
   actions = {},
 }: {
   card: TaskCardModel
   nowMs: number
   readonly?: boolean
   workspacePaused?: boolean
+  controlsAllowed?: boolean
   actions?: TaskCardActions
 }) {
   const selecting =
@@ -132,6 +134,7 @@ export function TaskCard({
         card={card}
         nowMs={nowMs}
         readonly={readonly}
+        controlsAllowed={controlsAllowed}
         actions={actions}
       />
     </div>
