@@ -1,0 +1,118 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react'
+import { useQuery } from '@tanstack/react-query'
+import {
+  fetchStudioAccessibleWorkspaces,
+  type StudioAccessibleWorkspace,
+} from '../../../api/studioAgentWorkspace'
+
+export type StudioWorkspaceAccess = {
+  homeWorkspace: StudioAccessibleWorkspace | null
+  homeWorkspaceName: string
+  targets: StudioAccessibleWorkspace[]
+  homeRole: StudioAccessibleWorkspace['effective_role'] | null
+  canChat: boolean
+  isLoading: boolean
+  isFetching: boolean
+  error: Error | null
+  discoveryReady: boolean
+  interactionLocked: boolean
+  activeConfirmationId: string | null
+  roleFor: (workspaceId: string) => string | null
+  nameFor: (workspaceId: string) => string
+  canRequest: (workspaceId: string) => boolean
+  refresh: () => Promise<void>
+  setActiveConfirmationId: (requestId: string | null) => void
+}
+
+const Context = createContext<StudioWorkspaceAccess | null>(null)
+
+export function StudioWorkspaceAccessProvider({
+  workspaceId,
+  children,
+}: {
+  workspaceId: string
+  children: ReactNode
+}) {
+  const [activeConfirmationId, setActiveConfirmationId] = useState<
+    string | null
+  >(null)
+  const query = useQuery({
+    queryKey: ['studio-chat-accessible-workspaces', workspaceId],
+    queryFn: ({ signal }) =>
+      fetchStudioAccessibleWorkspaces(workspaceId, signal),
+    refetchOnWindowFocus: false,
+    retry: false,
+  })
+  const { data, error, isError, isLoading, isFetching, refetch } = query
+  const refresh = useCallback(async () => {
+    await refetch()
+  }, [refetch])
+  const value = useMemo<StudioWorkspaceAccess>(() => {
+    const loaded = data?.workspaces ?? []
+    const home = isError
+      ? null
+      : (loaded.find((workspace) => workspace.id === workspaceId) ?? null)
+    const ready = Boolean(home && !isLoading && !isFetching && !isError)
+    const roleFor = (targetId: string) =>
+      ready
+        ? (loaded.find((workspace) => workspace.id === targetId)
+            ?.effective_role ?? null)
+        : null
+    return {
+      homeWorkspace: home,
+      homeWorkspaceName:
+        loaded.find((workspace) => workspace.id === workspaceId)?.name ??
+        workspaceId,
+      targets: isError
+        ? []
+        : loaded.filter((workspace) => workspace.id !== workspaceId),
+      homeRole: home?.effective_role ?? null,
+      canChat: ready && home?.effective_role !== 'viewer',
+      isLoading,
+      isFetching,
+      error,
+      discoveryReady: ready,
+      interactionLocked: isFetching || isError || activeConfirmationId !== null,
+      activeConfirmationId,
+      roleFor,
+      nameFor: (targetId) =>
+        loaded.find((workspace) => workspace.id === targetId)?.name ?? targetId,
+      canRequest: (targetId) => {
+        const role = roleFor(targetId)
+        return role === 'editor' || role === 'admin'
+      },
+      refresh,
+      setActiveConfirmationId,
+    }
+  }, [
+    activeConfirmationId,
+    data,
+    error,
+    isError,
+    isFetching,
+    isLoading,
+    refresh,
+    workspaceId,
+  ])
+
+  return <Context.Provider value={value}>{children}</Context.Provider>
+}
+
+export function useOptionalStudioWorkspaceAccess(): StudioWorkspaceAccess | null {
+  return useContext(Context)
+}
+
+export function useStudioWorkspaceAccess(): StudioWorkspaceAccess {
+  const value = useContext(Context)
+  if (!value) {
+    throw new Error('Studio workspace access provider is missing')
+  }
+  return value
+}

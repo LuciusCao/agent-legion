@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { StudioChatSessionRecord } from './studioChatApi'
 import { StudioChatCancelButton } from './StudioChatCancelButton'
@@ -6,6 +6,7 @@ import { StudioChatSendButton } from './StudioChatSendButton'
 import { StudioChatComposerConfig } from './StudioChatComposerConfig'
 import { StudioChatContextRing } from './StudioChatContextRing'
 import { restoreDraftText } from './restoreDraftText'
+import { STUDIO_COMPOSE_EVENT } from './studioComposeEvents'
 import styles from './StudioChatComposer.module.css'
 
 type Props = {
@@ -48,6 +49,18 @@ type Props = {
  * Shift+Enter 语义与原 StudioChatInput 一致。 */
 export function StudioChatComposer(props: Props) {
   const [text, setText] = useState('')
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    function fill(event: Event) {
+      if (props.disabled) return
+      const value = (event as CustomEvent<unknown>).detail
+      if (typeof value !== 'string') return
+      setText(value)
+      textareaRef.current?.focus()
+    }
+    window.addEventListener(STUDIO_COMPOSE_EVENT, fill)
+    return () => window.removeEventListener(STUDIO_COMPOSE_EVENT, fill)
+  }, [props.disabled])
 
   function submit() {
     const value = text.trim()
@@ -70,6 +83,7 @@ export function StudioChatComposer(props: Props) {
     <div className={styles.composerArea}>
       <div className={styles.composer}>
         <textarea
+          ref={textareaRef}
           aria-label="消息输入"
           placeholder={
             props.disabledReason ??

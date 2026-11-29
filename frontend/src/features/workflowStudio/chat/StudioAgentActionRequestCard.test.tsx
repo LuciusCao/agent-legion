@@ -1,0 +1,231 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { StudioAgentActionRequestCard } from './StudioAgentActionRequestCard'
+import { StudioWorkspaceAccessProvider } from './studioWorkspaceAccess'
+import { TestQueryProvider } from '../../../testing/testQueryClient'
+import {
+  makeRunResumeRequest,
+  makeStudioActionRequest,
+  STUDIO_WORKSPACES,
+} from '../../../testing/studioAgentWorkspaceFixtures'
+
+const api = vi.hoisted(() => ({
+  accessible: vi.fn(),
+  request: vi.fn(),
+  confirm: vi.fn(),
+  cancel: vi.fn(),
+  items: vi.fn(),
+}))
+
+vi.mock('../../../api/studioAgentWorkspace', async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchStudioAccessibleWorkspaces: api.accessible,
+  fetchStudioActionRequest: api.request,
+  confirmStudioActionRequest: api.confirm,
+  cancelStudioActionRequest: api.cancel,
+  fetchStudioExpansionItems: api.items,
+}))
+
+function renderCard(request = makeStudioActionRequest()) {
+  api.request.mockImplementation(() => Promise.resolve({ request }))
+  return render(
+    <TestQueryProvider>
+      <StudioWorkspaceAccessProvider workspaceId="home">
+        <StudioAgentActionRequestCard
+          initialRequest={request}
+          homeWorkspaceId="home"
+        />
+      </StudioWorkspaceAccessProvider>
+    </TestQueryProvider>
+  )
+}
+
+describe('StudioAgentActionRequestCard', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    window.sessionStorage.clear()
+    api.accessible.mockResolvedValue(STUDIO_WORKSPACES)
+    api.request.mockImplementation((_home, id) =>
+      Promise.resolve({ request: makeStudioActionRequest({ id }) })
+    )
+    api.confirm.mockImplementation((request) =>
+      Promise.resolve({
+        request: makeStudioActionRequest({
+          ...request,
+          status: 'confirmed',
+          version: request.version + 1,
+          confirmed_by: 'user-1',
+          resolved_at: '2026-11-29T08:30:00Z',
+          result: {},
+        }),
+      })
+    )
+    api.cancel.mockImplementation((request) =>
+      Promise.resolve({
+        request: makeStudioActionRequest({
+          ...request,
+          status: 'cancelled',
+          version: request.version + 1,
+        }),
+      })
+    )
+    api.items.mockResolvedValue({ items: [], total: 6, next_cursor: null })
+  })
+
+  it('confirms with the current full session, traps focus and replays idempotently', async () => {
+    const user = userEvent.setup()
+    renderCard()
+    const trigger = await screen.findByRole('button', {
+      name: '完整会话确认',
+    })
+    await waitFor(() => expect(trigger).toBeEnabled())
+    await user.click(trigger)
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText(/当前完整登录会话/)).toBeInTheDocument()
+    expect(within(dialog).getAllByText('a'.repeat(64)).length).toBeGreaterThan(
+      0
+    )
+    for (let index = 0; index < 4; index += 1) {
+      await user.tab()
+      expect(dialog.contains(document.activeElement)).toBe(true)
+    }
+    await user.tab({ shift: true })
+    expect(dialog.contains(document.activeElement)).toBe(true)
+    await user.click(
+      within(dialog).getByRole('button', { name: '完整会话确认' })
+    )
+    expect(await screen.findByText('completed')).toBeInTheDocument()
+    expect(api.confirm).toHaveBeenCalledTimes(1)
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+
+    await user.click(screen.getByRole('button', { name: '重复确认（幂等）' }))
+    const repeatDialog = screen.getByRole('dialog')
+    await user.click(
+      within(repeatDialog).getByRole('button', {
+        name: '再次确认（幂等）',
+      })
+    )
+    expect(await screen.findByText(/没有创建第二条分享/)).toBeInTheDocument()
+    expect(api.confirm).toHaveBeenCalledTimes(2)
+    expect(api.confirm.mock.calls[0][1]).toBe(api.confirm.mock.calls[1][1])
+  })
+
+  it('locks confirm and cancel for viewer and non-member targets', async () => {
+    api.accessible.mockResolvedValue({
+      ...STUDIO_WORKSPACES,
+      workspaces: [
+        STUDIO_WORKSPACES.workspaces[0],
+        { ...STUDIO_WORKSPACES.workspaces[1], effective_role: 'viewer' },
+      ],
+    })
+    renderCard()
+    const confirm = await screen.findByRole('button', {
+      name: '完整会话确认',
+    })
+    await waitFor(() => expect(confirm).toBeDisabled())
+    expect(screen.getByRole('button', { name: '取消请求' })).toBeDisabled()
+    expect(
+      screen.getByText(/viewer \/ non-member 不能确认或取消/)
+    ).toBeVisible()
+    expect(api.confirm).not.toHaveBeenCalled()
+  })
+
+  it('keeps a slow dialog modal and degrades a 403 without false success', async () => {
+    let rejectConfirm: ((reason: unknown) => void) | undefined
+    api.confirm.mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectConfirm = reject
+        })
+    )
+    const user = userEvent.setup()
+    renderCard()
+    const trigger = await screen.findByRole('button', {
+      name: '完整会话确认',
+    })
+    await waitFor(() => expect(trigger).toBeEnabled())
+    await user.click(trigger)
+    const dialog = screen.getByRole('dialog')
+    await user.click(
+      within(dialog).getByRole('button', { name: '完整会话确认' })
+    )
+    expect(
+      within(dialog).getByRole('button', { name: '确认中…' })
+    ).toBeDisabled()
+    await user.keyboard('{Escape}')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    await act(async () => {
+      rejectConfirm?.(Object.assign(new Error('denied'), { status: 403 }))
+    })
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /当前 effective_role 不足/
+    )
+    expect(screen.queryByText('completed')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('cancels with the current hash/version and disables terminal repeats', async () => {
+    const user = userEvent.setup()
+    renderCard()
+    const cancel = await screen.findByRole('button', { name: '取消请求' })
+    await waitFor(() => expect(cancel).toBeEnabled())
+    await user.click(cancel)
+    expect(await screen.findByText('cancelled')).toBeInTheDocument()
+    expect(api.cancel).toHaveBeenCalledWith(
+      expect.objectContaining({ payload_hash: 'a'.repeat(64), version: 1 })
+    )
+    expect(
+      screen.queryByRole('button', { name: '完整会话确认' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: '重复确认（幂等）' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('locks the second run gate when preview items_total changes', async () => {
+    api.items.mockResolvedValue({ items: [], total: 5, next_cursor: null })
+    renderCard(makeRunResumeRequest())
+    expect(await screen.findByText(/服务端条目总数已变化/)).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: '确认并继续运行' })
+    ).toBeDisabled()
+    expect(api.confirm).not.toHaveBeenCalled()
+  })
+
+  it('keeps preview hash and total stable across item pages without internal ids', async () => {
+    const user = userEvent.setup()
+    api.items.mockImplementation((_home, _target, _run, options) =>
+      Promise.resolve({
+        items: [
+          {
+            position: options.cursor,
+            source_job_id: `job-${options.cursor}`,
+            bundle_id: 'internal-bundle-id',
+            params: { variant: 'A' },
+          },
+        ],
+        total: 6,
+        next_cursor: options.cursor === 0 ? 3 : null,
+      })
+    )
+    renderCard(makeRunResumeRequest())
+    expect(await screen.findByText('job-0')).toBeInTheDocument()
+    const confirm = screen.getByRole('button', { name: '确认并继续运行' })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    expect(screen.getAllByText('b'.repeat(64)).length).toBeGreaterThan(0)
+    expect(screen.queryByText('internal-bundle-id')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '下一页' }))
+    expect(await screen.findByText('job-3')).toBeInTheDocument()
+    expect(screen.getByText(/items_total=6/)).toBeInTheDocument()
+    expect(screen.getAllByText('b'.repeat(64)).length).toBeGreaterThan(0)
+    expect(api.items).toHaveBeenLastCalledWith(
+      'home',
+      'target',
+      'run-1',
+      expect.objectContaining({ cursor: 3, limit: 3 })
+    )
+  })
+})

@@ -16,6 +16,9 @@ import styles from './StudioChatPanel.module.css'
 type Props = {
   chat: StudioChat
   workspaceId: string
+  allowAuthoring: boolean
+  allowPermissionApprovals: boolean
+  readOnly: boolean
   onApplyWorkflowDraft: (yaml: string) => void
   onSelectNode?: (nodeKey: string) => void
 }
@@ -126,8 +129,10 @@ export function StudioChatMessageList(props: Props) {
               nodeDrafts={chat.nodeDrafts}
               allowAllPermissions={chat.session?.allow_all_permissions ?? false}
               permissionDisabled={
-                chat.session?.status !== 'awaiting_permission'
+                chat.session?.status !== 'awaiting_permission' || props.readOnly
               }
+              allowAuthoring={props.allowAuthoring}
+              allowPermissionApprovals={props.allowPermissionApprovals}
               workspaceId={props.workspaceId}
               onApplyWorkflowDraft={props.onApplyWorkflowDraft}
               onSelectNode={props.onSelectNode}

@@ -89,11 +89,12 @@ describe('WorkspaceMoreMenu', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/workspaces/ws1/quality')
   })
 
-  it('hides the studio entry for non-admin users', () => {
+  it('offers member chat without exposing workflow authoring', () => {
     authState.user = { role: 'member' }
     renderMenu()
     openMenu()
     expect(screen.queryByLabelText('Workflow Studio')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Studio Agent')).toBeInTheDocument()
     expect(screen.getByLabelText('设置')).toBeInTheDocument()
   })
 })

@@ -1,0 +1,136 @@
+.preview {
+  margin-top: 12px;
+  overflow: hidden;
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.heading,
+.pagination {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 10px;
+}
+
+.heading {
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.heading strong {
+  color: #1a1c1e;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.heading span,
+.pagination span {
+  color: #74777f;
+  font-size: 10px;
+}
+
+.tableWrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  min-width: 520px;
+  border-collapse: collapse;
+}
+
+.table th {
+  padding: 7px 9px;
+  background: #fafafa;
+  color: #74777f;
+  font-size: 10px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.table td {
+  padding: 8px 9px;
+  border-top: 1px solid #f0f0f0;
+  color: #424242;
+  font-size: 11px;
+  line-height: 1.45;
+  vertical-align: top;
+}
+
+.table td code {
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+.table pre {
+  max-width: 320px;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font:
+    10px/1.5 ui-monospace,
+    monospace;
+}
+
+.pagination {
+  justify-content: flex-end;
+  border-top: 1px solid #f0f0f0;
+}
+
+.pagination span {
+  margin-right: auto;
+}
+
+.pagination button,
+.error button {
+  min-height: 28px;
+  padding: 3px 9px;
+  border: 1px solid #cfcfcf;
+  border-radius: 6px;
+  background: #fff;
+  color: #424242;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.pagination button:focus-visible,
+.error button:focus-visible {
+  outline: 2px solid #1976d2;
+  outline-offset: 2px;
+}
+
+.pagination button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.status,
+.error {
+  margin: 0;
+  padding: 9px 10px;
+  color: #616161;
+  font-size: 11px;
+}
+
+.error {
+  color: #b3261e;
+}
+
+.error p {
+  margin: 0 0 6px;
+}
+
+@media (max-width: 700px) {
+  .heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .pagination button {
+    min-height: 36px;
+  }
+}
