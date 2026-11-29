@@ -1,0 +1,294 @@
+"""Real release-package and cross-workspace Share action-request E2E (#1569)."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from tests.fakes.storage import FakeObjectStorage
+from tests.routes.shared_resources.helpers import create_user
+from tests.routes.test_studio_agent_action_requests import _confirm, _scoped
+from tests.services.artifact_release.release_package_helpers import (
+    create_job,
+    put_artifact,
+    set_manifest,
+)
+
+SOURCE = "agent-release-source"
+TARGET = "agent-release-target"
+OTHER = "agent-release-other"
+
+
+def _workspaces(client) -> None:
+    for workspace_id in (SOURCE, TARGET, OTHER):
+        response = client.post("/api/workspaces", json={"id": workspace_id, "name": workspace_id})
+        assert response.status_code == 200, response.text
+
+
+def _storage(client) -> FakeObjectStorage:
+    storage = FakeObjectStorage()
+    client.app.state.job_artifact_objects.storage = storage
+    client.app.state.materials_service.storage = storage
+    return storage
+
+
+def _seed_job(client, source_id: str = "release-job"):
+    job_db = client.app.state.job_db
+    storage = _storage(client)
+    job = create_job(job_db, SOURCE, source_id)
+    put_artifact(job_db, storage, job, b"studio-agent-release")
+    manifest = set_manifest(job_db, SOURCE, ["result.json"])
+    return job, manifest, storage
+
+
+def _seed_package(client) -> tuple[int, FakeObjectStorage]:
+    job, manifest, storage = _seed_job(client)
+    response = client.post(
+        f"/api/workspaces/{SOURCE}/jobs/package",
+        json={
+            "job_ids": [job["id"]],
+            "idempotency_key": "seed-release-package",
+            "expected_release_manifest_revision": manifest["revision"],
+            "expected_release_manifest_hash": manifest["manifest_hash"],
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["package_status"] == "ready"
+    return int(response.json()["package_id"]), storage
+
+
+def _package_action(job: dict, manifest: dict) -> dict:
+    return {
+        "kind": "release_package_create",
+        "job_ids": [job["id"]],
+        "exclude_ids": [],
+        "expected_release_manifest_revision": manifest["revision"],
+        "expected_release_manifest_hash": manifest["manifest_hash"],
+    }
+
+
+def _share_action(job_db, package_id: int) -> dict:
+    package = job_db.get_workspace_package(SOURCE, package_id)
+    return {
+        "kind": "package_share_create",
+        "source_workspace_id": SOURCE,
+        "source_package_id": package_id,
+        "expected_package_manifest_hash": package["package_manifest_hash"],
+    }
+
+
+def _create(scoped, action: dict, key: str, target: str = TARGET):
+    return scoped.post(
+        f"/api/studio-agent/tools/target-workspaces/{target}/action-requests",
+        json={"action": action, "idempotency_key": key},
+    )
+
+
+def _domain_counts(job_db) -> dict[str, int]:
+    with job_db.read() as conn:
+        return {
+            table: int(conn.execute(f"select count(*) as n from {table}").fetchone()["n"])
+            for table in ("workspace_packages", "package_shares", "materials", "material_bundles")
+        }
+
+
+def test_release_manifest_and_package_reads_are_allowlisted_and_target_scoped(
+    client, job_db
+) -> None:
+    _workspaces(client)
+    package_id, _storage_ = _seed_package(client)
+    admin_id = str(job_db.get_user_credentials("admin")["id"])
+    scoped = _scoped(client, job_db, admin_id)
+    base = f"/api/studio-agent/tools/target-workspaces/{SOURCE}"
+
+    manifest = scoped.get(f"{base}/release-manifest")
+    history = scoped.get(f"{base}/release-manifest/revisions")
+    package = scoped.get(f"{base}/packages/{package_id}")
+    jobs = scoped.get(f"{base}/packages/{package_id}/jobs")
+    items = scoped.get(f"{base}/packages/{package_id}/items")
+
+    assert manifest.status_code == history.status_code == 200
+    assert manifest.json()["artifact_names"] == ["result.json"]
+    assert len(history.json()["revisions"]) == 1
+    assert package.status_code == jobs.status_code == items.status_code == 200
+    assert package.json()["shareable"] is True
+    assert jobs.json()["jobs"][0]["status"] == "succeeded"
+    assert items.json()["items"][0]["artifact_name"] == "result.json"
+    serialized = json.dumps([package.json(), jobs.json(), items.json()])
+    for forbidden in ('"path"', "storage_key", "download_url", "signed_url", "secret"):
+        assert forbidden not in serialized
+    assert scoped.get(f"{base}/packages/999999").status_code == 404
+    other_base = f"/api/studio-agent/tools/target-workspaces/{OTHER}"
+    assert scoped.get(f"{other_base}/packages/{package_id}").status_code == 404
+
+    _outsider_session, outsider_id = create_user(client, "release-read-outsider", {})
+    anonymous_member = _scoped(client, job_db, outsider_id)
+    assert anonymous_member.get(f"{base}/release-manifest").status_code == 404
+
+
+def test_package_create_request_has_zero_effects_until_full_confirmation(client, job_db) -> None:
+    _workspaces(client)
+    job, manifest, storage = _seed_job(client)
+    admin_id = str(job_db.get_user_credentials("admin")["id"])
+    scoped = _scoped(client, job_db, admin_id)
+    before_objects = dict(storage.objects)
+
+    response = _create(scoped, _package_action(job, manifest), "package-create", target=SOURCE)
+
+    assert response.status_code == 200, response.text
+    request = response.json()["request"]
+    assert request["status"] == "pending"
+    assert storage.objects == before_objects
+    assert _domain_counts(job_db)["workspace_packages"] == 0
+    assert (
+        scoped.post(
+            f"/api/workspaces/{SOURCE}/jobs/package",
+            json={"job_ids": [job["id"]], "idempotency_key": "scoped-direct"},
+        ).status_code
+        == 403
+    )
+
+    confirmed = _confirm(client, request)
+
+    assert confirmed.status_code == 200, confirmed.text
+    receipt = confirmed.json()["request"]
+    assert receipt["status"] == "confirmed"
+    assert receipt["result"]["package_status"] == "ready"
+    package_id = receipt["result"]["package_id"]
+    assert _domain_counts(job_db)["workspace_packages"] == 1
+    replay = _confirm(client, request)
+    assert replay.status_code == 200
+    assert replay.json()["request"]["result"]["package_id"] == package_id
+    assert _domain_counts(job_db)["workspace_packages"] == 1
+
+
+def test_package_manifest_drift_rejects_without_package_and_returns_pending(client, job_db) -> None:
+    _workspaces(client)
+    job, manifest, _storage_ = _seed_job(client)
+    admin_id = str(job_db.get_user_credentials("admin")["id"])
+    scoped = _scoped(client, job_db, admin_id)
+    request = _create(
+        scoped, _package_action(job, manifest), "package-drift", target=SOURCE
+    ).json()["request"]
+    set_manifest(job_db, SOURCE, ["result.json", "report.md"])
+
+    rejected = _confirm(client, request)
+
+    assert rejected.status_code == 409
+    assert _domain_counts(job_db)["workspace_packages"] == 0
+    current = job_db.get_studio_agent_action_request(request["id"])
+    assert current["status"] == "pending"
+
+
+def test_package_receipt_crash_recovers_without_a_second_package(
+    client, job_db, monkeypatch
+) -> None:
+    _workspaces(client)
+    job, manifest, _storage_ = _seed_job(client)
+    admin_id = str(job_db.get_user_credentials("admin")["id"])
+    scoped = _scoped(client, job_db, admin_id)
+    request = _create(
+        scoped, _package_action(job, manifest), "package-crash", target=SOURCE
+    ).json()["request"]
+    app_db = client.app.state.job_db
+    original = app_db.resolve_studio_agent_action_request
+
+    def crash_resolve(*args, **kwargs):
+        raise RuntimeError("simulated post-package crash")
+
+    monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", crash_resolve)
+    with pytest.raises(RuntimeError, match="simulated post-package crash"):
+        _confirm(client, request)
+    assert _domain_counts(job_db)["workspace_packages"] == 1
+    assert job_db.get_studio_agent_action_request(request["id"])["status"] == "confirming"
+    monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", original)
+    with job_db.write() as conn:
+        conn.execute(
+            "update studio_agent_action_requests"
+            " set claim_expires_at=current_timestamp - interval '1 second' where id=%s",
+            (request["id"],),
+        )
+
+    recovered = _confirm(client, request)
+
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["request"]["status"] == "confirmed"
+    assert _domain_counts(job_db)["workspace_packages"] == 1
+
+
+def test_share_requires_source_viewer_target_editor_and_confirm_is_idempotent(
+    client, job_db
+) -> None:
+    _workspaces(client)
+    package_id, storage = _seed_package(client)
+    session, user_id = create_user(
+        client, "agent-share-editor", {SOURCE: "viewer", TARGET: "editor"}
+    )
+    scoped = _scoped(client, job_db, user_id)
+    action = _share_action(job_db, package_id)
+    before_objects = dict(storage.objects)
+
+    response = _create(scoped, action, "share-confirmed")
+
+    assert response.status_code == 200, response.text
+    request = response.json()["request"]
+    assert storage.objects == before_objects
+    assert _domain_counts(job_db) == {
+        "workspace_packages": 1,
+        "package_shares": 0,
+        "materials": 0,
+        "material_bundles": 0,
+    }
+    job_db.delete_workspace_member(SOURCE, user_id)
+    assert _confirm(session, request).status_code == 404
+    assert _domain_counts(job_db)["package_shares"] == 0
+    job_db.upsert_workspace_member(SOURCE, user_id, "viewer")
+
+    confirmed = _confirm(session, request)
+
+    assert confirmed.status_code == 200, confirmed.text
+    result = confirmed.json()["request"]["result"]
+    assert result["share_status"] == "ready"
+    assert confirmed.json()["request"]["confirmed_by"] == user_id
+    counts = _domain_counts(job_db)
+    assert counts["package_shares"] == 1
+    assert counts["materials"] > 0
+    assert counts["material_bundles"] == 1
+    replay = _confirm(session, request)
+    assert replay.status_code == 200
+    assert replay.json()["request"]["result"]["share_id"] == result["share_id"]
+    assert _domain_counts(job_db) == counts
+
+
+def test_share_confused_deputy_and_scoped_direct_write_are_refused(client, job_db) -> None:
+    _workspaces(client)
+    package_id, storage = _seed_package(client)
+    action = _share_action(job_db, package_id)
+    target_viewer, target_viewer_id = create_user(
+        client, "agent-share-target-viewer", {SOURCE: "editor", TARGET: "viewer"}
+    )
+    source_outsider, source_outsider_id = create_user(
+        client, "agent-share-source-outsider", {TARGET: "editor"}
+    )
+    before_objects = dict(storage.objects)
+
+    viewer_response = _create(
+        _scoped(client, job_db, target_viewer_id), action, "target-viewer-share"
+    )
+    outsider_response = _create(
+        _scoped(client, job_db, source_outsider_id), action, "source-outsider-share"
+    )
+
+    assert viewer_response.status_code == 403
+    assert outsider_response.status_code == 404
+    admin_id = str(job_db.get_user_credentials("admin")["id"])
+    scoped_admin = _scoped(client, job_db, admin_id)
+    direct = scoped_admin.post(
+        f"/api/workspaces/{SOURCE}/packages/{package_id}/shares",
+        json={"target_workspace_id": TARGET, "idempotency_key": "scoped-direct-share"},
+    )
+    assert direct.status_code == 403
+    assert storage.objects == before_objects
+    assert _domain_counts(job_db)["package_shares"] == 0
+    assert _domain_counts(job_db)["materials"] == 0

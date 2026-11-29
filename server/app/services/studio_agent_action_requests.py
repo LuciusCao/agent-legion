@@ -271,6 +271,16 @@ class StudioAgentActionRequestsService:
             ):
                 raise ConflictError("Release manifest revision or hash changed")
         elif kind == "release_package_create":
+            existing = self._job_db.get_release_package_by_idempotency(
+                target, self._business_key(row)
+            )
+            if existing is None:
+                manifest = self._reads.get_manifest(target)
+                if (
+                    int(manifest["revision"]) != int(action["expected_release_manifest_revision"])
+                    or manifest["manifest_hash"] != action["expected_release_manifest_hash"]
+                ):
+                    raise ConflictError("Release manifest revision or hash changed")
             return None
         elif kind == "package_share_create":
             existing = PackageShareQueries(self._job_db).get_by_key(
