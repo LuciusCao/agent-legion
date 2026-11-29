@@ -11,7 +11,7 @@ from server.app.jobs.queries.studio_agent_workspace_roles import (
 )
 
 _COLUMNS = (
-    "id, target_workspace_id, kind, requested_by, idempotency_key, payload_json,"
+    "id, workspace_id as target_workspace_id, kind, requested_by, idempotency_key, payload_json,"
     " payload_hash, status, version, created_at, expires_at, confirmed_by,"
     " confirmation_key, claim_token, claimed_at, claim_expires_at, resolved_at,"
     " result_json, last_error"
@@ -63,7 +63,7 @@ class StudioAgentActionRequestQueriesMixin(StudioAgentWorkspaceRoleQueriesMixin)
         with self.read() as conn:
             row = conn.execute(
                 f"select {_COLUMNS} from studio_agent_action_requests"
-                " where requested_by=%s and target_workspace_id=%s and kind=%s"
+                " where requested_by=%s and workspace_id=%s and kind=%s"
                 " and idempotency_key=%s",
                 (requested_by, target_workspace_id, kind, idempotency_key),
             ).fetchone()
@@ -94,7 +94,7 @@ class StudioAgentActionRequestQueriesMixin(StudioAgentWorkspaceRoleQueriesMixin)
             existing = _row(
                 conn.execute(
                     f"select {_COLUMNS} from studio_agent_action_requests"
-                    " where requested_by=%s and target_workspace_id=%s and kind=%s"
+                    " where requested_by=%s and workspace_id=%s and kind=%s"
                     " and idempotency_key=%s",
                     (requested_by, target_workspace_id, kind, idempotency_key),
                 ).fetchone()
@@ -103,7 +103,7 @@ class StudioAgentActionRequestQueriesMixin(StudioAgentWorkspaceRoleQueriesMixin)
                 return existing, False
             row = conn.execute(
                 "insert into studio_agent_action_requests("
-                "id, target_workspace_id, kind, requested_by, idempotency_key, payload_json,"
+                "id, workspace_id, kind, requested_by, idempotency_key, payload_json,"
                 " payload_hash, status, version, expires_at) values"
                 " (%s, %s, %s, %s, %s, %s, %s, 'pending', 1,"
                 " current_timestamp + (%s * interval '1 second'))"

@@ -7,7 +7,7 @@ from typing import Any
 _DDL = """
 create table if not exists studio_agent_action_requests (
   id text primary key,
-  target_workspace_id text not null references workspaces(id) on delete cascade,
+  workspace_id text not null references workspaces(id) on delete cascade,
   kind text not null check(kind in (
     'release_manifest_update', 'release_package_create', 'package_share_create',
     'run_create', 'run_expansion_resume'
@@ -30,17 +30,17 @@ create table if not exists studio_agent_action_requests (
   resolved_at timestamptz,
   result_json text not null default '{}',
   last_error text not null default '',
-  unique(requested_by, target_workspace_id, kind, idempotency_key)
+  unique(requested_by, workspace_id, kind, idempotency_key)
 );
 create index if not exists idx_studio_agent_action_requests_target
-  on studio_agent_action_requests(target_workspace_id, status, created_at);
+  on studio_agent_action_requests(workspace_id, status, created_at);
 create index if not exists idx_studio_agent_action_requests_expiry
   on studio_agent_action_requests(status, expires_at);
 
 create or replace function studio_agent_action_request_intent_immutable()
 returns trigger language plpgsql as $$
 begin
-  if new.target_workspace_id is distinct from old.target_workspace_id
+  if new.workspace_id is distinct from old.workspace_id
     or new.kind is distinct from old.kind
     or new.requested_by is distinct from old.requested_by
     or new.idempotency_key is distinct from old.idempotency_key

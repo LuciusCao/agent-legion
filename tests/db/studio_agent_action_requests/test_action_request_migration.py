@@ -47,7 +47,7 @@ def test_latest_migration_registers_action_request_schema(job_db) -> None:
     assert migration["name"] == "studio_agent_action_requests"
     assert trigger is not None
     assert {
-        "target_workspace_id",
+        "workspace_id",
         "kind",
         "requested_by",
         "idempotency_key",
