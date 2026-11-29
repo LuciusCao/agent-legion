@@ -280,9 +280,16 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
   await expect(
     viewerPage.getByRole('heading', { name: 'Studio Agent' })
   ).toBeVisible()
+  await viewerPage.getByRole('button', { name: '打开 Workspace 发现' }).click()
+  const viewerDiscovery = viewerPage
+    .getByRole('complementary', { name: 'Workspace 发现' })
+    .last()
+  await expect(viewerDiscovery).toBeVisible()
   await expect(
-    viewerPage.getByText('effective_role=viewer').first()
+    viewerDiscovery.getByText('effective_role=viewer').first()
   ).toBeVisible()
+  await capture(viewerPage, '04-viewer-mobile')
+  await viewerPage.getByRole('button', { name: '关闭 Workspace 发现' }).click()
   await expect(
     viewerPage.getByRole('button', { name: '＋ 新对话' })
   ).toBeDisabled()
@@ -294,7 +301,7 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
       () => document.documentElement.scrollWidth <= window.innerWidth
     )
   ).toBe(true)
-  await capture(viewerPage, '04-viewer-mobile')
+  await capture(viewerPage, '04b-viewer-chat-mobile')
   const viewerRead = await viewerPage.request.get(
     `/api/workspaces/${runtime.studio.home_workspace_id}/studio-chat/action-requests/${runtime.studio.requests.share}`
   )

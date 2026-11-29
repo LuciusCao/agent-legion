@@ -21,14 +21,12 @@ type Props = {
 
 export function StudioChatPanel(props: Props) {
   const workspaceId = useSettingStore((s) => s.workspaceId) ?? undefined
+  const defer = !props.memberMode
   if (!workspaceId) {
     return <div className={shellStyles.emptyState}>未选择 workspace</div>
   }
   return (
-    <StudioWorkspaceAccessProvider
-      workspaceId={workspaceId}
-      defer={!props.memberMode}
-    >
+    <StudioWorkspaceAccessProvider workspaceId={workspaceId} defer={defer}>
       <StudioChatPanelBody {...props} workspaceId={workspaceId} />
     </StudioWorkspaceAccessProvider>
   )
@@ -39,15 +37,14 @@ function StudioChatPanelBody(props: Props & { workspaceId: string }) {
   const access = useStudioWorkspaceAccess()
   const chat = useStudioChat(workspaceId)
   const manage = useStudioChatSessionManage(workspaceId, chat.selectSession)
-  const sessionId = chat.activeSessionId
   useStudioContextSync(
     props.memberMode ? undefined : workspaceId,
-    sessionId,
+    chat.activeSessionId,
     props.selectedNodeKey ?? null
   )
   useStudioDraftSync(
     props.memberMode ? undefined : workspaceId,
-    sessionId,
+    chat.activeSessionId,
     props.definitionYaml ?? null
   )
   const [chosenAgentId, setChosenAgentId] = useState('')
@@ -56,7 +53,6 @@ function StudioChatPanelBody(props: Props & { workspaceId: string }) {
     chat.agents.some((agent) => agent.id === chosenAgentId)
       ? chosenAgentId
       : (chat.agents[0]?.id ?? '')
-  const readOnly = props.memberMode && access.homeRole === 'viewer'
 
   if (chat.agentsError) {
     return (
@@ -83,7 +79,7 @@ function StudioChatPanelBody(props: Props & { workspaceId: string }) {
       onApplyWorkflowDraft={props.onApplyWorkflowDraft}
       onSelectNode={props.onSelectNode}
       memberMode={props.memberMode}
-      readOnly={readOnly}
+      readOnly={props.memberMode && access.homeRole === 'viewer'}
     />
   )
 }

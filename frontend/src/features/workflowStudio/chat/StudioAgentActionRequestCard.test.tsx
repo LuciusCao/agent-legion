@@ -102,6 +102,7 @@ describe('StudioAgentActionRequestCard', () => {
     await waitFor(() =>
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     )
+    await waitFor(() => expect(trigger).toHaveFocus())
 
     await user.click(screen.getByRole('button', { name: '重复确认（幂等）' }))
     const repeatDialog = screen.getByRole('dialog')

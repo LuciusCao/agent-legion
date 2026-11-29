@@ -69,6 +69,7 @@ export function StudioAgentActionRequestCard({
     request.action.kind !== 'run_expansion_resume'
   )
   const inFlight = useRef(false)
+  const confirmTriggerRef = useRef<HTMLButtonElement>(null)
   const preview = requestPreview(request)
   const canRequest =
     access.canRequest(request.target_workspace_id) && !query.isError
@@ -81,10 +82,15 @@ export function StudioAgentActionRequestCard({
     setPreviewValid(valid)
   }, [])
 
+  function restoreTriggerFocus() {
+    window.requestAnimationFrame(() => confirmTriggerRef.current?.focus())
+  }
+
   function closeDialog() {
     if (inFlight.current) return
     setDialogOpen(false)
     access.setActiveConfirmationId(null)
+    restoreTriggerFocus()
   }
 
   function openDialog() {
@@ -117,10 +123,12 @@ export function StudioAgentActionRequestCard({
       setIdempotentReplay(replay)
       setDialogOpen(false)
       access.setActiveConfirmationId(null)
+      restoreTriggerFocus()
     } catch (cause) {
       setError(failureMessage(cause))
       setDialogOpen(false)
       access.setActiveConfirmationId(null)
+      restoreTriggerFocus()
       await query.refetch()
     } finally {
       inFlight.current = false
@@ -261,6 +269,7 @@ export function StudioAgentActionRequestCard({
         )}
         {canConfirm && (
           <button
+            ref={confirmTriggerRef}
             type="button"
             className={styles.primaryButton}
             disabled={
