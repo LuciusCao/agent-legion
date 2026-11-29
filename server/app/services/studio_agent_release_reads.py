@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from server.app.services import job_artifact_names
 from server.app.services.job_errors import NotFoundError
 from server.app.services.run_expansion import RunExpansionService
+from server.app.services.studio_agent_cross_workspace_reads import has_control_characters
 from server.app.services.workspace_package_lifecycle import WorkspacePackageNotFoundError
 
 _PACKAGE_FIELDS = (
@@ -82,9 +84,13 @@ class StudioAgentReleaseReads:
     def preview_expansion(
         self, workspace_id: str, run_id: str, *, cursor: int, limit: int
     ) -> dict[str, Any]:
+        if has_control_characters(run_id):
+            raise NotFoundError("Run expansion not found")
         return RunExpansionService(self._run_service).preview(
             workspace_id, run_id, cursor=cursor, limit=limit
         )
 
     def input_sources(self, workspace_id: str, job_id: str) -> dict[str, Any]:
+        if not job_artifact_names.is_plausible_job_id(job_id):
+            raise NotFoundError("Job not found")
         return RunExpansionService(self._run_service).input_sources(workspace_id, job_id)

@@ -21,7 +21,10 @@ from server.app.db.rowmap import iso_optional
 from server.app.jobs.queries.job_filtering import JobListFilter
 from server.app.jobs.queries.package_shares import PackageShareQueries
 from server.app.jobs.queries.workspace_release_manifests import release_manifest_hash
-from server.app.services.job_artifact_names import canonical_downloadable_artifact_names
+from server.app.services.job_artifact_names import (
+    canonical_downloadable_artifact_names,
+    is_plausible_job_id,
+)
 from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
 from server.app.services.studio_agent_cross_workspace_reads import has_control_characters
 from server.app.services.studio_agent_release_reads import StudioAgentReleaseReads
@@ -156,7 +159,6 @@ class StudioAgentActionRequestsService:
         row = self._job_db.get_studio_agent_action_request(request_id)
         if row is None:
             raise NotFoundError("Action request not found")
-        self._action(row)
         return dict(row)
 
     def create(
@@ -170,10 +172,9 @@ class StudioAgentActionRequestsService:
         key = payload.idempotency_key.strip()
         if not key or has_control_characters(key):
             raise InvalidOperationError("idempotency_key is required without control characters")
-        requested_by = str(user["id"])
         digest = _payload_hash(target_workspace_id, action)
         existing = self._job_db.get_studio_agent_action_request_by_key(
-            requested_by, target_workspace_id, action["kind"], key
+            str(user["id"]), target_workspace_id, action["kind"], key
         )
         if existing is not None:
             if existing["payload_hash"] != digest:
@@ -183,7 +184,7 @@ class StudioAgentActionRequestsService:
         row, created = self._job_db.create_studio_agent_action_request(
             target_workspace_id=target_workspace_id,
             kind=action["kind"],
-            requested_by=requested_by,
+            requested_by=str(user["id"]),
             idempotency_key=key,
             payload_json=document,
             payload_hash=digest,
@@ -204,23 +205,38 @@ class StudioAgentActionRequestsService:
         self._role(target_workspace_id, user, "viewer")
         return self._record(row)
 
+    @staticmethod
+    def _validate_identifiers(action: dict[str, Any]) -> None:
+        if action["kind"] == "release_package_create":
+            for field in ("job_ids", "exclude_ids"):
+                if any(not is_plausible_job_id(str(value)) for value in action.get(field, [])):
+                    raise NotFoundError("Job not found")
+            for value in (action.get("filter") or {}).values():
+                if isinstance(value, str) and has_control_characters(value):
+                    raise InvalidOperationError("Job filter contains control characters")
+        elif action["kind"] == "run_create":
+            for item in action["items"]:
+                for field, value in item.items():
+                    if (
+                        field not in {"type", "content"}
+                        and isinstance(value, str)
+                        and has_control_characters(value)
+                    ):
+                        raise InvalidOperationError(f"Run item {field} contains control characters")
+
     def _validate_request(self, target_workspace_id: str, action: dict[str, Any]) -> None:
+        self._validate_identifiers(action)
         kind = action["kind"]
         if kind in ("release_manifest_update", "release_package_create"):
             manifest = self._reads.get_manifest(target_workspace_id)
-            expected_revision = int(
-                action["expected_revision"]
+            revision_key, hash_key = (
+                ("expected_revision", "expected_manifest_hash")
                 if kind == "release_manifest_update"
-                else action["expected_release_manifest_revision"]
-            )
-            expected_hash = (
-                action["expected_manifest_hash"]
-                if kind == "release_manifest_update"
-                else action["expected_release_manifest_hash"]
+                else ("expected_release_manifest_revision", "expected_release_manifest_hash")
             )
             if (
-                manifest["revision"] != expected_revision
-                or manifest["manifest_hash"] != expected_hash
+                manifest["revision"] != action[revision_key]
+                or manifest["manifest_hash"] != action[hash_key]
             ):
                 raise ConflictError("Release manifest revision or hash changed")
             if kind == "release_manifest_update":
@@ -234,10 +250,9 @@ class StudioAgentActionRequestsService:
             package = self._reads.get_package(
                 str(action["source_workspace_id"]), int(action["source_package_id"])
             )
-            if not package["shareable"]:
-                raise ConflictError("Only a ready immutable package can be shared")
-            if package["package_manifest_hash"] != action["expected_package_manifest_hash"]:
-                raise ConflictError("Package manifest hash changed")
+            actual_hash = package["package_manifest_hash"] if package["shareable"] else None
+            if actual_hash != action["expected_package_manifest_hash"]:
+                raise ConflictError("Package is not shareable or its manifest hash changed")
         elif kind == "run_expansion_resume":
             self._resume_result(target_workspace_id, action, allow_resumed=False)
 
@@ -247,17 +262,23 @@ class StudioAgentActionRequestsService:
         target = str(row["target_workspace_id"])
         kind = action["kind"]
         if kind == "release_manifest_update":
-            manifest = self._reads.get_manifest(target)
             expected_hash = release_manifest_hash(action["artifact_names"])
-            if (
-                int(manifest["revision"]) == int(action["expected_revision"]) + 1
-                and manifest["created_by"] == self._created_by(row)
-                and manifest["manifest_hash"] == expected_hash
-            ):
+            history = WorkspaceReleaseManifestsService(self._job_db).list_revisions(target)
+            recovered = None
+            for candidate in history:
+                if (
+                    int(candidate["revision"]) == int(action["expected_revision"]) + 1
+                    and candidate["created_by"] == self._created_by(row)
+                    and candidate["manifest_hash"] == expected_hash
+                ):
+                    recovered = candidate
+                    break
+            if recovered is not None:
                 return {
-                    "manifest_revision": int(manifest["revision"]),
-                    "manifest_hash": str(manifest["manifest_hash"]),
+                    "manifest_revision": int(recovered["revision"]),
+                    "manifest_hash": str(recovered["manifest_hash"]),
                 }
+            manifest = self._reads.get_manifest(target)
             if (
                 int(manifest["revision"]) != int(action["expected_revision"])
                 or manifest["manifest_hash"] != action["expected_manifest_hash"]
@@ -274,7 +295,6 @@ class StudioAgentActionRequestsService:
                     or manifest["manifest_hash"] != action["expected_release_manifest_hash"]
                 ):
                     raise ConflictError("Release manifest revision or hash changed")
-            return None
         elif kind == "package_share_create":
             existing = PackageShareQueries(self._job_db).get_by_key(
                 str(action["source_workspace_id"]), self._business_key(row)
@@ -286,10 +306,18 @@ class StudioAgentActionRequestsService:
             package = self._reads.get_package(
                 str(action["source_workspace_id"]), int(action["source_package_id"])
             )
-            if not package["shareable"]:
-                raise ConflictError("Only a ready immutable package can be shared")
-            if package["package_manifest_hash"] != action["expected_package_manifest_hash"]:
-                raise ConflictError("Package manifest hash changed")
+            actual_hash = package["package_manifest_hash"] if package["shareable"] else None
+            if actual_hash != action["expected_package_manifest_hash"]:
+                raise ConflictError("Package is not shareable or its manifest hash changed")
+        elif kind == "run_create":
+            batch = self._job_db.get_studio_agent_run_batch_by_created_by(
+                target, self._created_by(row)
+            )
+            if batch is not None:
+                run = self._job_db.get_run(str(batch["run_id"]))
+                if run is None or str(run["workspace_id"]) != target:
+                    raise ConflictError("Confirmed run identity is no longer valid")
+                return _run_result(run, batch)
         elif kind == "run_expansion_resume":
             return self._resume_result(target, action, allow_resumed=True)
         return None
@@ -368,14 +396,12 @@ class StudioAgentActionRequestsService:
             }
         if kind == "run_create":
             items = list(action["items"])
-            if action.get("mode") == "async":
-                response = self._run_service.create_run_async(
-                    target, workflow_key=target, items=items, created_by=created_by
-                )
-            else:
-                response = self._run_service.create_run(
-                    target, workflow_key=target, items=items, created_by=created_by
-                )
+            create = (
+                self._run_service.create_run_async
+                if action.get("mode") == "async"
+                else self._run_service.create_run
+            )
+            response = create(target, workflow_key=target, items=items, created_by=created_by)
             return _run_result(response["run"], response.get("batch"))
         if kind == "run_expansion_resume":
             response = self._run_service.resume_run_batch(target, str(action["run_id"]))

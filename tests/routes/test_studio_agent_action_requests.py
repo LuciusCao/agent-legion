@@ -275,6 +275,67 @@ def test_scoped_direct_business_api_stays_forbidden(client, job_db) -> None:
     assert _counts(job_db)["workspace_release_manifests"] == 0
 
 
+def test_manifest_receipt_recovery_uses_history_after_later_revision(
+    client, job_db, monkeypatch
+) -> None:
+    _workspace(job_db)
+    admin_id = str(job_db.get_user_credentials("admin")["id"])
+    scoped = _scoped(client, job_db, admin_id)
+    request = _create(scoped, _manifest_action(), "manifest-history-recovery").json()["request"]
+    app_db = client.app.state.job_db
+    original = app_db.resolve_studio_agent_action_request
+
+    def crash_resolve(*args, **kwargs):
+        raise RuntimeError("simulated post-manifest crash")
+
+    monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", crash_resolve)
+    with pytest.raises(RuntimeError, match="simulated post-manifest crash"):
+        _confirm(client, request)
+    WorkspaceReleaseManifestsService(job_db).update(
+        TARGET,
+        artifact_names=["report.md"],
+        expected_revision=1,
+        created_by="user:another-human",
+    )
+    monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", original)
+    with job_db.write() as conn:
+        conn.execute(
+            "update studio_agent_action_requests"
+            " set claim_expires_at=current_timestamp - interval '1 second' where id=%s",
+            (request["id"],),
+        )
+
+    recovered = _confirm(client, request)
+
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["request"]["result"]["manifest_revision"] == 1
+    assert len(WorkspaceReleaseManifestsService(job_db).list_revisions(TARGET)) == 2
+
+
+def test_malformed_business_ids_fail_before_request_or_domain_effects(client, job_db) -> None:
+    _workspace(job_db)
+    admin_id = str(job_db.get_user_credentials("admin")["id"])
+    scoped = _scoped(client, job_db, admin_id)
+    package = {
+        "kind": "release_package_create",
+        "job_ids": ["bad\x00job"],
+        "expected_release_manifest_revision": 0,
+        "expected_release_manifest_hash": EMPTY_HASH,
+    }
+    run = {
+        "kind": "run_create",
+        "items": [{"type": "material", "material_id": "bad\x00material"}],
+    }
+    assert _create(scoped, package, "malformed-package").status_code == 404
+    assert _create(scoped, run, "malformed-run").status_code == 400
+    with job_db.read() as conn:
+        assert (
+            conn.execute("select count(*) as n from studio_agent_action_requests").fetchone()["n"]
+            == 0
+        )
+    assert _counts(job_db) == dict.fromkeys(_counts(job_db), 0)
+
+
 def test_concurrent_double_confirm_has_one_winner_and_one_revision(
     client, job_db, monkeypatch
 ) -> None:

@@ -246,6 +246,17 @@ server/app/
 | GET | `/skills/directories` | `list_skill_directories` | routes/skill_directories.py |
 | POST | `/skills/validate` | `validate_skill` | routes/skills.py |
 | GET | `/skills/tags` | `list_skill_tags` | routes/skills.py |
+| GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/release-manifest` | `get_target_release_manifest` | routes/studio_agent_action_requests.py |
+| GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/release-manifest/revisions` | `list_target_release_manifest_revisions` | routes/studio_agent_action_requests.py |
+| GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/packages/{package_id:int}` | `get_target_release_package` | routes/studio_agent_action_requests.py |
+| GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/packages/{package_id:int}/jobs` | `list_target_release_package_jobs` | routes/studio_agent_action_requests.py |
+| GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/packages/{package_id:int}/items` | `list_target_release_package_items` | routes/studio_agent_action_requests.py |
+| GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/runs/{run_id}/items` | `preview_target_run_expansion` | routes/studio_agent_action_requests.py |
+| GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/jobs/{job_id}/input-sources` | `get_target_job_input_sources` | routes/studio_agent_action_requests.py |
+| POST | `/studio-agent/tools/target-workspaces/{target_workspace_id}/action-requests` | `create_target_action_request` | routes/studio_agent_action_requests.py |
+| GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/action-requests/{request_id}` | `get_target_action_request` | routes/studio_agent_action_requests.py |
+| POST | `/studio-agent/action-requests/{request_id}/confirm` | `confirm_action_request` | routes/studio_agent_action_requests.py |
+| POST | `/studio-agent/action-requests/{request_id}/cancel` | `cancel_action_request` | routes/studio_agent_action_requests.py |
 | GET | `/studio-agent/tools/workspaces/{workspace_id}/agent-definitions` | `list_agent_definitions` | routes/studio_agent_catalog_read_tools.py |
 | GET | `/studio-agent/tools/workspaces/{workspace_id}/runtime-models` | `get_runtime_models` | routes/studio_agent_catalog_read_tools.py |
 | GET | `/studio-agent/tools/workspaces/{workspace_id}/agent-runtimes` | `get_agent_runtimes` | routes/studio_agent_catalog_read_tools.py |
@@ -630,6 +641,7 @@ server/app/
 | SkillValidateResponse | BaseModel | valid: bool, path: str, skill_key: str | None, error: str | None, tags: list[... | app/routes/skill_contracts.py |
 | SkillTagsResponse | BaseModel | path: str, tags: list[str], latest_tag: str | None | app/routes/skill_contracts.py |
 | SkillDirectoriesResponse | BaseModel | workspace_id: str, directories: list[str] | app/routes/skill_directories_contracts.py |
+| _StrictModel | BaseModel | — | app/routes/studio_agent_action_request_contracts.py |
 | StudioContextNode | BaseModel | key: str, capability: str | app/routes/studio_agent_context_contracts.py |
 | StudioContextEdge | BaseModel | source: str, target: str | app/routes/studio_agent_context_contracts.py |
 | StudioContextWorkflow | BaseModel | workflow_key: str, version: int, nodes: list[StudioContextNode], edges: list[... | app/routes/studio_agent_context_contracts.py |

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from urllib.parse import quote
 
 from server.app.services.materials import MaterialsService
 from server.app.services.run_batch_feeder import RunBatchFeeder
@@ -291,3 +292,83 @@ def test_shared_resource_switch_between_gates_keeps_parent_planning_and_jobs_on_
         assert pins[0]["manifest_hash"] == v1_manifest
     assert json.loads(str(job_db.get_run(run_id)["frozen_pins_json"])) == parent_freeze
     assert json.loads(str(planning_run["frozen_pins_json"])) == parent_freeze
+
+
+def test_run_create_recovery_after_resource_switch_reuses_original_parent(
+    client, monkeypatch
+) -> None:
+    job_db, _settings, storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    materials = MaterialsService(job_db, storage)
+    shared = SharedResourcesService(job_db, storage)
+    source_material = ready_material(materials, storage, SOURCE, b"rules-v1", "rules-v1.txt")
+    resource = create_resource(shared, SOURCE, "material", source_material)
+    resource_id = str(resource["id"])
+    shared.share(SOURCE, resource_id, target_workspace_id=TARGET, actor_id="owner")
+    second_material = ready_material(materials, storage, SOURCE, b"rules-v2", "rules-v2.txt")
+    shared.create_version(
+        SOURCE,
+        resource_id,
+        source_type="material",
+        source_id=second_material,
+        idempotency_key="action-recovery-create-v2",
+        created_by="owner",
+    )
+    publish_expansion_workflow(job_db, TARGET, shared_resource_id=resource_id)
+    request = _create(
+        scoped,
+        {"kind": "run_create", "items": [manifest_item(receipt, jobs)]},
+        "run-create-resource-recovery",
+    ).json()["request"]
+    app_db = client.app.state.job_db
+    original = app_db.resolve_studio_agent_action_request
+
+    def crash_resolve(*args, **kwargs):
+        raise RuntimeError("simulated post-planning resource-switch crash")
+
+    monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", crash_resolve)
+    try:
+        _confirm(client, request)
+    except RuntimeError as exc:
+        assert str(exc) == "simulated post-planning resource-switch crash"
+    else:
+        raise AssertionError("post-planning crash was not injected")
+    before_run_ids = {row["id"] for row in job_db.list_runs(TARGET, 100)}
+    assert len(before_run_ids) == 2
+    shared.select_version(TARGET, resource_id, version=2, expected_revision=1, actor_id="editor")
+    monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", original)
+    with job_db.write() as conn:
+        conn.execute(
+            "update studio_agent_action_requests"
+            " set claim_expires_at=current_timestamp - interval '1 second' where id=%s",
+            (request["id"],),
+        )
+
+    recovered = _confirm(client, request)
+
+    assert recovered.status_code == 200, recovered.text
+    result = recovered.json()["request"]["result"]
+    assert result["run_id"] in before_run_ids
+    assert {row["id"] for row in job_db.list_runs(TARGET, 100)} == before_run_ids
+    batch = job_db.get_run_batch(result["run_id"])
+    parent_freeze = json.loads(str(job_db.get_run(result["run_id"])["frozen_pins_json"]))
+    assert parent_freeze["shared_resources"]["pins"][0]["version"] == 1
+    assert (
+        json.loads(str(job_db.get_run(str(batch["planning_run_id"]))["frozen_pins_json"]))
+        == parent_freeze
+    )
+
+
+def test_preview_and_lineage_malformed_ids_are_404_not_data_errors(client, job_db) -> None:
+    job_db.create_workspace(TARGET, workspace_id=TARGET)
+    admin_id = str(job_db.get_user_credentials("admin")["id"])
+    scoped = _scoped(client, job_db, admin_id)
+    malformed = quote("bad\x00id", safe="")
+    preview = scoped.get(
+        f"/api/studio-agent/tools/target-workspaces/{TARGET}/runs/{malformed}/items"
+    )
+    lineage = scoped.get(
+        f"/api/studio-agent/tools/target-workspaces/{TARGET}/jobs/{malformed}/input-sources"
+    )
+    assert preview.status_code == lineage.status_code == 404
+    assert "DataError" not in preview.text + lineage.text
+    assert "500" not in preview.text + lineage.text

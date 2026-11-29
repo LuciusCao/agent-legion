@@ -1002,6 +1002,9 @@ invariants:
         target: tests/routes/test_studio_agent_cross_workspace_release.py
         gate: quick
       - kind: integration
+        target: tests/routes/test_studio_agent_cross_workspace_release.py
+        gate: full
+      - kind: integration
         target: tests/services/studio_agent_action_requests/test_run_double_gate.py
         gate: quick
       - kind: contract
