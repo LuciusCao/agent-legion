@@ -8,6 +8,8 @@ from urllib.parse import quote
 from server.app.services.materials import MaterialsService
 from server.app.services.run_batch_feeder import RunBatchFeeder
 from server.app.services.shared_resources.service import SharedResourcesService
+from server.app.services.workflow_revisions import WorkflowRevisionService
+from server.app.workflows.definition import workflow_definition_from_dict
 from tests.fakes.storage import FakeObjectStorage
 from tests.routes.shared_resources.helpers import create_user
 from tests.routes.test_studio_agent_action_requests import _confirm, _scoped
@@ -49,6 +51,25 @@ def _setup(client, monkeypatch):
     admin_id = str(job_db.get_user_credentials("admin")["id"])
     scoped = _scoped(client, job_db, admin_id)
     return job_db, settings, storage, receipt, jobs, scoped
+
+
+def _publish_plain_shared_workflow(job_db, resource_id: str) -> None:
+    raw = {
+        "key": TARGET,
+        "label": TARGET,
+        "nodes": {
+            "start": {"type": "start", "accepted_item_types": ["material"]},
+            "prepare": {
+                "type": "code",
+                "outputs": ["run_items.json"],
+                "shared_resources": [resource_id],
+            },
+        },
+        "edges": [{"source": "start", "target": "prepare"}],
+    }
+    WorkflowRevisionService(job_db).publish_workspace_revision(
+        TARGET, workflow_definition_from_dict(raw)
+    )
 
 
 def _target_job_count(job_db) -> int:
@@ -356,6 +377,66 @@ def test_run_create_recovery_after_resource_switch_reuses_original_parent(
         json.loads(str(job_db.get_run(str(batch["planning_run_id"]))["frozen_pins_json"]))
         == parent_freeze
     )
+
+
+def test_sync_run_create_recovery_uses_precomputed_identity_after_resource_switch(
+    client, monkeypatch
+) -> None:
+    job_db, _settings, storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    materials = MaterialsService(job_db, storage)
+    shared = SharedResourcesService(job_db, storage)
+    source_material = ready_material(materials, storage, SOURCE, b"rules-v1", "rules-v1.txt")
+    resource = create_resource(shared, SOURCE, "material", source_material)
+    resource_id = str(resource["id"])
+    shared.share(SOURCE, resource_id, target_workspace_id=TARGET, actor_id="owner")
+    second_material = ready_material(materials, storage, SOURCE, b"rules-v2", "rules-v2.txt")
+    shared.create_version(
+        SOURCE,
+        resource_id,
+        source_type="material",
+        source_id=second_material,
+        idempotency_key="action-sync-recovery-create-v2",
+        created_by="owner",
+    )
+    _publish_plain_shared_workflow(job_db, resource_id)
+    request = _create(
+        scoped,
+        {"kind": "run_create", "items": [manifest_item(receipt, jobs)]},
+        "sync-run-create-recovery",
+    ).json()["request"]
+    app_db = client.app.state.job_db
+    original = app_db.resolve_studio_agent_action_request
+
+    def crash_resolve(*args, **kwargs):
+        raise RuntimeError("simulated post-sync-run crash")
+
+    monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", crash_resolve)
+    try:
+        _confirm(client, request)
+    except RuntimeError as exc:
+        assert str(exc) == "simulated post-sync-run crash"
+    else:
+        raise AssertionError("post-sync-run crash was not injected")
+    before_run_ids = {row["id"] for row in job_db.list_runs(TARGET, 100)}
+    assert len(before_run_ids) == 1
+    assert _target_job_count(job_db) == 1
+    shared.select_version(TARGET, resource_id, version=2, expected_revision=1, actor_id="editor")
+    monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", original)
+    with job_db.write() as conn:
+        conn.execute(
+            "update studio_agent_action_requests"
+            " set claim_expires_at=current_timestamp - interval '1 second' where id=%s",
+            (request["id"],),
+        )
+
+    recovered = _confirm(client, request)
+
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["request"]["result"]["run_id"] in before_run_ids
+    assert {row["id"] for row in job_db.list_runs(TARGET, 100)} == before_run_ids
+    assert _target_job_count(job_db) == 1
+    run = job_db.get_run(recovered.json()["request"]["result"]["run_id"])
+    assert json.loads(str(run["frozen_pins_json"]))["shared_resources"]["pins"][0]["version"] == 1
 
 
 def test_preview_and_lineage_malformed_ids_are_404_not_data_errors(client, job_db) -> None:

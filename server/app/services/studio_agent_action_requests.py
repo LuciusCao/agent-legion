@@ -28,6 +28,7 @@ from server.app.services.job_artifact_names import (
 from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
 from server.app.services.studio_agent_cross_workspace_reads import has_control_characters
 from server.app.services.studio_agent_release_reads import StudioAgentReleaseReads
+from server.app.services.studio_agent_run_requests import StudioAgentRunRequests
 from server.app.services.workspace_release_manifests import WorkspaceReleaseManifestsService
 
 logger = logging.getLogger(__name__)
@@ -46,15 +47,6 @@ def _payload_hash(target_workspace_id: str, action: dict[str, Any]) -> str:
         separators=(",", ":"),
     ).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
-
-
-def _run_result(run: dict[str, Any], batch: dict[str, Any] | None) -> dict[str, Any]:
-    return {
-        "run_id": str(run["id"]),
-        "run_status": str(run["status"]),
-        "batch_status": str(batch["status"]) if batch is not None else None,
-        "items_total": int(batch["items_total"]) if batch is not None else None,
-    }
 
 
 @contextmanager
@@ -92,10 +84,10 @@ class StudioAgentActionRequestsService:
     ) -> None:
         self._job_db = job_db
         self._job_packages = job_packages
-        self._run_service = run_service
         self._package_shares = package_shares
         self._action_validator = action_validator
         self._reads = StudioAgentReleaseReads(job_db, job_packages, run_service)
+        self._runs = StudioAgentRunRequests(job_db, run_service)
 
     def _canonical_action(self, value: Any) -> tuple[dict[str, Any], str]:
         action = self._action_validator(value).model_dump(
@@ -254,7 +246,7 @@ class StudioAgentActionRequestsService:
             if actual_hash != action["expected_package_manifest_hash"]:
                 raise ConflictError("Package is not shareable or its manifest hash changed")
         elif kind == "run_expansion_resume":
-            self._resume_result(target_workspace_id, action, allow_resumed=False)
+            self._runs.resume_result(target_workspace_id, action, allow_resumed=False)
 
     def _prepared_result(
         self, row: dict[str, Any], action: dict[str, Any]
@@ -310,16 +302,9 @@ class StudioAgentActionRequestsService:
             if actual_hash != action["expected_package_manifest_hash"]:
                 raise ConflictError("Package is not shareable or its manifest hash changed")
         elif kind == "run_create":
-            batch = self._job_db.get_studio_agent_run_batch_by_created_by(
-                target, self._created_by(row)
-            )
-            if batch is not None:
-                run = self._job_db.get_run(str(batch["run_id"]))
-                if run is None or str(run["workspace_id"]) != target:
-                    raise ConflictError("Confirmed run identity is no longer valid")
-                return _run_result(run, batch)
+            return self._runs.prepare(row, action)
         elif kind == "run_expansion_resume":
-            return self._resume_result(target, action, allow_resumed=True)
+            return self._runs.resume_result(target, action, allow_resumed=True)
         return None
 
     @staticmethod
@@ -395,51 +380,10 @@ class StudioAgentActionRequestsService:
                 "share_status": str(receipt["status"]),
             }
         if kind == "run_create":
-            items = list(action["items"])
-            create = (
-                self._run_service.create_run_async
-                if action.get("mode") == "async"
-                else self._run_service.create_run
-            )
-            response = create(target, workflow_key=target, items=items, created_by=created_by)
-            return _run_result(response["run"], response.get("batch"))
+            return self._runs.create(row, action)
         if kind == "run_expansion_resume":
-            response = self._run_service.resume_run_batch(target, str(action["run_id"]))
-            return _run_result(response["run"], response["batch"])
+            return self._runs.resume(row, action)
         raise InvalidOperationError("Unsupported action request kind")
-
-    def _resume_result(
-        self, target: str, action: dict[str, Any], *, allow_resumed: bool
-    ) -> dict[str, Any] | None:
-        if has_control_characters(str(action["run_id"])):
-            raise NotFoundError("Run expansion not found")
-        run = self._job_db.get_run(str(action["run_id"]))
-        batch = self._job_db.get_run_batch(str(action["run_id"]))
-        if (
-            run is None
-            or str(run["workspace_id"]) != target
-            or batch is None
-            or not batch.get("planning_run_id")
-        ):
-            raise NotFoundError("Run expansion not found")
-        spec = json.loads(str(batch["target_spec_json"]))
-        artifact = spec.get("planning_artifact") or {}
-        items = spec.get("expanded_items") or []
-        binding_ok = (
-            artifact.get("content_hash") == action["planning_content_hash"]
-            and int(batch["items_total"]) == int(action["items_total"])
-            and len(items) == int(action["items_total"])
-        )
-        if not binding_ok:
-            raise ConflictError("Run expansion planning content hash or item count changed")
-        if (
-            batch["status"] == "awaiting_confirmation"
-            and spec.get("phase") == "awaiting_confirmation"
-        ):
-            return None
-        if allow_resumed and spec.get("phase") == "feeding":
-            return _run_result(run, batch)
-        raise ConflictError("Run expansion is not awaiting confirmation")
 
     def confirm(self, request_id: str, payload: Any, user: dict[str, Any]) -> dict[str, Any]:
         row = self._get(request_id)

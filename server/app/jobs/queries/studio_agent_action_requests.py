@@ -185,6 +185,18 @@ class StudioAgentActionRequestQueriesMixin(StudioAgentWorkspaceRoleQueriesMixin)
             ).fetchone()
             return ("claimed", _row(row)) if row is not None else ("conflict", current)
 
+    def bind_studio_agent_action_run(
+        self, request_id: str, claim_token: str, run_id: str
+    ) -> dict[str, Any] | None:
+        with self.write() as conn:
+            row = conn.execute(
+                "update studio_agent_action_requests set result_json=%s"
+                " where id=%s and status='confirming' and claim_token=%s"
+                f" returning {_COLUMNS}",
+                (json.dumps({"run_id": run_id}, sort_keys=True), request_id, claim_token),
+            ).fetchone()
+        return _row(row)
+
     def heartbeat_studio_agent_action_request(self, request_id: str, claim_token: str) -> bool:
         with self.write() as conn:
             cursor = conn.execute(
