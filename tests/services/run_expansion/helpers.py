@@ -217,3 +217,93 @@ def upload_planning_artifact(
 def create_plain_job(job_db: Any, workspace_id: str, source_id: str) -> dict[str, Any]:
     set_manifest(job_db, workspace_id, ["result.json"])
     return create_job(job_db, workspace_id, source_id, status="queued")
+
+
+def create_visible_expansion_job(
+    job_db: Any, workspace_id: str, revision: dict[str, Any], source_id: str
+) -> dict[str, Any]:
+    return job_db.create_job(
+        workflow_key=workspace_id,
+        source_type="bundle",
+        source_id=source_id,
+        run_id="",
+        title=source_id,
+        node_keys=["consume"],
+        workspace_id=workspace_id,
+        workflow_revision_id=str(revision["id"]),
+        workflow_version=int(revision["version"]),
+        workflow_definition_hash=str(revision["definition_hash"]),
+        workflow_definition_snapshot_json=str(revision["definition_json"]),
+    )
+
+
+def fail_expansion_node(
+    job_db: Any,
+    job: dict[str, Any],
+    node_key: str,
+    error_message: str,
+    *,
+    category: str = "technical",
+) -> dict[str, Any]:
+    run = job_db.start_node_run(
+        str(job["id"]), node_key, ["cmd"], f"logs/{job['id']}-{node_key}.log"
+    )
+    assert run is not None
+    with job_db.write() as conn:
+        conn.execute(
+            "update node_runs set status='failed', error_message=%s,"
+            " failure_category=%s, failure_detail='injected', finished_at=current_timestamp"
+            " where id=%s",
+            (error_message, category, run["id"]),
+        )
+        conn.execute(
+            "update job_nodes set status='failed', error_message=%s"
+            " where job_id=%s and node_key=%s",
+            (error_message, job["id"], node_key),
+        )
+        conn.execute("update jobs set status='failed' where id=%s", (job["id"],))
+    return run
+
+
+def seed_failed_expansion_pair(
+    job_db: Any,
+    settings: Any,
+    storage: FakeObjectStorage,
+    *,
+    source_workspace_id: str,
+    target_workspace_id: str,
+) -> dict[str, Any]:
+    receipt, source_jobs = seed_share(
+        job_db,
+        settings,
+        storage,
+        source_workspace_id=source_workspace_id,
+        target_workspace_id=target_workspace_id,
+    )
+    revision = publish_expansion_workflow(job_db, target_workspace_id)
+    service = expansion_service(job_db, settings, storage)
+    accepted = service.create_run_async(
+        target_workspace_id,
+        workflow_key=target_workspace_id,
+        items=[manifest_item(receipt, source_jobs)],
+        created_by="user:test",
+    )
+    batch = job_db.get_run_batch(accepted["run"]["id"])
+    planning = job_db.get_job(str(batch["planning_job_id"]))
+    ordinary = create_visible_expansion_job(
+        job_db, target_workspace_id, revision, "ordinary-failed-target"
+    )
+    planning_run = fail_expansion_node(
+        job_db, planning, "prepare", "review planning failure marker"
+    )
+    fail_expansion_node(job_db, ordinary, "consume", "ordinary visible failure")
+    return {
+        "service": service,
+        "receipt": receipt,
+        "source_jobs": source_jobs,
+        "revision": revision,
+        "accepted": accepted,
+        "planning": planning,
+        "planning_node_run": planning_run,
+        "ordinary": ordinary,
+    }

@@ -60,6 +60,17 @@ def list_internal_planning_job_ids(job_db: Any, job_ids: Sequence[str]) -> list[
     return internal
 
 
+def internal_planning_job_status_rows(job_db: Any, workspace_id: str) -> list[Any]:
+    with job_db._connect_read() as conn:
+        rows = conn.execute(
+            "select jobs.status, count(*) as cnt from jobs join runs on runs.id=jobs.run_id"
+            " where jobs.workspace_id=%s and runs.source_kind='run_expansion_planning'"
+            " group by jobs.status",
+            (workspace_id,),
+        ).fetchall()
+    return list(rows)
+
+
 def visible_explicit_job_ids(job_db: Any, job_ids: Sequence[str]) -> list[str]:
     ids = list(job_ids)
     internal = set(list_internal_planning_job_ids(job_db, ids))

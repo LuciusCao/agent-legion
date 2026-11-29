@@ -200,8 +200,11 @@ receipt、source package/job/artifact、普通 bundle 与 material provenance �
 - 原 run 仍只有一条 `run_batches` 行，不引入 RunPlan、planning 列表或新的用户资源。
   内部 planning run 使用 `source_kind=run_expansion_planning`，普通 runs 列表将其过滤；
   planning job 同样从普通 Jobs 列表、snapshot、facets、统计与事件 patch 中排除，直接详情、
-  产物、日志、input-sources 与操作路由统一 404，显式/筛选批量选择也不能变更它。scheduler、
-  feeder 与内部 artifact 核查继续走原始 `get_job` 或显式 `include_internal=True`。
+  产物、日志、input-sources 与操作路由统一 404，显式/筛选批量选择也不能变更它；failed-node-runs、
+  Studio recent-failures、DAG node counts 及 rerun-by-failure 初始页/流式续页同样隐藏。
+  原始空 ids 且无 filter 才表示「全部可见失败 jobs」；显式 ids/filter 经可见性过滤为空只能 no-op，
+  不得回退成全量选择，planning id 也不冻结进 async operation。scheduler、feeder 与内部 artifact
+  核查继续走原始 `get_job` 或显式 `include_internal=True`。
   planning job 使用同一 frozen revision/config/code，以 `until_node` 执行声明节点；
   execution mode 在 `create_jobs_bulk` 的 INSERT 内原子确定，不存在先 full 后切换的调度窗口。
 - planning 阶段为 `planning → running（单 tick）→ awaiting_confirmation`；目标节点以

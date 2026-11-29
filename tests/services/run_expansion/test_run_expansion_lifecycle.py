@@ -5,19 +5,33 @@ import json
 
 import pytest
 
+from server.app.jobs.queries.job_filtering import JobListFilter
+from server.app.services.job_batch_operations import (
+    BatchOpsExecutors,
+    JobBatchOpsFeeder,
+    dispatch_rerun_by_failure,
+)
 from server.app.services.job_errors import ConflictError, NotFoundError
+from server.app.services.job_packages import JobPackageService
+from server.app.services.job_service_factory import JobServices
 from server.app.services.node_codes import NodeCodeService
 from server.app.services.run_batch_feeder import RunBatchFeeder
 from server.app.services.run_expansion import PlanningRetryError
+from server.app.services.workspace_execution_configuration import (
+    WorkspaceExecutionConfigurationService,
+)
 from tests.fakes.storage import FakeObjectStorage
 from tests.services.run_expansion.helpers import (
     complete_planning_with_items,
+    create_visible_expansion_job,
     drain_feeder,
     expansion_service,
+    fail_expansion_node,
     input_sources,
     manifest_item,
     preview_items,
     publish_expansion_workflow,
+    seed_failed_expansion_pair,
     seed_share,
     source_rows,
     upload_planning_artifact,
@@ -416,3 +430,145 @@ def test_deterministic_lineage_conflict_never_completes_or_advances(
     job = _run_jobs(job_db, run_id)[0]
     assert source_rows(job_db, job["id"]) == []
     assert feeder.consume_once() is False
+
+
+def _batch_ops_feeder(job_db, settings) -> JobBatchOpsFeeder:
+    services = JobServices(
+        job_db,
+        settings,
+        WorkspaceExecutionConfigurationService(job_db, settings),
+        None,
+        None,
+    )
+    return JobBatchOpsFeeder(
+        job_db,
+        settings,
+        BatchOpsExecutors(
+            rerun=services.rerun,
+            deletion=services.deletion,
+            execution=services.execution,
+            pause=services.pause,
+            upgrade=services.workflow_upgrade,
+            packages=JobPackageService(job_db, settings),
+            approvals=services.approvals,
+        ),
+    )
+
+
+def _assert_failed_generation_zero(job_db, *jobs) -> None:
+    for job in jobs:
+        current = job_db.get_job(str(job["id"]))
+        assert current["status"] == "failed"
+        assert current["execution_generation"] == 0
+
+
+@pytest.mark.parametrize("selection_kind", ["planning_ids", "planning_filter", "mixed_ids"])
+def test_async_failure_selection_never_expands_explicit_empty_or_freezes_planning(
+    job_db, settings, monkeypatch, selection_kind
+) -> None:
+    monkeypatch.setattr(
+        "server.app.services.job_batch_operations.service.BATCH_OPS_ASYNC_THRESHOLD", 0
+    )
+    pair = seed_failed_expansion_pair(
+        job_db,
+        settings,
+        FakeObjectStorage(),
+        source_workspace_id="r4-async-source",
+        target_workspace_id="r4-async-target",
+    )
+    planning = pair["planning"]
+    ordinary = pair["ordinary"]
+    job_ids = {
+        "planning_ids": [planning["id"]],
+        "planning_filter": [],
+        "mixed_ids": [planning["id"], ordinary["id"]],
+    }[selection_kind]
+    job_filter = (
+        JobListFilter(run_id=str(planning["run_id"]))
+        if selection_kind == "planning_filter"
+        else None
+    )
+
+    ids, operation = dispatch_rerun_by_failure(
+        job_db,
+        "r4-async-target",
+        category="technical",
+        strategy="rerun_self",
+        from_node_key=None,
+        job_ids=job_ids,
+        job_filter=job_filter,
+        exclude_ids=(),
+        created_by="user:test",
+    )
+
+    if selection_kind != "mixed_ids":
+        assert ids == []
+        assert operation is None
+        _assert_failed_generation_zero(job_db, planning, ordinary)
+        return
+
+    assert ids == [ordinary["id"]]
+    assert operation is not None
+    assert planning["id"] not in str(operation["target_spec_json"])
+    feeder = _batch_ops_feeder(job_db, settings)
+    for _ in range(20):
+        if not feeder.consume_once():
+            break
+    results = job_db.list_job_batch_operation_results_page(str(operation["id"]), limit=100)
+    assert [row["job_id"] for row in results] == [ordinary["id"]]
+    assert json.loads(str(results[0]["payload_json"]))["status"] == "succeeded"
+    assert job_db.get_job(ordinary["id"])["status"] == "queued"
+    assert job_db.get_job(ordinary["id"])["execution_generation"] == 1
+    _assert_failed_generation_zero(job_db, planning)
+
+
+def test_failure_stream_initial_and_continuation_pages_exclude_planning(
+    job_db, settings, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        "server.app.services.job_batch_operations.service.BATCH_OPS_ASYNC_THRESHOLD", 0
+    )
+    monkeypatch.setattr(
+        "server.app.services.job_batch_operations.feeder.JOB_BATCH_OPS_CHUNK_SIZE", 1
+    )
+    pair = seed_failed_expansion_pair(
+        job_db,
+        settings,
+        FakeObjectStorage(),
+        source_workspace_id="r4-stream-source",
+        target_workspace_id="r4-stream-target",
+    )
+    second = create_visible_expansion_job(
+        job_db, "r4-stream-target", pair["revision"], "ordinary-failed-second"
+    )
+    fail_expansion_node(job_db, second, "consume", "ordinary second failure")
+    planning = pair["planning"]
+    expected = {pair["ordinary"]["id"], second["id"]}
+
+    ids, operation = dispatch_rerun_by_failure(
+        job_db,
+        "r4-stream-target",
+        category="technical",
+        strategy="rerun_self",
+        from_node_key=None,
+        job_ids=[],
+        job_filter=None,
+        exclude_ids=(),
+        created_by="user:test",
+    )
+    assert operation is not None
+    assert len(ids) == 1
+    assert set(ids) <= expected
+    assert planning["id"] not in ids
+    assert planning["id"] not in str(operation["target_spec_json"])
+
+    feeder = _batch_ops_feeder(job_db, settings)
+    assert feeder.consume_once() is True
+    continued = job_db.get_job_batch_operation(str(operation["id"]))
+    assert planning["id"] not in str(continued["target_spec_json"])
+    for _ in range(20):
+        if not feeder.consume_once():
+            break
+    results = job_db.list_job_batch_operation_results_page(str(operation["id"]), limit=100)
+    assert {str(row["job_id"]) for row in results} == expected
+    assert all(str(row["job_id"]) != planning["id"] for row in results)

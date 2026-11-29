@@ -13,6 +13,7 @@ from server.app.jobs.queries.job_batch_operations import (
     KINDS_DEDUP_SELECTION,
 )
 from server.app.jobs.queries.job_filtering import JobListFilter
+from server.app.jobs.queries.job_visibility import visible_explicit_job_ids
 from server.app.services.job_batch_operations.packages import (
     create_operation,
     retry_parameters,
@@ -80,13 +81,16 @@ def prepare_failure_selection(
     exclude_ids: Collection[str],
     threshold: int,
 ) -> tuple[list[str], dict[str, Any] | None]:
-    ids = list(job_ids)
+    selection_specified = bool(job_ids) or job_filter is not None
+    ids = visible_explicit_job_ids(job_db, job_ids)
     if job_filter is not None:
         ids, stream = _prepare_filter(job_db, workspace_id, job_filter, exclude_ids, threshold)
         if ids:
             return ids, stream
     if ids:
         return ids, None
+    if selection_specified:
+        return [], None
     return _prepare_failures(job_db, workspace_id, category, threshold)
 
 

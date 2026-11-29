@@ -15,6 +15,7 @@ from tests.services.run_expansion.helpers import (
     drain_feeder,
     manifest_item,
     publish_expansion_workflow,
+    seed_failed_expansion_pair,
     seed_share,
 )
 
@@ -292,3 +293,80 @@ def test_planning_job_is_hidden_from_unfiltered_job_surfaces_and_operations(
     assert job_db.list_jobs_by_ids("visibility-target", [planning_id]) == []
     internal = job_db.list_jobs_by_ids("visibility-target", [planning_id], include_internal=True)
     assert [job["id"] for job in internal] == [planning_id]
+
+
+@pytest.mark.parametrize("selection_kind", ["planning_ids", "planning_filter", "mixed_ids"])
+def test_rerun_by_failure_explicit_empty_selection_is_noop(client, selection_kind) -> None:
+    job_db = client.app.state.job_db
+    pair = seed_failed_expansion_pair(
+        job_db,
+        client.app.state.settings,
+        FakeObjectStorage(),
+        source_workspace_id="r4-http-source",
+        target_workspace_id="r4-http-target",
+    )
+    planning = pair["planning"]
+    ordinary = pair["ordinary"]
+    payload = {
+        "category": "technical",
+        "strategy": "rerun_self",
+        "job_ids": {
+            "planning_ids": [planning["id"]],
+            "planning_filter": [],
+            "mixed_ids": [planning["id"], ordinary["id"]],
+        }[selection_kind],
+    }
+    if selection_kind == "planning_filter":
+        payload["filter"] = {"search": planning["id"]}
+
+    response = client.post("/api/workspaces/r4-http-target/jobs/rerun-by-failure", json=payload)
+    assert response.status_code == 200, response.text
+    if selection_kind == "mixed_ids":
+        results = response.json()["results"]
+        assert [row["job_id"] for row in results] == [ordinary["id"]]
+        assert results[0]["status"] == "succeeded"
+        assert job_db.get_job(ordinary["id"])["status"] == "queued"
+        assert job_db.get_job(ordinary["id"])["execution_generation"] == 1
+    else:
+        assert response.json()["results"] == []
+        assert job_db.get_job(ordinary["id"])["status"] == "failed"
+        assert job_db.get_job(ordinary["id"])["execution_generation"] == 0
+    assert job_db.get_job(planning["id"])["status"] == "failed"
+    assert job_db.get_job(planning["id"])["execution_generation"] == 0
+
+
+def test_failed_planning_is_hidden_from_failure_views_studio_and_dag(client) -> None:
+    job_db = client.app.state.job_db
+    pair = seed_failed_expansion_pair(
+        job_db,
+        client.app.state.settings,
+        FakeObjectStorage(),
+        source_workspace_id="r4-views-source",
+        target_workspace_id="r4-views-target",
+    )
+    planning = pair["planning"]
+    ordinary = pair["ordinary"]
+
+    failures = client.get("/api/workspaces/r4-views-target/failed-node-runs?category=technical")
+    assert failures.status_code == 200, failures.text
+    assert [row["job_id"] for row in failures.json()["runs"]] == [ordinary["id"]]
+    assert "review planning failure marker" not in failures.text
+
+    studio = StudioAgentJobToolsService(job_db, client.app.state.settings)
+    assert studio._recent_failures("r4-views-target", "prepare", exclude_job="") == []
+    visible = studio._recent_failures("r4-views-target", "consume", exclude_job="")
+    assert [row["job_id"] for row in visible] == [ordinary["id"]]
+    assert visible[0]["error_message"] == "ordinary visible failure"
+
+    dag = client.get("/api/workspaces/r4-views-target/dag")
+    assert dag.status_code == 200, dag.text
+    nodes = {node["key"]: node for node in dag.json()["nodes"]}
+    assert nodes["prepare"]["status_counts"]["failed"] == 0
+    assert nodes["consume"]["status_counts"]["failed"] == 1
+
+    direct = client.get(f"/api/jobs/{planning['id']}/runs/{pair['planning_node_run']['id']}/log")
+    assert direct.status_code == 404
+    raw = job_db.get_node_run(planning["id"], pair["planning_node_run"]["id"])
+    assert raw["error_message"] == "review planning failure marker"
+    internal = job_db.list_jobs_by_ids("r4-views-target", [planning["id"]], include_internal=True)
+    assert [row["id"] for row in internal] == [planning["id"]]
