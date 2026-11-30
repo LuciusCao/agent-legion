@@ -209,6 +209,19 @@ def test_loopback_call_is_fully_async(monkeypatch) -> None:
     assert json.loads(text) == {"echo": True}
 
 
+def test_identity_probe_uses_auth_api_prefix(monkeypatch) -> None:
+    captured: dict = {}
+
+    def fake_request(method, url, json=None, headers=None, timeout=None):  # noqa: A002
+        captured["url"] = url
+        return _FakeResponse(200, {"user": {"role": "admin"}})
+
+    _patch_http_client(monkeypatch, fake_request)
+    text = asyncio.run(ToolClient(_CONFIG).call("GET", "/auth/me", api_prefix="/api"))
+    assert captured["url"] == "http://backend.test:9000/api/auth/me"
+    assert json.loads(text)["user"]["role"] == "admin"
+
+
 def test_get_active_workflow(recorded) -> None:
     server, calls = recorded
     _run_tool(server, "get_active_workflow", {"workspace_id": "ws-1"})

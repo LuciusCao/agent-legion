@@ -1,4 +1,4 @@
-"""Call-layer member restrictions for the in-app Studio MCP transport."""
+"""Member restrictions for MCP calls and transport-independent local staging."""
 
 from __future__ import annotations
 
@@ -35,6 +35,19 @@ _MEMBER_READ_TOOLS = AGENT_LEGION_MCP_TOOL_NAMES.difference(
     _MEMBER_AUTHORING_TOOLS, _MEMBER_REQUEST_TOOLS
 )
 _LOCAL_STAGING_ARGUMENTS = frozenset({"output_path", "files_path"})
+LOCAL_STAGING_MEMBER_ERROR = "Local staging is unavailable to workspace members"
+
+
+async def authorize_local_staging(client: Any) -> None:
+    """Require the token's freshly resolved, current global admin role."""
+    response = await client.call("GET", "/auth/me", api_prefix="/api")
+    try:
+        payload = json.loads(response)
+    except ValueError:
+        payload = None
+    user = payload.get("user") if isinstance(payload, dict) else None
+    if not isinstance(user, dict) or user.get("role") != "admin":
+        raise PermissionError(LOCAL_STAGING_MEMBER_ERROR)
 
 
 def member_tool_call_error(
@@ -70,7 +83,7 @@ def member_tool_call_error(
     if isinstance(arguments, dict) and any(
         arguments.get(key) is not None for key in _LOCAL_STAGING_ARGUMENTS
     ):
-        return 403, "Local staging is unavailable to workspace members"
+        return 403, LOCAL_STAGING_MEMBER_ERROR
     return None
 
 

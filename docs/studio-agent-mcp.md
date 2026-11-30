@@ -109,7 +109,7 @@ skill/shared 的路径导出使用后端 `for_edit=true` 编辑快照，不能�
 忽略未暂存的构建残留，提交只含本次声明的文件。
 
 路径只允许该 workspace 暂存目录内的普通 UTF-8 文件，禁止越界与链接。
-导出不会覆盖已有文件，读取后仍走原来的权限和内容校验；不会直接发布。普通 member 的 in-app MCP 调用层禁止 `output_path` 与 `files_path`，即使对应读取工具本身允许使用，也不能经本地 staging 绕过只读边界。
+导出不会覆盖已有文件，读取后仍走原来的权限和内容校验；不会直接发布。普通 member 的 in-app HTTP 调用层禁止 `output_path` 与 `files_path`；两种 transport 共用的 `local_files` 层还会在任何 `_export`、`_load_files` 或 `read_text` 前通过 `/api/auth/me` 重新解析当前用户，只有当前全局 admin 才能继续。因此 stdio 同样禁止 member 使用 `output_path`、`files_path`、`code_path`、`html_path` 和条目 `file_path`，admin 降级后遗留的未过期 token 也不能触达本地 staging；即使对应读取工具本身允许使用，也不能绕过只读边界。
 Skill 是增量更新，导出后只保留要提交的非共享映射文件；映射文件应通过
 共享材料工具修改其来源。共享材料仍需提交完整文件集，skill 已存在的 tag 仍返回冲突。远程 agent
 若无法访问 MCP 主机文件系统，应继续使用 inline 参数。完整操作顺序见
