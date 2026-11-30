@@ -215,7 +215,8 @@ receipt、source package/job/artifact、普通 bundle 与 material provenance �
   缺失 artifact 均为确定性 `failed`。
 - `run_items.json` 只接受 `{format: "agent-legion-run-items-v1", items: [...]}`。每个
   descriptor 只允许 `source_job_id`、可选 `params` 与可选 `title`；title 是 Unicode 非空、
-  最多 200 字符且不含 Cc 控制字符的展示元数据，缺省为 `source_job_id 末12位 + item 序号`。
+  最多 200 字符且不含 Cc 控制字符的展示元数据，缺省为 `source_job_id 末12位 + 全局 item 序号`；
+  legacy 缺 title 的 expanded_items 在 500/chunk 创建时也使用同一全局位置，preview 与 jobs.title 不漂移。
   title 冻结进 expanded_items 并同时出现在预览与最终 jobs.title，但不进入 client_token、job id、
   dedup、params 或 storage path，重复标题不是身份；planning_content_hash 覆盖 descriptor 原文。
   非空、去重、上限为

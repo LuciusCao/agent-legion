@@ -226,7 +226,7 @@ class RunBatchFeeder:
                 created_by=str(batch["created_by"] or ""),
                 default_filename=str(payload.get("text_default_filename") or ""),
             )
-        candidates = resolve_run_items(self.job_db, workspace_id, chunk)
+        candidates = resolve_run_items(self.job_db, workspace_id, chunk, start_index=start_index)
         fresh = self.pipeline.collect_fresh_candidates(workspace_id, candidates, pins_hash)
         if fresh:
             job_ids = self.pipeline.insert_jobs(

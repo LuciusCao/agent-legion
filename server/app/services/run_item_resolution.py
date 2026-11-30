@@ -38,7 +38,9 @@ def create_run_response(
     }
 
 
-def resolve_run_items(job_db: Any, workspace_id: str, items: list[dict[str, Any]]) -> list[dict]:
+def resolve_run_items(
+    job_db: Any, workspace_id: str, items: list[dict[str, Any]], *, start_index: int = 0
+) -> list[dict]:
     """Resolve items into job candidates, preserving item order.
 
     Error mapping per item type is the pre-chunking contract verbatim
@@ -69,7 +71,7 @@ def resolve_run_items(job_db: Any, workspace_id: str, items: list[dict[str, Any]
             bundle_id = str(item.get("bundle_id") or "").strip()
             if not bundle_id:
                 raise InvalidOperationError("bundle item requires bundle_id")
-            bundle_specs.append((index, item))
+            bundle_specs.append((index + start_index, item))
         elif item_type == "ref":
             connection_key = str(item.get("connection_key") or "").strip()
             external_id = str(item.get("external_id") or "").strip()
