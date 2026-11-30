@@ -6,7 +6,6 @@ from fastapi import APIRouter, Depends
 
 from ..auth.studio_authoring import require_studio_authoring
 from ..auth.workspace_access import require_job_workspace_access, require_workspace_access
-from ..services.package_shares import PackageSharesService
 from ..services.run_shared_resources import RunSharedResourcesService
 from ..services.shared_resources.service import SharedResourcesService
 from ..services.workspace_release_manifests import WorkspaceReleaseManifestsService
@@ -79,12 +78,7 @@ def assemble_router(deps: RouterDeps) -> APIRouter:
     router.include_router(create_infra_connections_router(deps.job_db))
     materials_service = deps.materials_service
     if materials_service is not None:
-        package_shares = PackageSharesService(
-            deps.job_db,
-            storage_provider=lambda: materials_service.storage,
-            records=getattr(deps.job_packages, "records", None),
-        )
-        router.include_router(create_package_shares_router(package_shares))
+        router.include_router(create_package_shares_router(deps))
     secured(create_packages_router(deps.job_db, deps.settings, deps.job_packages))
     secured(
         create_workspace_release_manifests_router(WorkspaceReleaseManifestsService(deps.job_db))

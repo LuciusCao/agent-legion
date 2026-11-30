@@ -14,6 +14,7 @@ from server.app.auth.workspace_access import (
     require_workspace_access,
     require_workspace_read_access,
 )
+from server.app.routes.deps import RouterDeps
 from server.app.routes.job_http import raise_job_http_error
 from server.app.routes.package_share_contracts import (
     MaterialProvenanceResponse,
@@ -43,8 +44,16 @@ def _mapped_errors(function: Callable[..., Any]) -> Callable[..., Any]:
     return wrapped
 
 
-def create_package_shares_router(service: PackageSharesService) -> APIRouter:
+def create_package_shares_router(deps: RouterDeps) -> APIRouter:
     """Mount outside secured(): source-read and target-write replace source-write."""
+    materials_service = deps.materials_service
+    if materials_service is None:
+        raise ValueError("package shares require a materials service")
+    service = PackageSharesService(
+        deps.job_db,
+        storage_provider=lambda: materials_service.storage,
+        records=getattr(deps.job_packages, "records", None),
+    )
     router = APIRouter(tags=["package-shares"])
 
     @router.post(
