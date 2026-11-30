@@ -655,6 +655,19 @@ def test_unknown_sync_acceptance_never_retargets_a_new_pin(client, monkeypatch) 
     recovered = _confirm(client, request)
 
     assert recovered.status_code == 409
+    current = job_db.get_studio_agent_action_request(request["id"])
+    assert current["status"] == "confirming"
+    cancelled = client.post(
+        f"/api/studio-agent/action-requests/{request['id']}/cancel",
+        json={
+            "expected_payload_hash": request["payload_hash"],
+            "expected_version": current["version"],
+        },
+    )
+    assert cancelled.status_code == 409, cancelled.text
+    _expire_action_lease(job_db, request["id"])
+    retried = _confirm(client, {**request, "version": current["version"]})
+    assert retried.status_code == 409, retried.text
     assert job_db.get_studio_agent_action_request(request["id"])["status"] == "confirming"
     with job_db.read() as conn:
         assert conn.execute("select count(*) as n from runs").fetchone()["n"] == initial_runs

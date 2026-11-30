@@ -7,6 +7,7 @@ from typing import Any
 
 from server.app.services.job_errors import ConflictError, NotFoundError
 from server.app.services.studio_agent_cross_workspace_reads import has_control_characters
+from server.app.services.studio_agent_run_preflight import preflight_run_submission
 
 
 def _result(run: dict[str, Any], batch: dict[str, Any] | None) -> dict[str, Any]:
@@ -31,7 +32,7 @@ class StudioAgentRunRequests:
     def _created_by(row: dict[str, Any]) -> str:
         return f"user:{row['confirmed_by']}:studio-agent-action:{row['id']}"
 
-    def prepare(self, row: dict[str, Any], _action: dict[str, Any]) -> dict[str, Any] | None:
+    def prepare(self, row: dict[str, Any], action: dict[str, Any]) -> dict[str, Any] | None:
         target = str(row["target_workspace_id"])
         batches = self._job_db.get_studio_agent_run_batches_by_created_by(
             target, self._created_by(row)
@@ -59,6 +60,7 @@ class StudioAgentRunRequests:
             raise UnknownRunAcceptanceError(
                 "Run acceptance outcome is unknown; refusing to derive another identity"
             )
+        preflight_run_submission(self._run_service, target, action)
         marked = self._job_db.mark_studio_agent_action_accepting(
             str(row["id"]), str(row["claim_token"])
         )
