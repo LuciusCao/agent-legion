@@ -2876,6 +2876,41 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/workspaces/{workspace_id}/release-manifest': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Workspace Release Manifest */
+    get: operations['get_workspace_release_manifest_api_workspaces__workspace_id__release_manifest_get']
+    /** Update Workspace Release Manifest */
+    put: operations['update_workspace_release_manifest_api_workspaces__workspace_id__release_manifest_put']
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/release-manifest/revisions': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** List Workspace Release Manifest Revisions */
+    get: operations['list_workspace_release_manifest_revisions_api_workspaces__workspace_id__release_manifest_revisions_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/workspaces/{workspace_id}/run-batches': {
     parameters: {
       query?: never
@@ -3089,6 +3124,23 @@ export interface paths {
     head?: never
     /** Update Workspace Settings Section */
     patch: operations['update_workspace_settings_section_api_workspaces__workspace_id__settings__section__patch']
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/shared-resource-run-confirmation': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Run Confirmation */
+    get: operations['get_run_confirmation_api_workspaces__workspace_id__shared_resource_run_confirmation_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
     trace?: never
   }
   '/api/workspaces/{workspace_id}/shared-resources': {
@@ -7349,6 +7401,31 @@ export interface components {
     SharedResourceResponse: {
       resource: components['schemas']['SharedResourceRecord']
     }
+    /** SharedResourceRunConfirmationNodeRecord */
+    SharedResourceRunConfirmationNodeRecord: {
+      /** Node Key */
+      node_key: string
+      /** Resource Ids */
+      resource_ids: string[]
+    }
+    /** SharedResourceRunConfirmationResourceRecord */
+    SharedResourceRunConfirmationResourceRecord: {
+      /** Access Status */
+      access_status: string
+      /** Name */
+      name: string
+      /** Resource Id */
+      resource_id: string
+      /** Version */
+      version: number | null
+    }
+    /** SharedResourceRunConfirmationResponse */
+    SharedResourceRunConfirmationResponse: {
+      /** Nodes */
+      nodes: components['schemas']['SharedResourceRunConfirmationNodeRecord'][]
+      /** Resources */
+      resources: components['schemas']['SharedResourceRunConfirmationResourceRecord'][]
+    }
     /** SharedResourceSelectionRecord */
     SharedResourceSelectionRecord: {
       /** Manifest Hash */
@@ -9507,6 +9584,8 @@ export interface components {
     WorkspaceRecord: {
       /** Created At */
       created_at: string
+      /** Current User Role */
+      current_user_role?: ('admin' | 'editor' | 'viewer') | null
       /** Default Entity */
       default_entity: string
       /** Description */
@@ -9529,6 +9608,45 @@ export interface components {
       resource_config_json: string
       /** Updated At */
       updated_at: string
+    }
+    /** WorkspaceReleaseManifestConflictDetail */
+    WorkspaceReleaseManifestConflictDetail: {
+      current_manifest: components['schemas']['WorkspaceReleaseManifestRecord']
+      /** Expected Revision */
+      expected_revision: number
+      /** Message */
+      message: string
+    }
+    /** WorkspaceReleaseManifestConflictResponse */
+    WorkspaceReleaseManifestConflictResponse: {
+      detail: components['schemas']['WorkspaceReleaseManifestConflictDetail']
+    }
+    /** WorkspaceReleaseManifestHistoryResponse */
+    WorkspaceReleaseManifestHistoryResponse: {
+      /** Revisions */
+      revisions: components['schemas']['WorkspaceReleaseManifestRecord'][]
+    }
+    /** WorkspaceReleaseManifestRecord */
+    WorkspaceReleaseManifestRecord: {
+      /** Artifact Names */
+      artifact_names: string[]
+      /** Created At */
+      created_at: string | null
+      /** Created By */
+      created_by: string
+      /** Manifest Hash */
+      manifest_hash: string
+      /** Revision */
+      revision: number
+      /** Workspace Id */
+      workspace_id: string
+    }
+    /** WorkspaceReleaseManifestUpdateRequest */
+    WorkspaceReleaseManifestUpdateRequest: {
+      /** Artifact Names */
+      artifact_names: string[]
+      /** Expected Revision */
+      expected_revision: number
     }
     /** WorkspaceResponse */
     WorkspaceResponse: {
@@ -15815,6 +15933,112 @@ export interface operations {
       }
     }
   }
+  get_workspace_release_manifest_api_workspaces__workspace_id__release_manifest_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['WorkspaceReleaseManifestRecord']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  update_workspace_release_manifest_api_workspaces__workspace_id__release_manifest_put: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['WorkspaceReleaseManifestUpdateRequest']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['WorkspaceReleaseManifestRecord']
+        }
+      }
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['WorkspaceReleaseManifestConflictResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  list_workspace_release_manifest_revisions_api_workspaces__workspace_id__release_manifest_revisions_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['WorkspaceReleaseManifestHistoryResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
   list_run_batches_api_workspaces__workspace_id__run_batches_get: {
     parameters: {
       query?: {
@@ -16271,6 +16495,37 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['WorkspaceSettingsResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  get_run_confirmation_api_workspaces__workspace_id__shared_resource_run_confirmation_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['SharedResourceRunConfirmationResponse']
         }
       }
       /** @description Validation Error */
