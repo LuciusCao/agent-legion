@@ -48,7 +48,6 @@ from server.app.services import run_batch, run_item_params
 from server.app.services.job_creation_pipeline import JobCreationPipeline
 from server.app.services.job_errors import InvalidOperationError, NotFoundError
 from server.app.services.run_batches.feeding_gate import batch_with_feeding_gate
-from server.app.services.run_expansion import visible_run_rows
 from server.app.services.run_item_resolution import create_run_response, resolve_run_items
 from server.app.services.run_text_items import is_text_item, materialize_text_items
 from server.app.settings import Settings
@@ -256,7 +255,7 @@ class RunService:
         return create_run_response(_run_record(run), job_ids, len(items))
 
     def list_runs(self, workspace_id: str, *, limit: int = 100) -> list[dict[str, Any]]:
-        return [_run_record(row) for row in visible_run_rows(self.job_db.list_runs(workspace_id, limit))]  # fmt: skip
+        return [_run_record(row) for row in self.job_db.list_runs(workspace_id, limit)]
 
     def get_run(self, workspace_id: str, run_id: str) -> dict[str, Any]:
         row = self.job_db.get_run(run_id)

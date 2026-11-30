@@ -49,7 +49,6 @@ if TYPE_CHECKING:
     from server.app.services.run_service import RunService
 
 ITEMS_SOURCE_KIND = "items"
-PLANNING_SOURCE_KIND = "run_expansion_planning"
 RUN_ITEMS_FORMAT = "agent-legion-run-items-v1"
 MAX_EXPANSION_ITEMS = 30000
 _WAITING_JOB_STATUSES = {"created", "queued", "running", "paused", "pending"}
@@ -104,10 +103,6 @@ def expansion_client_token(run_id: str, index: int, source_job_id: str) -> str:
 def _planning_client_token(planning_run_id: str, attempt: int) -> str:
     raw = f"{planning_run_id}\0{attempt}".encode()
     return "p" + hashlib.sha256(raw).hexdigest()[:63]
-
-
-def visible_run_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [row for row in rows if str(row.get("source_kind") or "") != PLANNING_SOURCE_KIND]
 
 
 def resume_expansion_batch(

@@ -198,7 +198,8 @@ receipt、source package/job/artifact、普通 bundle 与 material provenance �
 不接受任意 material/bundle id 作为展开描述符来源。
 
 - 原 run 仍只有一条 `run_batches` 行，不引入 RunPlan、planning 列表或新的用户资源。
-  内部 planning run 使用 `source_kind=run_expansion_planning`，普通 runs 列表将其过滤；
+  内部 planning run 使用 `source_kind=run_expansion_planning`，普通 runs 列表在 SQL `ORDER/LIMIT`
+  之前过滤，避免最新 limit 个 internal 挤出较老用户 run；内部读取显式 `include_internal=True`；
   planning job 同样从普通 Jobs 列表、snapshot、facets、统计与事件 patch 中排除，直接详情、
   产物、日志、input-sources 与操作路由统一 404，显式/筛选批量选择也不能变更它；failed-node-runs、
   Studio recent-failures、DAG node counts 及 rerun-by-failure 初始页/流式续页同样隐藏。
