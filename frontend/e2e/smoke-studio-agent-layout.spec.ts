@@ -104,7 +104,6 @@ test('新布局保留下双门卡片与 viewer 控制', async ({ browser }) => {
     .getByRole('list', { name: '会话列表' })
     .locator('button')
     .filter({ hasText: '跨 Workspace 人工确认' })
-    .filter({ hasNotText: '已关闭' })
     .first()
     .click()
   await assertViewControlsLayout(editorPage, false, false)

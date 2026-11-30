@@ -8,10 +8,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-from scripts.e2e._expansion_seed import AcceptanceApi, _bootstrap
+from scripts.e2e._expansion_seed import SOURCE_ID, AcceptanceApi, _bootstrap
+from scripts.e2e._expansion_seed import TARGET_ID as HOME_ID
 
-HOME_ID = "handoff_target"
-SOURCE_ID = "handoff_source"
 SHARE_TARGET_ID = "handoff_share_target"
 FAKE_AGENT = "acceptance-studio-agent"
 
@@ -209,3 +208,31 @@ def seed_studio_agent_environment(
         "request_payloads": requests,
         "editor_user_id": editor["id"],
     }
+
+
+def print_expansion_runtime(runtime: dict[str, Any], runtime_path: Path) -> None:
+    printable = {
+        "url": runtime["frontend_url"],
+        "backend_url": runtime["backend_url"],
+        "admin": runtime["admin"],
+        "viewer": runtime["viewer"],
+        **({"editor": runtime["editor"]} if runtime.get("editor") else {}),
+        **(
+            {
+                "studio": {
+                    "session_id": runtime["studio"]["session_id"],
+                    "requests": runtime["studio"]["requests"],
+                }
+            }
+            if runtime.get("studio")
+            else {}
+        ),
+        "workspaces": {
+            "source": runtime["seed"]["source_workspace_id"],
+            "target": runtime["seed"]["target_workspace_id"],
+        },
+        "run_id": runtime["seed"]["run_id"],
+        "prepared_items": runtime["seed"]["items_total"],
+        "runtime_file": str(runtime_path),
+    }
+    print(json.dumps(printable, ensure_ascii=False, indent=2))

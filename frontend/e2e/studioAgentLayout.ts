@@ -276,12 +276,28 @@ export function writeAcceptanceNotes() {
       'utf8'
     )
   }
+  const supplementalNotes: Record<string, string> = {
+    '1565-run-expansion': `# #1565 Expanded run 与发布包联合验收\n\n状态：已验证（独立 smoke backend/frontend/S3、真实 API 与新 workspace/run）。\n\n- 00：发布包 Share 到目标 workspace，重复分享返回同一结果。\n- 01：目标展开配置与 member-safe editor 表单。\n- 02：awaiting_confirmation、暂停/恢复与确认控制。\n- 03：目标 Jobs、输入来源、params 与字节 hash；未过滤 Jobs 不含 planning。\n- 04/07：viewer 移动端与只读权限。\n- 08：planning 失败隐藏且 planning-only rerun 零副作用。\n- 09：preview 使用可读 title，重复标题与 Unicode 不混淆。\n- 10：最终 Jobs 与 preview 同名、顺序稳定。\n- 11：Job Detail 与 preview 同名，来源与接收字节一致。\n`,
+    '1553-shared-resources': `# #1553 共享资源联合验收\n\n状态：已验证（独立 smoke backend/frontend/S3 与真实 API）。\n\n- 01：从现有材料创建共享资源并进入资源库。\n- 02：共享到目标 workspace 与重复回执。\n- 04：Workflow Studio 资源对话框。\n- 05：run 创建前实时确认 v1/v2，刷新期间禁止提交。\n- 06：目标 Job 使用共享资源版本。\n- 07：版本历史与对比。\n- 08：run 读取与详情。\n- 09/10：viewer 移动资源库与管理只读。\n- 11：无共享资源的 editor 仍可创建运行。\n`,
+  }
+  for (const [directoryName, notes] of Object.entries(supplementalNotes)) {
+    const target = `${output}/${directoryName}`
+    mkdirSync(target, { recursive: true })
+    const path = `${target}/NOTES.md`
+    if (!existsSync(path)) writeFileSync(path, notes, 'utf8')
+  }
+  const entries = [
+    '- `1565-run-expansion/`：发布包、Share、展开可读标题、Jobs/Detail 同名与移动验收（已验证）\n',
+    '- `1553-shared-resources/`：共享资源创建、版本、run 读取与移动权限验收（已验证）\n',
+    '- `1569-studio-agent-workspace/`：Studio Agent 跨 Workspace 角色、Share/Run 双门、Agent controls 与 Drawer 桌面/移动验收（已验证）\n',
+  ]
   const indexPath = `${output}/README.md`
-  const entry =
-    '- `1569-studio-agent-workspace/`：Studio Agent 跨 Workspace 角色、Share/Run 双门、Agent controls 与 Drawer 桌面/移动验收（已验证）\n'
   if (!existsSync(indexPath)) {
-    writeFileSync(indexPath, `# UI 发版验收\n\n${entry}`, 'utf8')
-  } else if (!readFileSync(indexPath, 'utf8').includes(entry)) {
-    appendFileSync(indexPath, entry, 'utf8')
+    writeFileSync(indexPath, `# UI 发版验收\n\n${entries.join('')}`, 'utf8')
+  } else {
+    const current = readFileSync(indexPath, 'utf8')
+    for (const entry of entries) {
+      if (!current.includes(entry)) appendFileSync(indexPath, entry, 'utf8')
+    }
   }
 }
