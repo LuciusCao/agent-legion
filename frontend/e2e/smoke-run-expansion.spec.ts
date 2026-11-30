@@ -16,6 +16,8 @@ type WorkspacePackageResponse =
   components['schemas']['WorkspacePackageResponse']
 type PackageShareResponse = components['schemas']['PackageShareResponse']
 type RunAcceptedResponse = components['schemas']['RunAcceptedResponse']
+type RunExpansionItemsResponse =
+  components['schemas']['RunExpansionItemsResponse']
 type JobInputSourcesResponse = components['schemas']['JobInputSourcesResponse']
 type WorkspaceReleaseManifestRecord =
   components['schemas']['WorkspaceReleaseManifestRecord']
@@ -81,6 +83,11 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
     await createTextJob(page, sourceId, 'beta.txt', 'Beta source bytes\n'),
   ]
   await Promise.all(sourceJobs.map((jobId) => waitForJobStatus(page, jobId)))
+  const sourceTitles = await Promise.all(
+    sourceJobs.map(
+      async (jobId) => (await waitForJobStatus(page, jobId)).job.title
+    )
+  )
   const manifestBefore = await page.request.get(
     `/api/workspaces/${sourceId}/release-manifest`
   )
@@ -204,6 +211,23 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
   await expect(runCard.getByText('共 6 条 · 等待确认')).toBeVisible()
   await expect(runCard.getByText(/准备内容 Hash [0-9a-f]{12}…/)).toBeVisible()
   await expect(runCard.getByText(sourceJobs[0]).first()).toBeVisible()
+  const previewResponse = await page.request.get(
+    `/api/workspaces/${targetId}/runs/${runId}/items?limit=100`
+  )
+  expect(previewResponse.ok()).toBeTruthy()
+  const previewBody =
+    (await previewResponse.json()) as RunExpansionItemsResponse
+  const previewItems = previewBody.items
+  expect(previewItems).toHaveLength(6)
+  const previewTitles = previewItems.map((item) => item.title)
+  expect(new Set(previewTitles).size).toBe(3)
+  for (const title of previewTitles) {
+    expect(title.length).toBeGreaterThan(0)
+    expect(title).not.toContain('handoff~')
+  }
+  expect(previewTitles[0]).toBe('第 1 项 · variant')
+  await expect(runCard.getByText(previewTitles[0]).first()).toBeVisible()
+  await capture(page, '09-preview-readable-titles-desktop')
   await capture(page, '02-awaiting-confirmation-desktop')
   await capture(
     page,
@@ -257,6 +281,11 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
   const frozenLineages: JobInputSourcesResponse[] = []
   for (const job of targetJobs) {
     const lineage = await inputSources(page, targetId, job.id)
+    const expectedTitle = previewItems[lineage.item_index!].title
+    expect(job.title).toBe(expectedTitle)
+    const detail = await page.request.get(`/api/jobs/${job.id}`)
+    expect(detail.ok()).toBeTruthy()
+    expect((await detail.json()).job.title).toBe(expectedTitle)
     const source = lineage.sources?.[0]
     expect(source).toBeTruthy()
     expect(source!.source_content_hash).toBe(source!.target_content_hash)
@@ -268,6 +297,18 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
     frozenLineages.push(lineage)
   }
   expect(seen.size).toBe(6)
+  expect(new Set(targetJobs.map((job) => job.title)).size).toBe(3)
+  expect(new Set(targetJobs.map((job) => job.id)).size).toBe(6)
+  expect(
+    await Promise.all(
+      sourceJobs.map(
+        async (jobId) => (await waitForJobStatus(page, jobId)).job.title
+      )
+    )
+  ).toEqual(sourceTitles)
+  await page.goto(`/workspaces/${targetId}`)
+  await expect(page.getByText(previewTitles[0]).first()).toBeVisible()
+  await capture(page, '10-final-job-titles-desktop')
 
   const rerun = await page.request.post(
     `/api/jobs/${sourceJobs[0]}/nodes/produce/rerun`,
@@ -286,6 +327,10 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
   }
 
   await page.goto(`/workspaces/${targetId}/jobs/${targetJobs[0].id}`)
+  await expect(
+    page.getByRole('heading', { name: targetJobs[0].title, exact: true })
+  ).toBeVisible()
+  await capture(page, '11-job-title-detail-desktop')
   await expect(page.getByRole('heading', { name: '输入与来源' })).toBeVisible()
   await expect(page.getByText('接收字节与来源一致').first()).toBeVisible()
   await capture(page, '03-job-input-sources-desktop')
@@ -475,6 +520,14 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
     `task-card-${editorAccepted.run.id}`
   )
   await expect(viewerRunCard.getByText('共 4 条 · 等待确认')).toBeVisible()
+  await expect(
+    viewerRunCard.getByText('第 2 项 · variant').first()
+  ).toBeVisible()
+  expect(
+    await viewerRunCard.evaluate(
+      (element) => element.scrollWidth <= element.clientWidth + 1
+    )
+  ).toBe(true)
   await expect(viewerRunCard.getByText(sourceJobs[0]).first()).toBeVisible()
   await expect(
     viewerRunCard.getByRole('button', { name: '确认并创建' })

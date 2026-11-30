@@ -54,8 +54,17 @@
   font-weight: 600;
 }
 
+.title {
+  min-width: 0;
+  color: #30343a;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 .sourceJob {
+  color: #6b7077;
   font-family: ui-monospace, monospace;
+  font-size: 11px;
   overflow-wrap: anywhere;
 }
 

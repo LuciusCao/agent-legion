@@ -107,6 +107,7 @@ describe('TaskCenterPage run expansion', () => {
           position: cursor + index,
           source_job_id: `source-${cursor + index}`,
           bundle_id: `hidden-bundle-${cursor + index}`,
+          title: `Readable ${cursor + index}`,
           params: { variant: index },
         })),
       } as never)
@@ -136,11 +137,13 @@ describe('TaskCenterPage run expansion', () => {
     expect(planning).toHaveTextContent('正在准备条目，完成后需确认')
     expect(awaiting).toHaveTextContent('待确认')
     expect(awaiting).toHaveTextContent('共 4 条 · 等待确认')
-    expect(await within(awaiting).findByText('source-0')).toBeInTheDocument()
+    expect(await within(awaiting).findByText('Readable 0')).toBeInTheDocument()
     expect(awaiting.textContent).not.toContain('hidden-bundle')
 
     fireEvent.click(within(awaiting).getByRole('button', { name: '下一页' }))
-    expect(await within(awaiting).findByText('source-3')).toBeInTheDocument()
+    expect(
+      await within(awaiting).findByText('来源 Job source-3')
+    ).toBeInTheDocument()
     fireEvent.click(
       within(awaiting).getByRole('button', { name: '确认并创建' })
     )
@@ -175,7 +178,7 @@ describe('TaskCenterPage run expansion', () => {
 
     const planning = await screen.findByTestId('task-card-run-planning')
     const awaiting = await screen.findByTestId('task-card-run-awaiting')
-    expect(await within(awaiting).findByText('source-0')).toBeInTheDocument()
+    expect(await within(awaiting).findByText('Readable 0')).toBeInTheDocument()
     expect(
       within(awaiting).queryByRole('button', { name: '确认并创建' })
     ).not.toBeInTheDocument()

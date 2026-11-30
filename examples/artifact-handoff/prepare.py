@@ -19,6 +19,7 @@ def run(ctx: NodeContext) -> None:
         items = [
             {
                 "source_job_id": source_job["job_id"],
+                "title": f"第 {index + 1} 项 · {variant_prefix}",
                 "params": {
                     "variant": f"{variant_prefix}-{index + 1}",
                     "ordinal": index,

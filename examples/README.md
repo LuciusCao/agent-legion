@@ -52,7 +52,7 @@ Linux `bwrap` 可用。
 
 ## Artifact handoff（通用跨 Workspace 展开）
 
-`artifact-handoff/` 提供轻量源/目标 workflow 与代码，验证不可变发布包分享、配置驱动展开、通用 params 和来源追踪。默认两个源 Jobs 展开为六个目标 Jobs，不包含任何视频、语言或专用业务概念。文件与发布方式见 [artifact-handoff/README.md](artifact-handoff/README.md)。
+`artifact-handoff/` 提供轻量源/目标 workflow 与代码，验证不可变发布包分享、配置驱动展开、通用 params 和来源追踪。默认两个源 Jobs 展开为六个目标 Jobs，`prepare.py` 同时为每条 descriptor 生成 `第 N 项 · <variant_prefix>` 可读标题；不同来源可使用相同标题，身份与去重仍由来源和 params 决定。示例不包含任何视频、语言或专用业务概念。文件与发布方式见 [artifact-handoff/README.md](artifact-handoff/README.md)。
 
 ### 隔离验收环境
 
@@ -74,8 +74,10 @@ uv run python scripts/e2e/run_expansion_environment.py cleanup
 
 - `handoff_source` / `handoff_target` 两个 workspace、两个已完成源 Jobs 和不可变发布包分享；
 - 来源与目标资源库中的 M45 共享资源「验收共享规则」；
-- 目标 Task Center 中一个 `awaiting_confirmation` run，包含 2 × 3 共 6 条可分页预览的条目；
+- 目标 Task Center 中一个 `awaiting_confirmation` run，包含 2 × 3 共 6 条带可读标题的可分页预览条目；
 - admin、editor 与 viewer 三个运行期账号。editor 可在目标 workspace 使用配置驱动展开 UI；viewer 可读取来源、items 与 Job lineage，但不能创建 run，Task Center 不显示确认/暂停/取消按钮。
+
+`refresh` 复用已有数据，不会清理或确认待确认 run。需要保留新的验收现场时，在目标 workspace 修改 `variant_prefix`、保存配置后创建运行即可得到独立待确认预览；不点击「确认并创建」就不会生成该预览的目标 Jobs。
 
 建议验收顺序：在来源 workspace 检查发布包和重复分享回执 → 在目标 workspace 打开「添加」检查 schema 配置与共享包 → 在 Task Center 预览两页、暂停/继续并确认 → 检查六个 Jobs 的 `output.json` 和「输入与来源」→ rerun 一个源 Job 后确认目标 lineage 不变 → 用 viewer 登录核对只读与 403 → 在 390px 视口复查对话框、按钮、图标中线和分割线间距。
 

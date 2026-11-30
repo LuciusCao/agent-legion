@@ -60,10 +60,10 @@ export function RunExpansionPreview({
           <article className={styles.item} key={item.position}>
             <div className={styles.itemMeta}>
               <span className={styles.position}>#{item.position + 1}</span>
-              <span>来源 Job</span>
-              <span className={styles.sourceJob} title={item.source_job_id}>
-                {item.source_job_id}
-              </span>
+              <span className={styles.title}>{item.title}</span>
+            </div>
+            <div className={styles.sourceJob} title={item.source_job_id}>
+              来源 Job {item.source_job_id}
             </div>
             <pre className={styles.params}>
               {Object.keys(item.params).length > 0
