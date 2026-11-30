@@ -43,22 +43,23 @@ def test_expansion_http_preview_resume_lineage_and_hidden_planning(client, monke
     run_id = accepted.json()["run"]["id"]
     assert accepted.json()["batch"]["status"] == "planning"
     batch = job_db.get_run_batch(run_id)
-    complete_planning_with_items(
-        job_db,
-        settings,
-        batch,
-        [
-            {"source_job_id": str(job["id"]), "params": {"variant": f"v-{index}"}}
-            for job in jobs
-            for index in range(3)
-        ],
-    )
+    descriptors = [
+        {"source_job_id": str(job["id"]), "params": {"variant": f"v-{index}"}}
+        for job in jobs
+        for index in range(3)
+    ]
+    descriptors[0]["title"] = "第 1 题 · 三角形 📐"
+    complete_planning_with_items(job_db, settings, batch, descriptors)
     feeder = RunBatchFeeder(job_db, settings, materials_service=client.app.state.materials_service)
     assert feeder.consume_once() is True
 
     first = client.get(f"/api/workspaces/route-exp-target/runs/{run_id}/items?limit=4")
     assert first.status_code == 200, first.text
     assert first.json()["total"] == 6 and first.json()["next_cursor"] == 4
+    assert first.json()["items"][0]["title"] == "第 1 题 · 三角形 📐"
+    assert first.json()["items"][1]["title"] == (
+        f"{first.json()['items'][1]['source_job_id'][-12:]} · item 2"
+    )
     assert len(first.json()["planning_content_hash"]) == 64
     assert "planning_artifact" not in first.json()
     assert "target_spec" not in first.json()

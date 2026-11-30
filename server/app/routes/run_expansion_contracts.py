@@ -25,6 +25,7 @@ class RunExpansionItemRecord(BaseModel):
     source_job_id: str
     bundle_id: str
     params: dict[str, Any]
+    title: str
 
 
 class RunExpansionItemsResponse(BaseModel):

@@ -580,7 +580,7 @@ server/app/
 | RunDetailResponse | BaseModel | run: RunRecord, job_stats: RunJobStats, batch: RunBatchRecord | None | app/routes/run_contracts.py |
 | RunExpansionRuntimeNodeResponse | BaseModel | key: str, label: str, config_schema: dict[str, Any] | app/routes/run_expansion_contracts.py |
 | RunExpansionRuntimeResponse | BaseModel | run_expansion: WorkflowRunExpansionResponse | None, node: RunExpansionRuntime... | app/routes/run_expansion_contracts.py |
-| RunExpansionItemRecord | BaseModel | position: int, source_job_id: str, bundle_id: str, params: dict[str, Any] | app/routes/run_expansion_contracts.py |
+| RunExpansionItemRecord | BaseModel | position: int, source_job_id: str, bundle_id: str, params: dict[str, Any], ti... | app/routes/run_expansion_contracts.py |
 | RunExpansionItemsResponse | BaseModel | items: list[RunExpansionItemRecord], total: int, next_cursor: int | None, pla... | app/routes/run_expansion_contracts.py |
 | RunItemSourceRecord | BaseModel | source_workspace_id: str, source_package_id: int, source_package_item_id: str... | app/routes/run_expansion_contracts.py |
 | JobInputSourcesResponse | BaseModel | job_id: str, run_id: str, item_index: int | None, params: dict[str, Any], sou... | app/routes/run_expansion_contracts.py |

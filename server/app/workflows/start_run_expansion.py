@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from server.app.services.job_errors import InvalidOperationError
 from server.app.workflows.schema import (
     WorkflowDefinitionError,
     WorkflowNode,
@@ -57,6 +58,17 @@ def load_start_run_expansion(raw_node: dict[str, Any], node_key: str) -> Workflo
         template=base.template,
         run_expansion=expansion,
     )
+
+
+def expansion_item_title(item: dict[str, Any], index: int) -> str:
+    title = item.get("title", f"{item.get('source_job_id', '')[-12:]} · item {index + 1}")
+    if not isinstance(title, str) or not title.strip():
+        raise InvalidOperationError(f"run item {index} title must be a non-empty string")
+    if len(title) > 200 or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in title):
+        raise InvalidOperationError(
+            f"run item {index} title must be at most 200 characters with no control characters"
+        )
+    return title
 
 
 def public_config_schema(schema: dict[str, Any]) -> dict[str, Any]:

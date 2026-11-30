@@ -214,7 +214,11 @@ receipt、source package/job/artifact、普通 bundle 与 material provenance �
   存储瞬时故障释放为 `planning` 并写 `planning_not_before`， malformed、hash 不符、节点失败、
   缺失 artifact 均为确定性 `failed`。
 - `run_items.json` 只接受 `{format: "agent-legion-run-items-v1", items: [...]}`。每个
-  descriptor 只允许 `source_job_id` 与可选 `params`；非空、去重、上限为
+  descriptor 只允许 `source_job_id`、可选 `params` 与可选 `title`；title 是 Unicode 非空、
+  最多 200 字符且不含 Cc 控制字符的展示元数据，缺省为 `source_job_id 末12位 + item 序号`。
+  title 冻结进 expanded_items 并同时出现在预览与最终 jobs.title，但不进入 client_token、job id、
+  dedup、params 或 storage path，重复标题不是身份；planning_content_hash 覆盖 descriptor 原文。
+  非空、去重、上限为
   `min(workflows.max_items_per_run, 30000)`（配置 0 时取 30000）。`source_job_id` 必须属于
   manifest，平台把它映射为该 share 已发布的普通 bundle。`params` 原样冻结并复用 §1 的
   非敏感 JSON 限制；平台不解释任何业务键。
@@ -224,7 +228,8 @@ receipt、source package/job/artifact、普通 bundle 与 material provenance �
   或 secret，也不放宽 `/workflow-revisions/active` 的 admin-only 权限。
 - `GET /workspaces/{id}/runs/{run_id}/items?cursor&limit` 从 `awaiting_confirmation`
   起可分页预览（limit ≤ 500，position keyset），响应同时投影同一 payload 快照中的
-  `planning_content_hash` 供确认前内容校验，但不暴露 `target_spec` 或 storage key。
+  `planning_content_hash` 供确认前内容校验，预览条目同时返回与最终 Job 一致的 `title`，
+  但不暴露 `target_spec` 或 storage key。
   `resume` 从 `awaiting_confirmation` 进入 `pending`
   即完成确认并开始按 500/chunk 创建真实 jobs；`pause` 可作用于 planning、awaiting 与 feeding，
   `resume_status` 使暂停后恢复先回到原阶段。重复 resume 在未暂停/非 awaiting 时仍为 409。

@@ -7357,6 +7357,8 @@ export interface components {
       position: number
       /** Source Job Id */
       source_job_id: string
+      /** Title */
+      title: string
     }
     /** RunExpansionItemsResponse */
     RunExpansionItemsResponse: {

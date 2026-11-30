@@ -43,7 +43,7 @@ from server.app.storage_paths import resolve_job_dir
 from server.app.workflows.definition import workflow_definition_from_dict
 from server.app.workflows.shared_resource_run import accept_items_run
 from server.app.workflows.shared_resources import declarations_for
-from server.app.workflows.start_run_expansion import public_config_schema
+from server.app.workflows.start_run_expansion import expansion_item_title, public_config_schema
 
 if TYPE_CHECKING:
     from server.app.services.run_service import RunService
@@ -75,8 +75,10 @@ def parse_run_items(payload: bytes, max_items: int) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     seen: set[str] = set()
     for index, raw in enumerate(raw_items):
-        if not isinstance(raw, dict) or not set(raw) <= {"source_job_id", "params"}:
-            raise InvalidOperationError(f"run item {index} allows only source_job_id and params")
+        if not isinstance(raw, dict) or not set(raw) <= {"source_job_id", "params", "title"}:
+            raise InvalidOperationError(
+                f"run item {index} allows only source_job_id, params and optional title"
+            )
         source_job_id = raw.get("source_job_id")
         if not isinstance(source_job_id, str) or not source_job_id.strip():
             raise InvalidOperationError(f"run item {index} requires a non-empty source_job_id")
@@ -87,9 +89,10 @@ def parse_run_items(payload: bytes, max_items: int) -> list[dict[str, Any]]:
                 f"run item {index} duplicates an earlier source/params descriptor"
             )
         seen.add(fingerprint)
-        item = {"source_job_id": source_job_id, "params": params}
+        item = dict(raw)
+        item["title"] = expansion_item_title(raw, index)
         if "params" not in raw:
-            del item["params"]
+            item.pop("params", None)
         items.append(item)
     return items
 
@@ -340,6 +343,7 @@ class RunExpansionService:
                 "bundle_id": bundle_id,
                 "source_job_id": source_job,
                 "client_token": expansion_client_token(run_id, index, source_job),
+                "title": descriptor["title"],
             }
             if "params" in descriptor:
                 item["params"] = descriptor["params"]
@@ -432,6 +436,7 @@ class RunExpansionService:
                     "source_job_id": str(item["source_job_id"]),
                     "bundle_id": str(item["bundle_id"]),
                     "params": item.get("params", {}),
+                    "title": expansion_item_title(item, cursor + offset),
                 }
                 for offset, item in enumerate(page)
             ],

@@ -17,6 +17,7 @@ from typing import Any
 from server.app.services.job_errors import InvalidOperationError, NotFoundError
 from server.app.services.run_item_client_token import item_client_token, scoped_entity_id
 from server.app.services.run_item_params import input_with_params, validate_run_item_params
+from server.app.workflows.start_run_expansion import expansion_item_title
 
 
 def create_run_response(
@@ -125,7 +126,11 @@ def _resolve_bundles(
         resolved[index] = {
             "entity_type": "bundle",
             "entity_id": scoped_entity_id(bundle_id, item),
-            "title": str(row["name"]),
+            "title": (
+                expansion_item_title(item, index)
+                if "source_job_id" in item or "title" in item
+                else str(row["name"])
+            ),
             "stem": "",
             "input": input_with_params(item, "bundle", bundle_id),
         }

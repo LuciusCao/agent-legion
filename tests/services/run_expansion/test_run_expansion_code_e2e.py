@@ -20,8 +20,10 @@ from tests.services.run_expansion.helpers import (
     expansion_service,
     input_sources,
     manifest_item,
+    preview_items,
     publish_expansion_workflow,
     seed_share,
+    upload_planning_artifact,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -111,6 +113,11 @@ def test_two_source_jobs_by_three_variants_execute_real_code_nodes(
     )
     planning_document = json.loads(planning_output.read_text(encoding="utf-8"))
     assert len(planning_document["items"]) == 6
+    planning_document["items"][0]["title"] = "第 1 题 · 三角形 📐"
+    planning_document["items"][1]["title"] = "重复条目"
+    planning_document["items"][2]["title"] = "重复条目"
+    planning_bytes = json.dumps(planning_document, ensure_ascii=False).encode("utf-8")
+    upload_planning_artifact(job_db, storage, planning, planning_bytes)
     job_db.pause_job(str(planning["id"]), "target_reached")
     with job_db.write() as conn:
         conn.execute("update jobs set status='paused' where id=%s", (planning["id"],))
@@ -118,6 +125,14 @@ def test_two_source_jobs_by_three_variants_execute_real_code_nodes(
     feeder = RunBatchFeeder(job_db, settings, materials_service=service.materials_service)
     assert feeder.consume_once() is True
     assert job_db.get_run_batch(run_id)["status"] == "awaiting_confirmation"
+    preview = preview_items(service, "code-e2e-target", run_id)
+    expected_titles = {item["position"]: item["title"] for item in preview["items"]}
+    assert preview["planning_content_hash"] == hashlib.sha256(planning_bytes).hexdigest()
+    assert expected_titles[0] == "第 1 题 · 三角形 📐"
+    assert expected_titles[1] == expected_titles[2] == "重复条目"
+    fallback = preview["items"][3]
+    assert fallback["title"] == f"{fallback['source_job_id'][-12:]} · item 4"
+    assert all("handoff~" not in title for title in expected_titles.values())
     service.resume_run_batch("code-e2e-target", run_id)
     drain_feeder(feeder)
     with job_db.read() as conn:
@@ -130,6 +145,7 @@ def test_two_source_jobs_by_three_variants_execute_real_code_nodes(
         str(source_jobs[1]["id"]): b"source-bytes-b",
     }
     seen = set()
+    actual_titles = {}
     for row in rows:
         job = dict(row)
         _execute_node(
@@ -155,6 +171,7 @@ def test_two_source_jobs_by_three_variants_execute_real_code_nodes(
         output = json.loads(output_path.read_text(encoding="utf-8"))
         input_doc = json.loads(job["input_json"])
         lineage = input_sources(service, "code-e2e-target", str(job["id"]))
+        actual_titles[int(lineage["item_index"])] = job["title"]
         assert len(lineage["sources"]) == 1
         source = lineage["sources"][0]
         expected_hash = hashlib.sha256(expected_payloads[source["source_job_id"]]).hexdigest()
@@ -163,6 +180,15 @@ def test_two_source_jobs_by_three_variants_execute_real_code_nodes(
         assert source["target_content_hash"] == expected_hash
         seen.add((source["source_job_id"], input_doc["params"]["variant"]))
     assert len(seen) == 6
+    assert actual_titles == expected_titles
     assert job_db.get_run_batch(run_id)["jobs_created"] == 6
+    replayed = service.create_run_async(
+        "code-e2e-target",
+        workflow_key="code-e2e-target",
+        items=[manifest_item(receipt, source_jobs)],
+        created_by="user:test",
+    )
+    assert replayed["batch"]["status"] == "completed"
+    assert job_db.count_jobs_in_run(run_id) == 6
     frozen = json.loads(job_db.get_run(batch["planning_run_id"])["frozen_pins_json"])
     assert frozen["node_code_versions"]["prepare"]["version"] == 1

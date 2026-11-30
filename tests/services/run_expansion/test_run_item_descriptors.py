@@ -10,6 +10,7 @@ from server.app.services.run_expansion import (
     expansion_client_token,
     parse_run_items,
 )
+from server.app.services.run_item_resolution import resolve_run_items
 from server.app.workflows.definition import workflow_definition_from_dict
 from server.app.workflows.revision_format import serialize_definition
 from server.app.workflows.schema import WorkflowDefinitionError
@@ -57,6 +58,107 @@ def test_descriptors_preserve_params_and_opaque_deterministic_tokens() -> None:
 def test_malformed_zero_duplicate_and_secret_descriptors_fail_closed(payload: bytes) -> None:
     with pytest.raises(InvalidOperationError):
         parse_run_items(payload, 10)
+
+
+def test_titles_are_display_metadata_with_generic_fallback() -> None:
+    source = "workspace_workflow_abcdef123456"
+    items = parse_run_items(
+        _payload(
+            [
+                {"source_job_id": source, "title": "第 1 题 · 三角形 📐"},
+                {"source_job_id": "source-b"},
+                {"source_job_id": "source-c", "title": "题" * 200},
+            ]
+        ),
+        3,
+    )
+
+    assert items[0]["title"] == "第 1 题 · 三角形 📐"
+    assert items[1]["title"] == "source-b · item 2"
+    assert items[2]["title"] == "题" * 200
+
+
+def test_duplicate_titles_are_not_identity_and_planning_hash_covers_them() -> None:
+    first = _payload([{"source_job_id": "source-a", "title": "重复标题"}])
+    second = _payload([{"source_job_id": "source-a", "title": "另一个标题"}])
+    assert first != second
+    assert expansion_client_token("run-1", 0, "source-a") == expansion_client_token(
+        "run-1", 0, "source-a"
+    )
+    items = parse_run_items(
+        _payload(
+            [
+                {"source_job_id": "source-a", "title": "重复标题", "params": {"v": 1}},
+                {"source_job_id": "source-b", "title": "重复标题", "params": {"v": 2}},
+            ]
+        ),
+        2,
+    )
+    assert len(items) == 2
+    with pytest.raises(InvalidOperationError, match="duplicates"):
+        parse_run_items(
+            _payload(
+                [
+                    {"source_job_id": "source-a", "title": "标题 A", "params": {"v": 1}},
+                    {"source_job_id": "source-a", "title": "标题 B", "params": {"v": 1}},
+                ]
+            ),
+            2,
+        )
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["", "   ", "x" * 201, "line\nbreak", "nul\0", "next\u0085line", 123, None],
+)
+def test_invalid_titles_are_rejected(title) -> None:
+    with pytest.raises(InvalidOperationError, match="title"):
+        parse_run_items(_payload([{"source_job_id": "source-a", "title": title}]), 1)
+
+
+class _BundleDb:
+    def fetch_bundles_by_ids(self, workspace_id, ids):
+        return {"bundle-1": {"name": "handoff~internal-name", "ready_count": 1, "file_count": 1}}
+
+    def fetch_materials_by_ids(self, workspace_id, ids):
+        return {}
+
+    def external_connection_enabled_map(self, keys):
+        return {}
+
+
+def test_title_does_not_change_candidate_identity_and_plain_bundle_name_is_unchanged() -> None:
+    ordinary = resolve_run_items(_BundleDb(), "ws", [{"type": "bundle", "bundle_id": "bundle-1"}])
+    first = resolve_run_items(
+        _BundleDb(),
+        "ws",
+        [{"type": "bundle", "bundle_id": "bundle-1", "client_token": "same", "title": "标题 A"}],
+    )
+    second = resolve_run_items(
+        _BundleDb(),
+        "ws",
+        [{"type": "bundle", "bundle_id": "bundle-1", "client_token": "same", "title": "标题 B"}],
+    )
+
+    fallback = resolve_run_items(
+        _BundleDb(),
+        "ws",
+        [
+            {
+                "type": "bundle",
+                "bundle_id": "bundle-1",
+                "client_token": "same",
+                "source_job_id": "source-a",
+            }
+        ],
+    )
+
+    assert ordinary[0]["title"] == "handoff~internal-name"
+    assert fallback[0]["title"] == "source-a · item 1"
+    assert first[0]["title"] == "标题 A"
+    assert second[0]["title"] == "标题 B"
+    assert first[0]["entity_id"] == second[0]["entity_id"] == "bundle-1~same"
+    assert first[0]["input"] == second[0]["input"] == {"type": "bundle", "bundle_id": "bundle-1"}
 
 
 def test_too_many_items_are_rejected_before_job_creation() -> None:

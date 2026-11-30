@@ -432,6 +432,44 @@ def test_deterministic_lineage_conflict_never_completes_or_advances(
     assert feeder.consume_once() is False
 
 
+def test_legacy_expanded_items_without_title_use_the_same_fallback(job_db, settings) -> None:
+    storage = FakeObjectStorage()
+    service, _receipt, jobs, _revision, accepted, batch = _accept(job_db, settings, storage)
+    run_id = accepted["run"]["id"]
+    complete_planning_with_items(
+        job_db,
+        settings,
+        batch,
+        [{"source_job_id": str(jobs[0]["id"]), "params": {"variant": "legacy"}}],
+    )
+    feeder = RunBatchFeeder(job_db, settings, materials_service=service.materials_service)
+    assert feeder.consume_once() is True
+    current = job_db.get_run_batch(run_id)
+    with job_db.write() as conn:
+        payload = json.loads(str(current["target_spec_json"]))
+        for item in payload["expanded_items"]:
+            item.pop("title", None)
+        conn.execute(
+            "update run_batches set target_spec_json=%s where run_id=%s",
+            (json.dumps(payload, ensure_ascii=False), run_id),
+        )
+
+    preview = preview_items(service, "exp-target", run_id)
+    expected = {
+        item["position"]: f"{item['source_job_id'][-12:]} · item {item['position'] + 1}"
+        for item in preview["items"]
+    }
+    service.resume_run_batch("exp-target", run_id)
+    drain_feeder(feeder)
+
+    actual = {}
+    for job in _run_jobs(job_db, run_id):
+        lineage = input_sources(service, "exp-target", str(job["id"]))
+        actual[int(lineage["item_index"])] = job["title"]
+    assert actual == expected
+    assert all("handoff~" not in title for title in actual.values())
+
+
 def _batch_ops_feeder(job_db, settings) -> JobBatchOpsFeeder:
     services = JobServices(
         job_db,
