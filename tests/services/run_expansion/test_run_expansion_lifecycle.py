@@ -6,6 +6,7 @@ import json
 import pytest
 
 from server.app.jobs.queries.job_filtering import JobListFilter
+from server.app.jobs.queries.shared_resources.job_bulk_pins import scoped_job_id
 from server.app.services.job_batch_operations import (
     BatchOpsExecutors,
     JobBatchOpsFeeder,
@@ -17,9 +18,11 @@ from server.app.services.job_service_factory import JobServices
 from server.app.services.node_codes import NodeCodeService
 from server.app.services.run_batch_feeder import RunBatchFeeder
 from server.app.services.run_expansion import PlanningRetryError
+from server.app.services.run_item_resolution import resolve_run_items
 from server.app.services.workspace_execution_configuration import (
     WorkspaceExecutionConfigurationService,
 )
+from server.app.workflows.definition import workflow_definition_from_dict
 from tests.fakes.storage import FakeObjectStorage
 from tests.services.run_expansion.helpers import (
     complete_planning_with_items,
@@ -36,6 +39,7 @@ from tests.services.run_expansion.helpers import (
     source_rows,
     upload_planning_artifact,
 )
+from tests.services.shared_resources.helpers import create_bundle, ready_material
 
 
 def _accept(job_db, settings, storage, *, source="exp-source", target="exp-target"):
@@ -468,6 +472,88 @@ def test_legacy_expanded_items_without_title_use_the_same_fallback(job_db, setti
         actual[int(lineage["item_index"])] = job["title"]
     assert actual == expected
     assert all("handoff~" not in title for title in actual.values())
+
+
+class _CreationEvents:
+    def __init__(self) -> None:
+        self.job_ids = []
+
+    def record_jobs_created(self, workspace_id, job_ids) -> None:
+        self.job_ids.extend(str(job_id) for job_id in job_ids)
+
+
+def test_mixed_items_keep_local_order_with_nonzero_start_index(
+    job_db, settings, monkeypatch
+) -> None:
+    storage = FakeObjectStorage()
+    workspace_id = "mixed-order-target"
+    job_db.create_workspace(workspace_id)
+    service = expansion_service(job_db, settings, storage)
+    revision = publish_expansion_workflow(job_db, workspace_id)
+    definition = workflow_definition_from_dict(json.loads(str(revision["definition_json"])))
+    material_id = ready_material(
+        service.materials_service, storage, workspace_id, b"material-one", "material-one.txt"
+    )
+    bundle_zero = create_bundle(
+        service.materials_service, storage, workspace_id, [(b"bundle-zero", "bundle-zero.txt")]
+    )
+    bundle_two = create_bundle(
+        service.materials_service, storage, workspace_id, [(b"bundle-two", "bundle-two.txt")]
+    )
+    with job_db.write() as conn:
+        conn.execute(
+            "insert into external_connections(key, type, display_name, config_json, enabled)"
+            " values ('mixed-ref', 'test', 'Mixed ref', '{}', 1)"
+        )
+    chunk = [
+        {"type": "bundle", "bundle_id": bundle_zero},
+        {"type": "material", "material_id": material_id},
+        {"type": "bundle", "bundle_id": bundle_two},
+        {"type": "ref", "connection_key": "mixed-ref", "external_id": "e3"},
+    ]
+
+    initial = resolve_run_items(job_db, workspace_id, chunk, start_index=0)
+    continued = resolve_run_items(job_db, workspace_id, chunk, start_index=500)
+    assert continued == initial
+    assert [candidate["title"] for candidate in continued] == [
+        "shared-source-bundle",
+        "material-one.txt",
+        "shared-source-bundle",
+        "e3",
+    ]
+
+    run = job_db.create_run(workspace_id, "items", {"mixed": "order"}, workspace_id=workspace_id)
+    batch = {"workspace_id": workspace_id, "run_id": run["id"], "created_by": "user:test"}
+    events = _CreationEvents()
+    feeder = RunBatchFeeder(
+        job_db, settings, job_event_buffer=events, materials_service=service.materials_service
+    )
+    monkeypatch.setattr(
+        "server.app.services.run_batch_feeder.notify_schedulable_work", lambda: None
+    )
+    feeder._create_chunk_jobs(
+        batch,
+        {"items": chunk, "node_config": {}, "resource_pins_hash": ""},
+        definition,
+        revision,
+        chunk,
+        start_index=500,
+    )
+
+    expected_ids = [
+        scoped_job_id(workspace_id, workspace_id, str(candidate["entity_id"]), "")
+        for candidate in continued
+    ]
+    assert events.job_ids == expected_ids
+    created = {str(job["id"]): job for job in _run_jobs(job_db, run["id"])}
+    ordered = [created[job_id] for job_id in events.job_ids]
+    assert [json.loads(job["input_json"]) for job in ordered] == [
+        candidate["input"] for candidate in continued
+    ]
+    assert [job["source_id"] for job in ordered] == [
+        candidate["entity_id"] for candidate in continued
+    ]
+    assert [job["title"] for job in ordered] == [candidate["title"] for candidate in continued]
 
 
 def _batch_ops_feeder(job_db, settings) -> JobBatchOpsFeeder:
