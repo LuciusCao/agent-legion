@@ -8,6 +8,7 @@ import pytest
 
 from server.app.auth import scoped_tokens
 from server.app.services.materials import MaterialsService
+from server.app.services.run_batch_feeder import RunBatchFeeder
 from server.app.services.run_service import RunService
 from server.app.services.runtime_profile import profile
 from server.app.services.shared_resources.service import SharedResourcesService
@@ -15,6 +16,7 @@ from server.app.services.workflow_revisions import WorkflowRevisionService
 from server.app.workflows.definition import workflow_definition_from_dict
 from tests.fakes.storage import FakeObjectStorage
 from tests.services.run_expansion.helpers import (
+    complete_planning_with_items,
     manifest_item,
     publish_expansion_workflow,
     seed_share,
@@ -383,6 +385,42 @@ def test_ordinary_run_service_intake_profile_still_counts_once(client, monkeypat
     assert deltas["intake_items"] == 1
 
 
+def test_direct_sync_expansion_intake_profile_counts_once(client, monkeypatch) -> None:
+    job_db, settings, _storage, receipt, jobs, _scoped = _setup(client, monkeypatch)
+    service = RunService(job_db, settings, materials_service=client.app.state.materials_service)
+    profile.counters.snapshot_and_reset()
+
+    accepted = service.create_run(
+        TARGET,
+        workflow_key=TARGET,
+        items=[manifest_item(receipt, jobs)],
+        created_by="direct-expansion-profile",
+    )
+
+    assert accepted["batch"]["status"] == "planning"
+    assert job_db.get_run_batch(accepted["run"]["id"])["created_by"] == "direct-expansion-profile"
+    deltas = profile.counters.snapshot_and_reset()
+    assert deltas["intake_runs"] == 1
+    assert deltas["intake_items"] == 1
+
+
+def test_action_expansion_intake_profile_counts_once(client, monkeypatch) -> None:
+    job_db, _settings, _storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    action = {"kind": "run_create", "items": [manifest_item(receipt, jobs)]}
+    request = _create(scoped, action, "action-expansion-profile").json()["request"]
+    profile.counters.snapshot_and_reset()
+
+    accepted = _confirm(client, request)
+
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["request"]["result"]["batch_status"] == "planning"
+    run_id = accepted.json()["request"]["result"]["run_id"]
+    assert request["id"] in job_db.get_run_batch(run_id)["created_by"]
+    deltas = profile.counters.snapshot_and_reset()
+    assert deltas["intake_runs"] == 1
+    assert deltas["intake_items"] == 1
+
+
 def test_sync_marker_ambiguity_stays_confirming_and_cannot_cancel(client, monkeypatch) -> None:
     job_db, _settings, _storage, receipt, jobs, scoped = _setup(client, monkeypatch)
     _publish_plain(job_db, ["material"])
@@ -465,3 +503,64 @@ def test_mark_accepting_failure_stays_confirming_without_result(client, monkeypa
     assert json.loads(str(current["result_json"])) == {}
     assert _cancel(client, current).status_code == 409
     assert _target_effects(job_db) == {"runs": 0, "jobs": 0, "run_batches": 0}
+
+
+def test_resume_recovery_query_failure_preserves_accepted_effect(client, monkeypatch) -> None:
+    job_db, settings, _storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    create_action = {"kind": "run_create", "items": [manifest_item(receipt, jobs)]}
+    create_request = _create(scoped, create_action, "resume-recovery-create").json()["request"]
+    created = _confirm(client, create_request)
+    assert created.status_code == 200, created.text
+    run_id = created.json()["request"]["result"]["run_id"]
+    batch = job_db.get_run_batch(run_id)
+    complete_planning_with_items(
+        job_db,
+        settings,
+        batch,
+        [{"source_job_id": str(job["id"])} for job in jobs],
+    )
+    feeder = RunBatchFeeder(job_db, settings, materials_service=client.app.state.materials_service)
+    assert feeder.consume_once() is True
+    batch = job_db.get_run_batch(run_id)
+    assert batch["status"] == "awaiting_confirmation"
+    spec = json.loads(str(batch["target_spec_json"]))
+    resume_action = {
+        "kind": "run_expansion_resume",
+        "run_id": run_id,
+        "planning_content_hash": spec["planning_artifact"]["content_hash"],
+        "items_total": int(batch["items_total"]),
+    }
+    request = _create(scoped, resume_action, "resume-recovery-gate").json()["request"]
+    original_resolve = job_db.resolve_studio_agent_action_request
+
+    def crash_resolve(*args, **kwargs):
+        raise RuntimeError("simulated post-resume crash")
+
+    monkeypatch.setattr(job_db, "resolve_studio_agent_action_request", crash_resolve)
+    with pytest.raises(RuntimeError, match="simulated post-resume crash"):
+        _confirm(client, request)
+    assert job_db.get_run_batch(run_id)["status"] == "pending"
+    before = _target_effects(job_db)
+    monkeypatch.setattr(job_db, "resolve_studio_agent_action_request", original_resolve)
+    original_get_batch = job_db.get_run_batch
+
+    def fail_get_batch(*args, **kwargs):
+        raise RuntimeError("resume recovery query failed")
+
+    monkeypatch.setattr(job_db, "get_run_batch", fail_get_batch)
+    _expire_lease(job_db, request["id"])
+    with pytest.raises(RuntimeError, match="resume recovery query failed"):
+        _confirm(client, request)
+
+    current = job_db.get_studio_agent_action_request(request["id"])
+    assert current["status"] == "confirming"
+    assert _cancel(client, current).status_code == 409
+    assert _target_effects(job_db) == before
+    monkeypatch.setattr(job_db, "get_run_batch", original_get_batch)
+    _expire_lease(job_db, request["id"])
+    recovered = _confirm(client, request)
+
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["request"]["status"] == "confirmed"
+    assert job_db.get_run_batch(run_id)["status"] == "pending"
+    assert _target_effects(job_db) == before

@@ -252,45 +252,30 @@ class StudioAgentActionRequestsService:
         elif kind == "run_expansion_resume":
             self._runs.resume_result(target_workspace_id, action, allow_resumed=False)
 
-    def _prepared_result(
+    def _recovered_result(
         self, row: dict[str, Any], action: dict[str, Any]
-    ) -> dict[str, Any] | None:
+    ) -> tuple[dict[str, Any] | None, bool]:
         target = str(row["target_workspace_id"])
         kind = action["kind"]
         if kind == "release_manifest_update":
             expected_hash = release_manifest_hash(action["artifact_names"])
             history = WorkspaceReleaseManifestsService(self._job_db).list_revisions(target)
-            recovered = None
             for candidate in history:
                 if (
                     int(candidate["revision"]) == int(action["expected_revision"]) + 1
                     and candidate["created_by"] == self._created_by(row)
                     and candidate["manifest_hash"] == expected_hash
                 ):
-                    recovered = candidate
-                    break
-            if recovered is not None:
-                return {
-                    "manifest_revision": int(recovered["revision"]),
-                    "manifest_hash": str(recovered["manifest_hash"]),
-                }
-            manifest = self._reads.get_manifest(target)
-            if (
-                int(manifest["revision"]) != int(action["expected_revision"])
-                or manifest["manifest_hash"] != action["expected_manifest_hash"]
-            ):
-                raise ConflictError("Release manifest revision or hash changed")
+                    return {
+                        "manifest_revision": int(candidate["revision"]),
+                        "manifest_hash": str(candidate["manifest_hash"]),
+                    }, True
         elif kind == "release_package_create":
             existing = self._job_db.get_release_package_by_idempotency(
                 target, self._business_key(row)
             )
-            if existing is None:
-                manifest = self._reads.get_manifest(target)
-                if (
-                    int(manifest["revision"]) != int(action["expected_release_manifest_revision"])
-                    or manifest["manifest_hash"] != action["expected_release_manifest_hash"]
-                ):
-                    raise ConflictError("Release manifest revision or hash changed")
+            if existing is not None:
+                return None, True
         elif kind == "package_share_create":
             existing = PackageShareQueries(self._job_db).get_by_key(
                 str(action["source_workspace_id"]), self._business_key(row)
@@ -298,7 +283,30 @@ class StudioAgentActionRequestsService:
             if existing is not None:
                 if existing["package_manifest_hash"] != action["expected_package_manifest_hash"]:
                     raise ConflictError("Package share binding changed")
-                return None
+                return None, True
+        elif kind == "run_expansion_resume":
+            recovered = self._runs.recover_resume(target, action)
+            return recovered, recovered is not None
+        return None, False
+
+    def _preflight(self, row: dict[str, Any], action: dict[str, Any]) -> None:
+        target = str(row["target_workspace_id"])
+        kind = action["kind"]
+        if kind == "release_manifest_update":
+            manifest = self._reads.get_manifest(target)
+            if (
+                int(manifest["revision"]) != int(action["expected_revision"])
+                or manifest["manifest_hash"] != action["expected_manifest_hash"]
+            ):
+                raise ConflictError("Release manifest revision or hash changed")
+        elif kind == "release_package_create":
+            manifest = self._reads.get_manifest(target)
+            if (
+                int(manifest["revision"]) != int(action["expected_release_manifest_revision"])
+                or manifest["manifest_hash"] != action["expected_release_manifest_hash"]
+            ):
+                raise ConflictError("Release manifest revision or hash changed")
+        elif kind == "package_share_create":
             package = self._reads.get_package(
                 str(action["source_workspace_id"]), int(action["source_package_id"])
             )
@@ -306,8 +314,7 @@ class StudioAgentActionRequestsService:
             if actual_hash != action["expected_package_manifest_hash"]:
                 raise ConflictError("Package is not shareable or its manifest hash changed")
         elif kind == "run_expansion_resume":
-            return self._runs.resume_result(target, action, allow_resumed=True)
-        return None
+            self._runs.resume_result(target, action, allow_resumed=False)
 
     @staticmethod
     def _business_key(row: dict[str, Any]) -> str:
@@ -419,8 +426,12 @@ class StudioAgentActionRequestsService:
                         effect_started = True
                         self._runs.mark_accepting(claimed)
                 else:
-                    prepared = self._prepared_result(claimed, action)
                     effect_started = True
+                    prepared, accepted = self._recovered_result(claimed, action)
+                    if not accepted:
+                        effect_started = False
+                        self._preflight(claimed, action)
+                        effect_started = True
                 result = prepared if prepared is not None else self._execute(claimed, action)
                 resolved = self._job_db.resolve_studio_agent_action_request(
                     request_id, claim_token, result

@@ -322,6 +322,32 @@ def test_manifest_receipt_recovery_uses_history_after_later_revision(
         created_by="user:another-human",
     )
     monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", original)
+    original_history = WorkspaceReleaseManifestsService.list_revisions
+
+    def fail_history(*args, **kwargs):
+        raise RuntimeError("manifest recovery history failed")
+
+    monkeypatch.setattr(WorkspaceReleaseManifestsService, "list_revisions", fail_history)
+    with job_db.write() as conn:
+        conn.execute(
+            "update studio_agent_action_requests"
+            " set claim_expires_at=current_timestamp - interval '1 second' where id=%s",
+            (request["id"],),
+        )
+    with pytest.raises(RuntimeError, match="manifest recovery history failed"):
+        _confirm(client, request)
+    current = job_db.get_studio_agent_action_request(request["id"])
+    assert current["status"] == "confirming"
+    cancelled = client.post(
+        f"/api/studio-agent/action-requests/{request['id']}/cancel",
+        json={
+            "expected_payload_hash": request["payload_hash"],
+            "expected_version": current["version"],
+        },
+    )
+    assert cancelled.status_code == 409, cancelled.text
+    assert len(original_history(WorkspaceReleaseManifestsService(job_db), TARGET)) == 2
+    monkeypatch.setattr(WorkspaceReleaseManifestsService, "list_revisions", original_history)
     with job_db.write() as conn:
         conn.execute(
             "update studio_agent_action_requests"

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from server.app.auth import scoped_tokens
+from server.app.jobs.queries.package_shares import PackageShareQueries
 from server.app.services.job_packages import JobPackageService
 from server.app.services.workspace_release_manifests import WorkspaceReleaseManifestsService
 from tests.fakes.storage import FakeObjectStorage
@@ -280,6 +281,32 @@ def test_package_receipt_crash_recovers_without_a_second_package(
     assert _domain_counts(job_db)["workspace_packages"] == 1
     assert job_db.get_studio_agent_action_request(request["id"])["status"] == "confirming"
     monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", original)
+    original_get = app_db.get_release_package_by_idempotency
+
+    def fail_get(*args, **kwargs):
+        raise RuntimeError("package recovery idempotency query failed")
+
+    monkeypatch.setattr(app_db, "get_release_package_by_idempotency", fail_get)
+    with job_db.write() as conn:
+        conn.execute(
+            "update studio_agent_action_requests"
+            " set claim_expires_at=current_timestamp - interval '1 second' where id=%s",
+            (request["id"],),
+        )
+    with pytest.raises(RuntimeError, match="package recovery idempotency query failed"):
+        _confirm(client, request)
+    current = job_db.get_studio_agent_action_request(request["id"])
+    assert current["status"] == "confirming"
+    cancelled = client.post(
+        f"/api/studio-agent/action-requests/{request['id']}/cancel",
+        json={
+            "expected_payload_hash": request["payload_hash"],
+            "expected_version": current["version"],
+        },
+    )
+    assert cancelled.status_code == 409, cancelled.text
+    assert _domain_counts(job_db)["workspace_packages"] == 1
+    monkeypatch.setattr(app_db, "get_release_package_by_idempotency", original_get)
     with job_db.write() as conn:
         conn.execute(
             "update studio_agent_action_requests"
@@ -335,6 +362,71 @@ def test_share_requires_source_viewer_target_editor_and_confirm_is_idempotent(
     replay = _confirm(session, request)
     assert replay.status_code == 200
     assert replay.json()["request"]["result"]["share_id"] == result["share_id"]
+    assert _domain_counts(job_db) == counts
+
+
+def test_share_receipt_recovery_query_failure_stays_confirming(client, job_db, monkeypatch) -> None:
+    _workspaces(client)
+    package_id, _storage = _seed_package(client)
+    session, user_id = create_user(
+        client, "agent-share-recovery-editor", {SOURCE: "viewer", TARGET: "editor"}
+    )
+    scoped = _scoped(client, job_db, user_id)
+    request = _create(scoped, _share_action(job_db, package_id), "share-recovery-query").json()[
+        "request"
+    ]
+    app_db = client.app.state.job_db
+    original_resolve = app_db.resolve_studio_agent_action_request
+
+    def crash_resolve(*args, **kwargs):
+        raise RuntimeError("simulated post-share crash")
+
+    monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", crash_resolve)
+    with pytest.raises(RuntimeError, match="simulated post-share crash"):
+        _confirm(session, request)
+    counts = _domain_counts(job_db)
+    assert counts["package_shares"] == 1
+    accepted_share = PackageShareQueries(job_db).get_by_key(
+        SOURCE, f"studio-agent-action:{request['id']}"
+    )
+    monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", original_resolve)
+    original_get = PackageShareQueries.get_by_key
+
+    def fail_get(*args, **kwargs):
+        raise RuntimeError("share recovery key query failed")
+
+    monkeypatch.setattr(PackageShareQueries, "get_by_key", fail_get)
+    with job_db.write() as conn:
+        conn.execute(
+            "update studio_agent_action_requests"
+            " set claim_expires_at=current_timestamp - interval '1 second' where id=%s",
+            (request["id"],),
+        )
+    with pytest.raises(RuntimeError, match="share recovery key query failed"):
+        _confirm(session, request)
+
+    current = job_db.get_studio_agent_action_request(request["id"])
+    assert current["status"] == "confirming"
+    cancelled = session.post(
+        f"/api/studio-agent/action-requests/{request['id']}/cancel",
+        json={
+            "expected_payload_hash": request["payload_hash"],
+            "expected_version": current["version"],
+        },
+    )
+    assert cancelled.status_code == 409, cancelled.text
+    assert _domain_counts(job_db) == counts
+    monkeypatch.setattr(PackageShareQueries, "get_by_key", original_get)
+    with job_db.write() as conn:
+        conn.execute(
+            "update studio_agent_action_requests"
+            " set claim_expires_at=current_timestamp - interval '1 second' where id=%s",
+            (request["id"],),
+        )
+    recovered = _confirm(session, request)
+
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["request"]["result"]["share_id"] == accepted_share["id"]
     assert _domain_counts(job_db) == counts
 
 

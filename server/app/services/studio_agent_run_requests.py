@@ -94,6 +94,20 @@ class StudioAgentRunRequests:
         )
         return _result(response["run"], response["batch"])
 
+    def recover_resume(self, target: str, action: dict[str, Any]) -> dict[str, Any] | None:
+        if has_control_characters(str(action["run_id"])):
+            raise NotFoundError("Run expansion not found")
+        run = self._job_db.get_run(str(action["run_id"]))
+        batch = self._job_db.get_run_batch(str(action["run_id"]))
+        if run is None or str(run["workspace_id"]) != target or batch is None:
+            raise NotFoundError("Run expansion not found")
+        phase = json.loads(str(batch["target_spec_json"])).get("phase")
+        if phase == "awaiting_confirmation":
+            return None
+        if phase != "feeding":
+            raise ConflictError("Run expansion is not awaiting confirmation")
+        return self.resume_result(target, action, allow_resumed=True)
+
     def resume_result(
         self, target: str, action: dict[str, Any], *, allow_resumed: bool
     ) -> dict[str, Any] | None:

@@ -48,6 +48,7 @@ from server.app.services import run_batch, run_item_params
 from server.app.services.job_creation_pipeline import JobCreationPipeline
 from server.app.services.job_errors import InvalidOperationError, NotFoundError
 from server.app.services.run_batches.feeding_gate import batch_with_feeding_gate
+from server.app.services.run_expansion import RunExpansionService
 from server.app.services.run_item_resolution import create_run_response
 from server.app.services.run_submission import ITEMS_SOURCE_KIND, prepare_run_submission
 from server.app.settings import Settings
@@ -126,7 +127,16 @@ class RunService:
         )
         _workspace, active_revision, definition, items = preparation["prepared"]
         if preparation["kind"] == "expansion":
-            return self.create_run_async(workspace_id, workflow_key=workflow_key, items=items, created_by=created_by)  # fmt: skip
+            return run_batch.batch_response(
+                *RunExpansionService(self).accept(
+                    workspace_id,
+                    workflow_key=workflow_key,
+                    items=items,
+                    created_by=created_by,
+                    prepared=preparation["prepared"],
+                    preparation=preparation["expansion"],
+                )
+            )
         node_config = preparation["node_config"]
         node_code_versions = preparation["node_code_versions"]
         digest_payload = preparation["digest_payload"]
