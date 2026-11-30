@@ -33,8 +33,15 @@ class StudioAgentRunRequests:
 
     def prepare(self, row: dict[str, Any], _action: dict[str, Any]) -> dict[str, Any] | None:
         target = str(row["target_workspace_id"])
-        batch = self._job_db.get_studio_agent_run_batch_by_created_by(target, self._created_by(row))
-        if batch is not None:
+        batches = self._job_db.get_studio_agent_run_batches_by_created_by(
+            target, self._created_by(row)
+        )
+        if len(batches) > 1:
+            raise UnknownRunAcceptanceError(
+                "Run acceptance identity is ambiguous; refusing to choose a batch"
+            )
+        if batches:
+            batch = batches[0]
             run = self._job_db.get_run(str(batch["run_id"]))
             if run is None or str(run["workspace_id"]) != target:
                 raise ConflictError("Confirmed run identity is no longer valid")

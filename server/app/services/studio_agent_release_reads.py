@@ -91,6 +91,9 @@ class StudioAgentReleaseReads:
         )
 
     def input_sources(self, workspace_id: str, job_id: str) -> dict[str, Any]:
-        if not job_artifact_names.is_plausible_job_id(job_id):
+        if (
+            not job_artifact_names.is_plausible_job_id(job_id)
+            or self._job_db.get_job_workspace(job_id) != workspace_id
+        ):
             raise NotFoundError("Job not found")
         return RunExpansionService(self._run_service).input_sources(workspace_id, job_id)

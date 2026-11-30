@@ -45,16 +45,16 @@ class StudioAgentActionRequestQueriesMixin(StudioAgentWorkspaceRoleQueriesMixin)
     def get_studio_agent_action_request(self, request_id: str) -> dict[str, Any] | None:
         return self._get_with_expiry("id=%s", (request_id,))
 
-    def get_studio_agent_run_batch_by_created_by(
+    def get_studio_agent_run_batches_by_created_by(
         self, target_workspace_id: str, created_by: str
-    ) -> dict[str, Any] | None:
+    ) -> list[dict[str, Any]]:
         with self.read() as conn:
-            row = conn.execute(
+            rows = conn.execute(
                 "select * from run_batches where workspace_id=%s and created_by=%s"
-                " order by created_at desc limit 1",
+                " order by created_at desc, run_id desc limit 2",
                 (target_workspace_id, created_by),
-            ).fetchone()
-        return _row(row)
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def get_studio_agent_action_request_by_key(
         self, requested_by: str, target_workspace_id: str, kind: str, idempotency_key: str

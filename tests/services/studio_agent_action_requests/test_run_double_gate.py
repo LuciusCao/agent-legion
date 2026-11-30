@@ -27,6 +27,7 @@ from tests.services.shared_resources.helpers import create_resource, ready_mater
 
 SOURCE = "agent-run-source"
 TARGET = "agent-run-target"
+OTHER = "agent-run-other"
 
 
 def _scoped(client, job_db, user_id: str):
@@ -101,6 +102,72 @@ def _target_job_count(job_db) -> int:
         )
 
 
+def _effect_counts(job_db) -> dict[str, int]:
+    with job_db.read() as conn:
+        return {
+            table: int(conn.execute(f"select count(*) as n from {table}").fetchone()["n"])
+            for table in ("runs", "jobs", "run_batches")
+        }
+
+
+def _seed_accepted_identity(
+    job_db, run_id: str, workspace_id: str, created_by: str, *, with_batch: bool
+) -> None:
+    with job_db.write() as conn:
+        conn.execute(
+            "insert into runs(id, workspace_id, source_kind, status, created_by)"
+            " values (%s, %s, 'items', 'created', %s)",
+            (run_id, workspace_id, created_by),
+        )
+        if with_batch:
+            conn.execute(
+                "insert into run_batches(run_id, workspace_id, status, items_total, created_by)"
+                " values (%s, %s, 'planning', 0, %s)",
+                (run_id, workspace_id, created_by),
+            )
+
+
+def _accept_async_after_receipt_crash(
+    client, job_db, scoped, receipt, jobs, monkeypatch, key: str
+) -> tuple[dict, str, dict]:
+    request = _create(
+        scoped,
+        {"kind": "run_create", "mode": "async", "items": [manifest_item(receipt, jobs)]},
+        key,
+    ).json()["request"]
+    original = job_db.resolve_studio_agent_action_request
+
+    def crash_resolve(*args, **kwargs):
+        raise RuntimeError("simulated async post-accept crash")
+
+    monkeypatch.setattr(job_db, "resolve_studio_agent_action_request", crash_resolve)
+    with pytest.raises(RuntimeError, match="simulated async post-accept crash"):
+        _confirm(client, request)
+    monkeypatch.setattr(job_db, "resolve_studio_agent_action_request", original)
+    row = job_db.get_studio_agent_action_request(request["id"])
+    marker = f"user:{row['confirmed_by']}:studio-agent-action:{request['id']}"
+    batches = job_db.get_studio_agent_run_batches_by_created_by(TARGET, marker)
+    assert len(batches) == 1
+    return request, marker, batches[0]
+
+
+def _expire_action_lease(job_db, request_id: str) -> None:
+    with job_db.write() as conn:
+        conn.execute(
+            "update studio_agent_action_requests"
+            " set claim_expires_at=current_timestamp - interval '1 second' where id=%s",
+            (request_id,),
+        )
+
+
+def _refuse_run_creation(monkeypatch) -> None:
+    def fail_create(*args, **kwargs):
+        raise AssertionError("recovery must not accept another run")
+
+    monkeypatch.setattr(RunService, "create_run", fail_create)
+    monkeypatch.setattr(RunService, "create_run_async", fail_create)
+
+
 def test_run_expansion_requires_two_confirmations_and_binds_exact_preview(
     client, monkeypatch
 ) -> None:
@@ -155,6 +222,23 @@ def test_run_expansion_requires_two_confirmations_and_binds_exact_preview(
     batch = job_db.get_run_batch(run_id)
     assert batch["status"] == "awaiting_confirmation"
     assert _target_job_count(job_db) == 1
+    planning_job_id = str(batch["planning_job_id"])
+    hidden_lineage = [
+        scoped.get(f"/api/workspaces/{TARGET}/jobs/{planning_job_id}/input-sources"),
+        scoped.get(f"/api/studio-agent/tools/target-workspaces/{TARGET}/jobs/{planning_job_id}"),
+        scoped.get(
+            f"/api/studio-agent/tools/target-workspaces/{TARGET}/jobs/{planning_job_id}/input-sources"
+        ),
+        scoped.get(
+            f"/api/studio-agent/tools/target-workspaces/{SOURCE}/jobs/{planning_job_id}/input-sources"
+        ),
+        scoped.get(
+            f"/api/studio-agent/tools/target-workspaces/{TARGET}/jobs/{'0' * 32}/input-sources"
+        ),
+    ]
+    for response in hidden_lineage:
+        assert response.status_code == 404, response.text
+        assert response.json() == {"detail": "Job not found"}
 
     preview = scoped.get(
         f"/api/studio-agent/tools/target-workspaces/{TARGET}/runs/{run_id}/items?limit=1"
@@ -202,6 +286,11 @@ def test_run_expansion_requires_two_confirmations_and_binds_exact_preview(
     assert lineage.status_code == 200, lineage.text
     assert len(lineage.json()["sources"]) == 1
     assert "storage_key" not in lineage.text
+    direct_lineage = scoped.get(f"/api/workspaces/{TARGET}/jobs/{expanded['id']}/input-sources")
+    assert direct_lineage.status_code == 200, direct_lineage.text
+    assert direct_lineage.json() == lineage.json()
+    detail = scoped.get(f"/api/studio-agent/tools/target-workspaces/{TARGET}/jobs/{expanded['id']}")
+    assert detail.status_code == 200, detail.text
 
     _viewer_session, viewer_id = create_user(
         client, "run-lineage-target-viewer", {TARGET: "viewer"}
@@ -259,6 +348,66 @@ def test_run_create_receipt_crash_does_not_duplicate_planning(client, monkeypatc
         row["id"] for row in job_db.list_runs(TARGET, 100, include_internal=True)
     } == before_run_ids
     assert _target_job_count(job_db) == 1
+
+
+def test_duplicate_async_acceptance_marker_stays_confirming_without_effects(
+    client, monkeypatch
+) -> None:
+    job_db, _settings, _storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    request, marker, _batch = _accept_async_after_receipt_crash(
+        client, job_db, scoped, receipt, jobs, monkeypatch, "duplicate-async-marker"
+    )
+    _seed_accepted_identity(job_db, "duplicate-async-run", TARGET, marker, with_batch=True)
+    _seed_accepted_identity(job_db, "sync-fallback-run", TARGET, marker, with_batch=False)
+    before = _effect_counts(job_db)
+    _expire_action_lease(job_db, request["id"])
+    _refuse_run_creation(monkeypatch)
+
+    recovered = _confirm(client, request)
+
+    assert recovered.status_code == 409, recovered.text
+    current = job_db.get_studio_agent_action_request(request["id"])
+    assert current["status"] == "confirming"
+    assert json.loads(str(current["result_json"])) == {"accepting": True}
+    assert _effect_counts(job_db) == before
+
+
+def test_async_marker_recovery_scopes_identity_and_precedes_sync(client, monkeypatch) -> None:
+    job_db, _settings, _storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    request, marker, batch = _accept_async_after_receipt_crash(
+        client, job_db, scoped, receipt, jobs, monkeypatch, "scoped-async-marker"
+    )
+    job_db.create_workspace(OTHER, workspace_id=OTHER)
+    other_request = marker.replace(request["id"], "other-request")
+    other_user = f"user:other-user:studio-agent-action:{request['id']}"
+    for label, workspace_id, noise_marker in (
+        ("request", TARGET, other_request),
+        ("user", TARGET, other_user),
+        ("workspace", OTHER, marker),
+    ):
+        for index in range(2):
+            _seed_accepted_identity(
+                job_db,
+                f"noise-{label}-{index}",
+                workspace_id,
+                noise_marker,
+                with_batch=True,
+            )
+    for index in range(2):
+        _seed_accepted_identity(job_db, f"sync-fallback-{index}", TARGET, marker, with_batch=False)
+    before = _effect_counts(job_db)
+    _expire_action_lease(job_db, request["id"])
+    _refuse_run_creation(monkeypatch)
+
+    recovered = _confirm(client, request)
+
+    assert recovered.status_code == 200, recovered.text
+    result = recovered.json()["request"]["result"]
+    assert result["run_id"] == batch["run_id"]
+    assert result["batch_status"] == batch["status"]
+    assert result["items_total"] == batch["items_total"]
+    assert job_db.get_studio_agent_action_request(request["id"])["status"] == "confirmed"
+    assert _effect_counts(job_db) == before
 
 
 def test_shared_resource_switch_between_gates_keeps_parent_planning_and_jobs_on_v1(
