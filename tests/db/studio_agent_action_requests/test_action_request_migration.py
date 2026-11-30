@@ -165,6 +165,18 @@ def test_expired_confirmation_lease_recovers_with_same_confirmation_key(job_db) 
     assert job_db.resolve_studio_agent_action_request(row["id"], "claim-new", {}) is not None
 
 
+def test_by_key_and_insert_replay_share_lazy_expiry(job_db) -> None:
+    workspace_id = _workspace(job_db)
+    row, _ = _create(job_db, workspace_id, "by-key-expired", ttl_seconds=-1)
+    by_key = job_db.get_studio_agent_action_request_by_key(
+        "user-1", workspace_id, "run_create", "by-key-expired"
+    )
+    assert by_key["status"] == "expired"
+    replay, created = _create(job_db, workspace_id, "by-key-expired")
+    assert created is False
+    assert replay["status"] == "expired"
+
+
 def test_pending_ttl_and_cancel_are_terminal(job_db) -> None:
     workspace_id = _workspace(job_db)
     expired, _ = _create(job_db, workspace_id, "expired", ttl_seconds=-1)

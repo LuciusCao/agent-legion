@@ -26,9 +26,13 @@ from server.app.services.job_artifact_names import (
     is_plausible_job_id,
 )
 from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
+from server.app.services.job_selection_resolver import EmptyJobSelectionError
 from server.app.services.studio_agent_cross_workspace_reads import has_control_characters
 from server.app.services.studio_agent_release_reads import StudioAgentReleaseReads
-from server.app.services.studio_agent_run_requests import StudioAgentRunRequests
+from server.app.services.studio_agent_run_requests import (
+    StudioAgentRunRequests,
+    UnknownRunAcceptanceError,
+)
 from server.app.services.workspace_release_manifests import WorkspaceReleaseManifestsService
 
 logger = logging.getLogger(__name__)
@@ -424,8 +428,13 @@ class StudioAgentActionRequestsService:
             # #204 broad-except audit: domain pipelines span DB, filesystem and
             # S3 failures. Before execution the claim is safely retryable;
             # afterwards it stays confirming for idempotent lease recovery.
-            # The original exception is always re-raised, never swallowed.
-            if not effect_started:
+            # EmptyJobSelectionError is the sole typed exception with a proven
+            # pre-write guarantee and also resets to pending. Unknown outcomes
+            # (including an accepting run without its accepted identity) never
+            # roll back. The original exception is always re-raised.
+            if not isinstance(exc, UnknownRunAcceptanceError) and (
+                not effect_started or isinstance(exc, EmptyJobSelectionError)
+            ):
                 self._job_db.rollback_studio_agent_action_request(
                     request_id, claim_token, type(exc).__name__
                 )

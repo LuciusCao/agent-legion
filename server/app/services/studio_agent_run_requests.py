@@ -3,15 +3,10 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict
 from typing import Any
 
-from server.app.jobs.queries.run_expansion_batches import RunExpansionBatchQueries
-from server.app.services import run_batch
 from server.app.services.job_errors import ConflictError, NotFoundError
-from server.app.services.run_service import ITEMS_SOURCE_KIND
 from server.app.services.studio_agent_cross_workspace_reads import has_control_characters
-from server.app.workflows.shared_resources import declarations_for
 
 
 def _result(run: dict[str, Any], batch: dict[str, Any] | None) -> dict[str, Any]:
@@ -23,6 +18,10 @@ def _result(run: dict[str, Any], batch: dict[str, Any] | None) -> dict[str, Any]
     }
 
 
+class UnknownRunAcceptanceError(ConflictError):
+    pass
+
+
 class StudioAgentRunRequests:
     def __init__(self, job_db: Any, run_service: Any) -> None:
         self._job_db = job_db
@@ -32,28 +31,7 @@ class StudioAgentRunRequests:
     def _created_by(row: dict[str, Any]) -> str:
         return f"user:{row['confirmed_by']}:studio-agent-action:{row['id']}"
 
-    def _expected_run_id(self, target: str, action: dict[str, Any]) -> str:
-        workspace, _active_revision, definition, items = run_batch.prepare_submission(
-            self._run_service, target, target, list(action["items"])
-        )
-        node_config, _node_code_versions = self._run_service.pipeline.resolve_node_setup(
-            definition, workspace, target, target, allow_shared_resources=True
-        )
-        digest = {
-            "workflow_key": target,
-            "source_kind": ITEMS_SOURCE_KIND,
-            "items": items,
-            "node_config": node_config,
-        }
-        start = definition.start_node
-        expansion = start.run_expansion if start is not None else None
-        if expansion is not None:
-            digest["run_expansion"] = asdict(expansion)
-        return RunExpansionBatchQueries(self._job_db).accepted_run_id(
-            target, target, ITEMS_SOURCE_KIND, digest, declarations_for(definition)
-        )
-
-    def prepare(self, row: dict[str, Any], action: dict[str, Any]) -> dict[str, Any] | None:
+    def prepare(self, row: dict[str, Any], _action: dict[str, Any]) -> dict[str, Any] | None:
         target = str(row["target_workspace_id"])
         batch = self._job_db.get_studio_agent_run_batch_by_created_by(target, self._created_by(row))
         if batch is not None:
@@ -61,22 +39,23 @@ class StudioAgentRunRequests:
             if run is None or str(run["workspace_id"]) != target:
                 raise ConflictError("Confirmed run identity is no longer valid")
             return _result(run, batch)
+        runs = self._job_db.get_studio_agent_runs_by_created_by(target, self._created_by(row))
+        if len(runs) > 1:
+            raise ConflictError("Confirmed run identity is ambiguous")
+        if runs:
+            run = runs[0]
+            if str(run["workspace_id"]) != target:
+                raise ConflictError("Confirmed run identity is no longer valid")
+            return _result(run, self._job_db.get_run_batch(str(run["id"])))
         context = json.loads(str(row["result_json"] or "{}"))
-        expected_id = str(context.get("run_id") or "")
-        if expected_id:
-            run = self._job_db.get_run(expected_id)
-            if run is not None:
-                if (
-                    str(run["workspace_id"]) != target
-                    or str(run["source_kind"]) != ITEMS_SOURCE_KIND
-                ):
-                    raise ConflictError("Confirmed run identity is no longer valid")
-                return _result(run, self._job_db.get_run_batch(expected_id))
-        expected_id = self._expected_run_id(target, action)
-        bound = self._job_db.bind_studio_agent_action_run(
-            str(row["id"]), str(row["claim_token"]), expected_id
+        if context.get("accepting"):
+            raise UnknownRunAcceptanceError(
+                "Run acceptance outcome is unknown; refusing to derive another identity"
+            )
+        marked = self._job_db.mark_studio_agent_action_accepting(
+            str(row["id"]), str(row["claim_token"])
         )
-        if bound is None:
+        if marked is None:
             raise ConflictError("Action request confirmation lease changed before run creation")
         return None
 

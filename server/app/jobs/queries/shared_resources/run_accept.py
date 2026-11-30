@@ -126,6 +126,7 @@ def create_resource_run_tx(
     status: str,
     frozen_pins: dict[str, Any],
     declarations: Mapping[str, list[str]],
+    created_by: str = "",
 ) -> tuple[dict[str, Any], bool]:
     freeze = resolve_current_resource_pins_tx(conn, workspace_id, declarations)
     digest = {**digest_payload, "shared_resource_pins": freeze["pins_hash"]}
@@ -135,12 +136,12 @@ def create_resource_run_tx(
     )
     row = conn.execute(
         f"""
-        insert into runs(id, workspace_id, source_kind, status, frozen_pins_json, queue_payload_json)
-        values (%s, %s, %s, %s, %s, '')
+        insert into runs(id, workspace_id, source_kind, status, frozen_pins_json, queue_payload_json, created_by)
+        values (%s, %s, %s, %s, %s, '', %s)
         {RUN_UPSERT_CONFLICT}
         returning *, (xmax = 0) as inserted
         """,
-        (run_id, workspace_id, source_kind, status, pins_json),
+        (run_id, workspace_id, source_kind, status, pins_json, created_by),
     ).fetchone()
     if row is None:
         raise RuntimeError("resource run upsert did not return a row")
@@ -179,6 +180,7 @@ class SharedResourceRunQueriesMixin(ConnectionQueriesMixin):
         status: str,
         frozen_pins: dict[str, Any],
         declarations: Mapping[str, list[str]],
+        created_by: str = "",
     ) -> tuple[dict[str, Any], bool]:
         with self.connect() as conn:
             return create_resource_run_tx(
@@ -190,4 +192,5 @@ class SharedResourceRunQueriesMixin(ConnectionQueriesMixin):
                 status=status,
                 frozen_pins=frozen_pins,
                 declarations=declarations,
+                created_by=created_by,
             )

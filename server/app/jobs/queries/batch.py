@@ -29,6 +29,7 @@ class RunQueriesMixin(SharedResourceJobPinQueriesMixin, RunQueueQueriesMixin):
         status: str = "created",
         frozen_pins: dict[str, Any] | None = None,
         queue_payload: dict[str, Any] | None = None,
+        created_by: str = "",
     ) -> dict[str, Any]:
         """Insert (or upsert) a run; ``digest_payload`` only derives the id.
 
@@ -59,11 +60,11 @@ class RunQueriesMixin(SharedResourceJobPinQueriesMixin, RunQueueQueriesMixin):
                 f"""
                 insert into runs(
                   id, workspace_id, source_kind, status,
-                  frozen_pins_json, queue_payload_json
-                ) values (%s, %s, %s, %s, %s, %s)
+                  frozen_pins_json, queue_payload_json, created_by
+                ) values (%s, %s, %s, %s, %s, %s, %s)
                 {RUN_UPSERT_CONFLICT}
                 """,
-                (run_id, workspace_id, source_kind, status, pins_json, queue_json),
+                (run_id, workspace_id, source_kind, status, pins_json, queue_json, created_by),
             )
             row = conn.execute("select * from runs where id=%s", (run_id,)).fetchone()
         if row is None:

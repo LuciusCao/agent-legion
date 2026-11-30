@@ -16,35 +16,34 @@ _COLUMNS = (
     " confirmation_key, claim_token, claimed_at, claim_expires_at, resolved_at,"
     " result_json, last_error"
 )
+_SELECT = f"select {_COLUMNS} from studio_agent_action_requests"
 
 
 def _row(value: Any) -> dict[str, Any] | None:
     return dict(value) if value is not None else None
 
 
-class StudioAgentActionRequestQueriesMixin(StudioAgentWorkspaceRoleQueriesMixin):
-    def get_studio_agent_action_request(self, request_id: str) -> dict[str, Any] | None:
-        with self.read() as conn:
-            row = _row(
-                conn.execute(
-                    f"select {_COLUMNS} from studio_agent_action_requests where id=%s",
-                    (request_id,),
-                ).fetchone()
-            )
-        if row is not None and row["status"] == "pending":
-            with self.write() as conn:
-                expired = _row(
-                    conn.execute(
-                        "update studio_agent_action_requests set status='expired',"
-                        " version=version+1, resolved_at=current_timestamp"
-                        " where id=%s and status='pending' and expires_at <= current_timestamp"
-                        f" returning {_COLUMNS}",
-                        (request_id,),
-                    ).fetchone()
-                )
-            if expired is not None:
-                return expired
+def _expire_tx(conn: Any, row: dict[str, Any] | None) -> dict[str, Any] | None:
+    if row is None or row["status"] != "pending":
         return row
+    expired = conn.execute(
+        "update studio_agent_action_requests set status='expired',"
+        " version=version+1, resolved_at=current_timestamp"
+        " where id=%s and status='pending' and expires_at <= current_timestamp"
+        f" returning {_COLUMNS}",
+        (row["id"],),
+    ).fetchone()
+    return _row(expired) or row
+
+
+class StudioAgentActionRequestQueriesMixin(StudioAgentWorkspaceRoleQueriesMixin):
+    def _get_with_expiry(self, predicate: str, params: tuple[Any, ...]) -> dict[str, Any] | None:
+        with self.write() as conn:
+            row = _row(conn.execute(f"{_SELECT} where {predicate}", params).fetchone())
+            return _expire_tx(conn, row)
+
+    def get_studio_agent_action_request(self, request_id: str) -> dict[str, Any] | None:
+        return self._get_with_expiry("id=%s", (request_id,))
 
     def get_studio_agent_run_batch_by_created_by(
         self, target_workspace_id: str, created_by: str
@@ -60,14 +59,10 @@ class StudioAgentActionRequestQueriesMixin(StudioAgentWorkspaceRoleQueriesMixin)
     def get_studio_agent_action_request_by_key(
         self, requested_by: str, target_workspace_id: str, kind: str, idempotency_key: str
     ) -> dict[str, Any] | None:
-        with self.read() as conn:
-            row = conn.execute(
-                f"select {_COLUMNS} from studio_agent_action_requests"
-                " where requested_by=%s and workspace_id=%s and kind=%s"
-                " and idempotency_key=%s",
-                (requested_by, target_workspace_id, kind, idempotency_key),
-            ).fetchone()
-        return _row(row)
+        return self._get_with_expiry(
+            "requested_by=%s and workspace_id=%s and kind=%s and idempotency_key=%s",
+            (requested_by, target_workspace_id, kind, idempotency_key),
+        )
 
     def create_studio_agent_action_request(
         self,
@@ -100,7 +95,7 @@ class StudioAgentActionRequestQueriesMixin(StudioAgentWorkspaceRoleQueriesMixin)
                 ).fetchone()
             )
             if existing is not None:
-                return existing, False
+                return (_expire_tx(conn, existing) or existing), False
             row = conn.execute(
                 "insert into studio_agent_action_requests("
                 "id, workspace_id, kind, requested_by, idempotency_key, payload_json,"
@@ -185,15 +180,26 @@ class StudioAgentActionRequestQueriesMixin(StudioAgentWorkspaceRoleQueriesMixin)
             ).fetchone()
             return ("claimed", _row(row)) if row is not None else ("conflict", current)
 
-    def bind_studio_agent_action_run(
-        self, request_id: str, claim_token: str, run_id: str
+    def get_studio_agent_runs_by_created_by(
+        self, target_workspace_id: str, created_by: str
+    ) -> list[dict[str, Any]]:
+        with self.read() as conn:
+            rows = conn.execute(
+                "select * from runs where workspace_id=%s and created_by=%s"
+                " order by created_at, id",
+                (target_workspace_id, created_by),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def mark_studio_agent_action_accepting(
+        self, request_id: str, claim_token: str
     ) -> dict[str, Any] | None:
         with self.write() as conn:
             row = conn.execute(
                 "update studio_agent_action_requests set result_json=%s"
                 " where id=%s and status='confirming' and claim_token=%s"
                 f" returning {_COLUMNS}",
-                (json.dumps({"run_id": run_id}, sort_keys=True), request_id, claim_token),
+                (json.dumps({"accepting": True}, sort_keys=True), request_id, claim_token),
             ).fetchone()
         return _row(row)
 

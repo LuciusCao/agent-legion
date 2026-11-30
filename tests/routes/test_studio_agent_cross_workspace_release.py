@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from server.app.auth import scoped_tokens
+from server.app.services.job_packages import JobPackageService
 from server.app.services.workspace_release_manifests import WorkspaceReleaseManifestsService
 from tests.fakes.storage import FakeObjectStorage
 from tests.routes.shared_resources.helpers import create_user
@@ -199,6 +200,62 @@ def test_package_manifest_drift_rejects_without_package_and_returns_pending(clie
     assert _domain_counts(job_db)["workspace_packages"] == 0
     current = job_db.get_studio_agent_action_request(request["id"])
     assert current["status"] == "pending"
+
+
+def test_empty_package_selection_returns_pending_for_retry_and_cancel(client, job_db) -> None:
+    _workspaces(client)
+    job, manifest, _storage_ = _seed_job(client)
+    admin_id = str(job_db.get_user_credentials("admin")["id"])
+    scoped = _scoped(client, job_db, admin_id)
+    action = _package_action(job, manifest)
+    del action["job_ids"]
+    action["filter"] = {"status": "no-such-job-status"}
+    request = _create(scoped, action, "package-empty-filter", target=SOURCE).json()["request"]
+
+    rejected = _confirm(client, request)
+
+    assert rejected.status_code == 400
+    current = job_db.get_studio_agent_action_request(request["id"])
+    assert current["status"] == "pending"
+    retried = _confirm(
+        client,
+        {**request, "version": current["version"]},
+        key="confirm-1",
+    )
+    assert retried.status_code == 400
+    current = job_db.get_studio_agent_action_request(request["id"])
+    assert current["status"] == "pending"
+    cancelled = client.post(
+        f"/api/studio-agent/action-requests/{request['id']}/cancel",
+        json={
+            "expected_payload_hash": request["payload_hash"],
+            "expected_version": current["version"],
+        },
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["request"]["status"] == "cancelled"
+    assert _domain_counts(job_db)["workspace_packages"] == 0
+
+
+def test_unknown_package_error_keeps_confirming(client, job_db, monkeypatch) -> None:
+    _workspaces(client)
+    job, manifest, _storage_ = _seed_job(client)
+    admin_id = str(job_db.get_user_credentials("admin")["id"])
+    scoped = _scoped(client, job_db, admin_id)
+    request = _create(
+        scoped, _package_action(job, manifest), "package-unknown-error", target=SOURCE
+    ).json()["request"]
+
+    def fail_dispatch(*args, **kwargs):
+        raise RuntimeError("unknown commit outcome")
+
+    monkeypatch.setattr(JobPackageService, "package_dispatch", fail_dispatch)
+    with pytest.raises(RuntimeError, match="unknown commit outcome"):
+        _confirm(client, request)
+
+    current = job_db.get_studio_agent_action_request(request["id"])
+    assert current["status"] == "confirming"
+    assert _domain_counts(job_db)["workspace_packages"] == 0
 
 
 def test_package_receipt_crash_recovers_without_a_second_package(

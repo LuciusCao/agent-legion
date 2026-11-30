@@ -5,9 +5,12 @@ from __future__ import annotations
 import json
 from urllib.parse import quote
 
+import pytest
+
 from server.app.auth import scoped_tokens
 from server.app.services.materials import MaterialsService
 from server.app.services.run_batch_feeder import RunBatchFeeder
+from server.app.services.run_service import RunService
 from server.app.services.shared_resources.service import SharedResourcesService
 from server.app.services.workflow_revisions import WorkflowRevisionService
 from server.app.workflows.definition import workflow_definition_from_dict
@@ -237,7 +240,7 @@ def test_run_create_receipt_crash_does_not_duplicate_planning(client, monkeypatc
         assert str(exc) == "simulated post-planning crash"
     else:
         raise AssertionError("post-planning crash was not injected")
-    before_run_ids = {row["id"] for row in job_db.list_runs(TARGET, 100)}
+    before_run_ids = {row["id"] for row in job_db.list_runs(TARGET, 100, include_internal=True)}
     assert len(before_run_ids) == 2
     assert _target_job_count(job_db) == 1
     monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", original)
@@ -252,7 +255,9 @@ def test_run_create_receipt_crash_does_not_duplicate_planning(client, monkeypatc
 
     assert recovered.status_code == 200, recovered.text
     assert recovered.json()["request"]["result"]["batch_status"] == "planning"
-    assert {row["id"] for row in job_db.list_runs(TARGET, 100)} == before_run_ids
+    assert {
+        row["id"] for row in job_db.list_runs(TARGET, 100, include_internal=True)
+    } == before_run_ids
     assert _target_job_count(job_db) == 1
 
 
@@ -370,7 +375,7 @@ def test_run_create_recovery_after_resource_switch_reuses_original_parent(
         assert str(exc) == "simulated post-planning resource-switch crash"
     else:
         raise AssertionError("post-planning crash was not injected")
-    before_run_ids = {row["id"] for row in job_db.list_runs(TARGET, 100)}
+    before_run_ids = {row["id"] for row in job_db.list_runs(TARGET, 100, include_internal=True)}
     assert len(before_run_ids) == 2
     shared.select_version(TARGET, resource_id, version=2, expected_revision=1, actor_id="editor")
     monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", original)
@@ -386,7 +391,9 @@ def test_run_create_recovery_after_resource_switch_reuses_original_parent(
     assert recovered.status_code == 200, recovered.text
     result = recovered.json()["request"]["result"]
     assert result["run_id"] in before_run_ids
-    assert {row["id"] for row in job_db.list_runs(TARGET, 100)} == before_run_ids
+    assert {
+        row["id"] for row in job_db.list_runs(TARGET, 100, include_internal=True)
+    } == before_run_ids
     batch = job_db.get_run_batch(result["run_id"])
     parent_freeze = json.loads(str(job_db.get_run(result["run_id"])["frozen_pins_json"]))
     assert parent_freeze["shared_resources"]["pins"][0]["version"] == 1
@@ -396,7 +403,115 @@ def test_run_create_recovery_after_resource_switch_reuses_original_parent(
     )
 
 
-def test_sync_run_create_recovery_uses_precomputed_identity_after_resource_switch(
+def test_sync_recovery_uses_actual_accepted_identity_across_three_pin_versions(
+    client, monkeypatch
+) -> None:
+    job_db, _settings, storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    materials = MaterialsService(job_db, storage)
+    shared = SharedResourcesService(job_db, storage)
+    source_material = ready_material(materials, storage, SOURCE, b"rules-v1", "rules-v1.txt")
+    resource = create_resource(shared, SOURCE, "material", source_material)
+    resource_id = str(resource["id"])
+    shared.share(SOURCE, resource_id, target_workspace_id=TARGET, actor_id="owner")
+    for version, payload in ((2, b"rules-v2"), (3, b"rules-v3")):
+        material_id = ready_material(materials, storage, SOURCE, payload, f"rules-v{version}.txt")
+        shared.create_version(
+            SOURCE,
+            resource_id,
+            source_type="material",
+            source_id=material_id,
+            idempotency_key=f"action-recovery-create-v{version}",
+            created_by="owner",
+        )
+    _publish_plain_shared_workflow(job_db, resource_id)
+    request = _create(
+        scoped,
+        {"kind": "run_create", "items": [manifest_item(receipt, jobs)]},
+        "sync-run-three-pins",
+    ).json()["request"]
+    original_create = RunService.create_run
+
+    def accept_v2(self, *args, **kwargs):
+        shared.select_version(
+            TARGET, resource_id, version=2, expected_revision=1, actor_id="editor"
+        )
+        return original_create(self, *args, **kwargs)
+
+    app_db = client.app.state.job_db
+    original_resolve = app_db.resolve_studio_agent_action_request
+
+    def crash_resolve(*args, **kwargs):
+        raise RuntimeError("simulated post-accept crash")
+
+    monkeypatch.setattr(RunService, "create_run", accept_v2)
+    monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", crash_resolve)
+    try:
+        _confirm(client, request)
+    except RuntimeError as exc:
+        assert str(exc) == "simulated post-accept crash"
+    else:
+        raise AssertionError("post-accept crash was not injected")
+    accepted_run_ids = {row["id"] for row in job_db.list_runs(TARGET, 100)}
+    assert len(accepted_run_ids) == 1
+    accepted_run_id = next(iter(accepted_run_ids))
+    accepted_run = job_db.get_run(accepted_run_id)
+    assert (
+        json.loads(str(accepted_run["frozen_pins_json"]))["shared_resources"]["pins"][0]["version"]
+        == 2
+    )
+    assert request["id"] in accepted_run["created_by"]
+    accepted_job_count = _target_job_count(job_db)
+    assert accepted_job_count == 1
+    shared.select_version(TARGET, resource_id, version=3, expected_revision=2, actor_id="editor")
+    monkeypatch.setattr(RunService, "create_run", original_create)
+    monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", original_resolve)
+    with job_db.write() as conn:
+        conn.execute(
+            "update studio_agent_action_requests"
+            " set claim_expires_at=current_timestamp - interval '1 second' where id=%s",
+            (request["id"],),
+        )
+
+    recovered = _confirm(client, request)
+
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["request"]["result"]["run_id"] == accepted_run_id
+    assert {row["id"] for row in job_db.list_runs(TARGET, 100)} == accepted_run_ids
+    assert _target_job_count(job_db) == accepted_job_count
+
+
+def test_unknown_sync_acceptance_never_retargets_a_new_pin(client, monkeypatch) -> None:
+    job_db, _settings, _storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    request = _create(
+        scoped,
+        {"kind": "run_create", "items": [manifest_item(receipt, jobs)]},
+        "sync-run-unknown-acceptance",
+    ).json()["request"]
+
+    def fail_create(*args, **kwargs):
+        raise RuntimeError("accept outcome unknown")
+
+    monkeypatch.setattr(RunService, "create_run", fail_create)
+    with job_db.write() as conn:
+        initial_runs = conn.execute("select count(*) as n from runs").fetchone()["n"]
+    with pytest.raises(RuntimeError, match="accept outcome unknown"):
+        _confirm(client, request)
+    with job_db.write() as conn:
+        conn.execute(
+            "update studio_agent_action_requests"
+            " set claim_expires_at=current_timestamp - interval '1 second' where id=%s",
+            (request["id"],),
+        )
+
+    recovered = _confirm(client, request)
+
+    assert recovered.status_code == 409
+    assert job_db.get_studio_agent_action_request(request["id"])["status"] == "confirming"
+    with job_db.read() as conn:
+        assert conn.execute("select count(*) as n from runs").fetchone()["n"] == initial_runs
+
+
+def test_sync_run_create_recovery_uses_actual_identity_after_resource_switch(
     client, monkeypatch
 ) -> None:
     job_db, _settings, storage, receipt, jobs, scoped = _setup(client, monkeypatch)

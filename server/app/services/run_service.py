@@ -53,10 +53,7 @@ from server.app.services.run_text_items import is_text_item, materialize_text_it
 from server.app.settings import Settings
 from server.app.workflows.run_record import run_record as _run_record
 from server.app.workflows.shared_resource_run import accept_resource_run
-from server.app.workflows.shared_resources import (
-    declarations_for,
-    resource_pins_hash,
-)
+from server.app.workflows.shared_resources import declarations_for
 
 if TYPE_CHECKING:
     from server.app.services.materials import MaterialsService
@@ -171,9 +168,9 @@ class RunService:
             status="created",
             node_code_versions=node_code_versions,
             declarations=declarations_for(definition),
+            created_by=created_by,
         )
-        precreated, created, freeze = accepted or (None, False, {})
-        pins_hash = resource_pins_hash(freeze)
+        precreated, created, pins_hash = accepted or (None, False, "")
         with run_item_params.empty_run_guard(self.job_db, precreated, created):
             fresh = self.pipeline.collect_fresh_candidates(workspace_id, candidates, pins_hash)
         if not fresh and accepted is not None:
@@ -221,6 +218,7 @@ class RunService:
             notify=notify_schedulable_work,
             precreated_run=precreated,
             resource_pins_hash=pins_hash,
+            created_by=created_by,
         )
         # Persist the final creation progress so the run row alone answers
         # the detail endpoint (legacy sync intake kept this only in memory).

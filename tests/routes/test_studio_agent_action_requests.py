@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
@@ -12,6 +13,7 @@ from server.app.auth import scoped_tokens
 from server.app.auth.passwords import hash_password
 from server.app.jobs.queries.workspace_release_manifests import release_manifest_hash
 from server.app.routes.studio_agent_action_request_contracts import StudioAgentActionRequestCreate
+from server.app.services.studio_agent_action_requests import _payload_hash
 from server.app.services.workspace_release_manifests import WorkspaceReleaseManifestsService
 
 TARGET = "action-target"
@@ -197,6 +199,28 @@ def test_manifest_confirm_rechecks_hash_and_is_double_confirm_idempotent(client,
     assert _confirm(client, request, key="different-confirm").status_code == 409
     assert _counts(job_db)["workspace_release_manifests"] == 1
     assert _counts(job_db)["runs"] == _counts(job_db)["jobs"] == 0
+
+
+def test_expired_same_key_replay_returns_expired_not_pending(client, job_db) -> None:
+    _workspace(job_db)
+    admin_id = str(job_db.get_user_credentials("admin")["id"])
+    scoped = _scoped(client, job_db, admin_id)
+    action = _manifest_action()
+    job_db.create_studio_agent_action_request(
+        target_workspace_id=TARGET,
+        kind=action["kind"],
+        requested_by=admin_id,
+        idempotency_key="expired-replay",
+        payload_json=json.dumps(action, sort_keys=True, separators=(",", ":")),
+        payload_hash=_payload_hash(TARGET, action),
+        ttl_seconds=-1,
+    )
+
+    response = _create(scoped, action, "expired-replay")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["request"]["status"] == "expired"
+    assert _counts(job_db)["workspace_release_manifests"] == 0
 
 
 def test_same_key_same_payload_replays_and_changed_payload_conflicts(client, job_db) -> None:
