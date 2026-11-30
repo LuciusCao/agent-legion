@@ -15,6 +15,7 @@ type Runtime = {
   viewer: Credentials
   editor: Credentials
   seed: { source_workspace_id: string; target_workspace_id: string }
+  editor_scoped_token?: string
   studio: {
     session_id: string
     agent_id: string
@@ -56,6 +57,7 @@ async function login(page: Page, credentials: Credentials) {
 }
 
 function editorScopedToken(): string {
+  if (runtime.editor_scoped_token) return runtime.editor_scoped_token
   const sinkPath = new URL(
     '../../data/e2e-run-expansion/studio-agent-main.json.sink.jsonl',
     import.meta.url
@@ -169,11 +171,18 @@ async function createMemberContext(
 async function assertLegacySessionGuards(page: Page, adminPage: Page) {
   const token = editorScopedToken()
   const authorization = { Authorization: `Bearer ${token}` }
-  const own = await page.request.get(
-    `/api/studio-agent/tools/chat-sessions/${runtime.studio.session_id}/context`,
-    { headers: authorization }
-  )
-  expect(own.status()).toBe(200)
+  await expect
+    .poll(
+      async () => {
+        const own = await page.request.get(
+          `/api/studio-agent/tools/chat-sessions/${runtime.studio.session_id}/context`,
+          { headers: authorization }
+        )
+        return own.status()
+      },
+      { timeout: 30_000 }
+    )
+    .toBe(200)
 
   const created = await adminPage.request.post(
     `/api/workspaces/${runtime.studio.home_workspace_id}/studio-chat/sessions`,
