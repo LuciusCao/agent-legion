@@ -7,6 +7,10 @@ import json
 import pytest
 
 from server.app.auth import scoped_tokens
+from server.app.services.materials import MaterialsService
+from server.app.services.run_service import RunService
+from server.app.services.runtime_profile import profile
+from server.app.services.shared_resources.service import SharedResourcesService
 from server.app.services.workflow_revisions import WorkflowRevisionService
 from server.app.workflows.definition import workflow_definition_from_dict
 from tests.fakes.storage import FakeObjectStorage
@@ -15,6 +19,7 @@ from tests.services.run_expansion.helpers import (
     publish_expansion_workflow,
     seed_share,
 )
+from tests.services.shared_resources.helpers import create_resource, ready_material
 
 SOURCE = "agent-preflight-source"
 TARGET = "agent-preflight-target"
@@ -105,6 +110,24 @@ def _target_effects(job_db) -> dict[str, int]:
             )
             for table in ("runs", "jobs", "run_batches")
         }
+
+
+def _expire_lease(job_db, request_id: str) -> None:
+    with job_db.write() as conn:
+        conn.execute(
+            "update studio_agent_action_requests"
+            " set claim_expires_at=current_timestamp - interval '1 second' where id=%s",
+            (request_id,),
+        )
+
+
+def _seed_sync_marker(job_db, run_id: str, created_by: str) -> None:
+    with job_db.write() as conn:
+        conn.execute(
+            "insert into runs(id, workspace_id, source_kind, status, created_by)"
+            " values (%s, %s, 'items', 'created', %s)",
+            (run_id, TARGET, created_by),
+        )
 
 
 @pytest.mark.parametrize("mode", ["sync", "async"])
@@ -269,3 +292,176 @@ def test_async_item_resolution_stays_after_accept(client, monkeypatch) -> None:
     assert accepted.json()["request"]["status"] == "confirmed"
     assert accepted.json()["request"]["result"]["batch_status"] == "pending"
     assert _target_effects(job_db) == {"runs": 1, "jobs": 0, "run_batches": 1}
+
+
+@pytest.mark.parametrize("shared_resource", [False, True], ids=["plain", "shared-pins"])
+@pytest.mark.parametrize("drift", [False, True], ids=["all-duplicate", "params-drift"])
+def test_candidate_dedup_returns_pending_without_new_effects(
+    client, monkeypatch, shared_resource: bool, drift: bool
+) -> None:
+    job_db, settings, storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    resource_id = ""
+    if shared_resource:
+        materials = MaterialsService(job_db, storage)
+        shared = SharedResourcesService(job_db, storage)
+        source_material = ready_material(materials, storage, SOURCE, b"rules", "rules.txt")
+        resource = create_resource(shared, SOURCE, "material", source_material)
+        resource_id = str(resource["id"])
+        shared.share(SOURCE, resource_id, target_workspace_id=TARGET, actor_id="owner")
+    _publish_plain(job_db, ["material"], resource_id=resource_id)
+    item = {
+        "type": "material",
+        "material_id": str(receipt["manifest_material_id"]),
+        "client_token": "dedup-token",
+        "params": {"variant": "a"},
+    }
+    service = RunService(job_db, settings, materials_service=client.app.state.materials_service)
+    service.create_run(TARGET, workflow_key=TARGET, items=[item], created_by="ordinary-seed")
+    before = _target_effects(job_db)
+    action = {
+        "kind": "run_create",
+        "items": [{**item, "params": {"variant": "b" if drift else "a"}}],
+    }
+    request = _create(scoped, action, f"dedup-{shared_resource}-{drift}").json()["request"]
+
+    rejected = _confirm(client, request)
+
+    assert rejected.status_code == 400, rejected.text
+    if drift:
+        assert "different params" in rejected.text
+    else:
+        assert "No tasks were resolved" in rejected.text
+    current = job_db.get_studio_agent_action_request(request["id"])
+    assert current["status"] == "pending"
+    assert _target_effects(job_db) == before
+    retried = _confirm(client, current)
+    assert retried.status_code == 400, retried.text
+    current = job_db.get_studio_agent_action_request(request["id"])
+    assert current["status"] == "pending"
+    assert _target_effects(job_db) == before
+    cancelled = _cancel(client, current)
+    assert cancelled.status_code == 200, cancelled.text
+    assert _target_effects(job_db) == before
+
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+def test_action_intake_profile_counts_one_submission(client, monkeypatch, mode: str) -> None:
+    job_db, _settings, _storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    _publish_plain(job_db, ["material"])
+    action = {
+        "kind": "run_create",
+        "mode": mode,
+        "items": [manifest_item(receipt, jobs)],
+    }
+    request = _create(scoped, action, f"profile-{mode}").json()["request"]
+    profile.counters.snapshot_and_reset()
+
+    accepted = _confirm(client, request)
+
+    assert accepted.status_code == 200, accepted.text
+    deltas = profile.counters.snapshot_and_reset()
+    assert deltas["intake_runs"] == 1
+    assert deltas["intake_items"] == 1
+
+
+def test_ordinary_run_service_intake_profile_still_counts_once(client, monkeypatch) -> None:
+    job_db, settings, _storage, receipt, jobs, _scoped = _setup(client, monkeypatch)
+    _publish_plain(job_db, ["material"])
+    service = RunService(job_db, settings, materials_service=client.app.state.materials_service)
+    profile.counters.snapshot_and_reset()
+
+    created = service.create_run(
+        TARGET,
+        workflow_key=TARGET,
+        items=[manifest_item(receipt, jobs)],
+        created_by="ordinary-profile",
+    )
+
+    assert created["created_count"] == 1
+    deltas = profile.counters.snapshot_and_reset()
+    assert deltas["intake_runs"] == 1
+    assert deltas["intake_items"] == 1
+
+
+def test_sync_marker_ambiguity_stays_confirming_and_cannot_cancel(client, monkeypatch) -> None:
+    job_db, _settings, _storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    _publish_plain(job_db, ["material"])
+    action = {"kind": "run_create", "items": [manifest_item(receipt, jobs)]}
+    request = _create(scoped, action, "sync-marker-ambiguity").json()["request"]
+
+    def fail_create(*args, **kwargs):
+        raise RuntimeError("accept outcome unknown")
+
+    monkeypatch.setattr(RunService, "create_run", fail_create)
+    with pytest.raises(RuntimeError, match="accept outcome unknown"):
+        _confirm(client, request)
+    row = job_db.get_studio_agent_action_request(request["id"])
+    marker = f"user:{row['confirmed_by']}:studio-agent-action:{request['id']}"
+    _seed_sync_marker(job_db, "sync-marker-a", marker)
+    _seed_sync_marker(job_db, "sync-marker-b", marker)
+    before = _target_effects(job_db)
+    _expire_lease(job_db, request["id"])
+
+    recovered = _confirm(client, request)
+
+    assert recovered.status_code == 409, recovered.text
+    current = job_db.get_studio_agent_action_request(request["id"])
+    assert current["status"] == "confirming"
+    assert json.loads(str(current["result_json"])) == {"accepting": True}
+    assert _cancel(client, current).status_code == 409
+    assert _target_effects(job_db) == before
+
+
+@pytest.mark.parametrize("query", ["async", "sync"])
+def test_marker_query_failure_stays_confirming(client, monkeypatch, query: str) -> None:
+    job_db, _settings, _storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    _publish_plain(job_db, ["material"])
+    action = {"kind": "run_create", "items": [manifest_item(receipt, jobs)]}
+    request = _create(scoped, action, f"marker-query-{query}").json()["request"]
+
+    def fail_create(*args, **kwargs):
+        raise RuntimeError("accept outcome unknown")
+
+    def fail_query(*args, **kwargs):
+        raise RuntimeError("marker query outcome unknown")
+
+    monkeypatch.setattr(RunService, "create_run", fail_create)
+    with pytest.raises(RuntimeError, match="accept outcome unknown"):
+        _confirm(client, request)
+    method = (
+        "get_studio_agent_run_batches_by_created_by"
+        if query == "async"
+        else "get_studio_agent_runs_by_created_by"
+    )
+    monkeypatch.setattr(job_db, method, fail_query)
+    _expire_lease(job_db, request["id"])
+
+    with pytest.raises(RuntimeError, match="marker query outcome unknown"):
+        _confirm(client, request)
+
+    current = job_db.get_studio_agent_action_request(request["id"])
+    assert current["status"] == "confirming"
+    assert json.loads(str(current["result_json"])) == {"accepting": True}
+    assert _cancel(client, current).status_code == 409
+    assert _target_effects(job_db) == {"runs": 0, "jobs": 0, "run_batches": 0}
+
+
+def test_mark_accepting_failure_stays_confirming_without_result(client, monkeypatch) -> None:
+    job_db, _settings, _storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    _publish_plain(job_db, ["material"])
+    action = {"kind": "run_create", "items": [manifest_item(receipt, jobs)]}
+    request = _create(scoped, action, "mark-accepting-failure").json()["request"]
+
+    def fail_mark(*args, **kwargs):
+        raise RuntimeError("mark accepting outcome unknown")
+
+    monkeypatch.setattr(job_db, "mark_studio_agent_action_accepting", fail_mark)
+
+    with pytest.raises(RuntimeError, match="mark accepting outcome unknown"):
+        _confirm(client, request)
+
+    current = job_db.get_studio_agent_action_request(request["id"])
+    assert current["status"] == "confirming"
+    assert json.loads(str(current["result_json"])) == {}
+    assert _cancel(client, current).status_code == 409
+    assert _target_effects(job_db) == {"runs": 0, "jobs": 0, "run_batches": 0}

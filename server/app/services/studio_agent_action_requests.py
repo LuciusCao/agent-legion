@@ -305,8 +305,6 @@ class StudioAgentActionRequestsService:
             actual_hash = package["package_manifest_hash"] if package["shareable"] else None
             if actual_hash != action["expected_package_manifest_hash"]:
                 raise ConflictError("Package is not shareable or its manifest hash changed")
-        elif kind == "run_create":
-            return self._runs.prepare(row, action)
         elif kind == "run_expansion_resume":
             return self._runs.resume_result(target, action, allow_resumed=True)
         return None
@@ -412,8 +410,17 @@ class StudioAgentActionRequestsService:
         effect_started = False
         try:
             with _claim_heartbeat(self._job_db, request_id, claim_token):
-                prepared = self._prepared_result(claimed, action)
-                effect_started = True
+                if action["kind"] == "run_create":
+                    effect_started = True
+                    prepared = self._runs.recover(claimed)
+                    if prepared is None:
+                        effect_started = False
+                        self._runs.preflight(claimed, action)
+                        effect_started = True
+                        self._runs.mark_accepting(claimed)
+                else:
+                    prepared = self._prepared_result(claimed, action)
+                    effect_started = True
                 result = prepared if prepared is not None else self._execute(claimed, action)
                 resolved = self._job_db.resolve_studio_agent_action_request(
                     request_id, claim_token, result
@@ -426,12 +433,11 @@ class StudioAgentActionRequestsService:
                 return self._record(resolved)
         except Exception as exc:
             # #204 broad-except audit: domain pipelines span DB, filesystem and
-            # S3 failures. Before execution the claim is safely retryable;
-            # afterwards it stays confirming for idempotent lease recovery.
-            # EmptyJobSelectionError is the sole typed exception with a proven
-            # pre-write guarantee and also resets to pending. Unknown outcomes
-            # (including an accepting run without its accepted identity) never
-            # roll back. The original exception is always re-raised.
+            # S3 failures. Only the isolated preflight stage is safely retryable;
+            # marker recovery, mark_accepting, execution and receipt resolution
+            # stay confirming for fail-closed lease recovery. EmptyJobSelectionError
+            # is the sole typed business precheck that also resets to pending.
+            # The original exception is always re-raised.
             if not isinstance(exc, UnknownRunAcceptanceError) and (
                 not effect_started or isinstance(exc, EmptyJobSelectionError)
             ):

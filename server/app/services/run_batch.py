@@ -27,7 +27,6 @@ from server.app.services.job_intake_workspace import get_workspace
 from server.app.services.run_expansion import RunExpansionService, resume_expansion_batch
 from server.app.services.run_item_client_token import drop_null_client_tokens
 from server.app.services.run_item_types import validate_run_item_types
-from server.app.services.run_text_items import is_text_item
 from server.app.workflows.definition import workflow_definition_from_dict
 from server.app.workflows.shared_resource_run import accept_items_run
 
@@ -36,12 +35,18 @@ if TYPE_CHECKING:
 
 
 def prepare_submission(
-    service: RunService, workspace_id: str, workflow_key: str, items: list[dict[str, Any]]
+    service: RunService,
+    workspace_id: str,
+    workflow_key: str,
+    items: list[dict[str, Any]],
+    *,
+    record_intake: bool = True,
 ) -> tuple[dict[str, Any], dict[str, Any], Any, list[dict[str, Any]]]:
     """The submission preamble shared by the sync and async paths (#1117):
     workspace/revision/definition resolution and every cheap fail-fast item
     check, in the original order (behavior identical across modes). Lives
-    here for run_service.py's file budget.
+    here for run_service.py's file budget. ``record_intake=False`` is the
+    side-effect-free action-preflight mode; ordinary accepts keep the default.
     """
     workspace = get_workspace(service.job_db, workspace_id)
     active_revision = service.job_db.get_active_workflow_revision(workspace_id, workflow_key)
@@ -67,9 +72,10 @@ def prepare_submission(
     # cheap contract checks but before the heavy resolution/insert path,
     # so the gauge measures submitted load (what a campaign operator
     # pacing batches cares about), not just accepted load.
-    from server.app.services.runtime_profile import profile
+    if record_intake:
+        from server.app.services.runtime_profile import profile
 
-    profile.note_run_intake(len(items))
+        profile.note_run_intake(len(items))
     return workspace, active_revision, definition, items
 
 
@@ -132,38 +138,30 @@ def accept_async_run(
     both guarded single UPDATEs, so a blind retry racing an in-flight feed
     is a no-op, never a double-feed).
     """
-    from server.app.services.run_service import ITEMS_SOURCE_KIND
+    from server.app.services.run_submission import ITEMS_SOURCE_KIND, prepare_run_submission
 
-    prepared = prepare_submission(service, workspace_id, workflow_key, items)
-    workspace, active_revision, definition, items = prepared
-    if definition.start_node.run_expansion is not None:
+    preparation = prepare_run_submission(
+        service,
+        workspace_id,
+        workflow_key=workflow_key,
+        items=items,
+        mode="async",
+        record_intake=True,
+        materialize_text=False,
+        created_by=created_by,
+    )
+    workspace, active_revision, definition, items = preparation["prepared"]
+    if preparation["kind"] == "expansion":
         return RunExpansionService(service).accept(
             workspace_id,
             workflow_key=workflow_key,
             items=items,
             created_by=created_by,
-            prepared=prepared,
+            prepared=preparation["prepared"],
+            preparation=preparation["expansion"],
         )
-    if any(is_text_item(item) for item in items) and (
-        service.materials_service is None or service.materials_service.storage is None
-    ):
-        # Same fail-closed precondition as the sync path's materialize step
-        # (materials API 503 contract); checked before any write.
-        from server.app.services.materials import MaterialStorageUnavailableError
-
-        raise MaterialStorageUnavailableError(
-            "Material storage is not configured on this instance "
-            "(AGENT_LEGION_S3_BUCKET is unset); text items cannot be stored"
-        )
-    node_config, node_code_versions = service.pipeline.resolve_node_setup(
-        definition, workspace, workspace_id, workflow_key, allow_shared_resources=True
-    )
-    digest_payload = {
-        "workflow_key": workflow_key,
-        "source_kind": ITEMS_SOURCE_KIND,
-        "items": items,
-        "node_config": node_config,
-    }
+    node_code_versions = preparation["node_code_versions"]
+    digest_payload = preparation["digest_payload"]
     run, pins_hash = accept_items_run(
         service.job_db,
         definition=definition,
@@ -179,7 +177,7 @@ def accept_async_run(
     target_spec = {
         "items": items,
         "workflow_revision_id": str(active_revision["id"]),
-        "node_config": node_config,
+        "node_config": preparation["node_config"],
         "node_code_versions": node_code_versions,
         "text_default_filename": text_input.filename if text_input is not None else "",
         **({"resource_pins_hash": pins_hash} if pins_hash else {}),

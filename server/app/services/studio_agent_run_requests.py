@@ -32,7 +32,7 @@ class StudioAgentRunRequests:
     def _created_by(row: dict[str, Any]) -> str:
         return f"user:{row['confirmed_by']}:studio-agent-action:{row['id']}"
 
-    def prepare(self, row: dict[str, Any], action: dict[str, Any]) -> dict[str, Any] | None:
+    def recover(self, row: dict[str, Any]) -> dict[str, Any] | None:
         target = str(row["target_workspace_id"])
         batches = self._job_db.get_studio_agent_run_batches_by_created_by(
             target, self._created_by(row)
@@ -60,13 +60,17 @@ class StudioAgentRunRequests:
             raise UnknownRunAcceptanceError(
                 "Run acceptance outcome is unknown; refusing to derive another identity"
             )
-        preflight_run_submission(self._run_service, target, action)
+        return None
+
+    def preflight(self, row: dict[str, Any], action: dict[str, Any]) -> None:
+        preflight_run_submission(self._run_service, str(row["target_workspace_id"]), action)
+
+    def mark_accepting(self, row: dict[str, Any]) -> None:
         marked = self._job_db.mark_studio_agent_action_accepting(
             str(row["id"]), str(row["claim_token"])
         )
         if marked is None:
             raise ConflictError("Action request confirmation lease changed before run creation")
-        return None
 
     def create(self, row: dict[str, Any], action: dict[str, Any]) -> dict[str, Any]:
         target = str(row["target_workspace_id"])

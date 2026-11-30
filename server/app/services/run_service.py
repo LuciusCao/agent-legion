@@ -48,8 +48,8 @@ from server.app.services import run_batch, run_item_params
 from server.app.services.job_creation_pipeline import JobCreationPipeline
 from server.app.services.job_errors import InvalidOperationError, NotFoundError
 from server.app.services.run_batches.feeding_gate import batch_with_feeding_gate
-from server.app.services.run_item_resolution import create_run_response, resolve_run_items
-from server.app.services.run_text_items import is_text_item, materialize_text_items
+from server.app.services.run_item_resolution import create_run_response
+from server.app.services.run_submission import ITEMS_SOURCE_KIND, prepare_run_submission
 from server.app.settings import Settings
 from server.app.workflows.run_record import run_record as _run_record
 from server.app.workflows.shared_resource_run import accept_resource_run
@@ -58,9 +58,6 @@ from server.app.workflows.shared_resources import declarations_for
 if TYPE_CHECKING:
     from server.app.services.materials import MaterialsService
 
-# Runs created from items carry this marker in source_kind; legacy rows keep
-# their intake source_kind for display (design §5.2).
-ITEMS_SOURCE_KIND = "items"
 _PLANNING = "run_expansion_planning"
 
 
@@ -117,48 +114,22 @@ class RunService:
         items: list[dict[str, Any]],
         created_by: str = "",
     ) -> dict[str, Any]:
-        # #1117: the submission preamble (workspace/revision/definition +
-        # cheap fail-fast item checks) is shared with the async accept path
-        # and lives in run_batch.prepare_submission (file budget).
-        workspace, active_revision, definition, items = run_batch.prepare_submission(self, workspace_id, workflow_key, items)  # fmt: skip
-        if definition.start_node.run_expansion is not None:
-            return self.create_run_async(workspace_id, workflow_key=workflow_key, items=items, created_by=created_by)  # fmt: skip
-        # Validate everything (items, node config, pins) before the first
-        # write so a rejected request leaves no half-created run behind.
-        # Text items are the one exception: they become materials after the
-        # read-only checks (see run_text_items), so the stored items are
-        # probed first and the full list re-resolved once texts exist.
-        stored_items = [item for item in items if not is_text_item(item)]
-        candidates = resolve_run_items(self.job_db, workspace_id, stored_items)
-        node_config, node_code_versions = self.pipeline.resolve_node_setup(
-            definition, workspace, workspace_id, workflow_key, allow_shared_resources=True
+        preparation = prepare_run_submission(
+            self,
+            workspace_id,
+            workflow_key=workflow_key,
+            items=items,
+            mode="sync",
+            record_intake=True,
+            materialize_text=True,
+            created_by=created_by,
         )
-        if len(stored_items) != len(items):
-            start_node = definition.start_node
-            text_input = start_node.text_input if start_node is not None else None
-            candidates = resolve_run_items(
-                self.job_db,
-                workspace_id,
-                materialize_text_items(
-                    self.job_db,
-                    self.materials_service,
-                    workspace_id,
-                    items,
-                    created_by=created_by,
-                    default_filename=text_input.filename if text_input is not None else "",
-                ),
-            )
-
-        # Legacy runs keep the intake item-key dedup. Shared-resource runs add
-        # the accept-time pins hash, so an explicit selection revision creates
-        # a new execution instead of hitting the old version's job. Accepted
-        # keys grow the set for intra-request duplicates in both forms.
-        digest_payload = {
-            "workflow_key": workflow_key,
-            "source_kind": ITEMS_SOURCE_KIND,
-            "items": items,
-            "node_config": node_config,
-        }
+        _workspace, active_revision, definition, items = preparation["prepared"]
+        if preparation["kind"] == "expansion":
+            return self.create_run_async(workspace_id, workflow_key=workflow_key, items=items, created_by=created_by)  # fmt: skip
+        node_config = preparation["node_config"]
+        node_code_versions = preparation["node_code_versions"]
+        digest_payload = preparation["digest_payload"]
         accepted = accept_resource_run(
             self.job_db,
             workspace_id=workspace_id,
@@ -171,8 +142,12 @@ class RunService:
             created_by=created_by,
         )
         precreated, created, pins_hash = accepted or (None, False, "")
+        fresh = preparation["fresh_candidates"]
         with run_item_params.empty_run_guard(self.job_db, precreated, created):
-            fresh = self.pipeline.collect_fresh_candidates(workspace_id, candidates, pins_hash)
+            if fresh is None or pins_hash != preparation["resource_pins_hash"]:
+                fresh = self.pipeline.collect_fresh_candidates(
+                    workspace_id, preparation["candidates"], pins_hash
+                )
         if not fresh and accepted is not None:
             assert precreated is not None
             if not created:

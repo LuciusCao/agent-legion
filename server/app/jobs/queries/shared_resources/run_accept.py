@@ -170,11 +170,11 @@ def inherit_replay_resource_freeze(
 
 
 class SharedResourceRunQueriesMixin(ConnectionQueriesMixin):
-    def validate_current_resource_pins(
+    def current_resource_pins(
         self, workspace_id: str, declarations: Mapping[str, list[str]]
-    ) -> None:
+    ) -> dict[str, Any]:
         with self.connect() as conn:
-            resolve_current_resource_pins_tx(conn, workspace_id, declarations)
+            return resolve_current_resource_pins_tx(conn, workspace_id, declarations)
 
     def create_resource_run(
         self,
