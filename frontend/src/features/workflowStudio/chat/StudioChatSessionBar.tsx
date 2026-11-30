@@ -25,15 +25,22 @@ type Props = {
   onUnarchiveSession?: (sessionId: string) => Promise<void>
   /** 实例对话保留天数（#1041，0 = 未配置，null = 未知）：归档倒计时与清理提示。 */
   retentionDays?: number | null
+  placement?: 'dock-title' | 'view-tabs'
 }
 
-/** 会话管理条：Agent 选择 + 会话菜单 + 新对话。#825：在 AgentPanelDock 内
- * 时 portal 进 Dock 标题行（与「Agent 助手」标题同一行，不再单独占一行）；
- * 不在 Dock 内时回落为面板顶部的独立行。 */
+/** 会话管理条：Agent 选择 + 会话菜单 + 新对话。默认沿用 #825 的 Dock
+ * 标题行 portal；Workflow Studio 显式使用 view-tabs，与视图 tabs 同行。 */
 export function StudioChatSessionBar(props: Props) {
   const titleSlot = useDockTitleSlot()
+  const titleTarget = props.placement === 'view-tabs' ? null : titleSlot
+  const className =
+    props.placement === 'view-tabs'
+      ? styles.sessionBarInViewTabs
+      : titleTarget
+        ? styles.sessionBarInTitle
+        : styles.sessionBar
   const bar = (
-    <div className={titleSlot ? styles.sessionBarInTitle : styles.sessionBar}>
+    <div className={className} data-testid="studio-chat-session-controls">
       <select
         className={styles.picker}
         aria-label="选择 Agent"
@@ -57,6 +64,9 @@ export function StudioChatSessionBar(props: Props) {
         onArchive={props.onArchiveSession}
         onUnarchive={props.onUnarchiveSession}
         retentionDays={props.retentionDays}
+        triggerClassName={
+          props.placement === 'view-tabs' ? styles.sessionPicker : undefined
+        }
       />
       <button
         type="button"
@@ -68,5 +78,5 @@ export function StudioChatSessionBar(props: Props) {
       </button>
     </div>
   )
-  return titleSlot ? createPortal(bar, titleSlot) : bar
+  return titleTarget ? createPortal(bar, titleTarget) : bar
 }

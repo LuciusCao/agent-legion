@@ -1,13 +1,11 @@
 import { expect, test, type Browser, type Page } from '@playwright/test'
-import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { components } from '../src/generated/api'
+import {
+  verifyAgentPanelAndDrawer,
+  writeAcceptanceNotes,
+} from './studioAgentLayout'
 
 type Credentials = { username: string; password: string }
 type ActionRequest = components['schemas']['StudioAgentActionRequestRecord']
@@ -98,29 +96,6 @@ async function capture(page: Page, filename: string, selector?: string) {
     await page.locator(selector).screenshot({ path, animations: 'disabled' })
   } else {
     await page.screenshot({ path, fullPage: true, animations: 'disabled' })
-  }
-}
-
-function writeAcceptanceNotes() {
-  const output = process.env.UI_ACCEPTANCE_DIR
-  if (!output) return
-  const directory = `${output}/1569-studio-agent-workspace`
-  mkdirSync(directory, { recursive: true })
-  const notesPath = `${directory}/NOTES.md`
-  if (!existsSync(notesPath)) {
-    writeFileSync(
-      notesPath,
-      `# #1569 Studio Agent 跨 Workspace 生产 UI\n\n状态：已验证（真实隔离 backend/frontend/S3 与真实 API）。\n\n- 00：editor 的 Home/Target 与 effective_role，member 无 Home authoring。\n- 01：Share full-session modal，展示源/目标角色、hash 与确认幂等键；焦点圈定。\n- 02：run_expansion_resume 第二门的 items 第二页，preview hash 与 items_total 不随翻页改变。\n- 03：第二门完成与重复确认，真实 run items 不重复。\n- 04：390px viewer 移动布局、只读会话与页面无横向溢出。\n- 05：editor 降为 viewer 后确认禁用，直接 API 仍 403。\n- 06：admin target 发现只保留读取与待确认请求，没有新增直接 authoring。\n\n慢确认与 Escape 锁、403 错误、request 查询失败、items_total 不符、hash/version 与重复请求由 Vitest 覆盖。取消与 non-member 也由本 spec 的真实 API 验证。登录身份与端口以同目录上一级的 environment.json 为准；验收完成后环境会清理。\n`,
-      'utf8'
-    )
-  }
-  const indexPath = `${output}/README.md`
-  const entry =
-    '- `1569-studio-agent-workspace/`：Studio Agent 跨 Workspace 角色、Share/Run 双门与移动验收（已验证）\n'
-  if (!existsSync(indexPath)) {
-    writeFileSync(indexPath, `# UI 发版验收\n\n${entry}`, 'utf8')
-  } else if (!readFileSync(indexPath, 'utf8').includes(entry)) {
-    appendFileSync(indexPath, entry, 'utf8')
   }
 }
 
@@ -482,24 +457,12 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
   await adminPage.goto(
     `/workspaces/${runtime.studio.home_workspace_id}/workflow-studio`
   )
-  const agentToggle = adminPage.getByLabel('toggle agent panel')
-  if (await agentToggle.isVisible()) {
-    if (
-      !(await adminPage
-        .getByRole('button', { name: '打开 Workspace 发现' })
-        .isVisible())
-    ) {
-      await agentToggle.click()
-    }
-  }
-  await adminPage.getByRole('button', { name: '打开 Workspace 发现' }).click()
-  const drawer = adminPage.getByRole('complementary', {
-    name: 'Workspace 发现',
-  })
-  await expect(drawer).toBeVisible()
-  await expect(drawer.getByText(/直接 target authoring/).first()).toBeVisible()
-  expect(drawer).not.toContainText('直接发布')
-  await capture(adminPage, '06-admin-target-discovery')
+  await verifyAgentPanelAndDrawer(
+    adminPage,
+    capture,
+    runtime.studio.agent_id,
+    runtime.studio.home_workspace_id
+  )
   await adminContext.close()
   writeAcceptanceNotes()
 })

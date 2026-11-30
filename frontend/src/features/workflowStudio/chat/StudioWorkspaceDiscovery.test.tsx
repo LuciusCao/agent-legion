@@ -14,11 +14,13 @@ vi.mock('../../../api/studioAgentWorkspace', async (importOriginal) => ({
   fetchStudioTargetWorkflow: api.workflow,
 }))
 
-function renderDiscovery() {
+function renderDiscovery(
+  overrides?: Partial<Parameters<typeof StudioWorkspaceDiscovery>[0]>
+) {
   return render(
     <TestQueryProvider>
       <StudioWorkspaceAccessProvider workspaceId="home">
-        <StudioWorkspaceDiscovery workspaceId="home" />
+        <StudioWorkspaceDiscovery workspaceId="home" {...overrides} />
       </StudioWorkspaceAccessProvider>
     </TestQueryProvider>
   )
@@ -60,6 +62,27 @@ describe('StudioWorkspaceDiscovery', () => {
     expect(await screen.findByText(/Active revision v18/)).toBeVisible()
     expect(screen.getByText(/不含授权元数据或下载凭据/)).toBeVisible()
     window.removeEventListener(STUDIO_COMPOSE_EVENT, composed)
+  })
+
+  it('keeps the drawer header outside the scrollable target content', async () => {
+    renderDiscovery({ variant: 'drawer', onClose: vi.fn() })
+    const panel = screen.getByRole('complementary', {
+      name: 'Workspace 发现',
+    })
+    const scroll = within(panel).getByTestId('workspace-discovery-scroll')
+    const heading = within(panel).getByRole('heading', {
+      name: 'Workspace 发现',
+    })
+    expect(scroll).not.toContainElement(heading)
+    const closeButton = within(panel).getByRole('button', {
+      name: '关闭 Workspace 发现',
+    })
+    expect(scroll).not.toContainElement(closeButton)
+    expect(closeButton).toBeVisible()
+    const finalTarget = (await screen.findByText('公共模板库')).closest(
+      'article'
+    )!
+    expect(scroll).toContainElement(finalTarget)
   })
 
   it('clears stale target roles on refresh failure and restores only on success', async () => {

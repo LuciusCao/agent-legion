@@ -1,4 +1,5 @@
-import { useRef, type KeyboardEvent } from 'react'
+import { useRef, type KeyboardEvent, type ReactNode } from 'react'
+import shellStyles from './AgentChatPanel.module.css'
 import styles from './StudioChatView.module.css'
 
 export type StudioChatView = 'chat' | 'tasks'
@@ -13,11 +14,13 @@ export function StudioChatViewTabs({
   taskCount,
   baseId,
   onChange,
+  children,
 }: {
   value: StudioChatView
   taskCount: number
   baseId: string
   onChange: (view: StudioChatView) => void
+  children: ReactNode
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([])
 
@@ -37,37 +40,43 @@ export function StudioChatViewTabs({
 
   return (
     <div
-      className={styles.tabs}
-      role="tablist"
-      aria-label="Agent 助手视图"
-      onKeyDown={onKeyDown}
+      className={shellStyles.viewControls}
+      data-testid="studio-chat-view-controls"
     >
-      {VIEWS.map((view, index) => {
-        const selected = value === view.key
-        return (
-          <button
-            key={view.key}
-            ref={(element) => {
-              refs.current[index] = element
-            }}
-            id={`${baseId}-${view.key}-tab`}
-            type="button"
-            role="tab"
-            aria-selected={selected}
-            aria-controls={`${baseId}-${view.key}-panel`}
-            tabIndex={selected ? 0 : -1}
-            className={selected ? styles.activeTab : styles.tab}
-            onClick={() => onChange(view.key)}
-          >
-            {view.label}
-            {view.key === 'tasks' && (
-              <span className={styles.taskCount} aria-hidden="true">
-                {taskCount}
-              </span>
-            )}
-          </button>
-        )
-      })}
+      <div
+        className={styles.tabs}
+        role="tablist"
+        aria-label="Agent 助手视图"
+        onKeyDown={onKeyDown}
+      >
+        {VIEWS.map((view, index) => {
+          const selected = value === view.key
+          return (
+            <button
+              key={view.key}
+              ref={(element) => {
+                refs.current[index] = element
+              }}
+              id={`${baseId}-${view.key}-tab`}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              aria-controls={`${baseId}-${view.key}-panel`}
+              tabIndex={selected ? 0 : -1}
+              className={selected ? styles.activeTab : styles.tab}
+              onClick={() => onChange(view.key)}
+            >
+              {view.label}
+              {view.key === 'tasks' && (
+                <span className={styles.taskCount} aria-hidden="true">
+                  {taskCount}
+                </span>
+              )}
+            </button>
+          )
+        })}
+      </div>
+      {children}
     </div>
   )
 }

@@ -92,6 +92,7 @@ export function StudioChatWorkspaceView({
         >
           <StudioWorkspaceDiscovery
             workspaceId={workspaceId}
+            variant="drawer"
             onClose={() => setDiscoveryOpen(false)}
           />
         </Drawer>

@@ -1,4 +1,11 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { StudioChatPanel } from './StudioChatPanel'
 import * as chatApi from './studioChatApi'
@@ -122,6 +129,32 @@ describe('StudioChatPanel', () => {
       expect(mockApi.fetchStudioChatMessages).toHaveBeenCalledWith('ws1', 's1')
     )
     await waitFor(() => expect(EventSourceMock.instances).toHaveLength(1))
+  })
+
+  it('places runtime, session and new-chat controls in the view tabs row', async () => {
+    renderPanel()
+    const controls = await screen.findByTestId('studio-chat-view-controls')
+    const tabs = within(controls).getByRole('tablist', {
+      name: 'Agent 助手视图',
+    })
+    const sessionControls = within(controls).getByTestId(
+      'studio-chat-session-controls'
+    )
+    expect(within(sessionControls).getByLabelText('选择 Agent')).toBeVisible()
+    expect(within(sessionControls).getByLabelText('选择会话')).toBeVisible()
+    expect(
+      within(sessionControls).getByRole('button', { name: '＋ 新对话' })
+    ).toBeVisible()
+    expect(
+      tabs.compareDocumentPosition(sessionControls) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+
+    const tasksTab = within(tabs).getByRole('tab', { name: /后台任务/ })
+    fireEvent.click(tasksTab)
+    expect(tasksTab).toHaveAttribute('aria-selected', 'true')
+    fireEvent.keyDown(tabs, { key: 'ArrowLeft' })
+    expect(within(tabs).getByRole('tab', { name: '对话' })).toHaveFocus()
   })
 
   it('places the agent config chips inside the composer card (#658 / #695 R4)', async () => {

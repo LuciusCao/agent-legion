@@ -8,6 +8,22 @@
   height: 100%;
   min-height: 0;
 }
+.viewControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 0 12px;
+  min-height: 42px;
+  padding-right: 12px;
+  border-bottom: 1px solid #e0e0e0;
+  flex: none;
+}
+.viewControls > [role='tablist'] {
+  flex: 1 0 auto;
+  min-width: max-content;
+  padding-right: 0;
+  border-bottom: 0;
+}
 .emptyState {
   /* flex 链关键一环（#796 验收返工）：无会话/内容不足时占位区也要吃满
    * 剩余高度，composer 才永远钉在对话面板底部而不是悬在中部；内容居中

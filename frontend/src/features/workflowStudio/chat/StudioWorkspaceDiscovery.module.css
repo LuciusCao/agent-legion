@@ -5,12 +5,26 @@
   width: 248px;
   flex: 0 0 248px;
   min-height: 0;
-  overflow-y: auto;
+  overflow: hidden;
   padding: 12px;
   border-right: 1px solid #e0e0e0;
   background: #fafafa;
   color: #424242;
   font-size: 12px;
+}
+
+.drawerPanel {
+  flex: 1 1 auto;
+  height: 100%;
+}
+
+.content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .header,
