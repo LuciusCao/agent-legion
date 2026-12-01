@@ -295,7 +295,9 @@ class ReleasePackageIntakeService:
         created_by: str,
         retry_of_package_id: int | None = None,
     ) -> dict[str, Any]:
-        jobs, items = self._freeze_selection(workspace_id, ids, manifest["artifact_names"])
+        jobs, items, source_jobs, source_artifact_rows = self._freeze_selection(
+            workspace_id, ids, manifest["artifact_names"]
+        )
         package, created = self.job_db.create_release_package_intent(
             workspace_id=workspace_id,
             idempotency_key=key,
@@ -305,6 +307,8 @@ class ReleasePackageIntakeService:
             items=items,
             created_by=created_by,
             retry_of_package_id=retry_of_package_id,
+            source_jobs=source_jobs,
+            source_artifact_rows=source_artifact_rows,
         )
         if not created and str(package["request_hash"]) != request_hash:
             raise ReleasePackageConflictError(
@@ -317,14 +321,14 @@ class ReleasePackageIntakeService:
 
     def _freeze_selection(
         self, workspace_id: str, ids: list[str], names: list[str]
-    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        source_jobs = {
-            str(job["id"]): job for job in self.job_db.list_jobs_by_ids(workspace_id, ids)
-        }
+    ) -> tuple[list[dict[str, Any]], ...]:
+        source_job_rows = self.job_db.list_jobs_by_ids(workspace_id, ids)
+        source_jobs = {str(job["id"]): job for job in source_job_rows}
         artifact_rows: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(
             lambda: defaultdict(list)
         )
-        for row in self.job_db.list_release_artifact_rows(workspace_id, ids):
+        source_artifact_rows = self.job_db.list_release_artifact_rows(workspace_id, ids)
+        for row in source_artifact_rows:
             try:
                 name = canonical_downloadable_artifact_name(str(row["name"]))
             except ValueError:
@@ -367,7 +371,7 @@ class ReleasePackageIntakeService:
             frozen_items.extend(job_items)
         for item_seq, item in enumerate(frozen_items):
             item["seq"] = item_seq
-        return frozen_jobs, frozen_items
+        return frozen_jobs, frozen_items, source_job_rows, source_artifact_rows
 
     def _remote_identity(self, row: dict[str, Any]) -> tuple[int, str]:
         content_hash = str(row.get("content_hash") or "")

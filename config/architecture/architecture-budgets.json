@@ -1473,6 +1473,7 @@
     "server/app/jobs/queries/material_repair.py": 47,
     "server/app/jobs/queries/path_hygiene.py": 41,
     "server/app/jobs/queries/quality_replays.py": 19,
+    "server/app/jobs/queries/release_package_source_freeze.py": 47,
     "server/app/jobs/queries/run_batches.py": 135,
     "server/app/jobs/queries/run_batches_listing.py": 150,
     "server/app/jobs/queries/run_healing.py": 45,

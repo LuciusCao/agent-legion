@@ -6,8 +6,8 @@ import json
 import uuid
 from typing import Any
 
+import server.app.jobs.queries.release_package_source_freeze as source_freeze
 from server.app.jobs.queries.connection import ConnectionQueriesMixin
-from server.app.jobs.queries.job_bulk_sql import id_chunks
 
 
 def _one(row: Any) -> dict[str, Any] | None:
@@ -20,21 +20,8 @@ class WorkspacePackageItemQueriesMixin(ConnectionQueriesMixin):
     def list_release_artifact_rows(
         self, workspace_id: str, job_ids: list[str]
     ) -> list[dict[str, Any]]:
-        rows: list[dict[str, Any]] = []
-        for chunk in id_chunks(job_ids):
-            placeholders = ",".join("%s" for _ in chunk)
-            with self._connect_read() as conn:
-                batch = conn.execute(
-                    f"""
-                    select a.* from job_artifacts a
-                    join jobs j on j.id=a.job_id
-                    where j.workspace_id=%s and a.job_id in ({placeholders})
-                    order by a.job_id, a.name, a.node_key
-                    """,
-                    [workspace_id, *chunk],
-                ).fetchall()
-            rows.extend(dict(row) for row in batch)
-        return rows
+        with self._connect_read() as conn:
+            return source_freeze.list_release_artifact_rows_tx(conn, workspace_id, job_ids)
 
     def release_package_storage_keys(self, package_id: int) -> list[str]:
         with self._connect_read() as conn:
@@ -248,6 +235,8 @@ class WorkspacePackageItemQueriesMixin(ConnectionQueriesMixin):
         jobs: list[dict[str, Any]],
         items: list[dict[str, Any]],
         created_by: str,
+        source_jobs: list[dict[str, Any]],
+        source_artifact_rows: list[dict[str, Any]],
         retry_of_package_id: int | None = None,
     ) -> tuple[dict[str, Any], bool]:
         """Insert one complete frozen selection, or return the idempotent winner."""
@@ -262,6 +251,13 @@ class WorkspacePackageItemQueriesMixin(ConnectionQueriesMixin):
             ).fetchone()
             if existing is not None:
                 return dict(existing), False
+            source_freeze.revalidate_release_package_sources(
+                conn,
+                workspace_id,
+                [str(job["job_id"]) for job in jobs],
+                expected_jobs=source_jobs,
+                expected_artifact_rows=source_artifact_rows,
+            )
             row = conn.execute(
                 """
                 insert into workspace_packages(

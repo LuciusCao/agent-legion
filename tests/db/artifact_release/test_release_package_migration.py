@@ -8,20 +8,24 @@ from server.app.jobs.queries.artifact_key_gc import (
     load_all_object_storage_keys,
     load_existing_object_storage_keys,
 )
+from tests.fakes.storage import FakeObjectStorage
+from tests.services.artifact_release.release_package_helpers import create_job, put_artifact
 
 
 def _intent(job_db, workspace_id: str = "release-db") -> tuple[dict, dict, dict]:
-    if job_db.get_workspace(workspace_id) is None:
-        job_db.create_workspace(workspace_id)
+    source = create_job(job_db, workspace_id, "source")
+    artifact = put_artifact(job_db, FakeObjectStorage(), source, b"x", attempt="attempt-1")
+    job_id = str(source["id"])
+    revision_id = str(source["workflow_revision_id"])
     package_job = {
         "id": "package-job-1",
         "seq": 0,
-        "job_id": "source-job-1",
+        "job_id": job_id,
         "source_id": "source",
-        "workflow_revision_id": "revision-1",
-        "workflow_definition_hash": "definition-hash",
-        "workflow_snapshot_json": '{"nodes":{}}',
-        "job_snapshot": {"id": "source-job-1"},
+        "workflow_revision_id": revision_id,
+        "workflow_definition_hash": str(source["workflow_definition_hash"]),
+        "workflow_snapshot_json": str(source["workflow_definition_snapshot_json"]),
+        "job_snapshot": source,
         "status": "pending",
         "reason_code": None,
         "message": None,
@@ -41,18 +45,20 @@ def _intent(job_db, workspace_id: str = "release-db") -> tuple[dict, dict, dict]
             {
                 "package_job_id": "package-job-1",
                 "seq": 0,
-                "job_id": "source-job-1",
-                "workflow_revision_id": "revision-1",
+                "job_id": job_id,
+                "workflow_revision_id": revision_id,
                 "node_key": "produce",
                 "artifact_name": "result.json",
                 "artifact_version": "attempt-1",
-                "entry_path": "source-job-1/result.json",
-                "source_storage_key": "jobs/ws/source/.v/attempt/result.json",
+                "entry_path": f"{job_id}/result.json",
+                "source_storage_key": artifact["storage_key"],
                 "source_size_bytes": 1,
-                "source_content_hash": "source-hash",
+                "source_content_hash": artifact["content_hash"],
             }
         ],
         created_by="user:db",
+        source_jobs=[source],
+        source_artifact_rows=job_db.list_release_artifact_rows(workspace_id, [job_id]),
     )
     assert created is True
     item = job_db.list_release_package_items(int(package["id"]))[0]

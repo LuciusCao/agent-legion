@@ -127,6 +127,65 @@ def test_same_key_filter_race_replays_winner_frozen_ids_everywhere(
     assert job_db.get_workspace_package(workspace, package_id)["status"] == "ready"
 
 
+def test_accept_rejects_mixed_job_revision_and_artifact_generation(
+    client_factory, monkeypatch
+) -> None:
+    with client_factory(fresh=True) as client:
+        workspace = "release-source-generation-race"
+        response = client.post("/api/workspaces", json={"id": workspace, "name": "Release"})
+        assert response.status_code == 200, response.text
+        storage = FakeObjectStorage()
+        client.app.state.job_artifact_objects.storage = storage
+        job_db = client.app.state.job_db
+        job = create_job(job_db, workspace, "job")
+        put_artifact(job_db, storage, job, b"old", attempt="old-generation")
+        set_manifest(job_db, workspace, ["result.json"])
+        original_rows = job_db.list_release_artifact_rows
+        upgraded = False
+
+        def upgrade_between_job_and_artifact_reads(workspace_id, job_ids):
+            nonlocal upgraded
+            if not upgraded:
+                upgraded = True
+                with job_db.write() as conn:
+                    conn.execute(
+                        """
+                        update jobs
+                        set workflow_revision_id='revision-new', workflow_definition_hash='new-hash',
+                            execution_generation=execution_generation+1
+                        where id=%s
+                        """,
+                        (job["id"],),
+                    )
+                put_artifact(job_db, storage, job, b"new", attempt="new-generation")
+            return original_rows(workspace_id, job_ids)
+
+        monkeypatch.setattr(
+            job_db, "list_release_artifact_rows", upgrade_between_job_and_artifact_reads
+        )
+        request = {
+            "job_ids": [job["id"]],
+            "idempotency_key": "source-generation-race",
+        }
+        conflict = client.post(f"/api/workspaces/{workspace}/jobs/package", json=request)
+        assert conflict.status_code == 409, conflict.text
+        assert "changed during package acceptance" in conflict.json()["detail"]["message"]
+        assert (
+            job_db.get_release_package_by_idempotency(workspace, "source-generation-race") is None
+        )
+
+        accepted = client.post(f"/api/workspaces/{workspace}/jobs/package", json=request)
+        assert accepted.status_code == 200, accepted.text
+        package_id = int(accepted.json()["package_id"])
+        package_job = job_db.list_release_package_jobs(package_id)[0]
+        item = job_db.list_release_package_items(package_id)[0]
+        assert package_job["workflow_revision_id"] == "revision-new"
+        assert package_job["workflow_definition_hash"] == "new-hash"
+        assert item["workflow_revision_id"] == "revision-new"
+        assert item["source_storage_key"].endswith("/.v/new-generation/result.json")
+        assert item["source_content_hash"] == hashlib.sha256(b"new").hexdigest()
+
+
 def test_second_generation_retry_uses_immediate_parent_package(job_db, settings) -> None:
     storage = FakeObjectStorage()
     service = make_service(job_db, settings, storage)
