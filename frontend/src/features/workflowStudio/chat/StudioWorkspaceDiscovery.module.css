@@ -1,21 +1,15 @@
 .panel {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 10px;
-  width: 248px;
-  flex: 0 0 248px;
+  min-width: 0;
   min-height: 0;
   overflow: hidden;
   padding: 12px;
-  border-right: 1px solid #e0e0e0;
   background: #fafafa;
   color: #424242;
   font-size: 12px;
-}
-
-.drawerPanel {
-  flex: 1 1 auto;
-  height: 100%;
 }
 
 .content {

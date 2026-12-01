@@ -2,8 +2,8 @@ import { expect, test, type Browser, type Page } from '@playwright/test'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import {
-  assertViewControlsLayout,
-  verifyAgentPanelAndDrawer,
+  assertTitleControlsAndTabs,
+  verifyAgentPanelAndWorkspaceTabs,
   writeAcceptanceNotes,
 } from './studioAgentLayout'
 
@@ -77,13 +77,13 @@ async function createMemberContext(
   return { context, page }
 }
 
-test('Agent 面板 controls 与 Workspace Drawer 布局', async ({ page }) => {
+test('Agent 顶部 controls 与 Workspace 权限 tab 布局', async ({ page }) => {
   test.setTimeout(180_000)
   await login(page, runtime.admin)
   await page.goto(
     `/workspaces/${runtime.studio.home_workspace_id}/workflow-studio`
   )
-  await verifyAgentPanelAndDrawer(
+  await verifyAgentPanelAndWorkspaceTabs(
     page,
     capture,
     runtime.studio.agent_id,
@@ -106,7 +106,7 @@ test('新布局保留下双门卡片与 viewer 控制', async ({ browser }) => {
     .filter({ hasText: '跨 Workspace 人工确认' })
     .first()
     .click()
-  await assertViewControlsLayout(editorPage, false, false)
+  await assertTitleControlsAndTabs(editorPage, false, false)
   const share = editorPage.locator(
     `[data-request-id="${runtime.studio.requests.share}"]`
   )
@@ -132,7 +132,7 @@ test('新布局保留下双门卡片与 viewer 控制', async ({ browser }) => {
   await viewerPage.goto(
     `/workspaces/${runtime.studio.home_workspace_id}/workflow-studio`
   )
-  await assertViewControlsLayout(viewerPage, true, false)
+  await assertTitleControlsAndTabs(viewerPage, true, false)
   await expect(
     viewerPage.getByRole('button', { name: '＋ 新对话' })
   ).toBeDisabled()

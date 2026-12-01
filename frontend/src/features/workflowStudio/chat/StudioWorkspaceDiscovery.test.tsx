@@ -64,21 +64,20 @@ describe('StudioWorkspaceDiscovery', () => {
     window.removeEventListener(STUDIO_COMPOSE_EVENT, composed)
   })
 
-  it('keeps the drawer header outside the scrollable target content', async () => {
-    renderDiscovery({ variant: 'drawer', onClose: vi.fn() })
+  it('keeps workspace permissions content in one scrollable panel', async () => {
+    renderDiscovery()
     const panel = screen.getByRole('complementary', {
-      name: 'Workspace 发现',
+      name: 'Workspace 权限',
     })
     const scroll = within(panel).getByTestId('workspace-discovery-scroll')
     const heading = within(panel).getByRole('heading', {
-      name: 'Workspace 发现',
+      name: 'Workspace 权限',
     })
     expect(scroll).not.toContainElement(heading)
-    const closeButton = within(panel).getByRole('button', {
-      name: '关闭 Workspace 发现',
-    })
-    expect(scroll).not.toContainElement(closeButton)
-    expect(closeButton).toBeVisible()
+    expect(
+      within(panel).queryByRole('button', { name: '关闭 Workspace 发现' })
+    ).not.toBeInTheDocument()
+    expect(document.querySelector('.MuiDrawer-root')).toBeNull()
     const finalTarget = (await screen.findByText('公共模板库')).closest(
       'article'
     )!

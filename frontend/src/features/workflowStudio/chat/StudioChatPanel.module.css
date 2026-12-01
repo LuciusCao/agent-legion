@@ -7,15 +7,6 @@
   font-size: 12px;
   color: #616161;
 }
-.sessionBarInViewTabs {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  min-height: 42px;
-  margin-left: auto;
-}
 /* #825：Dock 标题行内的紧凑形态（无独立行、无分割线）。 */
 .sessionBarInTitle {
   display: flex;
@@ -34,7 +25,7 @@
   color: #424242;
   background: #fff;
 }
-.sessionBarInViewTabs .sessionPicker {
+.sessionBarInTitle .sessionPicker {
   max-width: 120px;
 }
 .newChat {
@@ -280,8 +271,8 @@
 }
 
 @media (max-width: 480px) {
-  .sessionBarInViewTabs .picker,
-  .sessionBarInViewTabs .sessionPicker {
-    max-width: 96px;
+  .sessionBarInTitle .picker,
+  .sessionBarInTitle .sessionPicker {
+    max-width: 80px;
   }
 }

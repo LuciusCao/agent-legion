@@ -1,10 +1,6 @@
-import { useState } from 'react'
-import { Drawer } from '@mui/material'
-import WorkspacesOutlinedIcon from '@mui/icons-material/WorkspacesOutlined'
 import type { StudioChat } from './useStudioChat'
 import type { useStudioChatSessionManage } from './useStudioChatSessionManage'
 import { StudioChatView } from './StudioChatView'
-import { StudioWorkspaceDiscovery } from './StudioWorkspaceDiscovery'
 import { useOptionalStudioWorkspaceAccess } from './studioWorkspaceAccess'
 import styles from './StudioChatWorkspace.module.css'
 
@@ -29,40 +25,12 @@ export function StudioChatWorkspaceView({
   memberMode?: boolean
   readOnly?: boolean
 }) {
-  const [discoveryOpen, setDiscoveryOpen] = useState(false)
   const access = useOptionalStudioWorkspaceAccess()
   const inputLocked = access?.interactionLocked ?? false
   const chatMode = memberMode ? (readOnly ? 'viewer' : 'editor') : 'admin'
   return (
     <div className={styles.root}>
-      {access && (
-        <div
-          className={
-            memberMode
-              ? `${styles.discoveryToggle} ${styles.memberToggle}`
-              : styles.discoveryToggle
-          }
-        >
-          <button
-            type="button"
-            aria-label="打开 Workspace 发现"
-            onClick={() => {
-              access.enableDiscovery()
-              setDiscoveryOpen(true)
-            }}
-            disabled={access.activeConfirmationId !== null}
-          >
-            <WorkspacesOutlinedIcon fontSize="inherit" />
-            Workspace
-          </button>
-        </div>
-      )}
       <div className={styles.body}>
-        {access && memberMode && (
-          <div className={styles.inlineDiscovery}>
-            <StudioWorkspaceDiscovery workspaceId={workspaceId} />
-          </div>
-        )}
         <StudioChatView
           chat={chat}
           manage={manage}
@@ -75,28 +43,15 @@ export function StudioChatWorkspaceView({
           inputLocked={inputLocked}
           inputLockReason={
             access?.error
-              ? 'Workspace 发现失败，重新加载成功后才能发送'
+              ? 'Workspace 权限读取失败，重新加载成功后才能发送'
               : 'Workspace 权限正在刷新，完成后即可发送'
           }
           newChatDisabled={
             readOnly || inputLocked || (memberMode && !access?.canChat)
           }
+          onWorkspaceView={access?.enableDiscovery}
         />
       </div>
-      {access && (
-        <Drawer
-          anchor="left"
-          open={discoveryOpen}
-          onClose={() => setDiscoveryOpen(false)}
-          aria-label="Workspace 发现抽屉"
-        >
-          <StudioWorkspaceDiscovery
-            workspaceId={workspaceId}
-            variant="drawer"
-            onClose={() => setDiscoveryOpen(false)}
-          />
-        </Drawer>
-      )}
     </div>
   )
 }

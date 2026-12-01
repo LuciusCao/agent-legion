@@ -56,7 +56,7 @@ REST 前缀均为 `/api/studio-agent/tools`，MCP server 只薄转发并仍由�
 
 ## 生产 UI 与 full-session 读面
 
-- admin 继续进入完整 Workflow Studio；member 在同一 `/workspaces/{id}/workflow-studio` 路由进入独立 Studio Agent 对话页，没有 Home 画布、草稿应用或发布入口。Workspace 发现卡展示 Home/Target 与实时 `effective_role`，viewer 只能读取，editor/admin 只能把 Share/Run 意图填入对话，由 Agent 创建 pending request。
+- admin 继续进入完整 Workflow Studio；member 在同一 `/workspaces/{id}/workflow-studio` 路由进入独立 Studio Agent 对话页，没有 Home 画布、草稿应用或发布入口。「Workspace 权限」tab 在 Dock 内容区直接展示 Home/Target 与实时 `effective_role`，viewer 只能读取，editor/admin 只能把 Share/Run 意图填入对话，由 Agent 创建 pending request；不再有独立 Workspace drawer/overlay。
 - full-session UI 只读 BFF 挂在 `/api/workspaces/{home}/studio-chat/`：`accessible-workspaces`、`target-workspaces/{target}/workflow/active`、`action-requests/{request}` 与 `target-workspaces/{target}/runs/{run}/items`。它复用同一角色和 request-owner 校验，并拒绝 scoped identity；浏览器不持有 Agent token。confirm/cancel 仍直接调用 M61 独立 full-session 路由。
 - 工具输出只作为 request 发现线索，首次 full-session BFF 成功前 confirm/cancel 均禁用；成功后以 BFF 的 hash/version 为准，工具快照不能越权充当确认依据。确认对话框展示源/目标当前角色、payload/package/preview hash、request ID、版本与确认幂等键；pending/confirming/confirmed 使用同一 sessionStorage key 重放和恢复，cancelled/expired 不直接重复。慢确认禁止 Escape/backdrop 双提交，403/404/409 与撤权清空旧权限结论。
 - `run_create` 回执只表示 planning/既有 run；`run_expansion_resume` 另作第二门。items 预览分页只展示 `source_job_id + params`，每页同时核对 API 实际 `planning_content_hash` 与 `items_total`，并显示实际 preview hash；hash 缺失/不匹配或总数不符时禁确认。UI 不展示 target spec、bundle/storage key、签名 URL 或内部 planning 身份。

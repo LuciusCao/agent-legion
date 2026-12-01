@@ -1,12 +1,13 @@
-import { useRef, type KeyboardEvent, type ReactNode } from 'react'
-import shellStyles from './AgentChatPanel.module.css'
+import { useRef, type KeyboardEvent } from 'react'
+import { StudioWorkspaceDiscovery } from './StudioWorkspaceDiscovery'
 import styles from './StudioChatView.module.css'
 
-export type StudioChatView = 'chat' | 'tasks'
+export type StudioChatView = 'chat' | 'tasks' | 'workspace'
 
 const VIEWS: { key: StudioChatView; label: string }[] = [
   { key: 'chat', label: '对话' },
   { key: 'tasks', label: '后台任务' },
+  { key: 'workspace', label: 'Workspace 权限' },
 ]
 
 export function StudioChatViewTabs({
@@ -14,15 +15,22 @@ export function StudioChatViewTabs({
   taskCount,
   baseId,
   onChange,
-  children,
+  workspaceId,
+  onWorkspaceView,
 }: {
   value: StudioChatView
   taskCount: number
   baseId: string
   onChange: (view: StudioChatView) => void
-  children: ReactNode
+  workspaceId: string
+  onWorkspaceView?: () => void
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([])
+
+  function changeView(next: StudioChatView) {
+    onChange(next)
+    if (next === 'workspace') onWorkspaceView?.()
+  }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const current = VIEWS.findIndex((view) => view.key === value)
@@ -34,15 +42,12 @@ export function StudioChatViewTabs({
     else if (event.key === 'End') next = VIEWS.length - 1
     else return
     event.preventDefault()
-    onChange(VIEWS[next].key)
+    changeView(VIEWS[next].key)
     refs.current[next]?.focus()
   }
 
   return (
-    <div
-      className={shellStyles.viewControls}
-      data-testid="studio-chat-view-controls"
-    >
+    <>
       <div
         className={styles.tabs}
         role="tablist"
@@ -64,7 +69,7 @@ export function StudioChatViewTabs({
               aria-controls={`${baseId}-${view.key}-panel`}
               tabIndex={selected ? 0 : -1}
               className={selected ? styles.activeTab : styles.tab}
-              onClick={() => onChange(view.key)}
+              onClick={() => changeView(view.key)}
             >
               {view.label}
               {view.key === 'tasks' && (
@@ -76,7 +81,18 @@ export function StudioChatViewTabs({
           )
         })}
       </div>
-      {children}
-    </div>
+      <div
+        id={`${baseId}-workspace-panel`}
+        className={styles.conversation}
+        role="tabpanel"
+        aria-labelledby={`${baseId}-workspace-tab`}
+        hidden={value !== 'workspace'}
+      >
+        <StudioWorkspaceDiscovery
+          workspaceId={workspaceId}
+          onCompose={() => onChange('chat')}
+        />
+      </div>
+    </>
   )
 }

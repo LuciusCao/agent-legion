@@ -24,6 +24,7 @@ export function StudioChatView({
   inputLocked = false,
   inputLockReason,
   newChatDisabled: externalNewChatDisabled = false,
+  onWorkspaceView,
 }: {
   chat: StudioChat
   manage: ReturnType<typeof useStudioChatSessionManage>
@@ -36,6 +37,7 @@ export function StudioChatView({
   inputLocked?: boolean
   inputLockReason?: string
   newChatDisabled?: boolean
+  onWorkspaceView?: () => void
 }) {
   const [view, setView] = useState<StudioChatViewKey>('chat')
   const baseId = useId()
@@ -58,30 +60,31 @@ export function StudioChatView({
 
   return (
     <div className={shellStyles.chatPanel}>
+      <StudioChatSessionBar
+        placement="dock-title"
+        agents={chat.agents}
+        sessions={chat.sessions}
+        selectedAgentId={selectedAgentId}
+        activeSessionId={chat.activeSessionId}
+        onSelectAgent={onSelectAgent}
+        onSelectSession={(sessionId) => void chat.selectSession(sessionId)}
+        onNewChat={startChat}
+        newChatDisabled={newChatDisabled}
+        onRenameSession={readOnly ? undefined : manage.rename}
+        onDeleteSession={readOnly ? undefined : manage.remove}
+        archivedSessions={readOnly ? undefined : manage.archivedSessions}
+        onArchiveSession={readOnly ? undefined : manage.archive}
+        onUnarchiveSession={readOnly ? undefined : manage.unarchive}
+        retentionDays={manage.retentionDays}
+      />
       <StudioChatViewTabs
         value={view}
         taskCount={background.tasks.length}
         baseId={baseId}
         onChange={setView}
-      >
-        <StudioChatSessionBar
-          placement="view-tabs"
-          agents={chat.agents}
-          sessions={chat.sessions}
-          selectedAgentId={selectedAgentId}
-          activeSessionId={chat.activeSessionId}
-          onSelectAgent={onSelectAgent}
-          onSelectSession={(sessionId) => void chat.selectSession(sessionId)}
-          onNewChat={startChat}
-          newChatDisabled={newChatDisabled}
-          onRenameSession={readOnly ? undefined : manage.rename}
-          onDeleteSession={readOnly ? undefined : manage.remove}
-          archivedSessions={readOnly ? undefined : manage.archivedSessions}
-          onArchiveSession={readOnly ? undefined : manage.archive}
-          onUnarchiveSession={readOnly ? undefined : manage.unarchive}
-          retentionDays={manage.retentionDays}
-        />
-      </StudioChatViewTabs>
+        workspaceId={workspaceId}
+        onWorkspaceView={onWorkspaceView}
+      />
       <div
         id={`${baseId}-chat-panel`}
         className={styles.conversation}

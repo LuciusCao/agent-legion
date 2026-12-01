@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import CloseOutlinedIcon from '@mui/icons-material/CloseOutlined'
 import ErrorOutlineOutlinedIcon from '@mui/icons-material/ErrorOutlineOutlined'
 import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined'
 import PlayArrowOutlinedIcon from '@mui/icons-material/PlayArrowOutlined'
@@ -16,12 +15,10 @@ import styles from './StudioWorkspaceDiscovery.module.css'
 
 export function StudioWorkspaceDiscovery({
   workspaceId,
-  onClose,
-  variant = 'inline',
+  onCompose,
 }: {
   workspaceId: string
-  onClose?: () => void
-  variant?: 'inline' | 'drawer'
+  onCompose?: () => void
 }) {
   const access = useStudioWorkspaceAccess()
   const [readTargetId, setReadTargetId] = useState<string | null>(null)
@@ -40,21 +37,14 @@ export function StudioWorkspaceDiscovery({
         ? `请读取目标 workspace「${name}」（${targetId}）的当前可分享发布包，为我创建一个 Share 待确认请求；不要直接分享。`
         : `请读取目标 workspace「${name}」（${targetId}）的当前 workflow 与可用输入，为我创建 run_create 待确认请求；不要直接运行。`
     requestStudioCompose(instruction)
-    onClose?.()
+    onCompose?.()
   }
 
   return (
-    <aside
-      className={
-        variant === 'drawer'
-          ? `${styles.panel} ${styles.drawerPanel}`
-          : styles.panel
-      }
-      aria-label="Workspace 发现"
-    >
+    <aside className={styles.panel} aria-label="Workspace 权限">
       <div className={styles.header}>
         <WorkspacesOutlinedIcon fontSize="small" aria-hidden="true" />
-        <h2>Workspace 发现</h2>
+        <h2>Workspace 权限</h2>
         <button
           type="button"
           className={styles.iconButton}
@@ -65,16 +55,6 @@ export function StudioWorkspaceDiscovery({
         >
           <RefreshOutlinedIcon fontSize="inherit" />
         </button>
-        {onClose && (
-          <button
-            type="button"
-            className={styles.iconButton}
-            aria-label="关闭 Workspace 发现"
-            onClick={onClose}
-          >
-            <CloseOutlinedIcon fontSize="inherit" />
-          </button>
-        )}
       </div>
       <div className={styles.content} data-testid="workspace-discovery-scroll">
         <p className={styles.intro}>

@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { components } from '../src/generated/api'
 import {
-  verifyAgentPanelAndDrawer,
+  openWorkspacePermissions,
+  verifyAgentPanelAndWorkspaceTabs,
   writeAcceptanceNotes,
 } from './studioAgentLayout'
 
@@ -239,9 +240,13 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
     page.getByRole('heading', { name: 'Studio Agent' })
   ).toBeVisible()
   await expect(page.getByText('member · 无 Home authoring')).toBeVisible()
-  await expect(page.getByText('验收分享目标')).toBeVisible()
-  await expect(page.getByText('effective_role=editor').first()).toBeVisible()
+  const editorDiscovery = await openWorkspacePermissions(page)
+  await expect(editorDiscovery.getByText('验收分享目标')).toBeVisible()
+  await expect(
+    editorDiscovery.getByText('effective_role=editor').first()
+  ).toBeVisible()
   await capture(page, '00-editor-discovery-desktop')
+  await page.getByRole('tab', { name: '对话', exact: true }).click()
 
   await page.getByRole('button', { name: '选择会话' }).click()
   await page
@@ -353,16 +358,12 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
   await expect(
     viewerPage.getByRole('heading', { name: 'Studio Agent' })
   ).toBeVisible()
-  await viewerPage.getByRole('button', { name: '打开 Workspace 发现' }).click()
-  const viewerDiscovery = viewerPage
-    .getByRole('complementary', { name: 'Workspace 发现' })
-    .last()
-  await expect(viewerDiscovery).toBeVisible()
+  const viewerDiscovery = await openWorkspacePermissions(viewerPage)
   await expect(
     viewerDiscovery.getByText('effective_role=viewer').first()
   ).toBeVisible()
   await capture(viewerPage, '04-viewer-mobile')
-  await viewerPage.getByRole('button', { name: '关闭 Workspace 发现' }).click()
+  await viewerPage.getByRole('tab', { name: '对话', exact: true }).click()
   await expect(
     viewerPage.getByRole('button', { name: '＋ 新对话' })
   ).toBeDisabled()
@@ -433,7 +434,9 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
     }
   )
   expect(membership.ok()).toBeTruthy()
+  await openWorkspacePermissions(page)
   await page.getByRole('button', { name: '重新加载 workspaces' }).click()
+  await page.getByRole('tab', { name: '对话', exact: true }).click()
   const revokedTrigger = requestCard(page, 'revoke').getByRole('button', {
     name: '完整会话确认',
   })
@@ -466,7 +469,7 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
   await adminPage.goto(
     `/workspaces/${runtime.studio.home_workspace_id}/workflow-studio`
   )
-  await verifyAgentPanelAndDrawer(
+  await verifyAgentPanelAndWorkspaceTabs(
     adminPage,
     capture,
     runtime.studio.agent_id,
