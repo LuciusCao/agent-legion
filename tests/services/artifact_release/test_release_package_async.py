@@ -5,6 +5,7 @@ import json
 
 from server.app.services.job_batch_operations import BatchOpsExecutors, JobBatchOpsFeeder
 from server.app.services.job_batch_operations.retry import submit_retry_failed
+from server.app.services.release_package_objects import ReleasePackageZipJobError
 from server.app.services.workspace_package_lifecycle import WorkspacePackageNotReadyError
 from tests.fakes.storage import FakeObjectStorage
 from tests.services.artifact_release.release_package_helpers import (
@@ -254,3 +255,110 @@ def test_operation_attach_crash_replays_same_async_handle(job_db, settings, monk
     assert replayed["operation"]["id"] == operation["id"]
     assert replayed["result"] is None
     assert job_db.get_workspace_package(workspace, package_id)["operation_id"] == operation["id"]
+
+
+def test_package_finalizes_only_after_last_chunk(job_db, settings, monkeypatch) -> None:
+    storage = FakeObjectStorage()
+    service = make_service(job_db, settings, storage)
+    workspace = "release-chunked-completion"
+    jobs = [create_job(job_db, workspace, f"job-{index}") for index in range(5)]
+    for job in jobs:
+        put_artifact(job_db, storage, job, f"payload-{job['source_id']}".encode())
+    set_manifest(job_db, workspace, ["result.json"])
+    monkeypatch.setattr(
+        "server.app.services.release_package_dispatch.should_enqueue", lambda _s: True
+    )
+    monkeypatch.setattr(
+        "server.app.services.job_batch_operations.feeder.JOB_BATCH_OPS_CHUNK_SIZE", 2
+    )
+    accepted = service.package_dispatch(
+        workspace,
+        job_ids=[job["id"] for job in jobs],
+        idempotency_key="chunked-completion",
+        created_by="user:test",
+    )
+    operation = accepted["operation"]
+    package_id = json.loads(operation["target_spec_json"])["params"]["package_id"]
+    complete_calls = 0
+    original_complete = service.complete_operation
+
+    def counted_complete(*args, **kwargs):
+        nonlocal complete_calls
+        complete_calls += 1
+        counts = job_db.count_job_batch_operation_results(str(operation["id"]))
+        assert counts.get("succeeded") == len(jobs)
+        return original_complete(*args, **kwargs)
+
+    monkeypatch.setattr(service, "complete_operation", counted_complete)
+    feeder = _feeder(job_db, settings, service)
+    for next_index in (2, 4):
+        assert feeder.consume_once() is True
+        current = job_db.get_job_batch_operation(str(operation["id"]))
+        assert current["status"] == "pending"
+        assert current["next_index"] == next_index
+        assert complete_calls == 0
+        assert job_db.get_workspace_package(workspace, package_id)["status"] in {
+            "queued",
+            "building",
+        }
+
+    assert feeder.consume_once() is True
+    completed = job_db.get_job_batch_operation(str(operation["id"]))
+    assert completed["status"] == "completed"
+    assert completed["succeeded_count"] == len(jobs)
+    assert complete_calls == 1
+    assert job_db.get_workspace_package(workspace, package_id)["status"] == "ready"
+
+
+def test_finalize_demotions_update_operation_results_and_retry(
+    job_db, settings, monkeypatch
+) -> None:
+    storage = FakeObjectStorage()
+    service = make_service(job_db, settings, storage)
+    workspace = "release-finalize-demotions"
+    bad = create_job(job_db, workspace, "bad")
+    good = create_job(job_db, workspace, "good")
+    put_artifact(job_db, storage, bad, b"bad")
+    put_artifact(job_db, storage, good, b"good")
+    set_manifest(job_db, workspace, ["result.json"])
+    monkeypatch.setattr(
+        "server.app.services.release_package_dispatch.should_enqueue", lambda _s: True
+    )
+    accepted = service.package_dispatch(
+        workspace,
+        job_ids=[bad["id"], good["id"]],
+        idempotency_key="finalize-demotions",
+        created_by="user:test",
+    )
+    operation = accepted["operation"]
+    original_write_zip = service.objects.write_zip
+    injected = False
+
+    def fail_first_zip(*args, **kwargs):
+        nonlocal injected
+        if not injected:
+            injected = True
+            raise ReleasePackageZipJobError(str(bad["id"]), "snapshot_read_failed", "injected")
+        return original_write_zip(*args, **kwargs)
+
+    monkeypatch.setattr(service.objects, "write_zip", fail_first_zip)
+    _drain(_feeder(job_db, settings, service))
+
+    completed = job_db.get_job_batch_operation(str(operation["id"]))
+    assert completed["status"] == "completed"
+    assert (completed["succeeded_count"], completed["failed_count"]) == (1, 1)
+    results = job_db.list_job_batch_operation_results_page(str(operation["id"]), limit=10)
+    by_job = {str(row["job_id"]): row for row in results}
+    assert by_job[str(bad["id"])]["status"] == "failed"
+    assert by_job[str(bad["id"])]["reason_code"] == "snapshot_read_failed"
+    assert by_job[str(good["id"])]["status"] == "succeeded"
+
+    retry = submit_retry_failed(job_db, workspace, str(operation["id"]), created_by="user:retry")
+    retry_spec = json.loads(retry["target_spec_json"])
+    assert retry_spec["job_ids"] == [bad["id"]]
+    _drain(_feeder(job_db, settings, service))
+    retry_package = job_db.get_release_package_by_idempotency(
+        workspace, f"batch-retry:{retry['id']}"
+    )
+    assert retry_package["status"] == "ready"
+    assert retry_package["id"] != json.loads(operation["target_spec_json"])["params"]["package_id"]

@@ -110,3 +110,22 @@ class WorkspacePackageQueriesMixin(WorkspacePackageItemQueriesMixin):
                     """,
                     (packed, *chunk),
                 )
+
+    def sync_release_package_operation_results(self, package_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                update job_batch_operation_results r
+                set status=case when j.status='succeeded' then 'succeeded' else 'failed' end,
+                    reason_code=j.reason_code, message=j.message,
+                    payload_json=json_build_object(
+                      'job_id', j.job_id,
+                      'status', case when j.status='succeeded' then 'succeeded' else 'failed' end,
+                      'reason_code', j.reason_code, 'message', j.message
+                    )
+                from release_package_jobs j
+                where r.op_id=(select operation_id from workspace_packages where id=%s)
+                  and r.seq=j.seq and r.job_id=j.job_id and j.package_id=%s
+                """,
+                (package_id, package_id),
+            )
