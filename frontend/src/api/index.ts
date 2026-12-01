@@ -32,6 +32,7 @@ export {
   updateWorkspacePackage,
 } from './workspacePackages'
 export {
+  fetchWorkspaceDag,
   fetchWorkspaceReleaseManifest,
   releaseManifestConflict,
   updateWorkspaceReleaseManifest,

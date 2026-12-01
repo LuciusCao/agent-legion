@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  fetchWorkspaceDag,
   fetchWorkspaceReleaseManifest,
   releaseManifestConflict,
   updateWorkspaceReleaseManifest,
@@ -41,6 +42,18 @@ describe('workspace release manifest api', () => {
     )
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/workspaces/ws%20%2F1/release-manifest',
+      expect.objectContaining({ cache: 'no-store' })
+    )
+  })
+
+  it('reads the member-readable DAG fallback on the workspace path', async () => {
+    const dag = { workflow: { key: 'ws /1', label: 'Workflow' }, nodes: [] }
+    const fetchMock = mockFetchJson(dag)
+    global.fetch = fetchMock
+
+    await expect(fetchWorkspaceDag('ws /1')).resolves.toEqual(dag)
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/workspaces/ws%20%2F1/dag',
       expect.objectContaining({ cache: 'no-store' })
     )
   })

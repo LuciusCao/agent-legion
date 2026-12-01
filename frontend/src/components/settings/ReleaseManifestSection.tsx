@@ -1,12 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button } from '@mui/material'
-import { fetchWorkspaceReleaseManifest } from '../../api/workspaceReleaseManifest'
+import {
+  fetchWorkspaceDag,
+  fetchWorkspaceReleaseManifest,
+} from '../../api/workspaceReleaseManifest'
 import { useWorkspaceAccess } from '../../features/sharedResources/useWorkspaceAccess'
 import { extraQueryKeys } from '../../lib/queryKeysExtra'
 import { toErrorMessage } from '../../lib/queryError'
 import type { WorkflowDefinitionRecord } from '../../types'
 import pageStyles from '../../pages/SettingsPage.module.css'
 import { ReleaseManifestEditor } from './ReleaseManifestEditor'
+import { releaseManifestNodes } from './releaseManifestDag'
 import styles from './ReleaseManifestSection.module.css'
 
 interface Props {
@@ -19,6 +23,12 @@ export function ReleaseManifestSection({
   workflowDefinition,
 }: Props) {
   const access = useWorkspaceAccess(workspaceId)
+  const dagQuery = useQuery({
+    queryKey: extraQueryKeys.workspaceReleaseManifestDag(workspaceId),
+    queryFn: ({ signal }) => fetchWorkspaceDag(workspaceId, signal),
+    enabled: workflowDefinition === null,
+  })
+  const nodes = workflowDefinition?.nodes ?? releaseManifestNodes(dagQuery.data)
   const manifestQuery = useQuery({
     queryKey: extraQueryKeys.workspaceReleaseManifest(workspaceId),
     queryFn: ({ signal }) => fetchWorkspaceReleaseManifest(workspaceId, signal),
@@ -88,7 +98,7 @@ export function ReleaseManifestSection({
             key={workspaceId}
             workspaceId={workspaceId}
             manifest={manifest}
-            workflowDefinition={workflowDefinition}
+            nodes={nodes}
             readOnly={readOnly}
             isFetching={manifestQuery.isFetching}
             onRefresh={() => void manifestQuery.refetch()}

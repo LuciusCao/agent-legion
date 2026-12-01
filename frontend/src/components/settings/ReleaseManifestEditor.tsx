@@ -14,7 +14,7 @@ import {
   updateWorkspaceReleaseManifest,
   type WorkspaceReleaseManifest,
 } from '../../api/workspaceReleaseManifest'
-import type { WorkflowDefinitionRecord } from '../../types'
+import type { WorkflowNodeRecord } from '../../types'
 import { extraQueryKeys } from '../../lib/queryKeysExtra'
 import { toErrorMessage } from '../../lib/queryError'
 import { useUiStore } from '../../stores/uiStore'
@@ -30,7 +30,7 @@ import styles from './ReleaseManifestSection.module.css'
 interface Props {
   workspaceId: string
   manifest: WorkspaceReleaseManifest
-  workflowDefinition: WorkflowDefinitionRecord | null
+  nodes: WorkflowNodeRecord[]
   readOnly: boolean
   isFetching: boolean
   onRefresh: () => void
@@ -39,7 +39,7 @@ interface Props {
 export function ReleaseManifestEditor({
   workspaceId,
   manifest,
-  workflowDefinition,
+  nodes,
   readOnly,
   isFetching,
   onRefresh,
@@ -69,7 +69,6 @@ export function ReleaseManifestEditor({
       ? `已获取 revision ${manifest.revision}；未保存编辑仍基于 revision ${savedManifest.revision}，保存时会再次检查冲突。`
       : ''
 
-  const nodes = workflowDefinition?.nodes ?? []
   const groups = groupReleaseManifestArtifacts(nodes, draftNames)
 
   function removeArtifact(name: string) {

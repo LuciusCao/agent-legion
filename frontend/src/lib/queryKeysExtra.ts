@@ -44,6 +44,8 @@ export const extraQueryKeys = {
   workflowDefinition: (key: string) => k('workflowDefinition', key),
   workspaceSettings: (ws: string) => k('workspaceSettings', ws),
   workspaceReleaseManifest: (ws: string) => k('workspaceReleaseManifest', ws),
+  workspaceReleaseManifestDag: (ws: string) =>
+    k('workspaceReleaseManifestDag', ws),
   failedNodeRuns: (ws: string) => ['failedNodeRuns', ws] as const,
   workspaceTokenUsage: (
     workspaceId: string,

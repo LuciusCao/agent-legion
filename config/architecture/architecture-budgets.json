@@ -308,6 +308,7 @@
     "frontend/src/components/settings/WorkspaceWorkersSection.tsx": 81,
     "frontend/src/components/settings/apiAccessSnippets.ts": 102,
     "frontend/src/components/settings/connectionOptions.tsx": 46,
+    "frontend/src/components/settings/releaseManifestDag.ts": 37,
     "frontend/src/components/settings/releaseManifestModel.ts": 56,
     "frontend/src/components/skillDirectoryName.ts": 15,
     "frontend/src/components/skillValidationContext.ts": 15,

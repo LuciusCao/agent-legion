@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ReleaseManifestSection } from './ReleaseManifestSection'
 import {
+  fetchWorkspaceDag,
   fetchWorkspaceReleaseManifest,
   updateWorkspaceReleaseManifest,
 } from '../../api/workspaceReleaseManifest'
@@ -15,6 +16,7 @@ vi.mock('../../api/workspaceReleaseManifest', async (importOriginal) => ({
   ...(await importOriginal<
     typeof import('../../api/workspaceReleaseManifest')
   >()),
+  fetchWorkspaceDag: vi.fn(),
   fetchWorkspaceReleaseManifest: vi.fn(),
   updateWorkspaceReleaseManifest: vi.fn(),
 }))
@@ -23,6 +25,7 @@ vi.mock('../../features/sharedResources/useWorkspaceAccess', () => ({
   useWorkspaceAccess: vi.fn(),
 }))
 
+const mockDag = vi.mocked(fetchWorkspaceDag)
 const mockFetch = vi.mocked(fetchWorkspaceReleaseManifest)
 const mockUpdate = vi.mocked(updateWorkspaceReleaseManifest)
 const mockAccess = vi.mocked(useWorkspaceAccess)
@@ -73,6 +76,7 @@ beforeEach(() => {
     isLoading: false,
     error: null,
   })
+  mockDag.mockReturnValue(new Promise(() => {}))
   mockFetch.mockResolvedValue(makeReleaseManifest())
   mockUpdate.mockImplementation(async (_workspaceId, input) =>
     makeReleaseManifest({
@@ -140,6 +144,37 @@ describe('ReleaseManifestSection', () => {
     expect(
       screen.getByRole('checkbox', { name: '选择 artifact a.json' })
     ).toBeInTheDocument()
+  })
+
+  it('loads node outputs through the member-readable DAG fallback', async () => {
+    mockDag.mockResolvedValue({
+      workflow: { key: 'ws1', label: 'Workflow' },
+      nodes: [
+        {
+          key: 'build',
+          label: '构建',
+          capability: '',
+          after: [],
+          inputs: [],
+          outputs: ['a.json', 'b.json'],
+        },
+      ],
+    })
+    mockFetch.mockResolvedValue(
+      makeReleaseManifest({ revision: 0, artifact_names: [] })
+    )
+    render(
+      <TestQueryProvider>
+        <ReleaseManifestSection workspaceId="ws1" workflowDefinition={null} />
+      </TestQueryProvider>
+    )
+    await screen.findByTestId('release-manifest-empty')
+    fireEvent.click(screen.getAllByRole('button', { name: '新增发布输出' })[0])
+    expect(
+      await screen.findByRole('checkbox', { name: '选择 artifact a.json' })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: '节点' })).toHaveValue('build')
+    expect(mockDag).toHaveBeenCalledWith('ws1', expect.any(AbortSignal))
   })
 
   it('adds multiple outputs from one node and saves the full manifest', async () => {

@@ -5,6 +5,7 @@ export type WorkspaceReleaseManifest =
   components['schemas']['WorkspaceReleaseManifestRecord']
 export type WorkspaceReleaseManifestUpdate =
   components['schemas']['WorkspaceReleaseManifestUpdateRequest']
+export type WorkspaceDag = components['schemas']['WorkspaceDagResponse']
 
 const endpoint = (workspaceId: string) =>
   `/api/workspaces/${encodeURIComponent(workspaceId)}/release-manifest`
@@ -14,6 +15,16 @@ export function fetchWorkspaceReleaseManifest(
   signal?: AbortSignal
 ): Promise<WorkspaceReleaseManifest> {
   return api<WorkspaceReleaseManifest>(endpoint(workspaceId), { signal })
+}
+
+export function fetchWorkspaceDag(
+  workspaceId: string,
+  signal?: AbortSignal
+): Promise<WorkspaceDag> {
+  return api<WorkspaceDag>(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/dag`,
+    { signal }
+  )
 }
 
 export function updateWorkspaceReleaseManifest(

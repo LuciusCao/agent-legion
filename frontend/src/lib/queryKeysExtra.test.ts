@@ -30,6 +30,8 @@ describe('extraQueryKeys', () => {
       workflowDefinition: extraQueryKeys.workflowDefinition('workflow-a'),
       workspaceSettings: extraQueryKeys.workspaceSettings('ws1'),
       workspaceReleaseManifest: extraQueryKeys.workspaceReleaseManifest('ws1'),
+      workspaceReleaseManifestDag:
+        extraQueryKeys.workspaceReleaseManifestDag('ws1'),
       failedNodeRuns: extraQueryKeys.failedNodeRuns('ws1'),
       workspaceTokenUsage: extraQueryKeys.workspaceTokenUsage('ws1', filters),
       jobTokenUsage: extraQueryKeys.jobTokenUsage('job-1'),
@@ -89,6 +91,7 @@ describe('extraQueryKeys', () => {
       workflowDefinition: ['workflowDefinition', 'workflow-a'],
       workspaceSettings: ['workspaceSettings', 'ws1'],
       workspaceReleaseManifest: ['workspaceReleaseManifest', 'ws1'],
+      workspaceReleaseManifestDag: ['workspaceReleaseManifestDag', 'ws1'],
       failedNodeRuns: ['failedNodeRuns', 'ws1'],
       workspaceTokenUsage: ['workspaceTokenUsage', 'ws1', filters],
       jobTokenUsage: ['jobTokenUsage', 'job-1'],
