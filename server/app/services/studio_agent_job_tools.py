@@ -115,7 +115,11 @@ class StudioAgentJobToolsService:
         # another workspace is a 404 (not 403), so ids cannot be probed across
         # workspaces.
         job = self._job_db.get_job(job_id)
-        if job is None or str(job["workspace_id"]) != workspace_id:
+        if (
+            job is None
+            or str(job["workspace_id"]) != workspace_id
+            or self._job_db.get_job_workspace(job_id) != workspace_id
+        ):
             raise NotFoundError("Job not found")
         return job
 

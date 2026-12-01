@@ -64,20 +64,23 @@ BUNDLE_LOCK_IN_SQL = (
 # re-bound away, so a create response's job_ids can never go stale against
 # GET /jobs?run_id=. RETURNING drops skipped ids — the caller derives its
 # owned-id list from what the write actually acquired, never from the
-# pre-insert candidate list.
+# pre-insert candidate list. A run_batches planning_run_id instead freezes
+# until_node/target_node_key in the same INSERT, before scheduling.
 JOBS_BULK_INSERT_SQL = """
 insert into jobs(
-  id, workspace_id, source_type, source_id, run_id, title, storage_dir, stem,
-  workflow_revision_id, workflow_version, workflow_definition_hash,
-  workflow_definition_snapshot_json, input_json, frozen_config_json
+  id, workspace_id, source_type, source_id, run_id, title, storage_dir, stem, workflow_revision_id, workflow_version, workflow_definition_hash, workflow_definition_snapshot_json, input_json, frozen_config_json, execution_mode, target_node_key
 )
-select * from unnest(
+select t.*, case when rb.run_id is not null then 'until_node' else 'full' end, rb.target_spec_json::jsonb->'run_expansion'->>'node'
+from unnest(
   %s::text[], %s::text[], %s::text[], %s::text[], %s::text[], %s::text[], %s::text[],
   %s::text[], %s::text[], %s::int[], %s::text[], %s::text[], %s::text[], %s::text[]
+) as t(
+  id, workspace_id, source_type, source_id, run_id, title, storage_dir, stem, workflow_revision_id, workflow_version, workflow_definition_hash, workflow_definition_snapshot_json, input_json, frozen_config_json
 )
+left join run_batches rb on rb.planning_run_id=t.run_id and rb.target_spec_json::jsonb->>'phase'='planning'
 on conflict(id) do update set
   title=excluded.title, stem=excluded.stem, run_id=excluded.run_id,
-  input_json=excluded.input_json, frozen_config_json=excluded.frozen_config_json, updated_at=current_timestamp
+  input_json=excluded.input_json, frozen_config_json=excluded.frozen_config_json, execution_mode=excluded.execution_mode, target_node_key=excluded.target_node_key, updated_at=current_timestamp
   where jobs.run_id = excluded.run_id or jobs.run_id = ''
 returning id
 """

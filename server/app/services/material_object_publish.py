@@ -39,9 +39,20 @@ from server.app.jobs.queries.material_intent import (
     release_material_intents,
     stage_material_intents,
 )
-from server.app.storage import ObjectStorage
+from server.app.storage import ObjectHead, ObjectStorage
 
 logger = logging.getLogger(__name__)
+
+
+def put_material_object(
+    storage: ObjectStorage, key: str, payload: bytes, content_type: str
+) -> ObjectHead:
+    """PUT one already-staged material and require its HEAD ETag."""
+    storage.put_object(key, payload, content_type=content_type)
+    head = storage.head_object(key)
+    if head is None or not head.etag:
+        raise OSError(f"head after put returned no object/etag: {key}")
+    return head
 
 
 @dataclass(frozen=True)
@@ -93,11 +104,9 @@ def publish_material_objects(
         if intents:
             stage_material_intents(connect_source, workspace_id, intents, created_by=created_by)
         for intent, write in zip(intents, writes, strict=True):
-            key = intent["storage_key"]
-            storage.put_object(key, write.payload, content_type=write.content_type)
-            head = storage.head_object(key)
-            if head is None or not head.etag:
-                raise OSError(f"head after put returned no object/etag: {key}")
+            head = put_material_object(
+                storage, intent["storage_key"], write.payload, write.content_type
+            )
             intent["object_etag"] = head.etag
         return publish_material_intents(
             connect_source,

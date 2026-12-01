@@ -52,6 +52,12 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
   }, [open, workspaceId])
 
   const handleDownload = (pkg: WorkspacePackageItem) => {
+    if (pkg.kind === 'immutable') {
+      triggerDownload(
+        `/api/workspaces/${encodeURIComponent(workspaceId)}/packages/${pkg.id}/download`
+      )
+      return
+    }
     const filename = pkg.path.split('/').pop() || ''
     if (!filename) return
     triggerDownload(
