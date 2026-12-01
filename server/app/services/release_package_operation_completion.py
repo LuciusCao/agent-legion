@@ -3,27 +3,14 @@
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 from typing import Any
 
 from server.app.jobs import JobQueries
-
-
-def operation_package_id(
-    executors: Any, workspace_id: str, ids: list[str], params: dict[str, Any]
-) -> int:
-    if params.get("package_id") is not None:
-        return int(params["package_id"])
-    operation_id = str(params["batch_operation_id"])
-    accepted = executors.packages.intake.accept_retry(
-        workspace_id,
-        int(params["retry_of_package_id"]),
-        job_ids=list(params.get("retry_job_ids") or ids),
-        idempotency_key=f"batch-retry:{operation_id}",
-        created_by=str(params.get("created_by") or "user:batch-retry"),
-    )
-    package_id = int(accepted["package"]["id"])
-    executors.packages.job_db.set_release_package_operation(package_id, operation_id)
-    return package_id
+from server.app.services.legacy_package_operations import (
+    complete_legacy_operation,
+    operation_package_id,
+)
 
 
 def control_package_id(job_db: Any, operation: dict[str, Any]) -> int | None:
@@ -49,19 +36,27 @@ def run_completion(
     if operation is None:
         raise ValueError("package batch operation disappeared before completion")
     package_id = control_package_id(job_db, operation)
+    params = json.loads(str(operation["target_spec_json"])).get("params") or {}
+    legacy = kind == "package" and not params
     done = end >= items_total and (
         payload.get("stream") is None or payload["stream"]["next_cursor"] is None
     )
-    with executors.packages.builder.package_lock(workspace_id, package_id):
+    with (
+        nullcontext()
+        if legacy
+        else executors.packages.builder.package_lock(workspace_id, package_id)
+    ):
         if output is None and kind == "package":
             if existing := json.loads(str(operation["output_json"] or "{}")):
                 output = existing
             elif done and operation["status"] == "running":
-                params = json.loads(str(operation["target_spec_json"])).get("params") or {}
-                package_id = operation_package_id(
-                    executors, workspace_id, list(payload.get("job_ids") or []), params
-                )
-                output = executors.packages.complete_operation(workspace_id, package_id)
+                if legacy:
+                    output = complete_legacy_operation(executors, job_db, workspace_id, op_id)
+                else:
+                    package_id = operation_package_id(
+                        executors, workspace_id, list(payload.get("job_ids") or []), params
+                    )
+                    output = executors.packages.complete_operation(workspace_id, package_id)
         if (
             done
             and kind == "package"

@@ -16,6 +16,7 @@ from server.app.jobs.queries.job_batch_operations import KIND_DELETE
 from server.app.services import approval_batch, job_workflow_upgrade_batch
 from server.app.services.job_batch_operations.packages import operation_package_id
 from server.app.services.job_rerun import batch_ops as rerun_batch_ops
+from server.app.services.legacy_package_operations import check_legacy_package_eligibility
 
 
 @dataclass
@@ -96,6 +97,11 @@ def run_chunk(
             )
         ]
     if kind == "package":
+        if not params:
+            results, _eligible = check_legacy_package_eligibility(
+                executors.packages, workspace_id, ids
+            )
+            return [dict(result) for result in results]
         package_id = operation_package_id(executors, workspace_id, ids, params)
         return cast(
             list[dict[str, Any]],

@@ -2,8 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import zipfile
 
-from server.app.services.job_batch_operations import BatchOpsExecutors, JobBatchOpsFeeder
+from server.app.services.job_batch_operations import (
+    BatchOpsExecutors,
+    JobBatchOpsFeeder,
+    submit_operation,
+)
 from server.app.services.job_batch_operations.retry import submit_retry_failed
 from server.app.services.release_package_objects import ReleasePackageZipJobError
 from server.app.services.workspace_package_lifecycle import WorkspacePackageNotReadyError
@@ -362,3 +367,95 @@ def test_finalize_demotions_update_operation_results_and_retry(
     )
     assert retry_package["status"] == "ready"
     assert retry_package["id"] != json.loads(operation["target_spec_json"])["params"]["package_id"]
+
+
+def test_legacy_empty_params_operation_and_retry_complete_as_legacy(job_db, settings) -> None:
+    storage = FakeObjectStorage()
+    service = make_service(job_db, settings, storage)
+    workspace = "release-legacy-in-flight"
+    good = create_job(job_db, workspace, "good")
+    waiting = create_job(job_db, workspace, "waiting", status="queued")
+    put_artifact(job_db, storage, good, b"legacy-good")
+    operation = submit_operation(
+        job_db,
+        workspace,
+        "package",
+        [good["id"], waiting["id"]],
+        {},
+        "user:legacy",
+    )
+
+    _drain(_feeder(job_db, settings, service))
+
+    completed = job_db.get_job_batch_operation(str(operation["id"]))
+    assert completed["status"] == "completed"
+    assert (completed["succeeded_count"], completed["failed_count"]) == (1, 1)
+    output = json.loads(completed["output_json"])
+    assert output["package_filename"].startswith("workspace-jobs-")
+    assert output["download_url"].endswith(output["package_filename"])
+    package = job_db.list_workspace_packages(workspace, limit=10)[0]
+    assert package["kind"] == "legacy"
+    assert package["release_manifest_revision"] == -1
+    assert job_db.list_release_package_jobs(int(package["id"])) == []
+    package_path = settings.packages_dir / f"workspace-{workspace}" / output["package_filename"]
+    with zipfile.ZipFile(package_path) as archive:
+        assert archive.read(f"{good['id']}/result.json") == b"legacy-good"
+
+    job_db.update_job_status(str(waiting["id"]), "completed")
+    put_artifact(job_db, storage, waiting, b"legacy-retry")
+    retry = submit_retry_failed(job_db, workspace, str(operation["id"]), created_by="user:retry")
+    assert json.loads(retry["target_spec_json"])["params"] == {}
+    _drain(_feeder(job_db, settings, service))
+
+    retry_completed = job_db.get_job_batch_operation(str(retry["id"]))
+    assert retry_completed["status"] == "completed"
+    assert (retry_completed["succeeded_count"], retry_completed["failed_count"]) == (1, 0)
+    retry_output = json.loads(retry_completed["output_json"])
+    retry_path = settings.packages_dir / f"workspace-{workspace}" / retry_output["package_filename"]
+    with zipfile.ZipFile(retry_path) as archive:
+        assert archive.read(f"{waiting['id']}/result.json") == b"legacy-retry"
+    packages = job_db.list_workspace_packages(workspace, limit=10)
+    assert len(packages) == 2
+    assert {row["kind"] for row in packages} == {"legacy"}
+
+
+def test_new_async_empty_manifest_cannot_use_legacy_package_operation(
+    client_factory, monkeypatch
+) -> None:
+    with client_factory(fresh=True) as client:
+        workspace = "release-new-empty-manifest"
+        response = client.post("/api/workspaces", json={"id": workspace, "name": "Release"})
+        assert response.status_code == 200, response.text
+        storage = FakeObjectStorage()
+        client.app.state.job_artifact_objects.storage = storage
+        job_db = client.app.state.job_db
+        job = create_job(job_db, workspace, "job")
+        put_artifact(job_db, storage, job, b"immutable-only")
+        monkeypatch.setattr(
+            "server.app.services.release_package_dispatch.should_enqueue", lambda _size: True
+        )
+
+        accepted = client.post(
+            f"/api/workspaces/{workspace}/jobs/package",
+            json={"job_ids": [job["id"]], "idempotency_key": "new-empty-async"},
+        )
+        assert accepted.status_code == 202, accepted.text
+        package = job_db.get_release_package_by_idempotency(workspace, "new-empty-async")
+        operation = job_db.get_job_batch_operation(str(package["operation_id"]))
+        params = json.loads(operation["target_spec_json"])["params"]
+        assert params == {"package_id": int(package["id"])}
+        service = make_service(job_db, client.app.state.settings, storage)
+        _drain(_feeder(job_db, client.app.state.settings, service))
+
+        completed = job_db.get_job_batch_operation(str(operation["id"]))
+        assert completed["status"] == "completed"
+        assert completed["failed_count"] == 1
+        output = json.loads(completed["output_json"])
+        assert output["package_status"] == "failed"
+        assert output["download_url"] is None
+        package = job_db.get_workspace_package(workspace, int(package["id"]))
+        assert package["kind"] == "immutable"
+        assert package["status"] == "failed"
+        assert package["release_manifest_revision"] == 0
+        packages_dir = client.app.state.settings.packages_dir / f"workspace-{workspace}"
+        assert list(packages_dir.glob("workspace-jobs-*.zip")) == []

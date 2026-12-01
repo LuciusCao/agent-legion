@@ -56,6 +56,8 @@ def retry_parameters(
     original_params = json.loads(str(original["target_spec_json"])).get("params") or {}
     package_id = original_params.get("package_id") or control_package_id(job_db, original)
     if package_id is None:
+        if not original_params:
+            return params
         raise ValueError("package retry source has no immutable package")
     return {
         **params,
