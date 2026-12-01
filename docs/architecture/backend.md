@@ -575,9 +575,9 @@ server/app/
 | RunAcceptedResponse | BaseModel | run: RunRecord, batch: RunBatchRecord | app/routes/run_contracts.py |
 | RunJobStats | BaseModel | total: int, by_status: dict[str, int] | app/routes/run_contracts.py |
 | RunDetailResponse | BaseModel | run: RunRecord, job_stats: RunJobStats, batch: RunBatchRecord | None | app/routes/run_contracts.py |
-| RunItemMaterial | BaseModel | type: Literal['material'], material_id: str, client_token: _ClientToken | app/routes/run_item_contracts.py |
+| RunItemMaterial | BaseModel | type: Literal['material'], material_id: str, client_token: _ClientToken, para... | app/routes/run_item_contracts.py |
 | RunItemRef | BaseModel | type: Literal['ref'], connection_key: str, external_id: str, params: dict[str... | app/routes/run_item_contracts.py |
-| RunItemBundle | BaseModel | type: Literal['bundle'], bundle_id: str, client_token: _ClientToken | app/routes/run_item_contracts.py |
+| RunItemBundle | BaseModel | type: Literal['bundle'], bundle_id: str, client_token: _ClientToken, params: ... | app/routes/run_item_contracts.py |
 | RunItemText | BaseModel | type: Literal['text'], content: str, filename: str | None, client_token: _Cli... | app/routes/run_item_contracts.py |
 | SharedResourceRunConfirmationNodeRecord | BaseModel | node_key: str, resource_ids: list[str] | app/routes/run_shared_resource_contracts.py |
 | SharedResourceRunConfirmationResourceRecord | BaseModel | resource_id: str, name: str, version: int | None, access_status: str | app/routes/run_shared_resource_contracts.py |
