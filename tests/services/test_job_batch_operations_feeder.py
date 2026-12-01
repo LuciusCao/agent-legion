@@ -23,6 +23,7 @@ from server.app.services.job_batch_operations import (
     submit_operation_if_large,
 )
 from server.app.services.job_batch_operations.control import cancel_job_batch_operation
+from server.app.services.job_batch_operations.packages import fail_package_operation
 from server.app.services.job_errors import ConflictError
 from server.app.services.job_packages import JobPackageService
 from server.app.services.job_service_factory import JobServices
@@ -475,14 +476,20 @@ def test_watermark_gate_covers_upgrade_workflow(workspace, job_db, settings, mon
     assert job_db.get_job_batch_operation(op_id)["status"] == "completed"
 
 
-def test_batch_level_failure_marks_failed(workspace, job_db, settings) -> None:
+@pytest.mark.parametrize("kind", ["pause", "package"])
+def test_batch_level_failure_marks_failed(workspace, job_db, settings, monkeypatch, kind) -> None:
     job = _create_job(job_db, WORKSPACE, "B-1")
-    op_id = _submit(job_db, "pause", [str(job["id"])])
+    op_id = _submit(job_db, kind, [str(job["id"])])
+    if kind == "pause":
+        monkeypatch.setattr(
+            "server.app.services.job_batch_operations.packages.control_package_id", None
+        )
     with job_db.connect() as conn:
         conn.execute("update job_batch_operations set target_spec_json='{' where id=%s", (op_id,))
 
     feeder = _feeder(job_db, settings)
     assert feeder.consume_once() is True
+    assert feeder.consume_once() is False
 
     op = job_db.get_job_batch_operation(op_id)
     assert op["status"] == "failed"
@@ -719,6 +726,8 @@ def test_cancel_before_package_completion_does_not_start_zip(
     assert cancelled["status"] == "cancelled"
     assert cancelled["next_index"] == cancelled["succeeded_count"] == 1
     assert json.loads(cancelled["output_json"]) == {}
+    fail_package_operation(_executors(job_db, settings), cancelled, "late cleanup")
+    assert json.loads(original_get(op_id)["output_json"]) == {}
     packages = job_db.list_workspace_packages(WORKSPACE, limit=10)
     assert len(packages) == 1
     assert packages[0]["status"] == "cancelled"
@@ -778,6 +787,7 @@ def test_cancel_after_operation_completed_conflicts_and_keeps_ready_package(
     with pytest.raises(ConflictError, match="already terminal"):
         cancel_job_batch_operation(job_db, WORKSPACE, op_id)
 
+    fail_package_operation(_executors(job_db, settings), operation, "late failure")
     assert job_db.get_job_batch_operation(op_id)["status"] == "completed"
     assert json.loads(operation["output_json"])["package_filename"].endswith(".zip")
     service = JobPackageService(job_db, settings)

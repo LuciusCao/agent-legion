@@ -80,10 +80,11 @@ def fail_package_operation(executors: Any, operation: dict[str, Any], message: s
         return
     job_db = executors.packages.job_db
     package_id = control_package_id(job_db, operation)
-    if package_id is None:
-        return
     workspace_id = str(operation["workspace_id"])
     operation_id = str(operation["id"])
+    if package_id is None:
+        job_db.fail_job_batch_operation(operation_id, message[:1000])
+        return
     with executors.packages.builder.package_lock(workspace_id, package_id):
         current = job_db.get_job_batch_operation(operation_id)
         if current is not None and current["status"] == "completed":
@@ -92,4 +93,5 @@ def fail_package_operation(executors: Any, operation: dict[str, Any], message: s
         if current is not None and current["status"] == "cancelled":
             executors.packages.cancel_operation(workspace_id, package_id)
         else:
+            job_db.fail_job_batch_operation(operation_id, message[:1000])
             executors.packages.fail_operation(workspace_id, package_id, message[:1000])

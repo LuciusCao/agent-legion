@@ -689,9 +689,13 @@ def test_download_and_records_reconcile_ready_package_left_by_pre_cleanup_crash(
             raise RuntimeError("advance failed before commit")
 
         monkeypatch.setattr(job_db, "advance_job_batch_operation", fail_advance)
+
+        def fail_without_cleanup(_executors, failed_operation, message):
+            job_db.fail_job_batch_operation(str(failed_operation["id"]), message[:1000])
+
         monkeypatch.setattr(
             "server.app.services.job_batch_operations.feeder.fail_package_operation",
-            lambda *_args, **_kwargs: None,
+            fail_without_cleanup,
         )
         assert feeder.consume_once() is True
         assert job_db.get_job_batch_operation(operation["id"])["status"] == "failed"

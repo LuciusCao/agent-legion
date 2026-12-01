@@ -200,9 +200,13 @@ def test_share_first_after_pre_cleanup_crash_reconciles_failed_operation(
 ) -> None:
     workspace = "share-first-pre-cleanup-crash"
     job_db, feeder, operation, package_id = _failed_ready_package(client, monkeypatch, workspace)
+
+    def fail_without_cleanup(_executors, failed_operation, message):
+        job_db.fail_job_batch_operation(str(failed_operation["id"]), message[:1000])
+
     monkeypatch.setattr(
         "server.app.services.job_batch_operations.feeder.fail_package_operation",
-        lambda *_args, **_kwargs: None,
+        fail_without_cleanup,
     )
     assert feeder.consume_once() is True
     assert job_db.get_job_batch_operation(operation["id"])["status"] == "failed"
@@ -229,6 +233,7 @@ def test_failed_cleanup_blocks_share_until_no_target_is_published(client, monkey
     finish_cleanup = Event()
 
     def blocked_cleanup(*_args, **_kwargs):
+        job_db.fail_job_batch_operation(str(operation["id"]), "injected feeder failure")
         cleanup_started.set()
         assert finish_cleanup.wait(timeout=10)
 
@@ -400,6 +405,114 @@ def test_running_operation_publish_uses_cancel_package_lock(client, monkeypatch)
     assert response.json()["share"]["status"] == "ready"
     assert job_db.get_job_batch_operation(operation["id"])["status"] == "running"
     assert not lock_held.is_set()
+
+
+def test_share_before_feeder_fail_publishes_before_failure_cleanup(client, monkeypatch) -> None:
+    workspace = "share-before-feeder-fail"
+    job_db, service, feeder, operation, package_id = _completion_failure_setup(
+        client, monkeypatch, workspace
+    )
+    claimed = job_db.claim_job_batch_operation()
+    assert claimed["id"] == operation["id"]
+    package_job = job_db.list_release_package_jobs(package_id)[0]
+    service.build_operation_chunk(workspace, package_id, [str(package_job["job_id"])])
+    service.complete_operation(workspace, package_id)
+    _workspace(client, TARGET_WS)
+    client.app.state.materials_service.storage = client.app.state.job_artifact_objects.storage
+
+    import importlib
+
+    feeder_module = importlib.import_module("server.app.services.job_batch_operations.feeder")
+    original_fail = feeder_module.fail_package_operation
+    feeder_attempted = Event()
+    allow_publish = Event()
+    publish_reached = Event()
+    events = []
+
+    def tracked_fail(*args):
+        feeder_attempted.set()
+        return original_fail(*args)
+
+    original_status_failure = job_db.fail_job_batch_operation
+
+    def tracked_status_failure(*args):
+        result = original_status_failure(*args)
+        events.append("failed")
+        return result
+
+    query_module = importlib.import_module("server.app.jobs.queries.package_shares")
+    original_publish = query_module.publish_material_intents_tx
+
+    def blocked_publish(*args, **kwargs):
+        publish_reached.set()
+        assert allow_publish.wait(timeout=10)
+        result = original_publish(*args, **kwargs)
+        events.append("share")
+        return result
+
+    monkeypatch.setattr(feeder_module, "fail_package_operation", tracked_fail)
+    monkeypatch.setattr(job_db, "fail_job_batch_operation", tracked_status_failure)
+    monkeypatch.setattr(query_module, "publish_material_intents_tx", blocked_publish)
+    monkeypatch.setattr(job_db, "claim_job_batch_operation", lambda: operation)
+
+    def fail_chunk(_operation):
+        raise RuntimeError("injected feeder failure")
+
+    monkeypatch.setattr(feeder, "_consume_chunk", fail_chunk)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        sharing = pool.submit(
+            client.post,
+            _share_url(package_id, workspace_id=workspace),
+            json={"target_workspace_id": TARGET_WS, "idempotency_key": "share-before-fail"},
+        )
+        assert publish_reached.wait(timeout=10)
+        failing = pool.submit(feeder.consume_once)
+        assert feeder_attempted.wait(timeout=10)
+        allow_publish.set()
+        response = sharing.result(timeout=10)
+        assert failing.result(timeout=10) is True
+
+    assert events == ["share", "failed"]
+    assert response.status_code == 200, response.text
+    receipt = response.json()["share"]
+    assert receipt["status"] == "ready"
+    assert job_db.get_job_batch_operation(operation["id"])["status"] == "failed"
+    assert job_db.get_workspace_package(workspace, package_id)["status"] == "failed"
+    with job_db.read() as conn:
+        assert conn.execute("select count(*) as n from materials").fetchone()["n"] == 2
+        assert conn.execute("select count(*) as n from material_bundles").fetchone()["n"] == 1
+        assert conn.execute("select count(*) as n from material_provenances").fetchone()["n"] == 2
+    assert client.get(f"{_share_url(package_id, workspace)}/{receipt['id']}").status_code == 200
+
+
+def test_feeder_fail_before_share_rejects_without_target_rows(client, monkeypatch) -> None:
+    workspace = "feeder-fail-before-share"
+    job_db, service, feeder, operation, package_id = _completion_failure_setup(
+        client, monkeypatch, workspace
+    )
+    claimed = job_db.claim_job_batch_operation()
+    assert claimed["id"] == operation["id"]
+    package_job = job_db.list_release_package_jobs(package_id)[0]
+    service.build_operation_chunk(workspace, package_id, [str(package_job["job_id"])])
+    service.complete_operation(workspace, package_id)
+    _workspace(client, TARGET_WS)
+    client.app.state.materials_service.storage = client.app.state.job_artifact_objects.storage
+    monkeypatch.setattr(job_db, "claim_job_batch_operation", lambda: operation)
+
+    def fail_chunk(_operation):
+        raise RuntimeError("injected feeder failure")
+
+    monkeypatch.setattr(feeder, "_consume_chunk", fail_chunk)
+    assert feeder.consume_once() is True
+    assert job_db.get_job_batch_operation(operation["id"])["status"] == "failed"
+    assert job_db.get_workspace_package(workspace, package_id)["status"] == "failed"
+
+    response = client.post(
+        _share_url(package_id, workspace_id=workspace),
+        json={"target_workspace_id": TARGET_WS, "idempotency_key": "failed-before-share"},
+    )
+
+    _assert_no_new_share_or_target(job_db, package_id, response)
 
 
 def test_bound_machine_tokens_get_off_allowlist_404_for_share_reads(client) -> None:

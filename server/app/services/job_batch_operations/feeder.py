@@ -88,8 +88,10 @@ class JobBatchOpsFeeder:
             # propagates to the background loop's backoff arm and the row
             # stays claimable for a retry — both correct.
             logger.exception("job batch operation %s failed", operation["id"])
-            self.job_db.fail_job_batch_operation(str(operation["id"]), str(exc)[:1000])
-            fail_package_operation(self.executors, operation, str(exc))
+            if operation["kind"] == "package":
+                fail_package_operation(self.executors, operation, str(exc))
+            else:
+                self.job_db.fail_job_batch_operation(str(operation["id"]), str(exc)[:1000])
         return True
 
     def _consume_chunk(self, operation: dict[str, Any]) -> bool:
