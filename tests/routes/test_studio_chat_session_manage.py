@@ -151,12 +151,11 @@ def test_scoped_token_cannot_rename_or_delete(client, tmp_path) -> None:
 
 @pytest.mark.parametrize(
     ("role", "expected"),
-    [(None, 404), ("viewer", 403), ("editor", 403)],
+    [(None, 404), ("viewer", 403), ("editor", 200)],
 )
 def test_member_role_matrix(client, job_db, tmp_path, role: str | None, expected: int) -> None:
-    """Non-members 404 (no existence signal); viewers and editors 403 — Studio
-    chat is admin-only authoring (P4), so even an editor cannot rename or
-    delete. Admin succeeds (the other tests)."""
+    """Non-members and non-owner members get no existence signal; an owning
+    viewer is read-only, while an owning editor can rename and delete."""
     _register_fake_agent(client, tmp_path)
     workspace_id = _create_workspace(client)
     session_id = _create_session(client, workspace_id)
@@ -164,10 +163,21 @@ def test_member_role_matrix(client, job_db, tmp_path, role: str | None, expected
     member, member_id = _member_client(client, f"chat-{role or 'outsider'}")
     if role is not None:
         job_db.upsert_workspace_member(workspace_id, member_id, role)
+        assert member.patch(url, json={"title": "member"}).status_code == (
+            403 if role == "viewer" else 404
+        )
+        with job_db.write() as conn:
+            conn.execute(
+                "update studio_chat_sessions set user_id=%s where id=%s",
+                (member_id, session_id),
+            )
     assert member.patch(url, json={"title": "member"}).status_code == expected
     assert member.post(f"{url}/delete").status_code == expected
-    assert client.get(url).json()["session"]["title"] == "t"
-    assert _list_ids(client, workspace_id) == [session_id]
+    stored = job_db.get_studio_chat_session(session_id)
+    assert stored is not None
+    assert stored["title"] == ("member" if role == "editor" else "t")
+    assert (stored["deleted_at"] is not None) == (role == "editor")
+    assert _list_ids(client, workspace_id) == ([] if role == "editor" else [session_id])
 
 
 def test_anonymous_rename_and_delete_are_401(anon_client) -> None:
