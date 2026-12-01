@@ -26,7 +26,7 @@ class RunBatchRecord(FeedingGateFields):
 
     run_id: str
     status: str = Field(
-        description="pending/running/paused/completed/failed/cancelled（语义见 runs-async-mode.md §2）"
+        description="pending/planning/running/awaiting_confirmation/paused/completed/failed/cancelled（语义见 runs-async-mode.md §2/§7）"
     )
     items_total: int
     processed_count: int = Field(description="游标：已处理的条目数（含 dedup 跳过与失败 chunk）")

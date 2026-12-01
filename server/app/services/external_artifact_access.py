@@ -91,7 +91,7 @@ class ExternalArtifactAccessService:
         if not is_plausible_job_id(job_id):
             raise InvalidOperationError("Invalid job id")
         job = self.job_db.get_job(job_id)
-        if job is None or str(job["workspace_id"]) != workspace_id:
+        if job is None or self.job_db.get_job_workspace(job_id) != workspace_id:
             raise NotFoundError("Job not found")
         return job
 
