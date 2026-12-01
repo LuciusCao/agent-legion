@@ -58,7 +58,7 @@ LATEST_MIGRATIONS: list[SchemaMigration] = [
     # v109 (#120): immutable release-package intents, frozen jobs and raw item identities.
     SchemaMigration(109, "release_packages", migrate_release_packages),
     # v110 (#1548): copy ready packages into ordinary target materials with receipts.
-    # v111 (#1565): internal expansion planning on run_batches plus immutable lineage.
     SchemaMigration(110, "package_shares", migrate_package_shares),
+    # v111 (#1565): internal expansion planning on run_batches plus immutable lineage.
     SchemaMigration(111, "run_expansion", migrate_run_expansion),
 ]

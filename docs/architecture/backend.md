@@ -223,10 +223,10 @@ server/app/
 | POST | `/workspaces/{workspace_id}/jobs/package` | `package_workspace_jobs` | routes/release_packages.py |
 | GET | `/workspaces/{workspace_id}/run-batches` | `list_run_batches` | routes/run_batches.py |
 | POST | `/workspaces/{workspace_id}/run-batches/{run_id}/archive` | `archive_run_batch` | routes/run_batches.py |
-| GET | `/workspaces/{workspace_id}/shared-resource-run-confirmation` | `get_run_confirmation` | routes/run_shared_resources.py |
 | GET | `/workspaces/{workspace_id}/runs/{run_id}/items` | `preview_run_expansion_items` | routes/run_expansion.py |
 | GET | `/workspaces/{workspace_id}/jobs/{job_id}/input-sources` | `get_job_input_sources` | routes/run_expansion.py |
 | GET | `/workspaces/{workspace_id}/run-expansion` | `get_run_expansion_runtime` | routes/run_expansion.py |
+| GET | `/workspaces/{workspace_id}/shared-resource-run-confirmation` | `get_run_confirmation` | routes/run_shared_resources.py |
 | POST | `/workspaces/{workspace_id}/runs` | `create_run` | routes/runs.py |
 | GET | `/workspaces/{workspace_id}/runs` | `list_runs` | routes/runs.py |
 | GET | `/workspaces/{workspace_id}/runs/{run_id}` | `get_run` | routes/runs.py |
