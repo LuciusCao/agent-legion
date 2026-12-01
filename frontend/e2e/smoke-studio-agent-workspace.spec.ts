@@ -39,7 +39,11 @@ const runtimePath =
   process.env.E2E_EXPANSION_RUNTIME ??
   new URL('../../data/e2e-run-expansion/environment.json', import.meta.url)
     .pathname
-const runtime = JSON.parse(readFileSync(runtimePath, 'utf8')) as Runtime
+const hasRuntime = existsSync(runtimePath)
+test.skip(!hasRuntime, 'needs the isolated Studio acceptance runtime')
+const runtime = (
+  hasRuntime ? JSON.parse(readFileSync(runtimePath, 'utf8')) : {}
+) as Runtime
 const CSRF = { 'x-agent-legion-request': '1' }
 
 test.use({
