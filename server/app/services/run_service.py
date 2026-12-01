@@ -64,6 +64,7 @@ if TYPE_CHECKING:
 # Runs created from items carry this marker in source_kind; legacy rows keep
 # their intake source_kind for display (design §5.2).
 ITEMS_SOURCE_KIND = "items"
+_PLANNING = "run_expansion_planning"
 
 
 class RunService:
@@ -259,7 +260,7 @@ class RunService:
 
     def get_run(self, workspace_id: str, run_id: str) -> dict[str, Any]:
         row = self.job_db.get_run(run_id)
-        if row is None or str(row["workspace_id"]) != workspace_id:
+        if row is None or row["workspace_id"] != workspace_id or row["source_kind"] == _PLANNING:
             raise NotFoundError("Run not found")
         by_status = self.job_db.count_jobs_by_status_in_run(run_id)
         # #1117: async runs carry their feeder handle on the detail payload —

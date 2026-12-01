@@ -131,7 +131,56 @@ def test_expansion_http_preview_resume_lineage_and_hidden_planning(client, monke
     )
 
 
+def test_planning_run_detail_is_hidden_from_public_run_projection(client, monkeypatch) -> None:
+    job_db = client.app.state.job_db
+    settings = client.app.state.settings
+    monkeypatch.setattr(settings.executor_runtime.workflows, "custom_nodes_enabled", True)
+    storage = FakeObjectStorage()
+    client.app.state.materials_service.storage = storage
+    receipt, source_jobs = seed_share(
+        job_db,
+        settings,
+        storage,
+        source_workspace_id="detail-source",
+        target_workspace_id="detail-target",
+    )
+    publish_expansion_workflow(job_db, "detail-target")
+    accepted = client.post(
+        "/api/workspaces/detail-target/runs",
+        json={"items": [manifest_item(receipt, source_jobs)]},
+    )
+    assert accepted.status_code == 202, accepted.text
+    parent_run_id = accepted.json()["run"]["id"]
+    batch = job_db.get_run_batch(parent_run_id)
+    planning_run_id = str(batch["planning_run_id"])
+    planning_job_id = str(batch["planning_job_id"])
+
+    listed = client.get("/api/workspaces/detail-target/runs")
+    assert listed.status_code == 200, listed.text
+    assert [run["id"] for run in listed.json()["runs"]] == [parent_run_id]
+    raw_planning = job_db.get_run(planning_run_id)
+    assert raw_planning is not None
+    assert raw_planning["source_kind"] == "run_expansion_planning"
+
+    parent = client.get(f"/api/workspaces/detail-target/runs/{parent_run_id}")
+    assert parent.status_code == 200, parent.text
+    assert parent.json()["run"]["id"] == parent_run_id
+    planning = client.get(f"/api/workspaces/detail-target/runs/{planning_run_id}")
+    assert planning.status_code == 404, planning.text
+    assert client.get(f"/api/jobs/{planning_job_id}").status_code == 404
+
+    unknown = client.get("/api/workspaces/detail-target/runs/unknown")
+    assert unknown.status_code == 404
+    wrong_workspace = client.get(f"/api/workspaces/detail-source/runs/{parent_run_id}")
+    assert wrong_workspace.status_code == 404
+    outsider, _ = create_user(client, "detail-outsider", {"detail-source": "editor"})
+    foreign = outsider.get(f"/api/workspaces/detail-target/runs/{planning_run_id}")
+    assert foreign.status_code == 404
+    assert job_db.get_run(planning_run_id) is not None
+
+
 def test_expansion_read_endpoints_require_auth(anon_client) -> None:
+    assert anon_client.get("/api/workspaces/ws/runs/run").status_code == 401
     assert anon_client.get("/api/workspaces/ws/runs/run/items").status_code == 401
     assert anon_client.get("/api/workspaces/ws/jobs/job/input-sources").status_code == 401
     assert anon_client.get("/api/workspaces/ws/run-expansion").status_code == 401
