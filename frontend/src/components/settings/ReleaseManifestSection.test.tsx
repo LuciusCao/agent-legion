@@ -151,6 +151,14 @@ describe('ReleaseManifestSection', () => {
       workflow: { key: 'ws1', label: 'Workflow' },
       nodes: [
         {
+          key: '_start',
+          label: 'Start',
+          capability: '',
+          after: [],
+          inputs: [],
+          outputs: [],
+        },
+        {
           key: 'build',
           label: '构建',
           capability: '',
