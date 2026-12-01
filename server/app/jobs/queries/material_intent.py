@@ -27,6 +27,7 @@ inline 发布同名，混合版本下仍互斥）。
 
 from __future__ import annotations
 
+import json
 from typing import Any, Literal
 
 from server.app.db.dialect import ConnectSource
@@ -42,20 +43,25 @@ _STAGE_SQL = (
     " values (%s, %s, '', %s, %s, %s, %s, 'uploading', %s)"
 )
 _STAGE_KEYS = ("filename", "content_type", "size_bytes", "storage_key")
-_DROP_INTENT_SQL = (
-    "delete from materials where id=%s and workspace_id=%s and storage_key=%s"
-    " and status='uploading' and content_hash='' returning id"
+_DROP_INTENTS_SQL = (
+    "delete from materials as current using jsonb_to_recordset(%s)"
+    " as requested(id text, storage_key text) where current.id=requested.id"
+    " and current.workspace_id=%s and current.storage_key=requested.storage_key"
+    " and current.status='uploading' and current.content_hash='' returning current.id"
 )
-_INSERT_READY_SQL = (
+_INSERT_READY_BATCH_SQL = (
     "insert into materials(id, workspace_id, content_hash, filename, content_type,"
     " size_bytes, storage_key, status, created_by, expires_at, object_etag)"
-    " values (%s, %s, %s, %s, %s, %s, %s, 'ready', %s,"
-    " case when %s > 0 then now() + make_interval(days => %s) end, %s)"
+    " select requested.id, %s, requested.content_hash, requested.filename,"
+    " requested.content_type, requested.size_bytes, requested.storage_key, 'ready', %s,"
+    " case when %s > 0 then now() + make_interval(days => %s) end, requested.object_etag"
+    " from jsonb_to_recordset(%s) as requested(id text, content_hash text, filename text,"
+    " content_type text, size_bytes bigint, storage_key text, object_etag text)"
     " on conflict (workspace_id, content_hash) where content_hash <> '' do nothing"
-    " returning id, status"
 )
-_LOOKUP_FOR_UPDATE_SQL = (
-    "select id, status from materials where workspace_id=%s and content_hash=%s for update"
+_LOOKUP_BATCH_FOR_UPDATE_SQL = (
+    "select id, status, content_hash from materials"
+    " where workspace_id=%s and content_hash=ANY(%s) for update"
 )
 
 
@@ -104,38 +110,25 @@ def publish_material_intents_tx(
 ) -> dict[str, str | None]:
     """Publish inside a caller-owned transaction so adjunct rows commit atomically."""
     by_hash = {intent["content_hash"]: intent for intent in intents}
+    digests = sorted({*by_hash, *reuse})
     result: dict[str, str | None] = {}
     _lock(conn, workspace_id)
-    for digest in sorted({*by_hash, *reuse}):
+    if not digests:
+        return result
+    ordered = [by_hash[digest] for digest in digests if digest in by_hash]
+    payload = json.dumps([{"id": intent["material_id"], **intent} for intent in ordered])
+    dropped = conn.execute(_DROP_INTENTS_SQL, (payload, workspace_id)).fetchall()
+    if len(dropped) != len(ordered):
+        raise ConflictError("Material staging row was removed or changed concurrently; retry")
+    conn.execute(
+        _INSERT_READY_BATCH_SQL,
+        (workspace_id, created_by, ttl_days, ttl_days, payload),
+    )
+    rows = conn.execute(_LOOKUP_BATCH_FOR_UPDATE_SQL, (workspace_id, digests)).fetchall()
+    by_digest = {str(row["content_hash"]): row for row in rows}
+    for digest in digests:
         intent = by_hash.get(digest)
-        row = None
-        if intent is not None:
-            dropped = conn.execute(
-                _DROP_INTENT_SQL,
-                (intent["material_id"], workspace_id, intent["storage_key"]),
-            ).fetchone()
-            if dropped is None:
-                raise ConflictError(
-                    "Material staging row was removed or changed concurrently; retry"
-                )
-            row = conn.execute(
-                _INSERT_READY_SQL,
-                (
-                    intent["material_id"],
-                    workspace_id,
-                    digest,
-                    intent["filename"],
-                    intent["content_type"],
-                    intent["size_bytes"],
-                    intent["storage_key"],
-                    created_by,
-                    ttl_days,
-                    ttl_days,
-                    intent["object_etag"],
-                ),
-            ).fetchone()
-        if row is None:
-            row = conn.execute(_LOOKUP_FOR_UPDATE_SQL, (workspace_id, digest)).fetchone()
+        row = by_digest.get(digest)
         expected_id = reuse.get(digest)
         if (
             row is not None

@@ -96,6 +96,7 @@ def seed_lightweight_package(
     *,
     source_workspace_id: str = SOURCE_WS,
     target_workspace_id: str = TARGET_WS,
+    distinct_hashes: bool = False,
 ) -> int:
     for workspace_id in (source_workspace_id, target_workspace_id):
         if job_db.get_workspace(workspace_id) is None:
@@ -115,6 +116,9 @@ def seed_lightweight_package(
         job_rows = []
         item_rows = []
         for seq in range(count):
+            if distinct_hashes:
+                payload = f"{seq:04d}".encode() * 16
+                digest = hashlib.sha256(payload).hexdigest()
             job_id = f"light-job-{seq}"
             package_job_id = f"light-package-job-{seq}"
             item_id = f"light-package-item-{seq}"
