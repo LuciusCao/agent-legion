@@ -3,7 +3,11 @@ from __future__ import annotations
 import hashlib
 import json
 import zipfile
+from contextlib import nullcontext
 
+import pytest
+
+from server.app.services import release_package_operation_completion as completion
 from server.app.services.job_batch_operations import (
     BatchOpsExecutors,
     JobBatchOpsFeeder,
@@ -459,3 +463,181 @@ def test_new_async_empty_manifest_cannot_use_legacy_package_operation(
         assert package["release_manifest_revision"] == 0
         packages_dir = client.app.state.settings.packages_dir / f"workspace-{workspace}"
         assert list(packages_dir.glob("workspace-jobs-*.zip")) == []
+
+
+def _claim_with_success(job_db, workspace, kind, job_id, params):
+    operation = submit_operation(job_db, workspace, kind, [job_id], params, "user:completion-test")
+    claimed = job_db.claim_job_batch_operation()
+    assert claimed is not None and claimed["id"] == operation["id"]
+    job_db.insert_job_batch_operation_results(
+        str(operation["id"]),
+        [
+            {
+                "seq": 0,
+                "job_id": job_id,
+                "status": "succeeded",
+                "reason_code": None,
+                "message": None,
+                "payload": {"job_id": job_id, "status": "succeeded"},
+            }
+        ],
+    )
+    return claimed
+
+
+@pytest.mark.parametrize(
+    "kind", ["rerun", "delete", "pause", "resume", "upgrade_workflow", "clear_packed"]
+)
+def test_non_package_completion_skips_package_lock_and_lookup(
+    job_db, settings, monkeypatch, kind
+) -> None:
+    storage = FakeObjectStorage()
+    service = make_service(job_db, settings, storage)
+    workspace = f"release-completion-{kind}"
+    job = create_job(job_db, workspace, "job")
+    claimed = _claim_with_success(job_db, workspace, kind, str(job["id"]), {})
+    executors = _feeder(job_db, settings, service).executors
+    lock_calls = []
+    control_calls = []
+    lookup_calls = []
+    original_control = completion.control_package_id
+    original_lookup = job_db.get_release_package_by_idempotency
+
+    def record_lock(workspace_id, package_id):
+        lock_calls.append((workspace_id, package_id))
+        return nullcontext()
+
+    def record_control(job_db_arg, operation):
+        control_calls.append(str(operation["id"]))
+        return original_control(job_db_arg, operation)
+
+    def record_lookup(workspace_id, key):
+        lookup_calls.append((workspace_id, key))
+        return original_lookup(workspace_id, key)
+
+    monkeypatch.setattr(executors.packages.builder, "package_lock", record_lock)
+    monkeypatch.setattr(completion, "control_package_id", record_control)
+    monkeypatch.setattr(job_db, "get_release_package_by_idempotency", record_lookup)
+    output, bookkeeping, advanced = completion.run_completion(
+        executors,
+        job_db,
+        workspace,
+        kind,
+        str(claimed["id"]),
+        1,
+        None,
+        [],
+        json.loads(str(claimed["target_spec_json"])),
+        False,
+        1,
+    )
+
+    assert output is None
+    assert bookkeeping["counts"] == {"succeeded": 1}
+    assert advanced["status"] == "completed"
+    assert advanced["next_index"] == 1
+    assert advanced["succeeded_count"] == 1
+    assert lock_calls == []
+    assert control_calls == []
+    assert lookup_calls == []
+
+
+def test_immutable_completion_finalizes_and_advances_under_package_lock(
+    job_db, settings, monkeypatch
+) -> None:
+    storage = FakeObjectStorage()
+    service = make_service(job_db, settings, storage)
+    workspace = "release-completion-immutable"
+    job = create_job(job_db, workspace, "job")
+    put_artifact(job_db, storage, job, b"payload")
+    set_manifest(job_db, workspace, ["result.json"])
+    accepted = service.intake.accept(
+        workspace, job_ids=[job["id"]], idempotency_key="completion-lock", created_by="user:test"
+    )
+    package_id = int(accepted["package"]["id"])
+    claimed = _claim_with_success(
+        job_db, workspace, "package", str(job["id"]), {"package_id": package_id}
+    )
+    job_db.set_release_package_operation(package_id, str(claimed["id"]))
+    service.build_operation_chunk(workspace, package_id, [str(job["id"])])
+    lock_calls = []
+    control_calls = []
+    original_lock = service.builder.package_lock
+    original_control = completion.control_package_id
+
+    def record_lock(workspace_id, actual_package_id):
+        lock_calls.append((workspace_id, actual_package_id))
+        return original_lock(workspace_id, actual_package_id)
+
+    def record_control(job_db_arg, operation):
+        control_calls.append(str(operation["id"]))
+        return original_control(job_db_arg, operation)
+
+    monkeypatch.setattr(service.builder, "package_lock", record_lock)
+    monkeypatch.setattr(completion, "control_package_id", record_control)
+    output, bookkeeping, advanced = completion.run_completion(
+        _feeder(job_db, settings, service).executors,
+        job_db,
+        workspace,
+        "package",
+        str(claimed["id"]),
+        1,
+        None,
+        [],
+        json.loads(str(claimed["target_spec_json"])),
+        False,
+        1,
+    )
+
+    assert output["package_status"] == "ready"
+    assert bookkeeping["counts"] == {"succeeded": 1}
+    assert advanced["status"] == "completed"
+    assert advanced["succeeded_count"] == 1
+    assert lock_calls == [(workspace, package_id), (workspace, package_id)]
+    assert control_calls == [str(claimed["id"])]
+
+
+def test_immutable_completion_missing_id_fails_without_none_lock(
+    job_db, settings, monkeypatch
+) -> None:
+    storage = FakeObjectStorage()
+    service = make_service(job_db, settings, storage)
+    workspace = "release-completion-missing-id"
+    job = create_job(job_db, workspace, "job")
+    operation = submit_operation(
+        job_db,
+        workspace,
+        "package",
+        [job["id"]],
+        {"batch_operation_id": "malformed"},
+        "user:completion-test",
+    )
+    claimed = job_db.claim_job_batch_operation()
+    assert claimed is not None and claimed["id"] == operation["id"]
+    executors = _feeder(job_db, settings, service).executors
+    lock_calls = []
+
+    def record_lock(workspace_id, package_id):
+        lock_calls.append((workspace_id, package_id))
+        return nullcontext()
+
+    monkeypatch.setattr(executors.packages.builder, "package_lock", record_lock)
+    with pytest.raises(ValueError, match="immutable package operation has no package id"):
+        completion.run_completion(
+            executors,
+            job_db,
+            workspace,
+            "package",
+            str(claimed["id"]),
+            0,
+            None,
+            [],
+            json.loads(str(claimed["target_spec_json"])),
+            False,
+            1,
+        )
+
+    assert lock_calls == []
+    current = job_db.get_job_batch_operation(str(claimed["id"]))
+    assert current["status"] == "running"
+    assert current["next_index"] == 0

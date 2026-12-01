@@ -30,22 +30,25 @@ def control_package_id(job_db: Any, operation: dict[str, Any]) -> int | None:
 def run_completion(
     executors: Any, job_db: JobQueries, workspace_id: str, kind: str, op_id: str, *args: Any
 ) -> tuple[dict[str, Any] | None, dict[str, Any], dict[str, Any] | None]:
-    """Finalize the last chunk and advance under the per-package lock."""
+    """Finalize package chunks and advance operations; only immutable packages take locks."""
     end, output, chunk_errors, payload, spec_changed, items_total = args
     operation = job_db.get_job_batch_operation(op_id)
     if operation is None:
         raise ValueError("package batch operation disappeared before completion")
-    package_id = control_package_id(job_db, operation)
     params = json.loads(str(operation["target_spec_json"])).get("params") or {}
     legacy = kind == "package" and not params
     done = end >= items_total and (
         payload.get("stream") is None or payload["stream"]["next_cursor"] is None
     )
-    with (
-        nullcontext()
-        if legacy
-        else executors.packages.builder.package_lock(workspace_id, package_id)
-    ):
+    if kind != "package" or legacy:
+        package_id = None
+        lock = nullcontext()
+    else:
+        package_id = control_package_id(job_db, operation)
+        if package_id is None:
+            raise ValueError("immutable package operation has no package id")
+        lock = executors.packages.builder.package_lock(workspace_id, package_id)
+    with lock:
         if output is None and kind == "package":
             if existing := json.loads(str(operation["output_json"] or "{}")):
                 output = existing
