@@ -64,6 +64,7 @@ if TYPE_CHECKING:
 # Runs created from items carry this marker in source_kind; legacy rows keep
 # their intake source_kind for display (design §5.2).
 ITEMS_SOURCE_KIND = "items"
+_PLANNING = "run_expansion_planning"
 
 
 class RunService:
@@ -122,9 +123,9 @@ class RunService:
         # #1117: the submission preamble (workspace/revision/definition +
         # cheap fail-fast item checks) is shared with the async accept path
         # and lives in run_batch.prepare_submission (file budget).
-        workspace, active_revision, definition, items = run_batch.prepare_submission(
-            self, workspace_id, workflow_key, items
-        )
+        workspace, active_revision, definition, items = run_batch.prepare_submission(self, workspace_id, workflow_key, items)  # fmt: skip
+        if definition.start_node.run_expansion is not None:
+            return self.create_run_async(workspace_id, workflow_key=workflow_key, items=items, created_by=created_by)  # fmt: skip
         # Validate everything (items, node config, pins) before the first
         # write so a rejected request leaves no half-created run behind.
         # Text items are the one exception: they become materials after the
@@ -255,12 +256,11 @@ class RunService:
         return create_run_response(_run_record(run), job_ids, len(items))
 
     def list_runs(self, workspace_id: str, *, limit: int = 100) -> list[dict[str, Any]]:
-        rows = self.job_db.list_runs(workspace_id, limit)
-        return [_run_record(row) for row in rows]
+        return [_run_record(row) for row in self.job_db.list_runs(workspace_id, limit)]
 
     def get_run(self, workspace_id: str, run_id: str) -> dict[str, Any]:
         row = self.job_db.get_run(run_id)
-        if row is None or str(row["workspace_id"]) != workspace_id:
+        if row is None or row["workspace_id"] != workspace_id or row["source_kind"] == _PLANNING:
             raise NotFoundError("Run not found")
         by_status = self.job_db.count_jobs_by_status_in_run(run_id)
         # #1117: async runs carry their feeder handle on the detail payload —

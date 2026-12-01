@@ -14,9 +14,10 @@ from server.app.db.migrations.job_node_needs_capacity import migrate_job_node_ne
 from server.app.db.migrations.package_shares import migrate_package_shares
 from server.app.db.migrations.release_manifest import migrate_release_manifest
 from server.app.db.migrations.release_packages import migrate_release_packages
+from server.app.db.migrations.run_expansion import migrate_run_expansion
 from server.app.db.migrations.shared_resources import migrate_shared_resources
 from server.app.db.migrations.workflow_execution_defaults_retirement import (
-    migrate_workflow_execution_defaults_retirement,
+    migrate_workflow_execution_defaults_retirement as migrate_105,
 )
 from server.app.db.migrations.workflow_runtime_config_versions import (
     migrate_workflow_runtime_config_versions,
@@ -47,11 +48,7 @@ LATEST_MIGRATIONS: list[SchemaMigration] = [
     SchemaMigration(104, "approval_batch", migrate_approval_batch),
     # v105 (#805): retire stored workflow-level execution defaults. #402 also
     # reserved v105 on its branch; the later merge must renumber that entry.
-    SchemaMigration(
-        105,
-        "workflow_execution_defaults_retirement",
-        migrate_workflow_execution_defaults_retirement,
-    ),
+    SchemaMigration(105, "workflow_execution_defaults_retirement", migrate_105),
     # v106 (#402): static job-node capacity metadata + approval-park index.
     SchemaMigration(106, "job_node_needs_capacity", migrate_job_node_needs_capacity),
     # v107 (#1553): immutable shared resources, grants, explicit selections and pins.
@@ -62,4 +59,6 @@ LATEST_MIGRATIONS: list[SchemaMigration] = [
     SchemaMigration(109, "release_packages", migrate_release_packages),
     # v110 (#1548): copy ready packages into ordinary target materials with receipts.
     SchemaMigration(110, "package_shares", migrate_package_shares),
+    # v111 (#1565): internal expansion planning on run_batches plus immutable lineage.
+    SchemaMigration(111, "run_expansion", migrate_run_expansion),
 ]

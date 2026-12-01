@@ -3,8 +3,8 @@
 The Studio task center reads run_batches in three views (design:
 docs/architecture/runs-async-mode.md §6):
 
-- ``active`` — pending/running/paused, the small-by-construction set the
-  badge counts (进行中按发起时间倒序、排队按提交顺序；全量，不分页).
+- ``active`` — pending/planning/running/awaiting_confirmation/paused, the
+  small-by-construction set the badge counts (进行中按发起时间倒序、排队按提交顺序；全量，不分页).
 - ``ended`` — terminal rows not yet archived: ``archived_at is null`` AND
   finished within the auto-archive window (``AUTO_ARCHIVE_DAYS``). Keyset on
   (finished_at desc, run_id desc) for the waterfall「加载更早的记录」.
@@ -47,7 +47,7 @@ class RunBatchListingQueriesMixin(ConnectionQueriesMixin):
         with self._connect_read() as conn:
             row = conn.execute(
                 "select count(*) as n from run_batches"
-                " where workspace_id=%s and status in ('pending', 'running', 'paused')",
+                " where workspace_id=%s and status in ('pending', 'planning', 'running', 'awaiting_confirmation', 'paused')",
                 (workspace_id,),
             ).fetchone()
         return int(row["n"]) if row is not None else 0
@@ -59,7 +59,7 @@ class RunBatchListingQueriesMixin(ConnectionQueriesMixin):
             rows = conn.execute(
                 """
                 select * from run_batches
-                where workspace_id=%s and status in ('pending', 'running', 'paused')
+                where workspace_id=%s and status in ('pending', 'planning', 'running', 'awaiting_confirmation', 'paused')
                 order by
                   case when status = 'pending' then 1 else 0 end,
                   case when status = 'pending' then created_at end asc,

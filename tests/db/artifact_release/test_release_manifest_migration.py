@@ -74,7 +74,7 @@ def _rewind_v108(conn) -> None:
 
 
 def test_fresh_schema_registers_release_manifest(job_db) -> None:
-    assert SCHEMA_VERSION == 110
+    assert SCHEMA_VERSION == 111
     with job_db.read() as conn:
         migration = conn.execute("select name from schema_migrations where version=108").fetchone()
         columns = {

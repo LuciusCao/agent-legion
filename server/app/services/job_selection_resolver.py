@@ -7,6 +7,7 @@ import os
 from collections.abc import Collection, Sequence
 from typing import Any
 
+import server.app.jobs.queries.job_visibility as job_visibility
 from server.app.jobs import JobQueries
 from server.app.jobs.queries.job_filtering import JobListFilter, filter_clauses
 
@@ -33,7 +34,7 @@ def resolve_batch_selection(
 ) -> list[str]:
     """Return explicit ids, or resolve ``job_filter`` minus ``exclude_ids``."""
     if job_filter is None:
-        return list(job_ids or [])
+        return job_visibility.visible_explicit_job_ids(job_db, job_ids or [])
     ids: list[str] = []
     cursor: str | None = None
     while True:
@@ -74,7 +75,7 @@ def _list_job_ids_page(
 ) -> tuple[list[tuple[str, str]], str | None]:
     """Narrow keyset page of (id, created_at) pairs ordered newest first."""
     clauses, filter_params = filter_clauses(f)
-    where = f" where workspace_id = %s{''.join(f' and {c}' for c in clauses)}"
+    where = job_visibility.user_visible_workspace_where(clauses)
     params: list[Any] = [workspace_id, *filter_params]
     if freeze_at:
         created_at, job_id = freeze_at.split("|", 1)

@@ -6,6 +6,7 @@ from typing import Any
 
 from server.app.jobs import JobQueries
 from server.app.jobs.queries.job_filtering import JobListFilter, filter_clauses
+from server.app.jobs.queries.job_visibility import USER_VISIBLE_JOB_CLAUSE
 
 # The shape list_jobs_paginated emits (str() of a timestamp, offset stripped);
 # an optional offset is tolerated. fromisoformat alone is wider than
@@ -49,7 +50,7 @@ def list_jobs_paginated(
     cursor: str | None = None,
     filter: JobListFilter | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
-    clauses = ["workspace_id=%s"]
+    clauses = ["workspace_id=%s", USER_VISIBLE_JOB_CLAUSE]
     params: list[Any] = [workspace_id]
     if filter is not None:
         extra_clauses, extra_params = filter_clauses(filter)

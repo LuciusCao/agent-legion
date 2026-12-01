@@ -1493,7 +1493,7 @@ invariants:
         gate: quick
 
   - id: DB-JOB-STATUS-COUNTS-001
-    statement: "workspace_job_status_counts is the compact base for count_jobs_by_status (event aggregator flush, job list snapshot, intake/deletion broadcasts); a group-by over the workspace's whole jobs slice is O(workspace jobs) per call and does not scale to 200k-job workspaces. Triggers on jobs are STATEMENT-LEVEL with transition tables (three single-event AFTER INSERT/UPDATE/DELETE triggers per family): they aggregate each statement's net (workspace_id, status) change. Since v82 (#659), every firing first appends that net change to workspace_job_status_count_deltas, then uses pg_try_advisory_xact_lock to elect an opportunistic folder. A loser returns without waiting or touching shared base-counter rows; a winner atomically claims visible deltas with DELETE ... RETURNING and folds them into the base table. The read sums base + pending deltas in one MVCC snapshot, so it is exact before and after a fold commit and introduces no jobs-row × advisory-lock wait cycle. A later writer folds any committed tail. The v36 backfill rebuilds the base from jobs and is idempotent. The read path preserves the legacy queued → pending merge and omits zero-count statuses, so results are identical to the group-by it replaced."
+    statement: "workspace_job_status_counts is the compact base for count_jobs_by_status (event aggregator flush, job list snapshot, intake/deletion broadcasts); a group-by over the workspace's whole jobs slice is O(workspace jobs) per call and does not scale to 200k-job workspaces. Triggers on jobs are STATEMENT-LEVEL with transition tables (three single-event AFTER INSERT/UPDATE/DELETE triggers per family): they aggregate each statement's net (workspace_id, status) change. Since v82 (#659), every firing first appends that net change to workspace_job_status_count_deltas, then uses pg_try_advisory_xact_lock to elect an opportunistic folder. A loser returns without waiting or touching shared base-counter rows; a winner atomically claims visible deltas with DELETE ... RETURNING and folds them into the base table. The read sums base + pending deltas in one MVCC snapshot, so it is exact before and after a fold commit and introduces no jobs-row × advisory-lock wait cycle. A later writer folds any committed tail. The v36 backfill rebuilds the base from jobs and is idempotent. The read path preserves the legacy queued → pending merge and omits zero-count statuses. Ordinary user surfaces subtract run_expansion_planning jobs in the same MVCC snapshot as the compact base+delta read, never via a workspace-wide group-by; the internal complement restores the raw scheduler/feeder backlog, while workspaces without planning jobs retain results identical to the original group-by."
     owner: jobs
     risk: high
     evidence:
@@ -1505,7 +1505,7 @@ invariants:
         gate: quick
 
   - id: DB-JOB-NODE-STATUS-COUNTS-001
-    statement: "workspace_job_node_status_counts is the compact base for count_workspace_job_nodes_by_status (the workspace DAG endpoint); a join+group-by over job_nodes ⋈ jobs is O(workspace job_nodes) per call and does not scale to large workspaces (issue #121). Triggers keep the counters transactionally in sync across every write path: per-row on job_nodes (insert/delete/update of status, node_key, job_id, deriving workspace_id from the parent jobs row), BEFORE DELETE on jobs (the cascaded job_nodes deletes afterwards find no parent and skip; a workspace cascade skips entirely), and AFTER UPDATE OF workspace_id on jobs (re-key moves every node count). Since v88 (#690) every one of them writes only through bump_job_node_status_counts, which applies v82's protocol: pg_try_advisory_xact_lock(88, ws) elects the one transaction that alone writes the workspace's base rows until it ends (folding the committed delta tail with DELETE ... RETURNING first), while every other writer appends an insert-only row to workspace_job_node_status_count_deltas without waiting. No acquisition in the family blocks, so it adds no wait-for edge (no counter-row AB-BA ring, no row-lock × advisory ring, no lock order to keep against the job family's classes 82/83). bump_job_node_status_counts lives only in the v88 migration SQL so a schema-file replay cannot restore the blocking body. The read sums base + pending deltas in one MVCC snapshot and omits zero totals, so results are identical to the group-by it replaced. The v56 backfill rebuilds the base from job_nodes ⋈ jobs and is idempotent."
+    statement: "workspace_job_node_status_counts is the compact base for count_workspace_job_nodes_by_status (the workspace DAG endpoint); a join+group-by over job_nodes ⋈ jobs is O(workspace job_nodes) per call and does not scale to large workspaces (issue #121). Triggers keep the counters transactionally in sync across every write path: per-row on job_nodes (insert/delete/update of status, node_key, job_id, deriving workspace_id from the parent jobs row), BEFORE DELETE on jobs (the cascaded job_nodes deletes afterwards find no parent and skip; a workspace cascade skips entirely), and AFTER UPDATE OF workspace_id on jobs (re-key moves every node count). Since v88 (#690) every one of them writes only through bump_job_node_status_counts, which applies v82's protocol: pg_try_advisory_xact_lock(88, ws) elects the one transaction that alone writes the workspace's base rows until it ends (folding the committed delta tail with DELETE ... RETURNING first), while every other writer appends an insert-only row to workspace_job_node_status_count_deltas without waiting. No acquisition in the family blocks, so it adds no wait-for edge (no counter-row AB-BA ring, no row-lock × advisory ring, no lock order to keep against the job family's classes 82/83). bump_job_node_status_counts lives only in the v88 migration SQL so a schema-file replay cannot restore the blocking body. The read sums base + pending deltas in one MVCC snapshot and omits zero totals; the public DAG projection subtracts run_expansion_planning nodes in that same snapshot rather than scanning the whole workspace, while workspaces without planning jobs retain results identical to the original group-by. The v56 backfill rebuilds the base from job_nodes ⋈ jobs and is idempotent."
     owner: jobs
     risk: high
     evidence:
@@ -1631,6 +1631,33 @@ invariants:
         gate: quick
       - kind: integration
         target: tests/services/test_run_payload.py
+        gate: quick
+
+  - id: RUN-EXPANSION-001
+    statement: "Generic run expansion (#1565) reuses run_batches rather than adding a RunPlan entity: a start-only run_expansion {node,artifact} declaration accepts exactly one verified package-share manifest, an internal until_node planning job uses the same frozen revision/config/code, and only bounded source_job_id+params descriptors with an optional display-only Unicode title (non-empty, <=200 chars, no Cc controls; generic source-short-id/global-item-index fallback preserved across every 500-item feeder chunk) may enter awaiting_confirmation before the existing resume/500-chunk feeder creates real jobs. Titles freeze identically into preview and jobs.title, are covered by planning_content_hash, and never enter client_token/job identity/dedup/params/storage paths or rewrite historical jobs. Planning runs are excluded by the SQL predicate before ordinary run-list ordering/limits, so internal rows cannot displace older visible runs and internal callers must opt into include_internal=True; planning jobs are likewise excluded from user Jobs lists/snapshots/facets/counts/event patches, failed-node-runs/Studio recent-failures/DAG node counts and rerun-by-failure initial/streaming pages, and rejected by direct read/mutation surfaces, while scheduler/feeder retain explicit internal reads. Only an originally empty id selection without a filter means all visible failures; explicit ids/filter selections that become empty after visibility filtering are no-ops and never freeze planning ids into async operations. A member-readable runtime projection exposes only the expansion declaration, node label and secret-free form schema; item preview exposes planning_content_hash without the internal spec. Exact artifact hash, share/source/material consistency, non-secret params, opaque deterministic client tokens, CAS operator intent, durable retry backoff and crash-safe lineage revalidation are mandatory. Any post-commit expansion creation/lineage failure preserves the cursor and fails the batch for dedup+lineage replay instead of record-and-skip completion. run_item_sources is immutable audit lineage and input-sources responses never expose storage keys or expand scoped-token side effects."
+    owner: workspace-executor
+    risk: high
+    evidence:
+      - kind: contract
+        target: tests/services/run_expansion/test_run_item_descriptors.py
+        gate: quick
+      - kind: integration
+        target: tests/services/run_expansion/test_run_expansion_lifecycle.py
+        gate: quick
+      - kind: integration
+        target: tests/services/run_expansion/test_run_expansion_scale.py
+        gate: quick
+      - kind: integration
+        target: tests/services/run_expansion/test_run_expansion_code_e2e.py
+        gate: quick
+      - kind: integration
+        target: tests/services/run_expansion/test_run_expansion_task_center.py
+        gate: quick
+      - kind: integration
+        target: tests/routes/run_expansion/test_run_expansion_api.py
+        gate: quick
+      - kind: integration
+        target: tests/db/run_expansion/test_run_expansion_migration.py
         gate: quick
 
   - id: EXEC-ARTIFACT-STORE-001
