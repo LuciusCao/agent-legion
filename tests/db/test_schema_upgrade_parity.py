@@ -43,24 +43,42 @@ from server.app.db.schema import SCHEMA_VERSION, init_db
 from server.app.db.transaction import read_connection, write_transaction
 from tests.postgres_support import BASE_DATABASE_URL, TEST_DATABASE_URL, TEST_SCHEMA
 
-# Effects the newest migration (v107, shared_resources) must leave behind so
-# the undo step rewinds a current-shape database to exactly v106.
-_NEWEST_MIGRATION_TABLES: tuple[str, ...] = (
-    "shared_resource_job_pins",
-    "shared_resource_selections",
-    "shared_resource_files",
-    "shared_resource_grants",
-    "shared_resource_versions",
-    "shared_resources",
+# Effects the newest migration (v109, release_packages) must leave behind so
+# the undo step rewinds a current-shape database to exactly v108.
+_NEWEST_MIGRATION_TABLES: tuple[str, ...] = ("release_package_items", "release_package_jobs")
+_NEWEST_MIGRATION_COLUMNS: tuple[tuple[str, str, str], ...] = tuple(
+    ("workspace_packages", name, "text")
+    for name in (
+        "kind",
+        "status",
+        "idempotency_key",
+        "request_hash",
+        "release_manifest_id",
+        "release_manifest_revision",
+        "release_manifest_hash",
+        "release_manifest_json",
+        "package_manifest_hash",
+        "operation_id",
+        "retry_of_package_id",
+        "created_by",
+        "succeeded_count",
+        "failed_count",
+        "error_message",
+        "build_token",
+        "build_claimed_at",
+        "updated_at",
+        "finished_at",
+    )
 )
-_NEWEST_MIGRATION_COLUMNS: tuple[tuple[str, str, str], ...] = ()
-_NEWEST_MIGRATION_INDEXES: tuple[str, ...] = ()
-_NEWEST_MIGRATION_NAME = "shared_resources"
+_NEWEST_MIGRATION_INDEXES: tuple[str, ...] = ("idx_workspace_packages_release_history",)
+_NEWEST_MIGRATION_NAME = "release_packages"
 # (table, column DDL) pairs re-created by the undo step.
 _NEWEST_MIGRATION_COLUMNS_RESTORE: tuple[tuple[str, str], ...] = ()
 _NEWEST_MIGRATION_UNDO_DDL: tuple[str, ...] = (
-    "drop function if exists shared_resource_ready_files_immutable()",
-    "drop function if exists shared_resource_ready_version_immutable()",
+    "drop trigger if exists workspace_packages_release_immutable on workspace_packages",
+    "drop function if exists release_package_item_immutable()",
+    "drop function if exists release_package_job_immutable()",
+    "drop function if exists release_package_row_immutable()",
 )
 
 # (table, column, data_type) and (table, index, indexdef) triples.

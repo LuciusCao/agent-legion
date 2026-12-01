@@ -22,6 +22,7 @@ _FACTORY_NAMES = [
     "create_connections_router",
     "create_infra_connections_router",
     "create_packages_router",
+    "create_workspace_release_manifests_router",
     "create_worker_router",
     "create_agent_workers_router",
     "create_artifacts_router",
@@ -34,6 +35,7 @@ _FACTORY_NAMES = [
     "create_workspace_api_tokens_router",
     "create_materials_router",
     "create_shared_resources_router",
+    "create_run_shared_resources_router",
     "create_shared_resource_share_router",
     "create_workflow_revisions_router",
     "create_workflow_node_codes_router",
@@ -132,11 +134,13 @@ def test_route_assembly_preserves_mount_order_and_auth_scope(monkeypatch) -> Non
         assert require_studio_authoring not in _dependencies(router, f"/api/{name}")
     for name in (
         "create_packages_router",
+        "create_workspace_release_manifests_router",
         "create_metrics_router",
         "create_skills_router",
         "create_preview_panels_router",
         "create_studio_agent_job_tools_router",
         "create_shared_resources_router",
+        "create_run_shared_resources_router",
     ):
         assert _dependencies(router, f"/api/{name}") == [require_workspace_access]
     for name in (

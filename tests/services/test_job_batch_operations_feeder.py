@@ -22,15 +22,24 @@ from server.app.services.job_batch_operations import (
     submit_operation,
     submit_operation_if_large,
 )
+from server.app.services.job_batch_operations.control import cancel_job_batch_operation
+from server.app.services.job_errors import ConflictError
 from server.app.services.job_packages import JobPackageService
 from server.app.services.job_service_factory import JobServices
 from server.app.services.workflow_revisions import WorkflowRevisionService
 from server.app.services.workspace_execution_configuration import (
     WorkspaceExecutionConfigurationService,
 )
+from server.app.services.workspace_package_lifecycle import WorkspacePackageNotReadyError
 from server.app.settings import Settings
 from server.app.storage_paths import resolve_job_dir
+from tests.fakes.storage import FakeObjectStorage
 from tests.helpers import load_demo_legacy_intake_definition, publish_builtin_revision
+from tests.services.artifact_release.release_package_helpers import (
+    make_service,
+    set_manifest,
+    snapshot,
+)
 
 WORKSPACE = "ops-feeder-ws"
 NODE_KEYS = ["intake_knowledge_points", "write_script", "review_script", "publish_content"]
@@ -50,7 +59,7 @@ def _executors(job_db: JobQueries, settings: Settings) -> BatchOpsExecutors:
         execution=services.execution,
         pause=services.pause,
         upgrade=services.workflow_upgrade,
-        packages=JobPackageService(job_db, settings),
+        packages=make_service(job_db, settings, FakeObjectStorage()),
         approvals=services.approvals,
     )
 
@@ -82,14 +91,31 @@ def _create_job(
         title=source_id,
         node_keys=list(NODE_KEYS),
         workspace_id=workspace_id,
+        workflow_revision_id=f"revision-{workspace_id}",
+        workflow_definition_hash="frozen-hash",
+        workflow_definition_snapshot_json=snapshot(["question_context.json"]),
     )
     if status is not None:
         job_db.update_job_status(job["id"], status)
+    set_manifest(job_db, workspace_id, ["question_context.json"])
     return job
 
 
 def _submit(job_db: JobQueries, kind: str, ids: list[str], params: dict | None = None) -> str:
     row = submit_operation(job_db, WORKSPACE, kind, ids, params or {}, "user:tester")
+    return str(row["id"])
+
+
+def _submit_package(job_db: JobQueries, settings: Settings, ids: list[str]) -> str:
+    packages = make_service(job_db, settings, FakeObjectStorage())
+    accepted = packages.intake.accept(
+        WORKSPACE, job_ids=ids, idempotency_key=None, created_by="user:tester"
+    )
+    package_id = int(accepted["package"]["id"])
+    row = submit_operation(
+        job_db, WORKSPACE, "package", ids, {"package_id": package_id}, "user:tester"
+    )
+    job_db.set_release_package_operation(package_id, str(row["id"]))
     return str(row["id"])
 
 
@@ -267,6 +293,12 @@ def test_upgrade_workflow_async(workspace, job_db, settings) -> None:
 
 
 def test_package_async_marks_eligibility_and_packages_once(workspace, job_db, settings) -> None:
+    preserved = {
+        "source.mp4": b"\x00source-video\xff",
+        "source_input.json": b'{"keep":"input"}',
+        "intermediate.tmp": b"keep intermediate",
+    }
+
     def _complete(source_id: str) -> dict[str, Any]:
         job = _create_job(job_db, WORKSPACE, source_id, status="completed")
         job_dir = resolve_job_dir(job, settings.jobs_dir)
@@ -274,13 +306,17 @@ def test_package_async_marks_eligibility_and_packages_once(workspace, job_db, se
         (job_dir / "question_context.json").write_text(
             f'{{"question_id":"{source_id}"}}', encoding="utf-8"
         )
+        for name, content in preserved.items():
+            (job_dir / name).write_bytes(content)
         return job
 
     done_a = _complete("PK-a")
     done_b = _complete("PK-b")
     queued = _create_job(job_db, WORKSPACE, "PK-queued")
 
-    op_id = _submit(job_db, "package", [str(done_a["id"]), str(queued["id"]), str(done_b["id"])])
+    op_id = _submit_package(
+        job_db, settings, [str(done_a["id"]), str(queued["id"]), str(done_b["id"])]
+    )
     _drain(_feeder(job_db, settings))
 
     op = job_db.get_job_batch_operation(op_id)
@@ -300,6 +336,9 @@ def test_package_async_marks_eligibility_and_packages_once(workspace, job_db, se
             ([str(done_a["id"]), str(done_b["id"])],),
         ).fetchall()
     assert [row["packed"] for row in packed] == [1, 1]
+    for job in (done_a, done_b):
+        job_dir = resolve_job_dir(job, settings.jobs_dir)
+        assert {name: (job_dir / name).read_bytes() for name in preserved} == preserved
 
 
 def test_clear_packed_async(workspace, job_db, settings) -> None:
@@ -615,9 +654,9 @@ def test_quick_resume_reuses_package_completion_output(
     job_dir = resolve_job_dir(job, settings.jobs_dir)
     job_dir.mkdir(parents=True, exist_ok=True)
     (job_dir / "question_context.json").write_text('{"question_id":"QR-package"}', encoding="utf-8")
-    op_id = _submit(job_db, "package", [str(job["id"])])
+    op_id = _submit_package(job_db, settings, [str(job["id"])])
     executors = _executors(job_db, settings)
-    original_package = executors.packages.package_eligible_jobs
+    original_package = executors.packages.complete_operation
     package_calls = 0
 
     def counting_package(*args: Any, **kwargs: Any) -> Any:
@@ -625,7 +664,7 @@ def test_quick_resume_reuses_package_completion_output(
         package_calls += 1
         return original_package(*args, **kwargs)
 
-    monkeypatch.setattr(executors.packages, "package_eligible_jobs", counting_package)
+    monkeypatch.setattr(executors.packages, "complete_operation", counting_package)
     original_advance = job_db.advance_job_batch_operation
 
     def pause_and_resume_before_advance(op_id: str, **kwargs: Any) -> Any:
@@ -655,48 +694,50 @@ def test_cancel_before_package_completion_does_not_start_zip(
     workspace, job_db, settings, monkeypatch
 ) -> None:
     job = _create_job(job_db, WORKSPACE, "PC-before", status="completed")
-    op_id = _submit(job_db, "package", [str(job["id"])])
+    job_dir = resolve_job_dir(job, settings.jobs_dir)
+    job_dir.mkdir(parents=True, exist_ok=True)
+    (job_dir / "question_context.json").write_text('{"question_id":"PC-before"}', encoding="utf-8")
+    op_id = _submit_package(job_db, settings, [str(job["id"])])
     original_get = job_db.get_job_batch_operation
 
     def cancel_before_completion(op_id: str) -> Any:
         current = original_get(op_id)
         if current["status"] == "running":
-            current = job_db.transition_job_batch_operation(
-                op_id, from_statuses=("running",), to_status="cancelled"
-            )
+            monkeypatch.setattr(job_db, "get_job_batch_operation", original_get)
+            current = cancel_job_batch_operation(job_db, WORKSPACE, op_id)
         return current
 
     def completion_must_not_run(*args: Any, **kwargs: Any) -> Any:
         raise AssertionError("package completion started after cancellation")
 
     monkeypatch.setattr(job_db, "get_job_batch_operation", cancel_before_completion)
-    monkeypatch.setattr(
-        "server.app.services.job_batch_operations.feeder.run_completion", completion_must_not_run
-    )
-    assert _feeder(job_db, settings).consume_once() is True
+    feeder = _feeder(job_db, settings)
+    monkeypatch.setattr(feeder.executors.packages, "complete_operation", completion_must_not_run)
+    assert feeder.consume_once() is True
 
     cancelled = original_get(op_id)
     assert cancelled["status"] == "cancelled"
     assert cancelled["next_index"] == cancelled["succeeded_count"] == 1
     assert json.loads(cancelled["output_json"]) == {}
-    assert job_db.list_workspace_packages(WORKSPACE, limit=10) == []
+    packages = job_db.list_workspace_packages(WORKSPACE, limit=10)
+    assert len(packages) == 1
+    assert packages[0]["status"] == "cancelled"
+    assert packages[0]["path"] == ""
 
 
-def test_package_completion_racing_cancel_keeps_output_and_cancelled_status(
+def test_package_completion_racing_cancel_makes_operation_and_package_cancelled(
     workspace, job_db, settings, monkeypatch
 ) -> None:
     job = _create_job(job_db, WORKSPACE, "PC-package", status="completed")
     job_dir = resolve_job_dir(job, settings.jobs_dir)
     job_dir.mkdir(parents=True, exist_ok=True)
     (job_dir / "question_context.json").write_text('{"question_id":"PC-package"}', encoding="utf-8")
-    op_id = _submit(job_db, "package", [str(job["id"])])
+    op_id = _submit_package(job_db, settings, [str(job["id"])])
     original_advance = job_db.advance_job_batch_operation
 
     def cancel_before_advance(op_id: str, **kwargs: Any) -> Any:
         assert kwargs["output"]["package_filename"].endswith(".zip")
-        job_db.transition_job_batch_operation(
-            op_id, from_statuses=("running",), to_status="cancelled"
-        )
+        cancel_job_batch_operation(job_db, WORKSPACE, op_id)
         return original_advance(op_id, **kwargs)
 
     monkeypatch.setattr(job_db, "advance_job_batch_operation", cancel_before_advance)
@@ -706,6 +747,40 @@ def test_package_completion_racing_cancel_keeps_output_and_cancelled_status(
     assert cancelled["status"] == "cancelled"
     assert cancelled["next_index"] == 1
     assert cancelled["succeeded_count"] == 1
-    assert json.loads(cancelled["output_json"])["package_filename"].endswith(".zip")
+    assert json.loads(cancelled["output_json"]) == {}
     assert cancelled["finished_at"] is not None
-    assert len(job_db.list_workspace_packages(WORKSPACE, limit=10)) == 1
+    packages = job_db.list_workspace_packages(WORKSPACE, limit=10)
+    assert len(packages) == 1
+    assert packages[0]["status"] == "cancelled"
+    assert packages[0]["path"] == ""
+    service = JobPackageService(job_db, settings)
+    package_id = int(packages[0]["id"])
+    assert service.get_release_package(WORKSPACE, package_id)["shareable"] is False
+    with pytest.raises(WorkspacePackageNotReadyError):
+        service.resolve_workspace_package_download(WORKSPACE, package_id)
+
+
+def test_cancel_after_operation_completed_conflicts_and_keeps_ready_package(
+    workspace, job_db, settings
+) -> None:
+    job = _create_job(job_db, WORKSPACE, "PC-complete", status="completed")
+    job_dir = resolve_job_dir(job, settings.jobs_dir)
+    job_dir.mkdir(parents=True, exist_ok=True)
+    (job_dir / "question_context.json").write_text(
+        '{"question_id":"PC-complete"}', encoding="utf-8"
+    )
+    op_id = _submit_package(job_db, settings, [str(job["id"])])
+    _drain(_feeder(job_db, settings))
+    operation = job_db.get_job_batch_operation(op_id)
+    assert operation["status"] == "completed"
+    package = job_db.list_workspace_packages(WORKSPACE, limit=10)[0]
+
+    with pytest.raises(ConflictError, match="already terminal"):
+        cancel_job_batch_operation(job_db, WORKSPACE, op_id)
+
+    assert job_db.get_job_batch_operation(op_id)["status"] == "completed"
+    assert json.loads(operation["output_json"])["package_filename"].endswith(".zip")
+    service = JobPackageService(job_db, settings)
+    package_id = int(package["id"])
+    assert service.get_release_package(WORKSPACE, package_id)["shareable"] is True
+    assert service.resolve_workspace_package_download(WORKSPACE, package_id)[1].exists()
