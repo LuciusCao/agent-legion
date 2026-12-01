@@ -99,6 +99,17 @@ def ensure_start_node(
             f"Start node {start_key} must not have conditional outgoing edges"
         )
     validate_start_run_expansion(nodes, start_key)
+    if (expansion := nodes[start_key].run_expansion) is not None:
+        ancestors = {expansion.node}
+        while parents := {edge.source for edge in edges if edge.target in ancestors} - ancestors:
+            approval = next(
+                (key for key in parents if nodes[key].node_type == APPROVAL_NODE_TYPE), None
+            )
+            if approval is not None:
+                raise WorkflowDefinitionError(
+                    f"Run expansion cannot depend on approval node {approval!r}"
+                )
+            ancestors.update(parents)
     return nodes, edges
 
 

@@ -206,3 +206,52 @@ def test_start_declaration_round_trips_without_changing_legacy_snapshots() -> No
 def test_start_declaration_requires_exact_executable_output(declaration) -> None:
     with pytest.raises(WorkflowDefinitionError):
         _definition(declaration)
+
+
+def test_start_declaration_rejects_approval_in_planning_ancestors() -> None:
+    with pytest.raises(WorkflowDefinitionError, match="approval"):
+        workflow_definition_from_dict(
+            {
+                "key": "ws",
+                "label": "ws",
+                "nodes": {
+                    "start": {
+                        "type": "start",
+                        "run_expansion": {"node": "prepare", "artifact": "run_items.json"},
+                    },
+                    "preprocess": {"type": "code"},
+                    "approval": {"type": "approval"},
+                    "prepare": {"type": "code", "outputs": ["run_items.json"]},
+                },
+                "edges": [
+                    {"source": "start", "target": "preprocess"},
+                    {"source": "preprocess", "target": "approval"},
+                    {"source": "approval", "target": "prepare"},
+                ],
+            }
+        )
+
+
+def test_start_declaration_allows_approval_after_planning() -> None:
+    definition = workflow_definition_from_dict(
+        {
+            "key": "ws",
+            "label": "ws",
+            "nodes": {
+                "start": {
+                    "type": "start",
+                    "run_expansion": {"node": "prepare", "artifact": "run_items.json"},
+                },
+                "prepare": {"type": "code", "outputs": ["run_items.json"]},
+                "approval": {"type": "approval"},
+                "consume": {"type": "code"},
+            },
+            "edges": [
+                {"source": "start", "target": "prepare"},
+                {"source": "prepare", "target": "approval"},
+                {"source": "approval", "target": "consume"},
+            ],
+        }
+    )
+
+    assert definition.start_node.run_expansion.node == "prepare"

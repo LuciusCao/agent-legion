@@ -191,7 +191,9 @@ Studio 任务中心（`/workspaces/:id/tasks`）以 `run_batches` 为唯一数�
 ## 7. 通用批量展开与 lineage（#1565，schema v111）
 
 目标 workflow 的唯一 start entry 可声明 `run_expansion: {node, artifact}`。`node`
-必须是可执行节点，`artifact` 必须逐字等于该节点 `outputs` 中的一项。提交仍走
+必须是可执行节点，`artifact` 必须逐字等于该节点 `outputs` 中的一项。planning 的
+祖先闭包不得包含 `approval`：隐藏 planning job 无法提供人工审批面；planning 之后
+真实 jobs 中的审批门不受此限制。提交仍走
 `POST /workspaces/{id}/runs`（sync/async 都返回 202），但输入必须且只能是一份由
 #1548 生成的 package-share manifest material；平台校验 manifest 字节 hash、ready
 receipt、source package/job/artifact、普通 bundle 与 material provenance 的一致性，

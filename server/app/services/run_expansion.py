@@ -449,6 +449,9 @@ class RunExpansionService:
         payload = json.loads(str(batch["target_spec_json"]))
         share = payload["share"]
         artifacts = share["artifacts"]
+        artifacts_by_source: dict[str, list[dict[str, Any]]] = {}
+        for row in artifacts:
+            artifacts_by_source.setdefault(str(row["source_job_id"]), []).append(row)
         workspace_id = str(batch["workspace_id"])
         run_id = str(batch["run_id"])
         pins_hash = str(payload.get("resource_pins_hash") or "")
@@ -463,11 +466,7 @@ class RunExpansionService:
                     "bundle_id": str(item["bundle_id"]),
                     "item_index": index,
                     "params": item.get("params", {}),
-                    "sources": [
-                        row
-                        for row in artifacts
-                        if str(row["source_job_id"]) == str(item["source_job_id"])
-                    ],
+                    "sources": artifacts_by_source.get(str(item["source_job_id"]), []),
                 }
             )
         self.sources.ensure_lineage(
