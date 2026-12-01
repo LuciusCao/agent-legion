@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from threading import Event
 
 import pytest
@@ -348,6 +349,57 @@ def test_operation_failure_during_active_copy_rolls_back_publication(client, mon
     assert client.get(f"{detail_url}/download").status_code == 409
     assert client.get(legacy_url).status_code == 404
     assert not zip_path.exists()
+
+
+def test_running_operation_publish_uses_cancel_package_lock(client, monkeypatch) -> None:
+    workspace = "share-running-operation-lock"
+    job_db, service, _feeder, operation, package_id = _completion_failure_setup(
+        client, monkeypatch, workspace
+    )
+    claimed = job_db.claim_job_batch_operation()
+    assert claimed["id"] == operation["id"]
+    package_job = job_db.list_release_package_jobs(package_id)[0]
+    service.build_operation_chunk(workspace, package_id, [str(package_job["job_id"])])
+    service.complete_operation(workspace, package_id)
+    assert job_db.get_workspace_package(workspace, package_id)["status"] == "ready"
+    assert job_db.get_job_batch_operation(operation["id"])["status"] == "running"
+    _workspace(client, TARGET_WS)
+    client.app.state.materials_service.storage = client.app.state.job_artifact_objects.storage
+
+    from server.app.services.release_package_build import ReleasePackageBuildService
+
+    original_lock = ReleasePackageBuildService.package_lock
+    lock_held = Event()
+
+    @contextmanager
+    def tracked_lock(build_service, workspace_id, package_id):
+        with original_lock(build_service, workspace_id, package_id):
+            lock_held.set()
+            try:
+                yield
+            finally:
+                lock_held.clear()
+
+    monkeypatch.setattr(ReleasePackageBuildService, "package_lock", tracked_lock)
+    from server.app.jobs.queries.package_shares import PackageShareQueries
+
+    original_publish = PackageShareQueries.publish
+
+    def checked_publish(self, *args, **kwargs):
+        assert lock_held.is_set(), "publication must share the cancel package lock"
+        return original_publish(self, *args, **kwargs)
+
+    monkeypatch.setattr(PackageShareQueries, "publish", checked_publish)
+
+    response = client.post(
+        _share_url(package_id, workspace_id=workspace),
+        json={"target_workspace_id": TARGET_WS, "idempotency_key": "running-operation-lock"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["share"]["status"] == "ready"
+    assert job_db.get_job_batch_operation(operation["id"])["status"] == "running"
+    assert not lock_held.is_set()
 
 
 def test_bound_machine_tokens_get_off_allowlist_404_for_share_reads(client) -> None:

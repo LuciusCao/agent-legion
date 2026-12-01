@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Callable
+from contextlib import nullcontext
 from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -17,6 +18,7 @@ from server.app.services.job_errors import (
     NotFoundError,
 )
 from server.app.services.material_copy_publish import (
+    check_material_copies,
     copy_material_objects,
     release_material_copy_intents,
 )
@@ -161,8 +163,14 @@ class PackageSharesService:
                     safe_detail=safe_detail,
                 )
                 raise PackageShareCopyError(str(failure.code), safe_detail)
-            self._check_copies(plan, result.copies)
-            published = self._queries.publish(plan, claim_token=claim_token)
+            check_material_copies(plan.intents, result.copies)
+            lock = (
+                self._records.builder.package_lock(source_workspace_id, source_package_id)
+                if self._records is not None
+                else nullcontext()
+            )
+            with lock:
+                published = self._queries.publish(plan, claim_token=claim_token)
             if published is None:
                 raise ConflictError("Package share publication was superseded; retry")
             return share_record(published)
@@ -182,21 +190,6 @@ class PackageSharesService:
             raise
         finally:
             release_material_copy_intents(self._job_db, storage, target_workspace_id, plan.intents)
-
-    @staticmethod
-    def _check_copies(plan: Any, copies: tuple[Any, ...]) -> None:
-        expected = {
-            str(intent["storage_key"]): (
-                str(intent["content_hash"]),
-                int(intent["size_bytes"]),
-            )
-            for intent in plan.intents
-        }
-        actual = {
-            str(copy.destination_key): (str(copy.sha256), int(copy.size_bytes)) for copy in copies
-        }
-        if len(copies) != len(plan.intents) or actual != expected:
-            raise ConflictError("Verified material copies do not match the share intents")
 
     def _source_etags(
         self,

@@ -15,6 +15,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from server.app.db.dialect import ConnectSource
 from server.app.jobs.queries.material_intent import release_material_intents
+from server.app.services.job_errors import ConflictError
 from server.app.services.material_object_publish import put_material_object
 from server.app.services.verified_object_copy import (
     ObjectCopyCleanupFailure,
@@ -137,6 +138,21 @@ def copy_material_objects(
             )
         )
     return VerifiedObjectCopyResult(copies=tuple(verified))
+
+
+def check_material_copies(intents: list[dict[str, Any]], copies: tuple[Any, ...]) -> None:
+    expected = {
+        str(intent["storage_key"]): (
+            str(intent["content_hash"]),
+            int(intent["size_bytes"]),
+        )
+        for intent in intents
+    }
+    actual = {
+        str(copy.destination_key): (str(copy.sha256), int(copy.size_bytes)) for copy in copies
+    }
+    if len(copies) != len(intents) or actual != expected:
+        raise ConflictError("Verified material copies do not match the share intents")
 
 
 def release_material_copy_intents(
