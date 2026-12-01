@@ -481,7 +481,7 @@ class RunExpansionService:
 
     def input_sources(self, workspace_id: str, job_id: str) -> dict[str, Any]:
         job = self.job_db.get_job(job_id)
-        if job is None or str(job["workspace_id"]) != workspace_id:
+        if job is None or self.job_db.get_job_workspace(job_id) != workspace_id:
             raise NotFoundError("Job not found")
         rows = self.sources.for_job(workspace_id, job_id)
         input_doc = parse_object(job.get("input_json"))

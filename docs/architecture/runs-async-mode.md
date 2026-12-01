@@ -204,7 +204,9 @@ receipt、source package/job/artifact、普通 bundle 与 material provenance �
   之前过滤，避免最新 limit 个 internal 挤出较老用户 run；普通 run 详情对 planning run 与
   unknown/foreign 一样返回 404，内部读取仍用原始 `get_run` 或显式 `include_internal=True`；
   planning job 同样从普通 Jobs 列表、snapshot、facets、统计与事件 patch 中排除，直接详情、
-  产物、日志、input-sources 与操作路由统一 404，显式/筛选批量选择也不能变更它；failed-node-runs、
+  产物、日志、input-sources 与操作路由统一 404；合法 workspace API token 的 external status、
+  artifact manifest/local/object raw 也在服务层复用同一可见性复核，显式/筛选批量选择不能变更它；
+  failed-node-runs、
   Studio recent-failures、DAG node counts 及 rerun-by-failure 初始页/流式续页同样隐藏。
   原始空 ids 且无 filter 才表示「全部可见失败 jobs」；显式 ids/filter 经可见性过滤为空只能 no-op，
   不得回退成全量选择，planning id 也不冻结进 async operation。scheduler、feeder 与内部 artifact

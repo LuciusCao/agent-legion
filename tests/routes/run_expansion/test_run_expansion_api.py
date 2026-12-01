@@ -17,6 +17,7 @@ from tests.services.run_expansion.helpers import (
     publish_expansion_workflow,
     seed_failed_expansion_pair,
     seed_share,
+    upload_planning_artifact,
 )
 
 
@@ -343,6 +344,76 @@ def test_planning_job_is_hidden_from_unfiltered_job_surfaces_and_operations(
     assert job_db.list_jobs_by_ids("visibility-target", [planning_id]) == []
     internal = job_db.list_jobs_by_ids("visibility-target", [planning_id], include_internal=True)
     assert [job["id"] for job in internal] == [planning_id]
+
+
+@pytest.mark.parametrize("object_backed", [False, True])
+def test_api_token_cannot_read_internal_planning_job(client, monkeypatch, object_backed) -> None:
+    job_db = client.app.state.job_db
+    settings = client.app.state.settings
+    monkeypatch.setattr(settings.executor_runtime.workflows, "custom_nodes_enabled", True)
+    storage = FakeObjectStorage()
+    client.app.state.materials_service.storage = storage
+    receipt, source_jobs = seed_share(
+        job_db,
+        settings,
+        storage,
+        source_workspace_id="token-visibility-source",
+        target_workspace_id="token-visibility-target",
+    )
+    publish_expansion_workflow(job_db, "token-visibility-target")
+    accepted = client.post(
+        "/api/workspaces/token-visibility-target/runs",
+        json={"items": [manifest_item(receipt, source_jobs)]},
+    )
+    assert accepted.status_code == 202, accepted.text
+    batch = job_db.get_run_batch(accepted.json()["run"]["id"])
+    planning_id = str(batch["planning_job_id"])
+    complete_planning_with_items(
+        job_db,
+        settings,
+        batch,
+        [{"source_job_id": str(source_jobs[0]["id"]), "params": {"variant": "internal"}}],
+    )
+    if object_backed:
+        client.app.state.job_artifact_objects.storage = storage
+        upload_planning_artifact(job_db, storage, job_db.get_job(planning_id), b'{"object": true}')
+    ordinary = create_plain_job(job_db, "token-visibility-target", "token-visible-ordinary")
+
+    issued = client.post(
+        "/api/workspaces/token-visibility-target/api-tokens", json={"label": "planning-reader"}
+    )
+    assert issued.status_code == 201, issued.text
+    api_client = client.__class__(client.app)
+    api_client.headers["authorization"] = f"Bearer {issued.json()['api_token']}"
+    paths = [
+        f"/api/workspaces/token-visibility-target/jobs/{planning_id}/input-sources",
+        f"/api/workspaces/token-visibility-target/jobs/{planning_id}",
+        f"/api/workspaces/token-visibility-target/jobs/{planning_id}/artifacts",
+        f"/api/workspaces/token-visibility-target/jobs/{planning_id}/artifacts/run_items.json/raw",
+    ]
+    responses = {path: api_client.get(path) for path in paths}
+    assert {path: response.status_code for path, response in responses.items()} == dict.fromkeys(
+        paths, 404
+    ), {path: response.text for path, response in responses.items()}
+    for path in paths:
+        unknown = api_client.get(path.replace(planning_id, "unknown-planning"))
+        assert unknown.status_code == 404, (path, unknown.text)
+
+    foreign_issued = client.post(
+        "/api/workspaces/token-visibility-source/api-tokens", json={"label": "foreign-reader"}
+    )
+    assert foreign_issued.status_code == 201, foreign_issued.text
+    foreign_client = client.__class__(client.app)
+    foreign_client.headers["authorization"] = f"Bearer {foreign_issued.json()['api_token']}"
+    for path in paths:
+        foreign = foreign_client.get(path)
+        assert foreign.status_code == 404, (path, foreign.text)
+
+    ordinary_status = api_client.get(
+        f"/api/workspaces/token-visibility-target/jobs/{ordinary['id']}"
+    )
+    assert ordinary_status.status_code == 200, ordinary_status.text
+    assert job_db.get_job(planning_id) is not None
 
 
 @pytest.mark.parametrize("selection_kind", ["planning_ids", "planning_filter", "mixed_ids"])
