@@ -43,24 +43,20 @@ from server.app.db.schema import SCHEMA_VERSION, init_db
 from server.app.db.transaction import read_connection, write_transaction
 from tests.postgres_support import BASE_DATABASE_URL, TEST_DATABASE_URL, TEST_SCHEMA
 
-# Effects the newest migration (v107, shared_resources) must leave behind so
-# the undo step rewinds a current-shape database to exactly v106.
+# Effects the newest migration (v110, package_shares) must leave behind so
+# the undo step rewinds a current-shape database to exactly v109.
 _NEWEST_MIGRATION_TABLES: tuple[str, ...] = (
-    "shared_resource_job_pins",
-    "shared_resource_selections",
-    "shared_resource_files",
-    "shared_resource_grants",
-    "shared_resource_versions",
-    "shared_resources",
+    "material_provenances",
+    "package_share_items",
+    "package_shares",
 )
 _NEWEST_MIGRATION_COLUMNS: tuple[tuple[str, str, str], ...] = ()
 _NEWEST_MIGRATION_INDEXES: tuple[str, ...] = ()
-_NEWEST_MIGRATION_NAME = "shared_resources"
+_NEWEST_MIGRATION_NAME = "package_shares"
 # (table, column DDL) pairs re-created by the undo step.
 _NEWEST_MIGRATION_COLUMNS_RESTORE: tuple[tuple[str, str], ...] = ()
 _NEWEST_MIGRATION_UNDO_DDL: tuple[str, ...] = (
-    "drop function if exists shared_resource_ready_files_immutable()",
-    "drop function if exists shared_resource_ready_version_immutable()",
+    "drop function if exists package_share_identity_immutable()",
 )
 
 # (table, column, data_type) and (table, index, indexdef) triples.

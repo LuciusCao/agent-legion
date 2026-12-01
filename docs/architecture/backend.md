@@ -194,10 +194,12 @@ server/app/
 | DELETE | `/workspaces/{workspace_id}/materials/{material_id}` | `delete_material` | routes/materials.py |
 | GET | `/metrics/overview` | `get_metrics_overview` | routes/metrics.py |
 | POST | `/workspaces/{workspace_id}/jobs/clear-packed` | `clear_workspace_jobs_packed_status` | routes/package_clear_packed.py |
+| POST | `/workspaces/{workspace_id}/packages/{package_id:int}/shares` | `share_package` | routes/package_shares.py |
+| GET | `/workspaces/{workspace_id}/packages/{package_id:int}/shares/{share_id}` | `get_package_share` | routes/package_shares.py |
+| GET | `/workspaces/{workspace_id}/materials/{material_id}/package-share-provenance` | `get_material_package_share_provenance` | routes/package_shares.py |
 | GET | `/workspaces/{workspace_id}/packages` | `list_workspace_packages` | routes/packages.py |
 | DELETE | `/workspaces/{workspace_id}/packages/{package_id:int}` | `delete_workspace_package_route` | routes/packages.py |
 | PATCH | `/workspaces/{workspace_id}/packages/{package_id:int}` | `update_workspace_package_route` | routes/packages.py |
-| POST | `/workspaces/{workspace_id}/jobs/package` | `package_workspace_jobs` | routes/packages.py |
 | GET | `/workspaces/{workspace_id}/packages/{filename:path}` | `download_workspace_package` | routes/packages.py |
 | GET | `/workspaces/{workspace_id}/preview-panel/published` | `get_published` | routes/preview_panels.py |
 | GET | `/workspaces/{workspace_id}/preview-panel` | `get_state` | routes/preview_panels.py |
@@ -213,8 +215,15 @@ server/app/
 | GET | `/workspaces/{workspace_id}/quality/sample-items/{item_id}/replay-profiles` | `list_replay_profiles` | routes/quality_replays.py |
 | GET | `/workspaces/{workspace_id}/quality/sample-items/{item_id}/replays` | `list_replays` | routes/quality_replays.py |
 | GET | `/workspaces/{workspace_id}/quality/replays/{replay_id}` | `get_replay` | routes/quality_replays.py |
+| GET | `/workspaces/{workspace_id}/packages/{package_id:int}` | `get_workspace_package` | routes/release_packages.py |
+| GET | `/workspaces/{workspace_id}/packages/{package_id:int}/jobs` | `list_release_package_jobs` | routes/release_packages.py |
+| GET | `/workspaces/{workspace_id}/packages/{package_id:int}/items` | `list_release_package_items` | routes/release_packages.py |
+| GET | `/workspaces/{workspace_id}/packages/{package_id:int}/download` | `download_release_package` | routes/release_packages.py |
+| POST | `/workspaces/{workspace_id}/packages/{package_id:int}/retry` | `retry_workspace_package` | routes/release_packages.py |
+| POST | `/workspaces/{workspace_id}/jobs/package` | `package_workspace_jobs` | routes/release_packages.py |
 | GET | `/workspaces/{workspace_id}/run-batches` | `list_run_batches` | routes/run_batches.py |
 | POST | `/workspaces/{workspace_id}/run-batches/{run_id}/archive` | `archive_run_batch` | routes/run_batches.py |
+| GET | `/workspaces/{workspace_id}/shared-resource-run-confirmation` | `get_run_confirmation` | routes/run_shared_resources.py |
 | POST | `/workspaces/{workspace_id}/runs` | `create_run` | routes/runs.py |
 | GET | `/workspaces/{workspace_id}/runs` | `list_runs` | routes/runs.py |
 | GET | `/workspaces/{workspace_id}/runs/{run_id}` | `get_run` | routes/runs.py |
@@ -330,6 +339,9 @@ server/app/
 | GET | `/workspaces/{workspace_id}/api-tokens` | `list_api_tokens` | routes/workspace_api_tokens.py |
 | DELETE | `/workspaces/{workspace_id}/api-tokens/{token_id}` | `revoke_api_token` | routes/workspace_api_tokens.py |
 | PUT | `/workspaces/{workspace_id}/configuration` | `replace_workspace_configuration` | routes/workspace_configuration.py |
+| GET | `/workspaces/{workspace_id}/release-manifest` | `get_workspace_release_manifest` | routes/workspace_release_manifests.py |
+| PUT | `/workspaces/{workspace_id}/release-manifest` | `update_workspace_release_manifest` | routes/workspace_release_manifests.py |
+| GET | `/workspaces/{workspace_id}/release-manifest/revisions` | `list_workspace_release_manifest_revisions` | routes/workspace_release_manifests.py |
 | GET | `/workspaces/{workspace_id}/node-runs` | `list_workspace_runs` | routes/workspace_runs.py |
 | GET | `/workspaces/{workspace_id}/dag` | `get_workspace_dag` | routes/workspace_runs.py |
 | GET | `/workspaces/{workspace_id}/runtime-models` | `get_workspace_runtime_models` | routes/workspace_runtime_models.py |
@@ -513,14 +525,21 @@ server/app/
 | RecentHourTokenSummary | BaseModel | input_tokens: int, output_tokens: int, cache_read_tokens: int, total_tokens: ... | app/routes/metrics_summary_contracts.py |
 | RecentHourRunSummary | BaseModel | completed: int, failed: int, duration_p50_seconds: float | None, duration_p95... | app/routes/metrics_summary_contracts.py |
 | OpsMetricsSummary | BaseModel | online_workers: int | None, active_executions: int | None, recent_hour_tokens... | app/routes/metrics_summary_contracts.py |
+| WorkspacePackageRetryRequest | BaseModel | idempotency_key: str | None | app/routes/package_contracts.py |
 | WorkspacePackageResultResponse | BaseModel | job_id: str, status: Literal['succeeded', 'failed'], reason_code: str | None,... | app/routes/package_contracts.py |
 | WorkspacePackageResponse | BaseModel | results: list[WorkspacePackageResultResponse], succeeded_count: int, failed_c... | app/routes/package_contracts.py |
 | WorkspacePackageStatusResetResponse | BaseModel | results: list[WorkspacePackageResultResponse], succeeded_count: int, failed_c... | app/routes/package_contracts.py |
 | WorkspacePackageUpdate | BaseModel | name: str | None, locked: bool | None | app/routes/package_history_contracts.py |
-| WorkspacePackageItemResponse | BaseModel | id: int, name: str, path: str, video_count: int, size_bytes: int, locked: int... | app/routes/package_history_contracts.py |
+| WorkspacePackageItemResponse | BaseModel | id: int, kind: str, name: str, path: str, video_count: int, size_bytes: int, ... | app/routes/package_history_contracts.py |
 | WorkspacePackagesResponse | BaseModel | packages: list[WorkspacePackageItemResponse] | app/routes/package_history_contracts.py |
 | WorkspacePackageDeleteResponse | BaseModel | deleted: bool | app/routes/package_history_contracts.py |
 | WorkspacePackageUpdateResponse | BaseModel | id: int, name: str | None, locked: bool | None | app/routes/package_history_contracts.py |
+| PackageShareCreateRequest | BaseModel | target_workspace_id: str, idempotency_key: str | app/routes/package_share_contracts.py |
+| PackageShareBundleRecord | BaseModel | id: str, source_job_id: str, file_count: int | app/routes/package_share_contracts.py |
+| PackageShareReceipt | BaseModel | id: str, source_workspace_id: str, source_package_id: int, target_workspace_i... | app/routes/package_share_contracts.py |
+| PackageShareResponse | BaseModel | share: PackageShareReceipt | app/routes/package_share_contracts.py |
+| MaterialProvenanceRecord | BaseModel | id: str, material_id: str, workspace_id: str, source_kind: str, source_worksp... | app/routes/package_share_contracts.py |
+| MaterialProvenanceResponse | BaseModel | provenances: list[MaterialProvenanceRecord] | app/routes/package_share_contracts.py |
 | QualitySampleFilters | BaseModel | node_keys: list[str] | None, statuses: list[str] | None, since: datetime | No... | app/routes/quality_contracts.py |
 | QualitySampleBatchCreateRequest | BaseModel | name: str, filters: QualitySampleFilters, sample_size: int, seed: str | None | app/routes/quality_contracts.py |
 | QualitySampleBatch | BaseModel | id: str, workspace_id: str, name: str, filters: dict[str, Any], sample_size: ... | app/routes/quality_contracts.py |
@@ -542,6 +561,9 @@ server/app/
 | QualityConfusionMatrix | BaseModel | tp: int, fp: int, fn: int, tn: int, precision: float | None, recall: float | ... | app/routes/quality_contracts.py |
 | QualityStatsGroup | BaseModel | node_key: str, skill_version: str, provider: str, model: str, runs: int, succ... | app/routes/quality_contracts.py |
 | QualityBatchStatsResponse | BaseModel | batch_id: str, groups: list[QualityStatsGroup] | app/routes/quality_contracts.py |
+| ReleasePackageJobsResponse | BaseModel | jobs: list[ReleasePackageJobResponse], next_cursor: str | None | app/routes/release_package_contracts.py |
+| ReleasePackageItemRecord | BaseModel | id: str, seq: int, package_id: int, job_id: str, workflow_revision_id: str, n... | app/routes/release_package_contracts.py |
+| ReleasePackageItemsResponse | BaseModel | items: list[ReleasePackageItemRecord], next_cursor: str | None | app/routes/release_package_contracts.py |
 | FeedingGateFields | BaseModel | feeding_gated: bool | None, workspace_backlog: int | None, watermark: int | N... | app/routes/run_batch_record.py |
 | RunBatchListResponse | BaseModel | batches: list[RunBatchListItem], next_cursor: str | None, active_count: int | app/routes/run_batches_contracts.py |
 | RunBatchArchiveResponse | BaseModel | batch: RunBatchListItem | app/routes/run_batches_contracts.py |
@@ -553,10 +575,13 @@ server/app/
 | RunAcceptedResponse | BaseModel | run: RunRecord, batch: RunBatchRecord | app/routes/run_contracts.py |
 | RunJobStats | BaseModel | total: int, by_status: dict[str, int] | app/routes/run_contracts.py |
 | RunDetailResponse | BaseModel | run: RunRecord, job_stats: RunJobStats, batch: RunBatchRecord | None | app/routes/run_contracts.py |
-| RunItemMaterial | BaseModel | type: Literal['material'], material_id: str, client_token: _ClientToken | app/routes/run_item_contracts.py |
+| RunItemMaterial | BaseModel | type: Literal['material'], material_id: str, client_token: _ClientToken, para... | app/routes/run_item_contracts.py |
 | RunItemRef | BaseModel | type: Literal['ref'], connection_key: str, external_id: str, params: dict[str... | app/routes/run_item_contracts.py |
-| RunItemBundle | BaseModel | type: Literal['bundle'], bundle_id: str, client_token: _ClientToken | app/routes/run_item_contracts.py |
+| RunItemBundle | BaseModel | type: Literal['bundle'], bundle_id: str, client_token: _ClientToken, params: ... | app/routes/run_item_contracts.py |
 | RunItemText | BaseModel | type: Literal['text'], content: str, filename: str | None, client_token: _Cli... | app/routes/run_item_contracts.py |
+| SharedResourceRunConfirmationNodeRecord | BaseModel | node_key: str, resource_ids: list[str] | app/routes/run_shared_resource_contracts.py |
+| SharedResourceRunConfirmationResourceRecord | BaseModel | resource_id: str, name: str, version: int | None, access_status: str | app/routes/run_shared_resource_contracts.py |
+| SharedResourceRunConfirmationResponse | BaseModel | nodes: list[SharedResourceRunConfirmationNodeRecord], resources: list[SharedR... | app/routes/run_shared_resource_contracts.py |
 | ProfileBucket | BaseModel | bucket_start: str, intake_runs: int, intake_items: int, pass_count: int, pass... | app/routes/runtime_profile_bucket.py |
 | ProfileVerdict | BaseModel | stage: str, conclusion: str, evidence: dict[str, object] | app/routes/runtime_profile_contracts.py |
 | RuntimeProfileResponse | BaseModel | buckets: list[ProfileBucket], verdict: ProfileVerdict | app/routes/runtime_profile_contracts.py |
@@ -741,6 +766,11 @@ server/app/
 | WorkspaceConfigurationSettingsRequest | BaseModel | entityType: str | None, previewHidden: list[str] | None | app/routes/workspace_execution_contracts.py |
 | WorkspaceConfigurationRequest | BaseModel | name: str | None, description: str | None, settings: WorkspaceConfigurationSe... | app/routes/workspace_execution_contracts.py |
 | WorkspaceConfigurationResponse | BaseModel | workspace: WorkspaceRecord, settings: WorkspaceSettingsPayload, execution_con... | app/routes/workspace_execution_contracts.py |
+| WorkspaceReleaseManifestUpdateRequest | BaseModel | artifact_names: list[str], expected_revision: int | app/routes/workspace_release_manifest_contracts.py |
+| WorkspaceReleaseManifestRecord | BaseModel | workspace_id: str, revision: int, artifact_names: list[str], manifest_hash: s... | app/routes/workspace_release_manifest_contracts.py |
+| WorkspaceReleaseManifestHistoryResponse | BaseModel | revisions: list[WorkspaceReleaseManifestRecord] | app/routes/workspace_release_manifest_contracts.py |
+| WorkspaceReleaseManifestConflictDetail | BaseModel | message: str, expected_revision: int, current_manifest: WorkspaceReleaseManif... | app/routes/workspace_release_manifest_contracts.py |
+| WorkspaceReleaseManifestConflictResponse | BaseModel | detail: WorkspaceReleaseManifestConflictDetail | app/routes/workspace_release_manifest_contracts.py |
 | WorkspaceRuntimeModelsResponse | BaseModel | runtimes: dict[str, dict[str, list[str]]] | app/routes/workspace_runtime_models.py |
 | WorkspaceSecretSetRequest | BaseModel | value: str | app/routes/workspace_secrets.py |
 | WorkspaceSecretMetadata | BaseModel | name: str, created_at: str, updated_at: str | app/routes/workspace_secrets.py |
@@ -1040,6 +1070,31 @@ Studio 分离改造把 workflow 编辑分成两条通道。**结构通道**（�
 - 解析链（EXEC-RUNTIME-DISPATCH-001）：新 dispatch 严格从 active revision 的节点 `execution.*` 解析，必填缺失即报错，版本表不是解析输入；claim 重解析仅对已入队请求保留 current revision 节点值 → manifest `execution_defaults` → enqueue-frozen execution 的只读兼容链，该 fallback 不是新 dispatch 的全局来源；在途 job 持 intake 冻结快照，快照语义不受 runtime 保存影响。
 - 与「升级 workflow」的关系：already_current 判定按 revision id + definition_json 实际内容比对——runtime 保存不改 revision id 但改 definition_json，因此钉在同一 revision 上的既有 job 在 runtime 保存后**不**判 already_current，走既有升级路径把快照 re-pin 到新内容；正在执行的节点不受回追影响（其 manifest/快照在 dispatch/claim 时已冻结）。回滚同理等价于一次 runtime 保存。
 
+### Workspace 发布清单（#120）
+
+发布清单是 workspace 级、仅由通用 artifact 名称组成的发布范围声明，与节点 outputs 和 active workflow revision 分离；平台模型不包含业务参数。当前清单是最大 revision 的不可变行，未落行时表示隐式 revision 0 空清单。每次有效更新在 workspace 写锁内校验 `expected_revision` 后追加 revision，冲突返回当前清单；相同内容的保存不追加空历史。名称先过共享下载白名单，再归一为 canonical POSIX 形式（合法 `//`、`./` aliases 合并）并二次校验，最后去重排序，以 canonical JSON 的 SHA-256 作为 `manifest_hash`，供后续发布操作精确固定 revision/hash。
+
+- API：`GET /workspaces/{id}/release-manifest` 读取当前清单，`PUT` 全量替换名称（新增与删除都通过下一次 PUT 表达），`GET .../release-manifest/revisions` 按 revision 倒序读取完整历史。读取允许 viewer/editor/admin，写入要求 editor/admin，并拒绝 Studio scoped token 直接产生副作用。
+- schema v108 只为迁移时已经存在的 workspace 写入 revision 1：范围固定为旧打包的三项通用文件（`result.json`、`metadata.json`、`report.md`）加当时 active revision 的全部节点 outputs；无 active revision 时仅保留三项通用文件。迁移后创建或修改 active revision 不会重算该行，之后创建的 workspace 从空清单开始。存量输出若含 `../`、绝对路径、`runs/`、点前缀段或其他不可下载名称，v108 带 workspace/name 报错并整体回滚；须先人工修正 active revision 声明再升级，不静默排除或写入历史。
+- 数据库触发器拒绝历史行 UPDATE/DELETE；workspace 自身删除仍可级联清理其清单历史。service 只经 `WorkspaceReleaseManifestQueries` adjunct 使用 JobQueries 的 `read()` / `write()`，不接触 DSN 或事务原语。
+
+### 不可变发布包（#120，schema v109）
+
+每次 `POST /workspaces/{id}/jobs/package` 都在受理时展开并冻结具体 job IDs、release manifest revision/hash、各 job 的 frozen workflow revision 和精确 `(node_key, artifact_name, artifact_version, source_storage_key)`；同名跨节点多行不做 latest 决胜，逐 job 以 `ambiguous_artifact` 失败。package intent 插入前在同一事务内按全局 `job-mutation` 锁序复核源 jobs 与 artifact rows，upgrade/rerun 导致执行代次、revision、状态或清单行漂移时整体返回 409 并回滚，同一 idempotency key 可重试，不得冻结旧 revision 配新 artifact。`idempotency_key` 绑定包含操作人与原始选择的 `request_hash`，同键不同请求返回 409。可携带 `expected_release_manifest_revision/hash` 做乐观校验；未携带时只固定受理当时清单，不回读 active workflow 扩缩范围。同步与异步共用同一 package intent 和 build lease，异步 chunk/finalize 不再解析 live jobs 或当前清单，崩溃重放复用已登记 item/终态。
+
+- 每个 item 的权威字节是 `release-packages/{workspace_id}/{package_id}/{item_id}/raw` 下的包自有 raw snapshot。raw/gzip 对象与 local-only legacy 文件都经流式读取、解压（如适用）、SHA256/size 核验后写入；上传后再 GET 复核。`content_hash` 与 `size_bytes` 始终描述解压后的 raw 字节，hashless legacy 源在 intake 先计算 raw hash，无法固定精确身份即失败。源 job 文件与 `job_artifacts` 只读，源 rerun 不改历史包。
+- 包清单逐项记录 package/job/workflow revision/node/artifact/version/raw hash/raw size/entry path。单 job items all-or-nothing；缺失、歧义、hash 错、读取失败、源版本不可用都进入逐 job 结果。至少一个完整成功 job 才能得到 `ready_with_failures`（有失败项）或 `ready`（全成功），零成功为 `failed`，取消中的包不可下载或分享。重试通过 `POST .../packages/{package_id}/retry` 或 batch retry-failed 创建关联的新包，不改原包 hash。
+- `GET .../packages/{package_id}`、`/jobs`、`/items` 提供详情与 keyset 分页；`/download` 只从包自有 snapshots 重建 ZIP。ZIP 是可淘汰缓存，`package_manifest_hash` 与 DB jobs/items 才是发布身份，缓存删除后可重建并再次核对 raw hash/size。`release-package-{id}.zip` 不允许经 legacy filename 通道读取；每次 rebuild 使用同目录唯一临时文件并原子替换。per-package 跨进程 `FileLock` 覆盖初次 finalization 与 cache rebuild 的状态读取、生成/replace、building/token 与写后复核，以及 cancel/fail/delete 清理（含 operation 终态的 get/list 调和，调和统一经 builder 的 locked cancel/fail 后重读 package），锁文件保留不删；delete 等待时不得 replace，锁内重新验证可下载状态，失败 builder 不得删除其他 builder 的最终文件。仅最后一个 chunk 执行 finalize，并在 counts 与 advance 前把 ZIP 阶段的最终逐 job 结果同步到 operation results，三者同锁线性化；非 package completion 不查询 package 或获取包锁，immutable 缺 package ID 直接失败；immutable package 的 feeder failure 也在同一锁内重读最新 operation 后提交 failed，non-package 与 legacy/缺 package ID 仍直接失败收尾，completed 保留成功 output，cancelled 保持 cancel 清理；post-finalize 失败调和在锁内重读包绑定的最新 operation：advance 已提交 completed 时保留 ready/output/ZIP，replay 不重复构建，其余失败终态撤销 ready/share/download 并清 output/ZIP，ready 历史记录也按此调和；所有 immutable 下载解析无论 cache hit 还是 rebuild，都在同一包锁内先执行新鲜 operation 调和再返回字节，无 operation 的同步包保持原语义。cancel 获接受即清 output/ZIP 并压过 advance 前的 ready，operation completed 后重复 cancel 仅冲突、不改 ready。building/failed/cancelled 只能得到 404/409，绝不暴露 pre-final ZIP。锁定只阻止删除，权限沿用 workspace viewer 读、editor/admin 写，Studio scoped token 继续禁止直接副作用。
+- v109 不回填 legacy ZIP 的 jobs/items/manifest/hash；legacy 详情保留旧 path 下载，`shareable=false`，不能走新 retry/share。升级前以 `params={}` 入队的 package operation 及其 retry-failed 保持旧 eligibility/ZIP 语义；只有这一历史空参数形态进入 legacy 兼容执行，新 dispatch 固定携带 `package_id`，空 release manifest 仍按 immutable 失败，不能经兼容旁路生成 legacy ZIP。历史列表响应携带 `kind`，历史对话框对 immutable 使用按 ID 下载，legacy 保持 filename 路由。`release_package_items.storage_key` 纳入对象 GC liveness，包删除后的单次使用 raw key 经年龄门禁与删除前反查回收。
+
+### 跨 workspace 发布包 Share（#1548，schema v110）
+
+`POST /workspaces/{source_id}/packages/{package_id}/shares` 只接受 ready/ready_with_failures 的不可变包，调用者必须具有源 workspace viewer 权限和目标 workspace editor/admin 权限，Studio scoped token 不能直接调用。请求以 `idempotency_key` 绑定源包 ID、精确 package manifest hash、目标 workspace 和操作者；同 key 同 fingerprint 重放返回同一 share，不同 fingerprint 返回 409。失败重试递增 generation 并使用全新目标 key；同 key 已 ready 的记录即使目标内容随后被删除也只返回原 receipt，不静默恢复，调用者以新 idempotency key 显式创建新 share。
+
+- Share 只读 `release_package_items.storage_key` 指向的包自有 raw snapshot，以 HEAD 固定 source ETag，经 `CopySourceIfMatch`、目标 HEAD 与 ETag 条件 GET 核验 raw size/SHA256。对象 I/O 全部在 DB 事务外；Share 先复用 `ReleasePackageRecordService.reconcile` 按新鲜 operation 状态完成与下载相同的失败/取消调和，无 operation 的同步包保持原语义。目标 uploading material intents 先于复制/JSON PUT 落入事务，最终发布在一个事务内完成 hash 去重、ready materials、逐源 job 普通 bundle、普通 JSON manifest material、provenance 和 ready receipt。active-copying 在复制完成后、最终事务前取得与 cancel/fail/delete 及 feeder failed 状态写入相同的 per-package `FileLock`，再对源包 `FOR UPDATE` 复核 ready 状态与 manifest hash，并读取绑定 operation 的新鲜状态拒绝 failed/cancelled（与下载同一可用性合同）：cancel/delete 先提交则 Share 整体回滚补偿，Share 先提交则 cancel 等待，已 ready receipt 的重放不依赖源包继续存在。任何失败都不留下可消费的半成品 bundle，release 只删除仍未引用的本次目标对象；commit 确认丢失时 ready 引用会阻止误删。
+- `package_shares` / `package_share_items` 固定源 workspace/package/job/workflow revision/node/artifact/version/hash 和各代次目标身份；源 package/job 不设 FK，源 rerun 或删除不影响目标。`material_provenances` 是通用 target-material provenance，以 `operation_id` 区分复用同一 material 的多次 Share，经 `GET /workspaces/{target_id}/materials/{material_id}/package-share-provenance` 反查源包与精确 artifact 版本，API 不暴露 source/target storage key、source ETag 或内部逐代次管理细节。
+- 每个源 job 对应一个普通 `material_bundles` 清单，bundle members 是普通 materials，另有一份描述整次 share 的普通 JSON manifest material；它们沿用现有 Host/Worker 物化、删除保护和内容寻址缓存，不新增 run item 类型，也不复用 Shared Resource 表、grant 或权限模型。每个源 job 的 member 数在任何 staging/对象 I/O 前必须满足普通 `MAX_BUNDLE_MEMBERS=1000` 上限；material intent 的 DROP/ready INSERT/冲突与 reuse 复核在同一事务内集合化执行，DB round trips 不随 intent 数逐条增长。目标按 `(workspace_id, content_hash)` 去重时复用 ready identity 并追加 provenance，不重写既有 material。公共错误与失败 receipt 只含稳定码和安全描述，完整 storage key/ETag 仅留服务端日志；machine token 对 receipt/provenance GET 与其他非 intake GET 一样返回 404。
+
 ## Database
 
 - PostgreSQL 服务 Agent Legion workflow 与平台状态（当前版本见 `server/app/db/schema.py` 的 `SCHEMA_VERSION`）：
@@ -1048,14 +1103,15 @@ Studio 分离改造把 workflow 编辑分成两条通道。**结构通道**（�
   - `external_connections` / `instance_secrets` / `connection_tokens` — 实例级外部服务连接：连接只存非敏感配置，敏感字段 Fernet 加密入 `instance_secrets`（`conn:<key>:<field>` 引用），鉴权 token 加密缓存在 `connection_tokens`（v34 新增，见下文外部服务连接段）
   - `runs`, `jobs`, `job_nodes`, `node_runs` — DAG job 相关表（`job_batches` 已随 schema v53 drop，由 `runs` 取代）
   - `approval_decisions` — `type: approval` 人工审批门的 insert-only 审计表（schema v65，EXEC-APPROVAL-001；每 (job_id, node_key) 的最新行即当前决策，历史行重建评审轮次；v104 增加 `payload_json` 与 nullable `batch_id` / `batch_selection`，批量决策仍逐行写入且 actor 保持 `user:{id}`）
-  - `materials` — 材料（单文件条目）元数据；`material_bundles` / `material_bundle_members` — bundle 文件夹条目的冻结引用式清单（schema v55）
+  - `materials` — 材料（单文件条目）元数据；`material_bundles` / `material_bundle_members` — bundle 文件夹条目的冻结引用式清单（schema v55）；`material_provenances` — 普通 material 的通用来源审计（schema v110，#1548）
   - `job_artifacts` — Job 产物清单（权威副本在实例对象存储，schema v54）
   - `workflow_revisions` — workflow 版本修订历史
   - `workflow_runtime_config_versions` — runtime 通道配置版本（schema v102，M47）：每次 runtime 保存追加一条不可变行（runtime 切片 + 变更键清单 + 操作者），审计与回滚来源；不参与 dispatch 解析链
+  - `workspace_release_manifests` — workspace 发布清单的 append-only revision 历史（schema v108，#120）：canonical artifact 名称数组、内容 hash、操作者与时间戳；最大 revision 为当前值，无行时为隐式空 revision 0
   - `studio_publish_requests` — agent 发起的 workflow 发布握手（schema v76，#416：pending → superseded/confirmed/rejected/expired 状态机，agent 经 MCP 挂起、用户在 Studio 确认）
   - `ops_runtime_profile_samples` — 运行画像 L1 指标（schema v72，#359：ops-metrics 采样循环每分钟一行六段管线指标 + 瓶颈分类，retention 共用 `monitoring.retention_days`）
   - `run_job_status_counts` — run 级 job 状态计数快照（schema v73，#358：触发器维护，run 详情读取从 group-by 变 PK 点查）
-  - `workspace_packages` — 已创建 package 路径
+  - `workspace_packages` — legacy ZIP 记录与不可变发布包 intent/状态/manifest hash（v109 扩列，不回填旧行）；`release_package_jobs` / `release_package_items` — 冻结的逐 job 结果与精确 raw artifact 身份，均不 FK 回源 job/artifact 清单；`package_shares` / `package_share_items` — 跨 workspace Share 的代次、目标身份与 receipt（schema v110，#1548）
 - 初始化器在 PostgreSQL advisory lock 下按版本应用 schema。数据迁移经
   `MIGRATIONS` 注册表按版本有序应用（定义在 `server/app/db/migration_chain.py`，
   v87 及以后的条目在 `migration_chain_recent.py` 的 `RECENT_MIGRATIONS` 并拼接到其尾部；

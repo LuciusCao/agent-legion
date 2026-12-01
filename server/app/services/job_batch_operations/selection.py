@@ -13,6 +13,10 @@ from server.app.jobs.queries.job_batch_operations import (
     KINDS_DEDUP_SELECTION,
 )
 from server.app.jobs.queries.job_filtering import JobListFilter
+from server.app.services.job_batch_operations.packages import (
+    create_operation,
+    retry_parameters,
+)
 from server.app.services.job_failure_selection import resolve_failed_job_ids_page
 from server.app.services.job_selection_resolver import resolve_job_ids_page
 
@@ -36,19 +40,22 @@ def submit_operation(
         frozen = list(dict.fromkeys(value.strip() for value in ids if value.strip()))
     else:
         frozen = list(ids)
+    op_id = operation_id or uuid.uuid4().hex
+    if kind == "package":
+        params = retry_parameters(
+            job_db,
+            retry_of=retry_of,
+            operation_id=op_id,
+            job_ids=frozen,
+            params=params,
+            created_by=created_by,
+        )
     target_spec: dict[str, Any] = {"job_ids": frozen, "params": params}
     if stream is not None:
         target_spec["stream"] = stream
     if retry_of is not None:
         target_spec["retry_of"] = retry_of
-    op_id = operation_id or uuid.uuid4().hex
-    job_db.create_job_batch_operation(
-        op_id, workspace_id, kind, target_spec, len(frozen), created_by
-    )
-    row = job_db.get_job_batch_operation(op_id)
-    if row is None:
-        raise RuntimeError("job batch operation row missing right after its write")
-    return row
+    return create_operation(job_db, op_id, workspace_id, kind, target_spec, created_by)
 
 
 def prepare_batch_selection(
