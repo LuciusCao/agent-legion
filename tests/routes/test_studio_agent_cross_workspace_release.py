@@ -11,6 +11,7 @@ import pytest
 from server.app.auth import scoped_tokens
 from server.app.jobs.queries.package_shares import PackageShareQueries
 from server.app.services.job_packages import JobPackageService
+from server.app.services.package_shares.service import PackageSharesService
 from server.app.services.workspace_release_manifests import WorkspaceReleaseManifestsService
 from tests.fakes.storage import FakeObjectStorage
 from tests.routes.shared_resources.helpers import create_user
@@ -363,6 +364,126 @@ def test_share_requires_source_viewer_target_editor_and_confirm_is_idempotent(
     assert replay.status_code == 200
     assert replay.json()["request"]["result"]["share_id"] == result["share_id"]
     assert _domain_counts(job_db) == counts
+
+
+def test_copying_share_receipt_does_not_confirm_until_ready(client, job_db, monkeypatch) -> None:
+    _workspaces(client)
+    package_id, storage = _seed_package(client)
+    session, user_id = create_user(
+        client, "agent-share-copying-editor", {SOURCE: "viewer", TARGET: "editor"}
+    )
+    scoped = _scoped(client, job_db, user_id)
+    request = _create(scoped, _share_action(job_db, package_id), "share-copying").json()["request"]
+    business_key = f"studio-agent-action:{request['id']}"
+    created_by = f"user:{user_id}:studio-agent-action:{request['id']}"
+
+    class SimulatedProcessExit(BaseException):
+        pass
+
+    def crash_before_publish(*args, **kwargs):
+        raise SimulatedProcessExit
+
+    original_check_copies = PackageSharesService._check_copies
+    monkeypatch.setattr(PackageSharesService, "_check_copies", crash_before_publish)
+    with pytest.raises(SimulatedProcessExit):
+        PackageSharesService(job_db, storage).share(
+            SOURCE,
+            package_id,
+            target_workspace_id=TARGET,
+            idempotency_key=business_key,
+            created_by=created_by,
+        )
+    receipt = PackageShareQueries(job_db).get_by_key(SOURCE, business_key)
+    assert receipt is not None
+    assert receipt["status"] == "copying"
+    with job_db.write() as conn:
+        conn.execute(
+            "update package_shares set claim_token='active-copy',"
+            " claimed_at=current_timestamp where id=%s",
+            (receipt["id"],),
+        )
+    counts = _domain_counts(job_db)
+    copy_attempts = 0
+    original_share = PackageSharesService.share
+
+    def monitored_share(self, *args, **kwargs):
+        nonlocal copy_attempts
+        copy_attempts += 1
+        return original_share(self, *args, **kwargs)
+
+    monkeypatch.setattr(PackageSharesService, "share", monitored_share)
+
+    interrupted = _confirm(session, request)
+
+    assert interrupted.status_code == 409, interrupted.text
+    current = job_db.get_studio_agent_action_request(request["id"])
+    assert current["status"] == "confirming"
+    assert json.loads(str(current["result_json"] or "{}")) == {}
+    assert _domain_counts(job_db) == counts
+    assert copy_attempts == 1
+
+    with job_db.write() as conn:
+        conn.execute(
+            "update studio_agent_action_requests"
+            " set claim_expires_at=current_timestamp - interval '1 second' where id=%s",
+            (request["id"],),
+        )
+    repeated = _confirm(session, request)
+    assert repeated.status_code == 409, repeated.text
+    assert copy_attempts == 2
+    current = job_db.get_studio_agent_action_request(request["id"])
+    cancelled = session.post(
+        f"/api/studio-agent/action-requests/{request['id']}/cancel",
+        json={
+            "expected_payload_hash": request["payload_hash"],
+            "expected_version": current["version"],
+        },
+    )
+    assert cancelled.status_code == 409, cancelled.text
+    job_db.delete_workspace_member(TARGET, user_id)
+    assert _confirm(session, request).status_code == 404
+    job_db.upsert_workspace_member(TARGET, user_id, "editor")
+    assert copy_attempts == 2
+    assert _domain_counts(job_db) == counts
+
+    with job_db.write() as conn:
+        conn.execute(
+            "update package_shares"
+            " set claimed_at=current_timestamp - interval '901 seconds' where id=%s",
+            (receipt["id"],),
+        )
+    monkeypatch.setattr(PackageSharesService, "_check_copies", staticmethod(original_check_copies))
+    completed = PackageSharesService(job_db, storage).share(
+        SOURCE,
+        package_id,
+        target_workspace_id=TARGET,
+        idempotency_key=business_key,
+        created_by=created_by,
+    )
+    assert completed["status"] == "ready"
+    assert completed["generation"] == int(receipt["generation"]) + 1
+    assert copy_attempts == 3
+    completed_counts = _domain_counts(job_db)
+
+    with job_db.write() as conn:
+        conn.execute(
+            "update studio_agent_action_requests"
+            " set claim_expires_at=current_timestamp - interval '1 second' where id=%s",
+            (request["id"],),
+        )
+    recovered = _confirm(session, request)
+
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["request"]["status"] == "confirmed"
+    assert recovered.json()["request"]["result"]["share_id"] == receipt["id"]
+    assert recovered.json()["request"]["result"]["share_status"] == "ready"
+    assert copy_attempts == 4
+    assert _domain_counts(job_db) == completed_counts
+    replayed = _confirm(session, request)
+    assert replayed.status_code == 200, replayed.text
+    assert replayed.json()["request"]["result"]["share_id"] == receipt["id"]
+    assert copy_attempts == 4
+    assert _domain_counts(job_db) == completed_counts
 
 
 def test_share_receipt_recovery_query_failure_stays_confirming(client, job_db, monkeypatch) -> None:

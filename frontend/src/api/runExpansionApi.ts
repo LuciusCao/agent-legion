@@ -50,9 +50,11 @@ export function fetchJobInputSources(
 
 export function fetchPackageShareProvenance(
   workspaceId: string,
-  materialId: string
+  materialId: string,
+  signal?: AbortSignal
 ): Promise<MaterialProvenanceResponse> {
   return api<MaterialProvenanceResponse>(
-    `${workspacePath(workspaceId)}/materials/${encodeURIComponent(materialId)}/package-share-provenance`
+    `${workspacePath(workspaceId)}/materials/${encodeURIComponent(materialId)}/package-share-provenance`,
+    { signal }
   )
 }

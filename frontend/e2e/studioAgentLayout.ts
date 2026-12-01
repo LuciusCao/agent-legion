@@ -108,6 +108,18 @@ async function assertWorkspacePanel(page: Page, requireScroll: boolean) {
   ).toHaveCount(0)
   const panel = page.getByRole('complementary', { name: 'Workspace 权限' })
   await expect(panel).toBeVisible()
+  await expect
+    .poll(() =>
+      panel.evaluate((panelElement) => {
+        const rect = panelElement.getBoundingClientRect()
+        return (
+          rect.left >= 0 &&
+          rect.right <= innerWidth + 1 &&
+          rect.bottom <= innerHeight + 1
+        )
+      })
+    )
+    .toBe(true)
   const layout = await panel.evaluate((panelElement) => {
     const scroll = panelElement.querySelector<HTMLElement>(
       '[data-testid="workspace-discovery-scroll"]'

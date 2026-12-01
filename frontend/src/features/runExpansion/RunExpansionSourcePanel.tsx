@@ -1,8 +1,7 @@
 import { useEffect, useMemo } from 'react'
-import { Radio } from '@mui/material'
+import { Button, Radio } from '@mui/material'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../../api'
-import { extraQueryKeys } from '../../lib/queryKeysExtra'
 import type { MaterialListResponse } from '../../types'
 import { fetchPackageShareProvenance } from '../../api/runExpansionApi'
 import { toErrorMessage } from '../../lib/queryError'
@@ -27,14 +26,11 @@ export function RunExpansionSourcePanel({
   onSelect: (materialId: string) => void
 }) {
   const materialsQuery = useQuery({
-    queryKey: [
-      ...extraQueryKeys.workspaceMaterials(workspaceId),
-      'run-expansion-all-pages',
-    ],
-    queryFn: async ({ signal }) =>
+    queryKey: ['run-expansion-materials', workspaceId],
+    queryFn: ({ signal }) =>
       collectSourcePages(async (offset) => {
         const page = await api<MaterialListResponse>(
-          `/api/workspaces/${encodeURIComponent(workspaceId)}/materials?limit=200&offset=${offset}`,
+          `/api/workspaces/${encodeURIComponent(workspaceId)}/materials?limit=50&offset=${offset}`,
           { signal }
         )
         return { items: page.materials, total: page.total }
@@ -52,12 +48,13 @@ export function RunExpansionSourcePanel({
   const candidateKey = candidates.map((material) => material.id).join(',')
   const sharesQuery = useQuery({
     queryKey: ['run-expansion-shared-packages', workspaceId, candidateKey],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const nested = await Promise.all(
         candidates.map(async (material): Promise<SharedPackageOption[]> => {
           const response = await fetchPackageShareProvenance(
             workspaceId,
-            material.id
+            material.id,
+            signal
           )
           const provenance = response.provenances.find(
             (item) => item.source_kind === 'package_share_manifest'
@@ -89,6 +86,10 @@ export function RunExpansionSourcePanel({
   const error = materialsQuery.error ?? sharesQuery.error
 
   useEffect(() => {
+    onSelect('')
+  }, [onSelect, workspaceId])
+
+  useEffect(() => {
     if (loading || error) return
     if (
       selectedId &&
@@ -110,9 +111,26 @@ export function RunExpansionSourcePanel({
       </p>
       {loading && <p className={styles.status}>正在读取可用共享包…</p>}
       {error && (
-        <p className={styles.error} role="alert">
-          共享包读取失败：{toErrorMessage(error)}
-        </p>
+        <>
+          <p className={styles.error} role="alert">
+            共享包读取失败：{toErrorMessage(error)}
+          </p>
+          <div>
+            <Button
+              variant="outlined"
+              size="small"
+              disabled={materialsQuery.isFetching || sharesQuery.isFetching}
+              onClick={() => {
+                void (async () => {
+                  if (materialsQuery.isError) await materialsQuery.refetch()
+                  if (sharesQuery.isError) await sharesQuery.refetch()
+                })()
+              }}
+            >
+              重新加载共享包
+            </Button>
+          </div>
+        </>
       )}
       {!loading && !error && options.length === 0 && (
         <p className={styles.status}>
