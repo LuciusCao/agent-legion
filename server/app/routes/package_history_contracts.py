@@ -8,6 +8,7 @@ class WorkspacePackageUpdate(BaseModel):
 
 class WorkspacePackageItemResponse(BaseModel):
     id: int
+    kind: str
     name: str
     path: str
     video_count: int

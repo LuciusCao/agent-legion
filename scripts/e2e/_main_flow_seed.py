@@ -31,6 +31,7 @@ from server.app.jobs import JobQueries
 from server.app.services.node_code_seeding import seed_workspace_node_code
 from server.app.services.node_codes import NodeCodeService
 from server.app.services.workflow_revisions import WorkflowRevisionService
+from server.app.services.workspace_release_manifests import WorkspaceReleaseManifestsService
 from server.app.skills.skill_roots import skills_root
 from server.app.worker_control import WorkspaceWorkerControl
 from server.app.workflows.loader import workflow_definition_from_dict
@@ -213,6 +214,16 @@ def seed_main_flow_workspace(dsn: str, data_dir: Path) -> str:
     # <skills root>/<key> — there is no clone channel anymore. The node binds
     # ``latest``, so no lock entry is seeded either.
     _ensure_skill_repo(skills_root() / SKILL_KEY)
+
+    manifests = WorkspaceReleaseManifestsService(job_db)
+    current_manifest = manifests.get_current(WORKSPACE_ID)
+    if set(current_manifest["artifact_names"]) != {INTAKE_OUTPUT, DRAFT_OUTPUT, PUBLISH_OUTPUT}:
+        manifests.update(
+            WORKSPACE_ID,
+            artifact_names=[INTAKE_OUTPUT, DRAFT_OUTPUT, PUBLISH_OUTPUT],
+            expected_revision=int(current_manifest["revision"]),
+            created_by="e2e seed",
+        )
 
     codes = NodeCodeService(dsn)
     seed_workspace_node_code(
