@@ -9701,6 +9701,8 @@ export interface components {
       created_at: string
       /** Id */
       id: number
+      /** Kind */
+      kind: string
       /** Locked */
       locked: number
       /** Name */

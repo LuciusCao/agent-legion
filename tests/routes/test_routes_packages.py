@@ -190,6 +190,7 @@ def test_workspace_package_lifecycle_rename_lock_delete(workspace_client):
     packages = list_resp.json()["packages"]
     assert len(packages) == 1
     pkg_id = packages[0]["id"]
+    assert packages[0]["kind"] == "immutable"
     assert packages[0]["video_count"] == 1
     assert packages[0]["size_bytes"] > 0
 
@@ -246,6 +247,7 @@ def test_list_workspace_packages_skips_bad_paths(workspace_client):
     packages = response.json()["packages"]
     assert len(packages) == 1
     assert packages[0]["name"] == "OK"
+    assert packages[0]["kind"] == "legacy"
     assert packages[0]["video_count"] == 2
     returned_path = Path(packages[0]["path"])
     assert returned_path.is_absolute()

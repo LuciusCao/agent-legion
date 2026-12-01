@@ -11,6 +11,7 @@ const WORKSPACE_ID = 'ws-1'
 
 const samplePackage = {
   id: 1,
+  kind: 'legacy',
   name: '批次 1',
   path: '/data/packages/workspace-ws-1/a.zip',
   video_count: 2,
@@ -56,7 +57,7 @@ describe('PackageHistoryDialog', () => {
     expect(screen.getByText(/2个任务/)).toBeInTheDocument()
   })
 
-  it('triggers workspace download when download button clicked', async () => {
+  it('triggers legacy filename download when download button clicked', async () => {
     vi.mocked(api.fetchWorkspacePackages).mockResolvedValue({
       packages: [samplePackage],
     })
@@ -66,6 +67,25 @@ describe('PackageHistoryDialog', () => {
     fireEvent.click(btn)
     expect(download.triggerDownload).toHaveBeenCalledWith(
       `/api/workspaces/${WORKSPACE_ID}/packages/a.zip`
+    )
+  })
+
+  it('triggers immutable download by package id', async () => {
+    vi.mocked(api.fetchWorkspacePackages).mockResolvedValue({
+      packages: [
+        {
+          ...samplePackage,
+          id: 2,
+          kind: 'immutable',
+          path: '/data/packages/workspace-ws-1/release-package-2.zip',
+        },
+      ],
+    })
+    renderDialog()
+    await waitFor(() => screen.getByText('批次 1'))
+    fireEvent.click(screen.getByTitle('下载'))
+    expect(download.triggerDownload).toHaveBeenCalledWith(
+      `/api/workspaces/${WORKSPACE_ID}/packages/2/download`
     )
   })
 
