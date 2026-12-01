@@ -1468,8 +1468,10 @@
         const flow = state.modal === "share" ? state.share : state.run;
         const expectedStatus = state.modal === "run-resume" ? "awaiting_confirmation" : "pending";
         if (!flow || flow !== modalRequest || flow.status !== expectedStatus) {
+          const retired = retireConfirmationForView(state.modal, modalRequest);
           state.modal = null;
           state.inFlight = false;
+          if (retired) showToast("请求已取消、替换或刷新；本次确认已失效，未执行写入");
         }
       }
       if (!state.modal) {
@@ -1551,6 +1553,14 @@
       planningTimer = window.setTimeout(completePlanning, 1200);
     }
 
+    function retireConfirmationForView(modal, request) {
+      if (!activeConfirmation || activeConfirmation.modal !== modal || activeConfirmation.request !== request) return false;
+      window.clearTimeout(confirmTimer);
+      confirmTimer = null;
+      activeConfirmation = null;
+      return true;
+    }
+
     function beginConfirmation(modal, request, expectedStatus) {
       if (state.inFlight || refreshPending() || state.modal !== modal || modalRequest !== request || !request || request.status !== expectedStatus) return null;
       const transaction = { modal, request, expectedStatus };
@@ -1573,6 +1583,7 @@
     function recoverStaleConfirmation(transaction) {
       if (activeConfirmation !== transaction) return;
       activeConfirmation = null;
+      if (state.modal !== transaction.modal || modalRequest !== transaction.request) return;
       state.inFlight = false;
       state.modal = null;
       modalRequest = null;

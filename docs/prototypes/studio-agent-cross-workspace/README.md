@@ -22,7 +22,7 @@
 
 1. 进入「Share 人工确认」。请求卡应先处于 `awaiting_confirmation`，明确显示源/目标、请求时与当前权限、Package SHA-256、Manifest SHA-256、Request ID 和 idempotency key；此时尚未分享。
 2. 点击「完整会话确认」，在原生 modal 对话框再次核对相同身份与哈希。背景控件不可聚焦或操作，Tab / Shift+Tab 只在对话框内循环，关闭后恢复原操作焦点。确认后才显示分享完成；确认框打开或确认在途时，数据状态、背景取消/刷新/发送等控件均禁用，集中事件守卫也会拒绝合成事件。在途时 Escape、backdrop 和返回均保持禁用。
-3. 若 request 在确认期间被外部取消、替换或刷新，原型应保留对应结果或提示「本次确认已失效」，关闭并解锁对话框，不得误显示 shared/running，也不得永久停留在确认中。
+3. 若 request 在确认期间被外部取消、替换或刷新，原型应保留对应结果或提示「本次确认已失效」，在首次失效时同步退役旧确认事务并关闭解锁，不得误显示 shared/running，也不得永久停留在确认中。随后立即 retry 并打开新 pending request 的确认框时，旧回调不得关闭新对话框或写入旧提示。
 4. 点击顶部「重复请求」，应复用原 Request ID，并明确提示没有重复复制或生成第二条分享记录。已完成请求的确认按钮保持锁定，但 shared 的幂等重复仍可用。cancelled、denied、404 等终态的重复按钮必须禁用，直接调用或合成事件也同样拒绝；可改用「重新检查/重新发起」创建新 request。
 5. 重新进入 Share，先保持 editor 创建请求，再把目标实时角色切为 viewer 后确认：应返回 403，且不执行分享。切为已撤权或目标不存在后确认：应返回 404，且不执行分享。
 6. 「数据状态 = 发布包 404」应在创建请求前失败；先切为 viewer 再重新进入 Share，应直接提示只读且没有创建待确认记录。
@@ -58,4 +58,4 @@
 
 ## 已做渲染自查
 
-使用项目现有 Playwright/Chromium 在 1440×1000 与 390×844 下实际渲染并点击通过：Workspace 正常/慢/空/错误、error→normal 后 150ms 内所有 Discover/新对话/composer/Share/Run 入口阻断、refresh 事务身份与重复 reload 规则、member/admin、Share 确认/取消/幂等/viewer/403/404/发布包 404、Run 两道确认/items 翻页/重复确认/权限降级、normal→slowPlanning 旧计时器取消、移动抽屉与页面溢出。真实键盘验证 Tab / Shift+Tab 焦点圈定、Escape/backdrop 行为与焦点恢复；合成 cancel/refresh/submit/duplicate 事件均被集中阻断，外部取消后 terminal 按钮和直接 duplicate 动作均拒绝，正常 shared/running 的重复仍幂等，异步失败分支关闭解锁且不误成功。浏览器 `pageerror` 为 0、外部请求为 0；可见 icon 按钮中线偏差不超过 1.1px，请求操作区间距按上述值断言通过。
+使用项目现有 Playwright/Chromium 在 1440×1000 与 390×844 下实际渲染并点击通过：Workspace 正常/慢/空/错误、error→normal 后 150ms 内所有 Discover/新对话/composer/Share/Run 入口阻断、refresh 事务身份与重复 reload 规则、member/admin、Share 确认/取消/幂等/viewer/403/404/发布包 404、Run 两道确认/items 翻页/重复确认/权限降级、normal→slowPlanning 旧计时器取消、移动抽屉与页面溢出。真实键盘验证 Tab / Shift+Tab 焦点圈定、Escape/backdrop 行为与焦点恢复；合成 cancel/refresh/submit/duplicate 事件均被集中阻断，外部取消后 terminal 按钮和直接 duplicate 动作均拒绝，正常 shared/running 的重复仍幂等，异步失败分支关闭解锁且不误成功；Share/Run「外部取消/替换→立即 retry+open→旧回调触发」均保持新 request=pending、新 dialog 打开且旧提示不污染。浏览器 `pageerror` 为 0、外部请求为 0；可见 icon 按钮中线偏差不超过 1.1px，请求操作区间距按上述值断言通过。
