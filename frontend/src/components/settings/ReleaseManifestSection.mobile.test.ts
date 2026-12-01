@@ -6,6 +6,10 @@ const css = readFileSync(
   resolve(__dirname, 'ReleaseManifestSection.module.css'),
   'utf-8'
 )
+const settingsMobileCss = readFileSync(
+  resolve(__dirname, '../../pages/SettingsPage.mobile.css'),
+  'utf-8'
+)
 
 describe('ReleaseManifestSection mobile layout', () => {
   it('stacks toolbar and footer actions on narrow screens', () => {
@@ -15,6 +19,20 @@ describe('ReleaseManifestSection mobile layout', () => {
     expect(mobile).toContain('align-items: stretch')
     expect(mobile).toContain('width: 100%')
     expect(mobile).toContain('flex: 1 1 auto')
+  })
+
+  it('moves the settings navigation above the full-width content on mobile', () => {
+    expect(settingsMobileCss).toContain('@media (max-width: 700px)')
+    expect(settingsMobileCss).toMatch(
+      /\.settings-layout\s*\{[^}]*flex-direction: column/s
+    )
+    expect(settingsMobileCss).toMatch(/\.settings-nav\s*\{[^}]*width: 100%/s)
+    expect(settingsMobileCss).toMatch(
+      /\.settings-nav-list\s*\{[^}]*overflow-x: auto/s
+    )
+    expect(settingsMobileCss).toMatch(
+      /\.settings-content\s*\{[^}]*width: 100%/s
+    )
   })
 
   it('keeps long artifact names and action icons usable without overflow', () => {

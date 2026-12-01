@@ -22,6 +22,7 @@ import { WorkerConsoleGuide } from '../components/settings/WorkerConsoleGuide'
 import { WorkspaceMembersSection } from '../components/settings/WorkspaceMembersSection'
 import { codePoolNodes } from '../components/codePoolNodes'
 import styles from './SettingsPage.module.css'
+import './SettingsPage.mobile.css'
 
 export function SettingsPage() {
   const { workspaceId } = useParams<{ workspaceId: string }>()
@@ -106,18 +107,18 @@ export function SettingsPage() {
       )}
       mainClassName="settings-main"
     >
-      <div className={styles.settingsLayout}>
-        <nav className={styles.navSidebar}>
-          <ul className={styles.navList}>
+      <div className={`${styles.settingsLayout} settings-layout`}>
+        <nav className={`${styles.navSidebar} settings-nav`}>
+          <ul className={`${styles.navList} settings-nav-list`}>
             {navItems.map((item) => (
               <li key={item.id}>
                 <button
                   type="button"
-                  className={
+                  className={`${
                     activeSection === item.id
                       ? styles.navItemActive
                       : styles.navItem
-                  }
+                  } settings-nav-item`}
                   aria-current={activeSection === item.id ? 'true' : undefined}
                   onClick={() => scrollToSection(item.id)}
                 >
@@ -128,7 +129,7 @@ export function SettingsPage() {
           </ul>
         </nav>
 
-        <div className={styles.contentArea} ref={contentRef}>
+        <div className="settings-content" ref={contentRef}>
           <BasicInfoSection
             workspaceName={workspaceName}
             workspaceDescription={workspaceDescription}

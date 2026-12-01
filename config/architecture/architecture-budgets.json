@@ -897,6 +897,7 @@
     "frontend/src/pages/MonitoringPage.tsx": 28,
     "frontend/src/pages/QualityPage.module.css": 13,
     "frontend/src/pages/QualityPage.tsx": 37,
+    "frontend/src/pages/SettingsPage.mobile.css": 40,
     "frontend/src/pages/SettingsPage.module.css": 100,
     "frontend/src/pages/SettingsPage.tsx": 166,
     "frontend/src/pages/SetupPage.tsx": 95,
