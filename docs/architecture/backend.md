@@ -197,7 +197,6 @@ server/app/
 | GET | `/workspaces/{workspace_id}/packages` | `list_workspace_packages` | routes/packages.py |
 | DELETE | `/workspaces/{workspace_id}/packages/{package_id:int}` | `delete_workspace_package_route` | routes/packages.py |
 | PATCH | `/workspaces/{workspace_id}/packages/{package_id:int}` | `update_workspace_package_route` | routes/packages.py |
-| POST | `/workspaces/{workspace_id}/jobs/package` | `package_workspace_jobs` | routes/packages.py |
 | GET | `/workspaces/{workspace_id}/packages/{filename:path}` | `download_workspace_package` | routes/packages.py |
 | GET | `/workspaces/{workspace_id}/preview-panel/published` | `get_published` | routes/preview_panels.py |
 | GET | `/workspaces/{workspace_id}/preview-panel` | `get_state` | routes/preview_panels.py |
@@ -213,6 +212,12 @@ server/app/
 | GET | `/workspaces/{workspace_id}/quality/sample-items/{item_id}/replay-profiles` | `list_replay_profiles` | routes/quality_replays.py |
 | GET | `/workspaces/{workspace_id}/quality/sample-items/{item_id}/replays` | `list_replays` | routes/quality_replays.py |
 | GET | `/workspaces/{workspace_id}/quality/replays/{replay_id}` | `get_replay` | routes/quality_replays.py |
+| GET | `/workspaces/{workspace_id}/packages/{package_id:int}` | `get_workspace_package` | routes/release_packages.py |
+| GET | `/workspaces/{workspace_id}/packages/{package_id:int}/jobs` | `list_release_package_jobs` | routes/release_packages.py |
+| GET | `/workspaces/{workspace_id}/packages/{package_id:int}/items` | `list_release_package_items` | routes/release_packages.py |
+| GET | `/workspaces/{workspace_id}/packages/{package_id:int}/download` | `download_release_package` | routes/release_packages.py |
+| POST | `/workspaces/{workspace_id}/packages/{package_id:int}/retry` | `retry_workspace_package` | routes/release_packages.py |
+| POST | `/workspaces/{workspace_id}/jobs/package` | `package_workspace_jobs` | routes/release_packages.py |
 | GET | `/workspaces/{workspace_id}/run-batches` | `list_run_batches` | routes/run_batches.py |
 | POST | `/workspaces/{workspace_id}/run-batches/{run_id}/archive` | `archive_run_batch` | routes/run_batches.py |
 | GET | `/workspaces/{workspace_id}/shared-resource-run-confirmation` | `get_run_confirmation` | routes/run_shared_resources.py |
@@ -517,11 +522,12 @@ server/app/
 | RecentHourTokenSummary | BaseModel | input_tokens: int, output_tokens: int, cache_read_tokens: int, total_tokens: ... | app/routes/metrics_summary_contracts.py |
 | RecentHourRunSummary | BaseModel | completed: int, failed: int, duration_p50_seconds: float | None, duration_p95... | app/routes/metrics_summary_contracts.py |
 | OpsMetricsSummary | BaseModel | online_workers: int | None, active_executions: int | None, recent_hour_tokens... | app/routes/metrics_summary_contracts.py |
+| WorkspacePackageRetryRequest | BaseModel | idempotency_key: str | None | app/routes/package_contracts.py |
 | WorkspacePackageResultResponse | BaseModel | job_id: str, status: Literal['succeeded', 'failed'], reason_code: str | None,... | app/routes/package_contracts.py |
 | WorkspacePackageResponse | BaseModel | results: list[WorkspacePackageResultResponse], succeeded_count: int, failed_c... | app/routes/package_contracts.py |
 | WorkspacePackageStatusResetResponse | BaseModel | results: list[WorkspacePackageResultResponse], succeeded_count: int, failed_c... | app/routes/package_contracts.py |
 | WorkspacePackageUpdate | BaseModel | name: str | None, locked: bool | None | app/routes/package_history_contracts.py |
-| WorkspacePackageItemResponse | BaseModel | id: int, name: str, path: str, video_count: int, size_bytes: int, locked: int... | app/routes/package_history_contracts.py |
+| WorkspacePackageItemResponse | BaseModel | id: int, kind: str, name: str, path: str, video_count: int, size_bytes: int, ... | app/routes/package_history_contracts.py |
 | WorkspacePackagesResponse | BaseModel | packages: list[WorkspacePackageItemResponse] | app/routes/package_history_contracts.py |
 | WorkspacePackageDeleteResponse | BaseModel | deleted: bool | app/routes/package_history_contracts.py |
 | WorkspacePackageUpdateResponse | BaseModel | id: int, name: str | None, locked: bool | None | app/routes/package_history_contracts.py |
@@ -546,6 +552,9 @@ server/app/
 | QualityConfusionMatrix | BaseModel | tp: int, fp: int, fn: int, tn: int, precision: float | None, recall: float | ... | app/routes/quality_contracts.py |
 | QualityStatsGroup | BaseModel | node_key: str, skill_version: str, provider: str, model: str, runs: int, succ... | app/routes/quality_contracts.py |
 | QualityBatchStatsResponse | BaseModel | batch_id: str, groups: list[QualityStatsGroup] | app/routes/quality_contracts.py |
+| ReleasePackageJobsResponse | BaseModel | jobs: list[ReleasePackageJobResponse], next_cursor: str | None | app/routes/release_package_contracts.py |
+| ReleasePackageItemRecord | BaseModel | id: str, seq: int, package_id: int, job_id: str, workflow_revision_id: str, n... | app/routes/release_package_contracts.py |
+| ReleasePackageItemsResponse | BaseModel | items: list[ReleasePackageItemRecord], next_cursor: str | None | app/routes/release_package_contracts.py |
 | FeedingGateFields | BaseModel | feeding_gated: bool | None, workspace_backlog: int | None, watermark: int | N... | app/routes/run_batch_record.py |
 | RunBatchListResponse | BaseModel | batches: list[RunBatchListItem], next_cursor: str | None, active_count: int | app/routes/run_batches_contracts.py |
 | RunBatchArchiveResponse | BaseModel | batch: RunBatchListItem | app/routes/run_batches_contracts.py |
@@ -1058,7 +1067,16 @@ Studio 分离改造把 workflow 编辑分成两条通道。**结构通道**（�
 
 - API：`GET /workspaces/{id}/release-manifest` 读取当前清单，`PUT` 全量替换名称（新增与删除都通过下一次 PUT 表达），`GET .../release-manifest/revisions` 按 revision 倒序读取完整历史。读取允许 viewer/editor/admin，写入要求 editor/admin，并拒绝 Studio scoped token 直接产生副作用。
 - schema v108 只为迁移时已经存在的 workspace 写入 revision 1：范围固定为旧打包的三项通用文件（`result.json`、`metadata.json`、`report.md`）加当时 active revision 的全部节点 outputs；无 active revision 时仅保留三项通用文件。迁移后创建或修改 active revision 不会重算该行，之后创建的 workspace 从空清单开始。存量输出若含 `../`、绝对路径、`runs/`、点前缀段或其他不可下载名称，v108 带 workspace/name 报错并整体回滚；须先人工修正 active revision 声明再升级，不静默排除或写入历史。
-- 数据库触发器拒绝历史行 UPDATE/DELETE；workspace 自身删除仍可级联清理其清单历史。service 只经 `WorkspaceReleaseManifestQueries` adjunct 使用 JobQueries 的 `read()` / `write()`，不接触 DSN 或事务原语。本片只提供清单基座，不把既有打包执行自动切换到新清单。
+- 数据库触发器拒绝历史行 UPDATE/DELETE；workspace 自身删除仍可级联清理其清单历史。service 只经 `WorkspaceReleaseManifestQueries` adjunct 使用 JobQueries 的 `read()` / `write()`，不接触 DSN 或事务原语。
+
+### 不可变发布包（#120，schema v109）
+
+每次 `POST /workspaces/{id}/jobs/package` 都在受理时展开并冻结具体 job IDs、release manifest revision/hash、各 job 的 frozen workflow revision 和精确 `(node_key, artifact_name, artifact_version, source_storage_key)`；同名跨节点多行不做 latest 决胜，逐 job 以 `ambiguous_artifact` 失败。package intent 插入前在同一事务内按全局 `job-mutation` 锁序复核源 jobs 与 artifact rows，upgrade/rerun 导致执行代次、revision、状态或清单行漂移时整体返回 409 并回滚，同一 idempotency key 可重试，不得冻结旧 revision 配新 artifact。`idempotency_key` 绑定包含操作人与原始选择的 `request_hash`，同键不同请求返回 409。可携带 `expected_release_manifest_revision/hash` 做乐观校验；未携带时只固定受理当时清单，不回读 active workflow 扩缩范围。同步与异步共用同一 package intent 和 build lease，异步 chunk/finalize 不再解析 live jobs 或当前清单，崩溃重放复用已登记 item/终态。
+
+- 每个 item 的权威字节是 `release-packages/{workspace_id}/{package_id}/{item_id}/raw` 下的包自有 raw snapshot。raw/gzip 对象与 local-only legacy 文件都经流式读取、解压（如适用）、SHA256/size 核验后写入；上传后再 GET 复核。`content_hash` 与 `size_bytes` 始终描述解压后的 raw 字节，hashless legacy 源在 intake 先计算 raw hash，无法固定精确身份即失败。源 job 文件与 `job_artifacts` 只读，源 rerun 不改历史包。
+- 包清单逐项记录 package/job/workflow revision/node/artifact/version/raw hash/raw size/entry path。单 job items all-or-nothing；缺失、歧义、hash 错、读取失败、源版本不可用都进入逐 job 结果。至少一个完整成功 job 才能得到 `ready_with_failures`（有失败项）或 `ready`（全成功），零成功为 `failed`，取消中的包不可下载或分享。重试通过 `POST .../packages/{package_id}/retry` 或 batch retry-failed 创建关联的新包，不改原包 hash。
+- `GET .../packages/{package_id}`、`/jobs`、`/items` 提供详情与 keyset 分页；`/download` 只从包自有 snapshots 重建 ZIP。ZIP 是可淘汰缓存，`package_manifest_hash` 与 DB jobs/items 才是发布身份，缓存删除后可重建并再次核对 raw hash/size。`release-package-{id}.zip` 不允许经 legacy filename 通道读取；每次 rebuild 使用同目录唯一临时文件并原子替换。per-package 跨进程 `FileLock` 覆盖初次 finalization 与 cache rebuild 的状态读取、生成/replace、building/token 与写后复核，以及 cancel/fail/delete 清理（含 operation 终态的 get/list 调和，调和统一经 builder 的 locked cancel/fail 后重读 package），锁文件保留不删；delete 等待时不得 replace，锁内重新验证可下载状态，失败 builder 不得删除其他 builder 的最终文件。仅最后一个 chunk 执行 finalize，并在 counts 与 advance 前把 ZIP 阶段的最终逐 job 结果同步到 operation results，三者同锁线性化；非 package completion 不查询 package 或获取包锁，immutable 缺 package ID 直接失败；post-finalize 失败调和在锁内重读包绑定的最新 operation：advance 已提交 completed 时保留 ready/output/ZIP，replay 不重复构建，其余失败终态撤销 ready/share/download 并清 output/ZIP，ready 历史记录也按此调和；所有 immutable 下载解析无论 cache hit 还是 rebuild，都在同一包锁内先执行新鲜 operation 调和再返回字节，无 operation 的同步包保持原语义。cancel 获接受即清 output/ZIP 并压过 advance 前的 ready，operation completed 后重复 cancel 仅冲突、不改 ready。building/failed/cancelled 只能得到 404/409，绝不暴露 pre-final ZIP。锁定只阻止删除，权限沿用 workspace viewer 读、editor/admin 写，Studio scoped token 继续禁止直接副作用。
+- v109 不回填 legacy ZIP 的 jobs/items/manifest/hash；legacy 详情保留旧 path 下载，`shareable=false`，不能走新 retry/share。升级前以 `params={}` 入队的 package operation 及其 retry-failed 保持旧 eligibility/ZIP 语义；只有这一历史空参数形态进入 legacy 兼容执行，新 dispatch 固定携带 `package_id`，空 release manifest 仍按 immutable 失败，不能经兼容旁路生成 legacy ZIP。历史列表响应携带 `kind`，历史对话框对 immutable 使用按 ID 下载，legacy 保持 filename 路由。`release_package_items.storage_key` 纳入对象 GC liveness，包删除后的单次使用 raw key 经年龄门禁与删除前反查回收。
 
 ## Database
 
@@ -1076,7 +1094,7 @@ Studio 分离改造把 workflow 编辑分成两条通道。**结构通道**（�
   - `studio_publish_requests` — agent 发起的 workflow 发布握手（schema v76，#416：pending → superseded/confirmed/rejected/expired 状态机，agent 经 MCP 挂起、用户在 Studio 确认）
   - `ops_runtime_profile_samples` — 运行画像 L1 指标（schema v72，#359：ops-metrics 采样循环每分钟一行六段管线指标 + 瓶颈分类，retention 共用 `monitoring.retention_days`）
   - `run_job_status_counts` — run 级 job 状态计数快照（schema v73，#358：触发器维护，run 详情读取从 group-by 变 PK 点查）
-  - `workspace_packages` — 已创建 package 路径
+  - `workspace_packages` — legacy ZIP 记录与不可变发布包 intent/状态/manifest hash（v109 扩列，不回填旧行）；`release_package_jobs` / `release_package_items` — 冻结的逐 job 结果与精确 raw artifact 身份，均不 FK 回源 job/artifact 清单
 - 初始化器在 PostgreSQL advisory lock 下按版本应用 schema。数据迁移经
   `MIGRATIONS` 注册表按版本有序应用（定义在 `server/app/db/migration_chain.py`，
   v87 及以后的条目在 `migration_chain_recent.py` 的 `RECENT_MIGRATIONS` 并拼接到其尾部；
