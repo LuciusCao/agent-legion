@@ -115,6 +115,33 @@ describe('ReleaseManifestSection', () => {
     expect(screen.getByRole('button', { name: '保存发布清单' })).toBeDisabled()
   })
 
+  it('selects a node when the workflow definition arrives after the dialog opens', async () => {
+    mockFetch.mockResolvedValue(
+      makeReleaseManifest({ revision: 0, artifact_names: [] })
+    )
+    const { rerender } = render(
+      <TestQueryProvider>
+        <ReleaseManifestSection workspaceId="ws1" workflowDefinition={null} />
+      </TestQueryProvider>
+    )
+    await screen.findByTestId('release-manifest-empty')
+    fireEvent.click(screen.getAllByRole('button', { name: '新增发布输出' })[0])
+    expect(screen.getByText('当前工作流尚未加载节点信息。')).toBeInTheDocument()
+
+    rerender(
+      <TestQueryProvider>
+        <ReleaseManifestSection
+          workspaceId="ws1"
+          workflowDefinition={workflowDefinition}
+        />
+      </TestQueryProvider>
+    )
+    expect(screen.getByRole('combobox', { name: '节点' })).toHaveValue('build')
+    expect(
+      screen.getByRole('checkbox', { name: '选择 artifact a.json' })
+    ).toBeInTheDocument()
+  })
+
   it('adds multiple outputs from one node and saves the full manifest', async () => {
     renderSection()
     await screen.findByTestId('release-manifest-artifact-a.json')

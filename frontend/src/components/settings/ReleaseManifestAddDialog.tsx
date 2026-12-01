@@ -39,7 +39,8 @@ export function ReleaseManifestAddDialog({
   const [selectedNames, setSelectedNames] = useState<string[]>([])
   const [customName, setCustomName] = useState('')
   const existing = useMemo(() => new Set(existingNames), [existingNames])
-  const selectedNode = nodes.find((node) => node.key === selectedNodeKey)
+  const selectedNode =
+    nodes.find((node) => node.key === selectedNodeKey) ?? nodes[0]
   const additions = normalizeArtifactNames(
     [...selectedNames, customName.trim()].filter(Boolean)
   ).filter((name) => !existing.has(name))
@@ -70,7 +71,7 @@ export function ReleaseManifestAddDialog({
             <TextField
               select
               label="节点"
-              value={selectedNodeKey}
+              value={selectedNode?.key ?? ''}
               onChange={(event) => setSelectedNodeKey(event.target.value)}
               SelectProps={{ native: true }}
               fullWidth
