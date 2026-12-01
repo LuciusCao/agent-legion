@@ -6,12 +6,13 @@ import json
 import threading
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 import pytest
 
 from tests.fakes.storage import FakeObjectStorage
 from tests.services.artifact_release.release_package_helpers import (
+    _completion_failure_setup,
+    _package_paths,
     create_job,
     make_service,
     put_artifact,
@@ -573,55 +574,6 @@ def test_http_pre_finalize_cancel_is_cancelled_not_failed(client_factory, monkey
         )
 
 
-def _completion_failure_setup(client, monkeypatch, workspace: str):
-    _workspace(client, workspace)
-    storage = FakeObjectStorage()
-    client.app.state.job_artifact_objects.storage = storage
-    job_db = client.app.state.job_db
-    job = create_job(job_db, workspace, "job")
-    put_artifact(job_db, storage, job, b"payload")
-    set_manifest(job_db, workspace, ["result.json"])
-    service = make_service(job_db, client.app.state.settings, storage)
-    monkeypatch.setattr(
-        "server.app.services.release_package_dispatch.should_enqueue", lambda _s: True
-    )
-    accepted = service.package_dispatch(
-        workspace,
-        job_ids=[job["id"]],
-        idempotency_key="completion-failure",
-        created_by="user:test",
-    )
-    operation = accepted["operation"]
-    package_id = json.loads(operation["target_spec_json"])["params"]["package_id"]
-    from server.app.services.job_batch_operations import BatchOpsExecutors, JobBatchOpsFeeder
-
-    feeder = JobBatchOpsFeeder(
-        job_db,
-        client.app.state.settings,
-        BatchOpsExecutors(
-            rerun=None,
-            deletion=None,
-            execution=None,
-            pause=None,
-            upgrade=None,
-            packages=service,
-            approvals=None,
-        ),
-    )
-    return job_db, service, feeder, operation, package_id
-
-
-def _package_paths(client, workspace: str, package_id: int) -> tuple[str, str, Path]:
-    detail_url = f"/api/workspaces/{workspace}/packages/{package_id}"
-    legacy_url = f"{detail_url.rsplit('/', 1)[0]}/release-package-{package_id}.zip"
-    zip_path = (
-        client.app.state.settings.packages_dir
-        / f"workspace-{workspace}"
-        / f"release-package-{package_id}.zip"
-    )
-    return detail_url, legacy_url, zip_path
-
-
 @pytest.mark.parametrize("failure_stage", ["result_count", "advance_before_commit"])
 def test_post_finalize_failure_revokes_ready_output_and_downloads(
     client_factory, monkeypatch, failure_stage: str
@@ -737,9 +689,13 @@ def test_download_and_records_reconcile_ready_package_left_by_pre_cleanup_crash(
             raise RuntimeError("advance failed before commit")
 
         monkeypatch.setattr(job_db, "advance_job_batch_operation", fail_advance)
+
+        def fail_without_cleanup(_executors, failed_operation, message):
+            job_db.fail_job_batch_operation(str(failed_operation["id"]), message[:1000])
+
         monkeypatch.setattr(
             "server.app.services.job_batch_operations.feeder.fail_package_operation",
-            lambda *_args, **_kwargs: None,
+            fail_without_cleanup,
         )
         assert feeder.consume_once() is True
         assert job_db.get_job_batch_operation(operation["id"])["status"] == "failed"

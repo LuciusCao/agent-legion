@@ -194,6 +194,9 @@ server/app/
 | DELETE | `/workspaces/{workspace_id}/materials/{material_id}` | `delete_material` | routes/materials.py |
 | GET | `/metrics/overview` | `get_metrics_overview` | routes/metrics.py |
 | POST | `/workspaces/{workspace_id}/jobs/clear-packed` | `clear_workspace_jobs_packed_status` | routes/package_clear_packed.py |
+| POST | `/workspaces/{workspace_id}/packages/{package_id:int}/shares` | `share_package` | routes/package_shares.py |
+| GET | `/workspaces/{workspace_id}/packages/{package_id:int}/shares/{share_id}` | `get_package_share` | routes/package_shares.py |
+| GET | `/workspaces/{workspace_id}/materials/{material_id}/package-share-provenance` | `get_material_package_share_provenance` | routes/package_shares.py |
 | GET | `/workspaces/{workspace_id}/packages` | `list_workspace_packages` | routes/packages.py |
 | DELETE | `/workspaces/{workspace_id}/packages/{package_id:int}` | `delete_workspace_package_route` | routes/packages.py |
 | PATCH | `/workspaces/{workspace_id}/packages/{package_id:int}` | `update_workspace_package_route` | routes/packages.py |
@@ -531,6 +534,12 @@ server/app/
 | WorkspacePackagesResponse | BaseModel | packages: list[WorkspacePackageItemResponse] | app/routes/package_history_contracts.py |
 | WorkspacePackageDeleteResponse | BaseModel | deleted: bool | app/routes/package_history_contracts.py |
 | WorkspacePackageUpdateResponse | BaseModel | id: int, name: str | None, locked: bool | None | app/routes/package_history_contracts.py |
+| PackageShareCreateRequest | BaseModel | target_workspace_id: str, idempotency_key: str | app/routes/package_share_contracts.py |
+| PackageShareBundleRecord | BaseModel | id: str, source_job_id: str, file_count: int | app/routes/package_share_contracts.py |
+| PackageShareReceipt | BaseModel | id: str, source_workspace_id: str, source_package_id: int, target_workspace_i... | app/routes/package_share_contracts.py |
+| PackageShareResponse | BaseModel | share: PackageShareReceipt | app/routes/package_share_contracts.py |
+| MaterialProvenanceRecord | BaseModel | id: str, material_id: str, workspace_id: str, source_kind: str, source_worksp... | app/routes/package_share_contracts.py |
+| MaterialProvenanceResponse | BaseModel | provenances: list[MaterialProvenanceRecord] | app/routes/package_share_contracts.py |
 | QualitySampleFilters | BaseModel | node_keys: list[str] | None, statuses: list[str] | None, since: datetime | No... | app/routes/quality_contracts.py |
 | QualitySampleBatchCreateRequest | BaseModel | name: str, filters: QualitySampleFilters, sample_size: int, seed: str | None | app/routes/quality_contracts.py |
 | QualitySampleBatch | BaseModel | id: str, workspace_id: str, name: str, filters: dict[str, Any], sample_size: ... | app/routes/quality_contracts.py |
@@ -1075,8 +1084,16 @@ Studio 分离改造把 workflow 编辑分成两条通道。**结构通道**（�
 
 - 每个 item 的权威字节是 `release-packages/{workspace_id}/{package_id}/{item_id}/raw` 下的包自有 raw snapshot。raw/gzip 对象与 local-only legacy 文件都经流式读取、解压（如适用）、SHA256/size 核验后写入；上传后再 GET 复核。`content_hash` 与 `size_bytes` 始终描述解压后的 raw 字节，hashless legacy 源在 intake 先计算 raw hash，无法固定精确身份即失败。源 job 文件与 `job_artifacts` 只读，源 rerun 不改历史包。
 - 包清单逐项记录 package/job/workflow revision/node/artifact/version/raw hash/raw size/entry path。单 job items all-or-nothing；缺失、歧义、hash 错、读取失败、源版本不可用都进入逐 job 结果。至少一个完整成功 job 才能得到 `ready_with_failures`（有失败项）或 `ready`（全成功），零成功为 `failed`，取消中的包不可下载或分享。重试通过 `POST .../packages/{package_id}/retry` 或 batch retry-failed 创建关联的新包，不改原包 hash。
-- `GET .../packages/{package_id}`、`/jobs`、`/items` 提供详情与 keyset 分页；`/download` 只从包自有 snapshots 重建 ZIP。ZIP 是可淘汰缓存，`package_manifest_hash` 与 DB jobs/items 才是发布身份，缓存删除后可重建并再次核对 raw hash/size。`release-package-{id}.zip` 不允许经 legacy filename 通道读取；每次 rebuild 使用同目录唯一临时文件并原子替换。per-package 跨进程 `FileLock` 覆盖初次 finalization 与 cache rebuild 的状态读取、生成/replace、building/token 与写后复核，以及 cancel/fail/delete 清理（含 operation 终态的 get/list 调和，调和统一经 builder 的 locked cancel/fail 后重读 package），锁文件保留不删；delete 等待时不得 replace，锁内重新验证可下载状态，失败 builder 不得删除其他 builder 的最终文件。仅最后一个 chunk 执行 finalize，并在 counts 与 advance 前把 ZIP 阶段的最终逐 job 结果同步到 operation results，三者同锁线性化；非 package completion 不查询 package 或获取包锁，immutable 缺 package ID 直接失败；post-finalize 失败调和在锁内重读包绑定的最新 operation：advance 已提交 completed 时保留 ready/output/ZIP，replay 不重复构建，其余失败终态撤销 ready/share/download 并清 output/ZIP，ready 历史记录也按此调和；所有 immutable 下载解析无论 cache hit 还是 rebuild，都在同一包锁内先执行新鲜 operation 调和再返回字节，无 operation 的同步包保持原语义。cancel 获接受即清 output/ZIP 并压过 advance 前的 ready，operation completed 后重复 cancel 仅冲突、不改 ready。building/failed/cancelled 只能得到 404/409，绝不暴露 pre-final ZIP。锁定只阻止删除，权限沿用 workspace viewer 读、editor/admin 写，Studio scoped token 继续禁止直接副作用。
+- `GET .../packages/{package_id}`、`/jobs`、`/items` 提供详情与 keyset 分页；`/download` 只从包自有 snapshots 重建 ZIP。ZIP 是可淘汰缓存，`package_manifest_hash` 与 DB jobs/items 才是发布身份，缓存删除后可重建并再次核对 raw hash/size。`release-package-{id}.zip` 不允许经 legacy filename 通道读取；每次 rebuild 使用同目录唯一临时文件并原子替换。per-package 跨进程 `FileLock` 覆盖初次 finalization 与 cache rebuild 的状态读取、生成/replace、building/token 与写后复核，以及 cancel/fail/delete 清理（含 operation 终态的 get/list 调和，调和统一经 builder 的 locked cancel/fail 后重读 package），锁文件保留不删；delete 等待时不得 replace，锁内重新验证可下载状态，失败 builder 不得删除其他 builder 的最终文件。仅最后一个 chunk 执行 finalize，并在 counts 与 advance 前把 ZIP 阶段的最终逐 job 结果同步到 operation results，三者同锁线性化；非 package completion 不查询 package 或获取包锁，immutable 缺 package ID 直接失败；immutable package 的 feeder failure 也在同一锁内重读最新 operation 后提交 failed，non-package 与 legacy/缺 package ID 仍直接失败收尾，completed 保留成功 output，cancelled 保持 cancel 清理；post-finalize 失败调和在锁内重读包绑定的最新 operation：advance 已提交 completed 时保留 ready/output/ZIP，replay 不重复构建，其余失败终态撤销 ready/share/download 并清 output/ZIP，ready 历史记录也按此调和；所有 immutable 下载解析无论 cache hit 还是 rebuild，都在同一包锁内先执行新鲜 operation 调和再返回字节，无 operation 的同步包保持原语义。cancel 获接受即清 output/ZIP 并压过 advance 前的 ready，operation completed 后重复 cancel 仅冲突、不改 ready。building/failed/cancelled 只能得到 404/409，绝不暴露 pre-final ZIP。锁定只阻止删除，权限沿用 workspace viewer 读、editor/admin 写，Studio scoped token 继续禁止直接副作用。
 - v109 不回填 legacy ZIP 的 jobs/items/manifest/hash；legacy 详情保留旧 path 下载，`shareable=false`，不能走新 retry/share。升级前以 `params={}` 入队的 package operation 及其 retry-failed 保持旧 eligibility/ZIP 语义；只有这一历史空参数形态进入 legacy 兼容执行，新 dispatch 固定携带 `package_id`，空 release manifest 仍按 immutable 失败，不能经兼容旁路生成 legacy ZIP。历史列表响应携带 `kind`，历史对话框对 immutable 使用按 ID 下载，legacy 保持 filename 路由。`release_package_items.storage_key` 纳入对象 GC liveness，包删除后的单次使用 raw key 经年龄门禁与删除前反查回收。
+
+### 跨 workspace 发布包 Share（#1548，schema v110）
+
+`POST /workspaces/{source_id}/packages/{package_id}/shares` 只接受 ready/ready_with_failures 的不可变包，调用者必须具有源 workspace viewer 权限和目标 workspace editor/admin 权限，Studio scoped token 不能直接调用。请求以 `idempotency_key` 绑定源包 ID、精确 package manifest hash、目标 workspace 和操作者；同 key 同 fingerprint 重放返回同一 share，不同 fingerprint 返回 409。失败重试递增 generation 并使用全新目标 key；同 key 已 ready 的记录即使目标内容随后被删除也只返回原 receipt，不静默恢复，调用者以新 idempotency key 显式创建新 share。
+
+- Share 只读 `release_package_items.storage_key` 指向的包自有 raw snapshot，以 HEAD 固定 source ETag，经 `CopySourceIfMatch`、目标 HEAD 与 ETag 条件 GET 核验 raw size/SHA256。对象 I/O 全部在 DB 事务外；Share 先复用 `ReleasePackageRecordService.reconcile` 按新鲜 operation 状态完成与下载相同的失败/取消调和，无 operation 的同步包保持原语义。目标 uploading material intents 先于复制/JSON PUT 落入事务，最终发布在一个事务内完成 hash 去重、ready materials、逐源 job 普通 bundle、普通 JSON manifest material、provenance 和 ready receipt。active-copying 在复制完成后、最终事务前取得与 cancel/fail/delete 及 feeder failed 状态写入相同的 per-package `FileLock`，再对源包 `FOR UPDATE` 复核 ready 状态与 manifest hash，并读取绑定 operation 的新鲜状态拒绝 failed/cancelled（与下载同一可用性合同）：cancel/delete 先提交则 Share 整体回滚补偿，Share 先提交则 cancel 等待，已 ready receipt 的重放不依赖源包继续存在。任何失败都不留下可消费的半成品 bundle，release 只删除仍未引用的本次目标对象；commit 确认丢失时 ready 引用会阻止误删。
+- `package_shares` / `package_share_items` 固定源 workspace/package/job/workflow revision/node/artifact/version/hash 和各代次目标身份；源 package/job 不设 FK，源 rerun 或删除不影响目标。`material_provenances` 是通用 target-material provenance，以 `operation_id` 区分复用同一 material 的多次 Share，经 `GET /workspaces/{target_id}/materials/{material_id}/package-share-provenance` 反查源包与精确 artifact 版本，API 不暴露 source/target storage key、source ETag 或内部逐代次管理细节。
+- 每个源 job 对应一个普通 `material_bundles` 清单，bundle members 是普通 materials，另有一份描述整次 share 的普通 JSON manifest material；它们沿用现有 Host/Worker 物化、删除保护和内容寻址缓存，不新增 run item 类型，也不复用 Shared Resource 表、grant 或权限模型。每个源 job 的 member 数在任何 staging/对象 I/O 前必须满足普通 `MAX_BUNDLE_MEMBERS=1000` 上限；material intent 的 DROP/ready INSERT/冲突与 reuse 复核在同一事务内集合化执行，DB round trips 不随 intent 数逐条增长。目标按 `(workspace_id, content_hash)` 去重时复用 ready identity 并追加 provenance，不重写既有 material。公共错误与失败 receipt 只含稳定码和安全描述，完整 storage key/ETag 仅留服务端日志；machine token 对 receipt/provenance GET 与其他非 intake GET 一样返回 404。
 
 ## Database
 
@@ -1086,7 +1103,7 @@ Studio 分离改造把 workflow 编辑分成两条通道。**结构通道**（�
   - `external_connections` / `instance_secrets` / `connection_tokens` — 实例级外部服务连接：连接只存非敏感配置，敏感字段 Fernet 加密入 `instance_secrets`（`conn:<key>:<field>` 引用），鉴权 token 加密缓存在 `connection_tokens`（v34 新增，见下文外部服务连接段）
   - `runs`, `jobs`, `job_nodes`, `node_runs` — DAG job 相关表（`job_batches` 已随 schema v53 drop，由 `runs` 取代）
   - `approval_decisions` — `type: approval` 人工审批门的 insert-only 审计表（schema v65，EXEC-APPROVAL-001；每 (job_id, node_key) 的最新行即当前决策，历史行重建评审轮次；v104 增加 `payload_json` 与 nullable `batch_id` / `batch_selection`，批量决策仍逐行写入且 actor 保持 `user:{id}`）
-  - `materials` — 材料（单文件条目）元数据；`material_bundles` / `material_bundle_members` — bundle 文件夹条目的冻结引用式清单（schema v55）
+  - `materials` — 材料（单文件条目）元数据；`material_bundles` / `material_bundle_members` — bundle 文件夹条目的冻结引用式清单（schema v55）；`material_provenances` — 普通 material 的通用来源审计（schema v110，#1548）
   - `job_artifacts` — Job 产物清单（权威副本在实例对象存储，schema v54）
   - `workflow_revisions` — workflow 版本修订历史
   - `workflow_runtime_config_versions` — runtime 通道配置版本（schema v102，M47）：每次 runtime 保存追加一条不可变行（runtime 切片 + 变更键清单 + 操作者），审计与回滚来源；不参与 dispatch 解析链
@@ -1094,7 +1111,7 @@ Studio 分离改造把 workflow 编辑分成两条通道。**结构通道**（�
   - `studio_publish_requests` — agent 发起的 workflow 发布握手（schema v76，#416：pending → superseded/confirmed/rejected/expired 状态机，agent 经 MCP 挂起、用户在 Studio 确认）
   - `ops_runtime_profile_samples` — 运行画像 L1 指标（schema v72，#359：ops-metrics 采样循环每分钟一行六段管线指标 + 瓶颈分类，retention 共用 `monitoring.retention_days`）
   - `run_job_status_counts` — run 级 job 状态计数快照（schema v73，#358：触发器维护，run 详情读取从 group-by 变 PK 点查）
-  - `workspace_packages` — legacy ZIP 记录与不可变发布包 intent/状态/manifest hash（v109 扩列，不回填旧行）；`release_package_jobs` / `release_package_items` — 冻结的逐 job 结果与精确 raw artifact 身份，均不 FK 回源 job/artifact 清单
+  - `workspace_packages` — legacy ZIP 记录与不可变发布包 intent/状态/manifest hash（v109 扩列，不回填旧行）；`release_package_jobs` / `release_package_items` — 冻结的逐 job 结果与精确 raw artifact 身份，均不 FK 回源 job/artifact 清单；`package_shares` / `package_share_items` — 跨 workspace Share 的代次、目标身份与 receipt（schema v110，#1548）
 - 初始化器在 PostgreSQL advisory lock 下按版本应用 schema。数据迁移经
   `MIGRATIONS` 注册表按版本有序应用（定义在 `server/app/db/migration_chain.py`，
   v87 及以后的条目在 `migration_chain_recent.py` 的 `RECENT_MIGRATIONS` 并拼接到其尾部；

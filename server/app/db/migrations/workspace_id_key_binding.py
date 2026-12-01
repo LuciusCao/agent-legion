@@ -66,6 +66,11 @@ _ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _UNCONSTRAINED_WORKSPACE_ID_TABLES = ("auth_scoped_tokens", "ops_metric_samples")
 
 
+def _workspace_id_column(table: str) -> str:
+    # Share provenance keeps its source; only target membership follows a rename.
+    return "target_workspace_id" if table == "package_shares" else "workspace_id"
+
+
 def _child_tables(conn: Any) -> list[str]:
     rows = conn.execute(
         """
@@ -166,9 +171,11 @@ def migrate_workspace_id_key_binding(conn: Any) -> None:
     # workspace_job_node_status_counts adds workflow_key/node_key — one
     # rename target per workspace (the shared-key preflight) is what keeps
     # the plain UPDATE on those PKs collision-free.
-    _TRIGGER_MAINTAINED_COUNT_TABLES = ("jobs", "job_nodes")
-    for table in _TRIGGER_MAINTAINED_COUNT_TABLES:
-        conn.execute(f"alter table {table} disable trigger user")
+    # package_shares uses the same migration-only trigger suspension so its
+    # target follows the renamed workspace while source identity stays fixed.
+    _TRIGGER_REWRITE_TABLES = ("jobs", "job_nodes", "package_shares")
+    for table in _TRIGGER_REWRITE_TABLES:
+        conn.execute(f"alter table if exists {table} disable trigger user")
     try:
         for old_id, target in renames.items():
             # Privilege-free rename: the new-id parent row exists before any
@@ -186,16 +193,17 @@ def migrate_workspace_id_key_binding(conn: Any) -> None:
                 (target, old_id),
             )
             for table in tables:
+                column = _workspace_id_column(table)
                 conn.execute(
-                    f"update {table} set workspace_id=%s where workspace_id=%s",
+                    f"update {table} set {column}=%s where {column}=%s",
                     (target, old_id),
                 )
             _rewrite_worker_scopes(conn, old_id, target)
             conn.execute("delete from workspaces where id=%s", (old_id,))
             logger.info("schema v62: workspace %r renamed to %r", old_id, target)
     finally:
-        for table in _TRIGGER_MAINTAINED_COUNT_TABLES:
-            conn.execute(f"alter table {table} enable trigger user")
+        for table in _TRIGGER_REWRITE_TABLES:
+            conn.execute(f"alter table if exists {table} enable trigger user")
 
     # Never-published workspaces (empty key): backfill the key from the id so
     # the id==key invariant holds uniformly.
@@ -204,10 +212,11 @@ def migrate_workspace_id_key_binding(conn: Any) -> None:
     # point at an existing workspace (a hand-maintained table list that missed
     # a table would fail here instead of silently orphaning rows).
     for table in tables:
+        column = _workspace_id_column(table)
         orphans = conn.execute(
             f"select count(*) as n from {table} t"
-            " where t.workspace_id <> '' and not exists"
-            " (select 1 from workspaces w where w.id = t.workspace_id)"
+            f" where t.{column} <> '' and not exists"
+            f" (select 1 from workspaces w where w.id = t.{column})"
         ).fetchone()["n"]
         if orphans:
             raise RuntimeError(f"schema v62 rename left {orphans} orphaned rows in {table}")
