@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { SharePackageDialog, shareSessionKey } from './SharePackageDialog'
 import {
   confirmPackageShareTarget,
@@ -17,7 +17,11 @@ import {
 import { makeWorkspace } from '../../testing/workspaceFixtures'
 import { TestQueryProvider } from '../../testing/testQueryClient'
 import { useAuthStore } from '../../stores/authStore'
-import { packageShareAttemptKey } from '../../lib/packageShareAttempts'
+import {
+  completePackageShareRenewal,
+  packageShareAttemptKey,
+  renewPackageShareAttemptKey,
+} from '../../lib/packageShareAttempts'
 
 vi.mock('../../api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api')>()),
@@ -398,6 +402,232 @@ describe('SharePackageDialog', () => {
     )
   })
 
+  it('cancels an older in-flight GET before publishing a newer ready receipt', async () => {
+    const packageId = 23
+    const copying = makePackageShare({
+      id: 'share-deferred',
+      source_package_id: packageId,
+      status: 'copying',
+      generation: 1,
+      finished_at: null,
+    })
+    const failed = makePackageShare({
+      ...copying,
+      status: 'failed',
+      error_code: 'copy_failed',
+      error_message: 'stale failure',
+    })
+    const ready = makePackageShare({
+      ...copying,
+      status: 'ready',
+      generation: 2,
+      updated_at: '2026-11-28T00:03:00Z',
+    })
+    let resolveOldGet: ((value: { share: PackageShare }) => void) | undefined
+    vi.mocked(fetchPackageShare).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveOldGet = resolve
+      })
+    )
+    vi.mocked(shareReleasePackage).mockResolvedValueOnce({ share: ready })
+    renderDialog(packageId, {
+      [shareSessionKey(packageId, 'ws2')]: copying,
+    })
+
+    await waitFor(() => expect(fetchPackageShare).toHaveBeenCalledTimes(1))
+    fireEvent.click(
+      screen.getByRole('button', { name: '再次 Share to Workspace' })
+    )
+    expect(await screen.findByText('已分享')).toBeInTheDocument()
+    expect(
+      await screen.findByText(/目标已接收 1 个来源 Jobs/)
+    ).toBeInTheDocument()
+    expect(confirmPackageShareTarget).toHaveBeenCalledWith(
+      'ws2',
+      expect.objectContaining({ id: 'share-deferred', generation: 2 }),
+      expect.anything()
+    )
+
+    await act(async () => {
+      resolveOldGet?.({ share: failed })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(screen.getByText('已分享')).toBeInTheDocument()
+    expect(screen.getByText(/代次/)).toHaveTextContent('代次 2')
+    expect(screen.queryByText('stale failure')).not.toBeInTheDocument()
+  })
+
+  it('keeps a 200 copying receipt neutral and completes after polling ready', async () => {
+    const packageId = 24
+    const original = makePackageShare({ source_package_id: packageId })
+    const copying = makePackageShare({
+      id: 'share-copying-then-ready',
+      source_package_id: packageId,
+      status: 'copying',
+      generation: 2,
+      finished_at: null,
+    })
+    const ready = makePackageShare({
+      ...copying,
+      status: 'ready',
+      updated_at: '2026-11-28T00:03:00Z',
+    })
+    vi.mocked(confirmPackageShareTarget).mockImplementation(
+      async (_target, share) => {
+        if (share.id === original.id) throw new PackageShareTargetMissingError()
+        return { jobCount: 1, fileCount: 1 }
+      }
+    )
+    let resolvePolledReady:
+      | ((value: { share: PackageShare }) => void)
+      | undefined
+    vi.mocked(fetchPackageShare)
+      .mockResolvedValueOnce({ share: original })
+      .mockResolvedValueOnce({ share: copying })
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolvePolledReady = resolve
+        })
+      )
+    vi.mocked(shareReleasePackage).mockResolvedValueOnce({ share: copying })
+    renderDialog(packageId, {
+      [shareSessionKey(packageId, 'ws2')]: original,
+    })
+
+    expect(
+      await screen.findByText(/此次分享的输入已被删除/)
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '显式创建新分享' }))
+    fireEvent.click(screen.getByRole('button', { name: '确认创建新分享' }))
+    expect(await screen.findByText('分享中')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '关闭' })).toBeEnabled()
+    )
+    expect(
+      screen.queryByText('已创建显式新分享，目标 Workspace 已重新接收输入。')
+    ).not.toBeInTheDocument()
+    await waitFor(() => expect(fetchPackageShare).toHaveBeenCalledTimes(3), {
+      timeout: 4000,
+    })
+    await act(async () => {
+      resolvePolledReady?.({ share: ready })
+      await Promise.resolve()
+    })
+
+    expect(
+      await screen.findByText(
+        '已创建显式新分享，目标 Workspace 已重新接收输入。'
+      )
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByText(/目标已接收 1 个来源 Jobs/)
+    ).toBeInTheDocument()
+    const firstKey = vi.mocked(shareReleasePackage).mock.calls[0][3]
+    const nextKey = renewPackageShareAttemptKey('u1', 'ws1', packageId, 'ws2')
+    expect(nextKey).not.toBe(firstKey)
+    completePackageShareRenewal('u1', 'ws1', packageId, 'ws2')
+  })
+
+  it('does not report success or clear pending for a 200 failed receipt', async () => {
+    const packageId = 25
+    const original = makePackageShare({ source_package_id: packageId })
+    const failed = makePackageShare({
+      id: 'share-http-200-failed',
+      source_package_id: packageId,
+      status: 'failed',
+      generation: 2,
+      error_code: 'copy_failed',
+      error_message: 'copy failed',
+    })
+    vi.mocked(confirmPackageShareTarget).mockImplementation(
+      async (_target, share) => {
+        if (share.id === original.id) throw new PackageShareTargetMissingError()
+        return { jobCount: 1, fileCount: 1 }
+      }
+    )
+    vi.mocked(fetchPackageShare).mockImplementation(
+      async (_ws, packageId, id) => ({
+        share:
+          id === failed.id
+            ? failed
+            : makePackageShare({ id, source_package_id: packageId }),
+      })
+    )
+    vi.mocked(shareReleasePackage).mockResolvedValueOnce({ share: failed })
+    renderDialog(packageId, {
+      [shareSessionKey(packageId, 'ws2')]: original,
+    })
+
+    expect(
+      await screen.findByText(/此次分享的输入已被删除/)
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '显式创建新分享' }))
+    fireEvent.click(screen.getByRole('button', { name: '确认创建新分享' }))
+    expect(await screen.findByText('分享失败')).toBeInTheDocument()
+    expect(await screen.findByText('copy failed')).toBeInTheDocument()
+    expect(
+      screen.queryByText('已创建显式新分享，目标 Workspace 已重新接收输入。')
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText('分享已完成。')).not.toBeInTheDocument()
+
+    const firstKey = vi.mocked(shareReleasePackage).mock.calls[0][3]
+    expect(renewPackageShareAttemptKey('u1', 'ws1', packageId, 'ws2')).toBe(
+      firstKey
+    )
+    completePackageShareRenewal('u1', 'ws1', packageId, 'ws2')
+  })
+
+  it('resumes a pending copying receipt after a remount before polled ready', async () => {
+    const packageId = 27
+    const pendingKey = renewPackageShareAttemptKey(
+      'u1',
+      'ws1',
+      packageId,
+      'ws2'
+    )
+    const copying = makePackageShare({
+      id: 'share-remount-copying',
+      source_package_id: packageId,
+      status: 'copying',
+      generation: 2,
+      finished_at: null,
+    })
+    const ready = makePackageShare({ ...copying, status: 'ready' })
+    let resolveReady: ((value: { share: PackageShare }) => void) | undefined
+    vi.mocked(fetchPackageShare)
+      .mockResolvedValueOnce({ share: copying })
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveReady = resolve
+        })
+      )
+    renderDialog(packageId, {
+      [shareSessionKey(packageId, 'ws2')]: copying,
+    })
+
+    expect(await screen.findByText('分享中')).toBeInTheDocument()
+    expect(
+      screen.queryByText('已创建显式新分享，目标 Workspace 已重新接收输入。')
+    ).not.toBeInTheDocument()
+    await waitFor(() => expect(fetchPackageShare).toHaveBeenCalledTimes(2), {
+      timeout: 4000,
+    })
+    await act(async () => {
+      resolveReady?.({ share: ready })
+      await Promise.resolve()
+    })
+
+    expect(
+      await screen.findByText(
+        '已创建显式新分享，目标 Workspace 已重新接收输入。'
+      )
+    ).toBeInTheDocument()
+    expect(renewPackageShareAttemptKey('u1', 'ws1', packageId, 'ws2')).not.toBe(
+      pendingKey
+    )
+    completePackageShareRenewal('u1', 'ws1', packageId, 'ws2')
+  })
+
   it('shows target-write and storage errors without claiming deletion', async () => {
     vi.mocked(shareReleasePackage).mockRejectedValueOnce(
       Object.assign(new Error('denied'), { status: 403 })
@@ -420,6 +650,44 @@ describe('SharePackageDialog', () => {
     await waitFor(() => expect(secondTarget).toHaveValue('ws2'))
     fireEvent.click(screen.getByRole('button', { name: 'Share to Workspace' }))
     expect(await screen.findByText(/材料存储暂时不可用/)).toBeInTheDocument()
+  })
+
+  it('invalidates stale target confirmation after a ready-to-404 refetch', async () => {
+    const packageId = 26
+    const original = makePackageShare({ source_package_id: packageId })
+    vi.mocked(confirmPackageShareTarget)
+      .mockResolvedValueOnce({ jobCount: 1, fileCount: 1 })
+      .mockRejectedValueOnce(new PackageShareTargetMissingError())
+      .mockResolvedValueOnce({ jobCount: 1, fileCount: 1 })
+    renderDialog(packageId, {
+      [shareSessionKey(packageId, 'ws2')]: original,
+    })
+
+    expect(
+      await screen.findByText(/目标已接收 1 个来源 Jobs/)
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('checkbox'))
+    expect(screen.getByText('已确认目标接收输入。')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '重新检查接收状态' }))
+
+    expect(
+      await screen.findByText(/此次分享的输入已被删除/)
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(/目标已接收 1 个来源 Jobs/)
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText('已确认目标接收输入。')).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: '显式创建新分享' })
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '重新检查接收状态' }))
+    expect(
+      await screen.findByText(/目标已接收 1 个来源 Jobs/)
+    ).toBeInTheDocument()
+    expect(screen.getByRole('checkbox')).not.toBeChecked()
+    expect(screen.queryByText('已确认目标接收输入。')).not.toBeInTheDocument()
   })
 
   it('keeps receipt visible while target confirmation is slow', async () => {

@@ -10,7 +10,7 @@ function pendingRenewalStorageKey(key: string) {
   return `${key}:renewal-pending`
 }
 
-function hasPendingRenewal(key: string) {
+export function hasPendingRenewal(key: string) {
   return readStoredValue(pendingRenewalStorageKey(key)) === '1'
 }
 

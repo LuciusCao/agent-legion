@@ -2,6 +2,7 @@ import { Chip } from '@mui/material'
 import type { ReleasePackage } from '../../api/releasePackages'
 import { formatBytes, formatRelativeTime } from '../../lib/formatters'
 import { packageStatusLabel } from './packagePresentation'
+import { releasePackageJobCounts } from './releasePackageCounts'
 import styles from '../PackageHistoryDialog.module.css'
 import releaseStyles from './ReleasePackages.module.css'
 
@@ -12,6 +13,7 @@ export function ReleasePackageRow({
   package: ReleasePackage
   onOpen: () => void
 }) {
+  const counts = releasePackageJobCounts(pkg, [], false)
   return (
     <button
       type="button"
@@ -31,7 +33,7 @@ export function ReleasePackageRow({
           />
         </span>
         <span className={styles.itemMeta}>
-          {pkg.succeeded_count ?? 0} 成功 / {pkg.failed_count ?? 0} 失败 ·{' '}
+          {counts.succeeded ?? '—'} 成功 / {counts.failed ?? '—'} 失败 ·{' '}
           {formatBytes(pkg.size_bytes)} · {formatRelativeTime(pkg.created_at)}
         </span>
         <span className={releaseStyles.muted}>

@@ -13,30 +13,54 @@ export function packageShareStorageKey(
   ].join(':')
 }
 
-const memoryValues = new Map<string, string>()
+const memoryValues = new Map<
+  string,
+  { value: string | null; persistentAtFailure: string | null | undefined }
+>()
+
+function readPersistent(key: string) {
+  try {
+    return window.localStorage.getItem(key)
+  } catch {
+    return undefined
+  }
+}
 
 export function readStoredValue(key: string) {
+  const overlay = memoryValues.get(key)
   try {
-    return window.localStorage.getItem(key) ?? memoryValues.get(key) ?? null
+    const persistent = window.localStorage.getItem(key)
+    if (!overlay) return persistent
+    if (
+      overlay.persistentAtFailure === undefined ||
+      overlay.persistentAtFailure === persistent
+    ) {
+      return overlay.value
+    }
+    memoryValues.delete(key)
+    return persistent
   } catch {
-    return memoryValues.get(key) ?? null
+    return overlay?.value ?? null
   }
 }
 
 export function writeStoredValue(key: string, value: string) {
-  memoryValues.set(key, value)
   try {
     window.localStorage.setItem(key, value)
+    memoryValues.delete(key)
   } catch {
-    // The in-memory value still protects retries when storage is unavailable.
+    memoryValues.set(key, { value, persistentAtFailure: readPersistent(key) })
   }
 }
 
 export function removeStoredValue(key: string) {
-  memoryValues.delete(key)
   try {
     window.localStorage.removeItem(key)
+    memoryValues.delete(key)
   } catch {
-    // The in-memory value is cleared even when persistent storage is unavailable.
+    memoryValues.set(key, {
+      value: null,
+      persistentAtFailure: readPersistent(key),
+    })
   }
 }

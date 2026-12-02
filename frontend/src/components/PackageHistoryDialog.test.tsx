@@ -175,7 +175,9 @@ describe('PackageHistoryDialog', () => {
     ])
     renderDialog()
 
-    fireEvent.click(await screen.findByText('发布批次'))
+    const row = await screen.findByRole('button', { name: /发布批次/ })
+    expect(row).toHaveTextContent('1 成功 / 1 失败')
+    fireEvent.click(row)
     expect(await screen.findByText('来源 Job 快照')).toBeInTheDocument()
     expect(screen.getAllByText('revision-18').length).toBeGreaterThan(0)
     expect(screen.getAllByText(/artifact_missing/).length).toBeGreaterThan(0)
@@ -454,7 +456,10 @@ describe('PackageHistoryDialog', () => {
     )
     renderDialog()
 
-    fireEvent.click(await screen.findByText('发布批次'))
+    const row = await screen.findByRole('button', { name: /发布批次/ })
+    expect(row).toHaveTextContent('— 成功 / — 失败')
+    expect(row).not.toHaveTextContent('0 成功 / 0 失败')
+    fireEvent.click(row)
     expect(
       await screen.findByText('正在加载来源 Jobs 与包详情…')
     ).toBeInTheDocument()
@@ -595,7 +600,10 @@ describe('PackageHistoryDialog', () => {
     ])
     renderDialog()
 
-    fireEvent.click(await screen.findByText('发布批次'))
+    const row = await screen.findByRole('button', { name: /发布批次/ })
+    expect(row).toHaveTextContent('— 成功 / — 失败')
+    expect(row).not.toHaveTextContent('0 成功 / 0 失败')
+    fireEvent.click(row)
     expect(await screen.findByText('成功')).toBeInTheDocument()
     expect(screen.getByText('已冻结')).toBeInTheDocument()
     expect(screen.getAllByText(/snapshot_write_failed/).length).toBeGreaterThan(
@@ -613,6 +621,11 @@ describe('PackageHistoryDialog', () => {
     expect(
       screen.getByText('成功 / 失败 Jobs').nextElementSibling
     ).toHaveTextContent('1 / 1')
+
+    fireEvent.click(screen.getByRole('button', { name: '返回包历史' }))
+    expect(
+      await screen.findByRole('button', { name: /发布批次/ })
+    ).toHaveTextContent('— 成功 / — 失败')
   })
 
   it('keeps delayed sharing mounted while polling preserves stale detail', async () => {

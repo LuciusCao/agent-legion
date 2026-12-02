@@ -188,6 +188,8 @@ test('不可变发布包与跨 Workspace 分享走真实 API，覆盖失败、�
   const duplicate = (await duplicateResponse.json()) as PackageShareResponse
   expect(duplicate.share.id).toBe(firstShare.share.id)
   await expect(shareDialog.getByText(/本次返回同一分享/)).toBeVisible()
+  await shareDialog.getByRole('checkbox').check()
+  await expect(shareDialog.getByText('已确认目标接收输入。')).toBeVisible()
 
   for (const bundle of firstShare.share.bundles ?? []) {
     const deleted = await page.request.delete(
@@ -198,6 +200,12 @@ test('不可变发布包与跨 Workspace 分享走真实 API，覆盖失败、�
   }
   await shareDialog.getByRole('button', { name: '重新检查接收状态' }).click()
   await expect(shareDialog.getByText(/此次分享的输入已被删除/)).toBeVisible()
+  await expect(shareDialog.getByText(/目标已接收/)).toHaveCount(0)
+  await expect(shareDialog.getByText('已确认目标接收输入。')).toHaveCount(0)
+  await expect(shareDialog.getByRole('checkbox')).toHaveCount(0)
+  await expect(
+    shareDialog.getByRole('button', { name: '显式创建新分享' })
+  ).toBeVisible()
   await expect(
     shareDialog.getByRole('button', { name: '再次 Share to Workspace' })
   ).toHaveCount(0)

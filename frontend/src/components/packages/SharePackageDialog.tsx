@@ -1,14 +1,12 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Alert,
   Button,
-  Checkbox,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  FormControlLabel,
 } from '@mui/material'
 import {
   confirmPackageShareTarget,
@@ -20,9 +18,11 @@ import {
 import type { ReleasePackage } from '../../api/releasePackages'
 import {
   completePackageShareRenewal,
+  hasPendingRenewal,
   packageShareAttemptKey,
   renewPackageShareAttemptKey,
 } from '../../lib/packageShareAttempts'
+import { packageShareStorageKey } from '../../lib/packageShareAttemptStorage'
 import { toErrorMessage } from '../../lib/queryError'
 import { useAuthStore } from '../../stores/authStore'
 import {
@@ -31,10 +31,31 @@ import {
 } from '../../features/sharedResources/useWorkspaceAccess'
 import { shareStatusLabel, shortHash } from './packagePresentation'
 import { shareErrorMessage } from './packageShareErrors'
+import { ShareTargetStatus } from './ShareTargetStatus'
 import styles from './ReleasePackages.module.css'
 
 export function shareSessionKey(packageId: number, targetWorkspaceId: string) {
   return `${packageId}:${targetWorkspaceId}`
+}
+
+type PendingShareCompletion = {
+  targetId: string
+  shareId: string
+  generation: number
+  renew: boolean
+  previousId: string | undefined
+}
+
+function shareCompletionNotice(
+  previousId: string | undefined,
+  share: PackageShare,
+  renew: boolean
+) {
+  return previousId === share.id
+    ? '此前已分享至此 Workspace，本次返回同一分享，无需重复操作。'
+    : renew
+      ? '已创建显式新分享，目标 Workspace 已重新接收输入。'
+      : '分享已完成。'
 }
 
 export function SharePackageDialog({
@@ -57,10 +78,11 @@ export function SharePackageDialog({
   const [selectedId, setSelectedId] = useState('')
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
+  const pendingCompletionRef = useRef<PendingShareCompletion | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [notice, setNotice] = useState('')
   const [confirmNewShare, setConfirmNewShare] = useState(false)
-  const [inputConfirmed, setInputConfirmed] = useState(false)
+  const [inputConfirmedAt, setInputConfirmedAt] = useState<number | null>(null)
   const targetId = targets.workspaces.some((item) => item.id === selectedId)
     ? selectedId
     : (targets.workspaces[0]?.id ?? '')
@@ -92,6 +114,44 @@ export function SharePackageDialog({
   })
   const targetMissing =
     targetConfirmation.error instanceof PackageShareTargetMissingError
+  const inputConfirmed =
+    !targetMissing &&
+    targetConfirmation.dataUpdatedAt > 0 &&
+    inputConfirmedAt === targetConfirmation.dataUpdatedAt
+
+  useEffect(() => {
+    if (!user) return
+    let pending = pendingCompletionRef.current
+    if (
+      !pending &&
+      (receipt?.status === 'pending' || receipt?.status === 'copying') &&
+      hasPendingRenewal(
+        packageShareStorageKey(user.id, workspaceId, pkg.id, targetId)
+      )
+    ) {
+      pending = {
+        targetId,
+        shareId: receipt.id,
+        generation: receipt.generation,
+        renew: true,
+        previousId: undefined,
+      }
+      pendingCompletionRef.current = pending
+    }
+    if (
+      !pending ||
+      pending.targetId !== targetId ||
+      receipt?.status !== 'ready' ||
+      receipt.id !== pending.shareId ||
+      receipt.generation < pending.generation
+    ) {
+      return
+    }
+    pendingCompletionRef.current = null
+    completePackageShareRenewal(user.id, workspaceId, pkg.id, targetId)
+    setNotice(shareCompletionNotice(pending.previousId, receipt, pending.renew))
+  }, [pkg.id, receipt, targetId, user, workspaceId])
+
   const permissionPending =
     targets.isLoading || (!sourceAccess.isAdmin && sourceAccess.isLoading)
 
@@ -105,12 +165,13 @@ export function SharePackageDialog({
 
   const startShare = async (renew = false) => {
     if (!target || busyRef.current || !user) return
+    pendingCompletionRef.current = null
     busyRef.current = true
     setBusy(true)
     setError(null)
     setNotice('')
     setConfirmNewShare(false)
-    setInputConfirmed(false)
+    setInputConfirmedAt(null)
     const previous = receipt
     const idempotencyKey = packageShareAttemptKey(
       user.id,
@@ -125,19 +186,30 @@ export function SharePackageDialog({
         target.id,
         idempotencyKey
       )
+      await queryClient.cancelQueries({
+        queryKey: ['package-share', workspaceId, pkg.id, response.share.id],
+        exact: true,
+      })
       queryClient.setQueryData(
         ['package-share', workspaceId, pkg.id, response.share.id],
         response
       )
       onReceipt(target.id, response.share)
-      completePackageShareRenewal(user.id, workspaceId, pkg.id, target.id)
-      setNotice(
-        previous?.id === response.share.id
-          ? '此前已分享至此 Workspace，本次返回同一分享，无需重复操作。'
-          : renew
-            ? '已创建显式新分享，目标 Workspace 已重新接收输入。'
-            : '分享已完成。'
-      )
+      if (response.share.status === 'ready') {
+        completePackageShareRenewal(user.id, workspaceId, pkg.id, target.id)
+        setNotice(shareCompletionNotice(previous?.id, response.share, renew))
+      } else if (
+        response.share.status === 'pending' ||
+        response.share.status === 'copying'
+      ) {
+        pendingCompletionRef.current = {
+          targetId: target.id,
+          shareId: response.share.id,
+          generation: response.share.generation,
+          renew,
+          previousId: previous?.id,
+        }
+      }
     } catch (shareError) {
       setError(shareError)
       if (renew) setConfirmNewShare(true)
@@ -200,7 +272,7 @@ export function SharePackageDialog({
               setError(null)
               setNotice('')
               setConfirmNewShare(false)
-              setInputConfirmed(false)
+              setInputConfirmedAt(null)
             }}
           >
             {targets.workspaces.length === 0 && (
@@ -252,91 +324,22 @@ export function SharePackageDialog({
                 服务端正在复制并发布输入，分享状态会自动刷新…
               </p>
             )}
-            {receipt.status === 'ready' && (
-              <Button
-                size="small"
-                onClick={() => void targetConfirmation.refetch()}
-                disabled={targetConfirmation.isFetching || busy}
-              >
-                {targetConfirmation.isFetching
-                  ? '正在检查接收状态…'
-                  : '重新检查接收状态'}
-              </Button>
-            )}
-            {targetConfirmation.isLoading && (
-              <p className={styles.status} role="status">
-                正在确认目标 Workspace 已接收输入；慢响应期间保留此分享状态…
-              </p>
-            )}
-            {targetConfirmation.data && (
-              <div>
-                <Alert severity="success">
-                  目标已接收 {targetConfirmation.data.jobCount} 个来源 Jobs 的{' '}
-                  {targetConfirmation.data.fileCount} 个文件。
-                </Alert>
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={inputConfirmed}
-                      onChange={(event) =>
-                        setInputConfirmed(event.target.checked)
-                      }
-                    />
-                  }
-                  label="我确认这些冻结输入已在目标 Workspace 接收，可用于后续运行"
-                />
-                {inputConfirmed && (
-                  <p role="status" className={styles.successText}>
-                    已确认目标接收输入。
-                  </p>
-                )}
-              </div>
-            )}
-            {targetConfirmation.error && !targetMissing && (
-              <Alert
-                severity="error"
-                action={
-                  <Button
-                    color="inherit"
-                    onClick={() => void targetConfirmation.refetch()}
-                  >
-                    重试
-                  </Button>
-                }
-              >
-                无法确认目标接收状态：{toErrorMessage(targetConfirmation.error)}
-              </Alert>
-            )}
-            {targetMissing && (
-              <Alert severity="warning">
-                目标 Workspace
-                中此次分享的输入已被删除。重复分享不会自动恢复；如确需重新接收，请显式创建新分享。
-                {!confirmNewShare && (
-                  <Button
-                    color="inherit"
-                    onClick={beginNewShare}
-                    disabled={busy}
-                  >
-                    显式创建新分享
-                  </Button>
-                )}
-              </Alert>
-            )}
-            {confirmNewShare && (
-              <div className={styles.confirmNewShare}>
-                <p>
-                  这将使用新的分享请求，在目标中重新创建接收输入，不会复活旧分享。
-                </p>
-                <Button
-                  variant="contained"
-                  color="warning"
-                  onClick={() => void startShare(true)}
-                  disabled={busy || !target}
-                >
-                  {busy ? '正在创建新分享…' : '确认创建新分享'}
-                </Button>
-              </div>
-            )}
+            <ShareTargetStatus
+              confirmation={targetConfirmation}
+              receiptReady={receipt.status === 'ready'}
+              targetMissing={targetMissing}
+              targetAvailable={Boolean(target)}
+              busy={busy}
+              confirmNewShare={confirmNewShare}
+              inputConfirmed={inputConfirmed}
+              onConfirmationChange={(confirmed) =>
+                setInputConfirmedAt(
+                  confirmed ? targetConfirmation.dataUpdatedAt : null
+                )
+              }
+              onBeginNewShare={beginNewShare}
+              onStartNewShare={() => void startShare(true)}
+            />
           </section>
         )}
 
