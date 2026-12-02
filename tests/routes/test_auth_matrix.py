@@ -276,3 +276,41 @@ def test_websocket_requires_session(anon_client, client) -> None:
         # 断言真实状态：已认证连接会立刻收到 agent 快照帧。
         snapshot = websocket.receive_json()
         assert snapshot["type"] == "snapshot"
+
+
+@pytest.mark.parametrize("invalidation", ["disabled", "revoked", "expired"])
+def test_studio_context_rejects_invalidated_scoped_tokens(
+    client, job_db, invalidation: str
+) -> None:
+    from datetime import timedelta
+
+    from server.app.auth import scoped_tokens
+
+    workspace_id = str(job_db.create_workspace(name="Scoped Token Invalidation")["id"])
+    user_id = str(job_db.create_user(f"scoped-{invalidation}", password_hash=None)["id"])
+    job_db.upsert_workspace_member(workspace_id, user_id, "viewer")
+    session_id = job_db.create_studio_chat_session(workspace_id, user_id, "agent-x")
+    job_db.update_studio_chat_session(session_id, draft_yaml="private: invalidated-token\n")
+    token = scoped_tokens.mint_scoped_token(
+        job_db,
+        user_id,
+        workspace_id=workspace_id,
+        ttl=timedelta(seconds=-1) if invalidation == "expired" else scoped_tokens.SCOPED_TOKEN_TTL,
+    )
+    scoped = client.__class__(client.app)
+    scoped.headers["authorization"] = f"Bearer {token}"
+    url = f"/api/studio-agent/tools/chat-sessions/{session_id}/context"
+
+    if invalidation != "expired":
+        allowed = scoped.get(url)
+        assert allowed.status_code == 200, allowed.text
+        assert allowed.json()["draft_yaml"] == "private: invalidated-token\n"
+    if invalidation == "disabled":
+        job_db.update_user(user_id, disabled=True)
+    elif invalidation == "revoked":
+        scoped_tokens.revoke_scoped_token(job_db, token)
+
+    response = scoped.get(url)
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Session expired or revoked"}
+    assert "invalidated-token" not in response.text

@@ -2,10 +2,10 @@
 
 ``GET /api/studio-agent/tools/chat-sessions/{session_id}/context`` returns the
 session's bound workspace, the human's live Studio node selection, and the
-active workflow's structural summary. A workspace-bound run token may only
-read sessions of its own workspace; an unbound self-service token must belong
-to the session's workspace (admins pass). Mismatches are 404 so session ids
-of other workspaces cannot be probed.
+active workflow's structural summary. Bound and unbound tokens both require
+current admin/membership; a workspace-bound run token may only read sessions
+of its own workspace. Mismatches are 404 so session ids of other workspaces
+cannot be probed.
 """
 
 from __future__ import annotations
@@ -184,7 +184,11 @@ def test_bound_token_gets_404_on_foreign_workspace_session(client, job_db, tmp_p
         foreign = client.get(
             _context_url(session_b), headers={"Authorization": f"Bearer {token_a}"}
         )
-        assert foreign.status_code == 404
+        unknown = client.get(
+            _context_url("no-such-session"), headers={"Authorization": f"Bearer {token_a}"}
+        )
+        assert foreign.status_code == unknown.status_code == 404
+        assert foreign.json() == unknown.json() == {"detail": "Chat session not found"}
         own = client.get(_context_url(session_a), headers={"Authorization": f"Bearer {token_a}"})
         assert own.status_code == 200, own.text
         assert own.json()["workspace_id"] == workspace_a
@@ -246,3 +250,68 @@ def test_unknown_session_is_404_and_full_session_is_403(client, job_db, tmp_path
     assert client.get(_context_url("no-such-session")).status_code == 403
     anon = client.__class__(client.app)
     assert anon.get(_context_url("no-such-session")).status_code == 401
+
+
+def _member_scoped_client(client, job_db, workspace_id: str, *, bound: bool):
+    user_id = str(job_db.create_user("ctx-revoked-member", password_hash=None)["id"])
+    job_db.upsert_workspace_member(workspace_id, user_id, "editor")
+    token = scoped_tokens.mint_scoped_token(
+        job_db,
+        user_id,
+        origin="run" if bound else "user",
+        workspace_id=workspace_id if bound else None,
+    )
+    scoped = client.__class__(client.app)
+    scoped.headers["authorization"] = f"Bearer {token}"
+    return scoped, user_id
+
+
+@pytest.mark.parametrize("bound", [True, False], ids=["bound", "unbound"])
+def test_context_member_removal_revokes_draft_access_immediately(
+    client, job_db, bound: bool
+) -> None:
+    workspace_id = _create_workspace(client)
+    scoped, user_id = _member_scoped_client(client, job_db, workspace_id, bound=bound)
+    session_id = job_db.create_studio_chat_session(workspace_id, user_id, "agent-x")
+    job_db.update_studio_chat_session(
+        session_id,
+        selected_node_key="parse_question",
+        draft_yaml="private: draft-material\n",
+    )
+
+    allowed = scoped.get(_context_url(session_id))
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["draft_yaml"] == "private: draft-material\n"
+
+    job_db.upsert_workspace_member(workspace_id, user_id, "viewer")
+    assert scoped.get(_context_url(session_id)).status_code == 200
+
+    job_db.delete_workspace_member(workspace_id, user_id)
+    revoked = scoped.get(_context_url(session_id))
+    unknown = scoped.get(_context_url("no-such-session"))
+    assert revoked.status_code == unknown.status_code == 404
+    assert revoked.json() == unknown.json() == {"detail": "Chat session not found"}
+    assert "draft-material" not in revoked.text
+
+
+def test_bound_admin_token_follows_demotion_and_current_membership(client, job_db) -> None:
+    workspace_id = _create_workspace(client)
+    admin_id = str(job_db.get_user_credentials("admin")["id"])
+    token = scoped_tokens.mint_scoped_token(job_db, admin_id, workspace_id=workspace_id)
+    scoped = client.__class__(client.app)
+    scoped.headers["authorization"] = f"Bearer {token}"
+    session_id = job_db.create_studio_chat_session(workspace_id, admin_id, "agent-x")
+    job_db.update_studio_chat_session(session_id, draft_yaml="private: admin-draft\n")
+    assert scoped.get(_context_url(session_id)).status_code == 200
+
+    job_db.update_user(admin_id, role="member")
+    demoted = scoped.get(_context_url(session_id))
+    unknown = scoped.get(_context_url("no-such-session"))
+    assert demoted.status_code == unknown.status_code == 404
+    assert demoted.json() == unknown.json() == {"detail": "Chat session not found"}
+    assert "admin-draft" not in demoted.text
+
+    job_db.upsert_workspace_member(workspace_id, admin_id, "viewer")
+    restored = scoped.get(_context_url(session_id))
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["draft_yaml"] == "private: admin-draft\n"
