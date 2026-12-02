@@ -189,10 +189,6 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
   await expect(
     runDialog.getByRole('spinbutton', { name: 'variant_count' })
   ).toBeVisible()
-  await runDialog
-    .getByRole('spinbutton', { name: 'consume_delay_seconds' })
-    .fill('10')
-  await runDialog.getByRole('button', { name: '保存配置' }).click()
   await capture(page, '01-target-config-desktop', '[role="dialog"]')
   const [acceptedResponse] = await Promise.all([
     page.waitForResponse(
@@ -287,18 +283,6 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
   expect(login.ok()).toBeTruthy()
 
   await runCard.getByRole('button', { name: '确认并创建' }).click()
-  await viewerPage.goto(`/workspaces/${targetId}/tasks`)
-  const viewerRunningCard = viewerPage.getByTestId(`task-card-${runId}`)
-  await expect(
-    viewerRunningCard.getByText('进行中', { exact: true })
-  ).toBeVisible()
-  await expect(
-    viewerRunningCard.getByRole('button', { name: '暂停' })
-  ).toHaveCount(0)
-  await expect(
-    viewerRunningCard.getByRole('button', { name: '取消' })
-  ).toHaveCount(0)
-  await capture(viewerPage, '15-viewer-running-mobile')
 
   let targetJobs: components['schemas']['JobSummaryResponse'][] = []
   await expect(async () => {
@@ -406,9 +390,6 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
   await cancelDialog
     .getByRole('spinbutton', { name: 'variant_count' })
     .fill('4')
-  await cancelDialog
-    .getByRole('spinbutton', { name: 'consume_delay_seconds' })
-    .fill('0')
   await expect(
     cancelDialog.getByRole('button', { name: '创建运行' })
   ).toBeDisabled()

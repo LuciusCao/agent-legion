@@ -23,7 +23,6 @@ def run(ctx: NodeContext) -> None:
                 "params": {
                     "variant": f"{variant_prefix}-{index + 1}",
                     "ordinal": index,
-                    "delay_seconds": int(ctx.config.get("consume_delay_seconds", 0)),
                 },
             }
             for source_job in document["jobs"]

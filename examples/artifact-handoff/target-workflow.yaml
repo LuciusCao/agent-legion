@@ -11,7 +11,6 @@ nodes:
     config:
       variant_count: 3
       variant_prefix: variant
-      consume_delay_seconds: 0
     config_schema:
       type: object
       properties:
@@ -25,12 +24,6 @@ nodes:
           type: string
           default: variant
           description: Prefix used in each generated variant label
-        consume_delay_seconds:
-          type: integer
-          default: 0
-          minimum: 0
-          maximum: 60
-          description: Optional delay before writing output for acceptance timing coverage
         invalid_descriptor:
           type: boolean
           default: false
