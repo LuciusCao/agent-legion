@@ -217,7 +217,14 @@ receipt、source package/job/artifact、普通 bundle 与 material provenance �
   既有 `paused/target_reached` 或 `completed` 收尾后，feeder 读取**该节点该名称**的精确
   artifact（对象副本校验 SHA256；无对象清单时只允许新 job 的受控本地副本），上限 64 MiB。
   存储瞬时故障释放为 `planning` 并写 `planning_not_before`， malformed、hash 不符、节点失败、
-  缺失 artifact 均为确定性 `failed`。
+  缺失 artifact 均为确定性 `failed`。job assignment、waiting release、确定性 failure 与
+  complete 共用 claimed `run_id + planning_job_id + planning_attempt` CAS，且仅当当前行仍为
+  `running/planning` 才生效；assignment 另保留 empty-or-same 守卫，空 job id 只匹配仍未赋值的
+  同 attempt，`ensure_planning_job` 返回后更新 claim 快照。stale attempt 的
+  success/hash/descriptor/transient 结果不写 batch
+  或 run，也不覆盖 pause/cancel。确定性 failure 的 batch/run 更新在同一事务；complete 的
+  awaiting batch 与 run 的 created_count/status 也在同一 CAS 事务更新，避免后续 feeding
+  状态被旧 feeder 回写。
 - `run_items.json` 只接受 `{format: "agent-legion-run-items-v1", items: [...]}`。每个
   descriptor 只允许 `source_job_id`、可选 `params` 与可选 `title`；title 是 Unicode 非空、
   最多 200 字符且不含 Cc 控制字符的展示元数据，缺省为 `source_job_id 末12位 + 全局 item 序号`；

@@ -291,7 +291,7 @@ class RunExpansionService:
             job = self.job_db.get_job(job_id)
         if job is None or str(job["run_id"]) != str(batch["planning_run_id"]):
             raise ConflictError("Internal planning job identity is owned by another run")
-        updated = self.batch_queries.set_planning_job(run_id, job_id)
+        updated = self.batch_queries.set_planning_job(batch, job_id)
         if updated is None:
             current = self.job_db.get_run_batch(run_id)
             if current is None or str(current.get("planning_job_id") or "") != job_id:
@@ -301,6 +301,7 @@ class RunExpansionService:
     def poll_planning(self, batch: dict[str, Any]) -> str:
         run_id = str(batch["run_id"])
         job_id = self.ensure_planning_job(batch)
+        batch["planning_job_id"] = job_id
         job = self.job_db.get_job(job_id)
         if job is None or str(job["workspace_id"]) != str(batch["workspace_id"]):
             raise InvalidOperationError("Internal planning job no longer exists")
@@ -313,7 +314,7 @@ class RunExpansionService:
             and str(job.get("target_node_key") or "") == str(declaration["node"])
         )
         if str(job["status"]) in _WAITING_JOB_STATUSES and not target_reached:
-            self.batch_queries.release_planning(run_id)
+            self.batch_queries.release_planning(batch)
             return "waiting"
         if str(job["status"]) != "completed" and not target_reached:
             raise InvalidOperationError(
@@ -353,7 +354,7 @@ class RunExpansionService:
             "content_hash": digest,
         }
         updated = self.batch_queries.complete_planning(
-            run_id, target_spec=payload, items_total=len(expanded)
+            batch, target_spec=payload, items_total=len(expanded)
         )
         return "completed" if updated is not None else "superseded"
 
