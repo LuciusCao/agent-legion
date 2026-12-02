@@ -1,6 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { fetchActiveWorkflowRevision } from '../api'
-import { extraQueryKeys } from '../lib/queryKeysExtra'
+import { activeWorkflowRevisionQueryOptions } from './useActiveWorkflowRevisionQuery'
 
 /**
  * 工作流定义查询（schema v50：改读 workspace 的 active revision，
@@ -12,15 +11,7 @@ export function useWorkflowDefinitionQuery(
   workspaceId: string | null | undefined
 ) {
   return useQuery({
-    queryKey: extraQueryKeys.workflowDefinition(workspaceId ?? ''),
-    queryFn: async () => {
-      try {
-        return (await fetchActiveWorkflowRevision(workspaceId!)).workflow
-      } catch (err) {
-        if ((err as { status?: unknown }).status === 404) return null
-        throw err
-      }
-    },
-    enabled: !!workspaceId,
+    ...activeWorkflowRevisionQueryOptions(workspaceId),
+    select: (response) => response?.workflow ?? null,
   })
 }

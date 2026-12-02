@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import requests
+from botocore.exceptions import ClientError
 
 _IMAGE = "chrislusf/seaweedfs:4.45"
 
@@ -40,16 +41,29 @@ class TemporaryObjectStorage:
         )
 
 
-def ensure_object_storage(data_dir: Path, worktree_name: str) -> TemporaryObjectStorage:
+def ensure_object_storage(
+    data_dir: Path,
+    worktree_name: str,
+    *,
+    container_name: str = "",
+    bucket: str = "",
+) -> TemporaryObjectStorage:
     if os.environ.get("AGENT_LEGION_S3_BUCKET", "").strip():
         return TemporaryObjectStorage({})
     docker = shutil.which("docker")
     if docker is None:
         raise RuntimeError("Browser smoke needs S3; configure AGENT_LEGION_S3_* or install Docker")
+    if bool(container_name) != bool(bucket):
+        raise ValueError("container_name and bucket must be provided together")
+    if container_name and (
+        not re.fullmatch(r"agent-legion-e2e-s3-[a-z0-9-]+", container_name)
+        or not re.fullmatch(r"agent-legion-e2e-[a-z0-9-]+", bucket)
+    ):
+        raise ValueError("unsafe acceptance S3 identity")
     slug = re.sub(r"[^a-z0-9-]", "-", worktree_name.lower()).strip("-")[:24]
     suffix = f"{os.getpid()}-{secrets.token_hex(3)}"
-    container_name = f"agent-legion-e2e-s3-{slug}-{suffix}"
-    bucket = f"agent-legion-e2e-{slug}-{suffix}"[:63]
+    container_name = container_name or f"agent-legion-e2e-s3-{slug}-{suffix}"
+    bucket = bucket or f"agent-legion-e2e-{slug}-{suffix}"[:63]
     access_key = secrets.token_hex(10)
     secret_key = secrets.token_hex(20)
     port = _free_port()
@@ -134,6 +148,10 @@ exec su-exec seaweed weed server -dir=/data -s3 -s3.port=8333 -s3.config=/tmp/s3
         )
         try:
             client.create_bucket(Bucket=bucket)
+        except ClientError as exc:
+            code = str(exc.response.get("Error", {}).get("Code") or "")
+            if code not in {"BucketAlreadyOwnedByYou", "BucketAlreadyExists"}:
+                raise
         finally:
             client.close()
     except BaseException:
