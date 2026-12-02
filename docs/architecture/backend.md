@@ -636,6 +636,7 @@ server/app/
 | StudioChatContextResponse | BaseModel | workspace_id: str, selected_node_key: str | None, draft_yaml: str | None, wor... | app/routes/studio_agent_context_contracts.py |
 | StudioAgentAccessibleWorkspace | BaseModel | id: str, name: str, effective_role: Literal['viewer', 'editor', 'admin'] | app/routes/studio_agent_cross_workspace_contracts.py |
 | StudioAgentAccessibleWorkspacesResponse | BaseModel | home_workspace_id: str | None, workspaces: list[StudioAgentAccessibleWorkspace] | app/routes/studio_agent_cross_workspace_contracts.py |
+| StudioAgentTargetActiveWorkflowResponse | BaseModel | state: Literal['active', 'empty'], revision: WorkflowRevisionSummary | None, ... | app/routes/studio_agent_cross_workspace_contracts.py |
 | StudioAgentTargetJobDetail | BaseModel | job: StudioAgentJobView, nodes: list[StudioAgentJobNode], runs: list[StudioAg... | app/routes/studio_agent_cross_workspace_contracts.py |
 | StudioAgentWorkflowDraftSaveRequest | BaseModel | definition_yaml: str, base_generation: int | app/routes/studio_agent_draft_tools.py |
 | StudioAgentWorkflowDraftResponse | BaseModel | definition_yaml: str | None, updated_at: str | None, definition_hash: str | N... | app/routes/studio_agent_draft_tools.py |

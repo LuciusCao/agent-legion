@@ -75,7 +75,7 @@ job 观测组没有任何生效工具：重跑类动作由 agent 引用 `suggest
 **跨 workspace 显式 target 只读**（#1569）
 
 - `list_accessible_workspaces`：按当前 scoped token 的发起用户列出可见 workspace 的 `id/name/effective_role` 与 `home_workspace_id`；普通 non-member 不出现，全局 admin 沿用全 workspace 可见语义。角色经一次批量 join 查询取得。
-- `get_target_active_workflow` / `get_target_node_code`：读取显式 target 的 active workflow 与节点代码。
+- `get_target_active_workflow` / `get_target_node_code`：读取显式 target 的 active workflow 与节点代码。active-workflow 仅返回 `state/revision/workflow` 的公开结构化内容，省略 home authoring 的 `definition_yaml` 与 `workflow_key`，不返回 vault `secret_ref` 或 secret config_schema。
 - `list_target_jobs` / `get_target_job_detail` / `get_target_node_logs` / `read_target_artifact` / `compare_target_jobs`：读取显式 target 的 job 列表、详情、消毒日志、文本产物和同 workspace 对比；target job detail 不含 `suggested_actions`。产物名支持 `reports/final.json` 等合法嵌套相对路径，MCP 的 `%2F` 编码由 `{artifact_name:path}` 路由承接；`..`、绝对路径、反斜杠与编码 traversal 仍由现有白名单拒绝，不存在的合法名称返回 404。
 - 每个 target 工具的 `target_workspace_id` 必传，每次按该 target 的当前 viewer membership 实时鉴权。non-member 与 unknown target 同形 404，foreign 与 unknown job 同形 404；viewer/editor/admin 在本组都只有读能力，没有 target 写工具或 action request。
 

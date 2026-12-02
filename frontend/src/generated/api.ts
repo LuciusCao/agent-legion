@@ -8743,6 +8743,19 @@ export interface components {
       requires_confirmation: boolean
     }
     /**
+     * StudioAgentTargetActiveWorkflowResponse
+     * @description Target active workflow without the home authoring YAML or workflow key.
+     */
+    StudioAgentTargetActiveWorkflowResponse: {
+      revision?: components['schemas']['WorkflowRevisionSummary'] | null
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'active' | 'empty'
+      workflow?: components['schemas']['WorkflowDefinitionResponse'] | null
+    }
+    /**
      * StudioAgentTargetJobDetail
      * @description Target reads omit the home diagnosis surface's suggested action cards.
      */
@@ -12876,7 +12889,7 @@ export interface operations {
           [name: string]: unknown
         }
         content: {
-          'application/json': components['schemas']['StudioAgentActiveWorkflowResponse']
+          'application/json': components['schemas']['StudioAgentTargetActiveWorkflowResponse']
         }
       }
       /** @description Validation Error */

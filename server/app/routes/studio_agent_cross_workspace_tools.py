@@ -20,6 +20,7 @@ from server.app.jobs import JobQueries
 from server.app.routes.job_list_contracts import JobCursor
 from server.app.routes.studio_agent_cross_workspace_contracts import (
     StudioAgentAccessibleWorkspacesResponse,
+    StudioAgentTargetActiveWorkflowResponse,
     StudioAgentTargetJobDetail,
     StudioAgentTargetNodeCodeResponse,
 )
@@ -29,7 +30,6 @@ from server.app.routes.studio_agent_job_tool_contracts import (
     StudioAgentJobListResponse,
     StudioAgentJobLogsResponse,
 )
-from server.app.routes.studio_agent_tool_contracts import StudioAgentActiveWorkflowResponse
 from server.app.services.studio_agent_cross_workspace_reads import (
     StudioAgentCrossWorkspaceReads,
     has_control_characters,
@@ -77,13 +77,13 @@ def create_studio_agent_cross_workspace_tools_router(
 
     @target.get(
         "/studio-agent/tools/target-workspaces/{target_workspace_id}/workflow/active",
-        response_model=StudioAgentActiveWorkflowResponse,
+        response_model=StudioAgentTargetActiveWorkflowResponse,
     )
     def get_target_active_workflow(
         target_workspace_id: str,
-    ) -> StudioAgentActiveWorkflowResponse:
+    ) -> StudioAgentTargetActiveWorkflowResponse:
         result = _service().get_active_workflow(target_workspace_id)
-        return StudioAgentActiveWorkflowResponse.model_validate(result)
+        return StudioAgentTargetActiveWorkflowResponse.model_validate(result)
 
     @target.get(
         "/studio-agent/tools/target-workspaces/{target_workspace_id}/nodes/{node_key}/code",

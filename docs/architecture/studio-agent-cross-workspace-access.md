@@ -31,7 +31,7 @@ REST 前缀均为 `/api/studio-agent/tools`，MCP server 只薄转发并仍由�
 
 - `StudioAgentWorkspaceRoleQueriesMixin.list_studio_agent_workspace_roles` 用一次 workspace/member join 批量返回 discovery 所需的 id/name/member role，不逐 workspace 查询角色。service 只经 `JobQueries` 门面取数，不新增 SQL 或平行权限模型。
 - workflow、node code 与 job 读取复用 `StudioAgentToolsService` / `StudioAgentJobToolsService`，包括现有 workspace/job 归属检查、日志限幅和 secret/path 消毒、产物文本限幅与对象存储归属防线。
-- DTO 是显式 allowlist。target job detail 仅含 `job/nodes/runs/artifacts`，不含 home 诊断面的 `suggested_actions`；响应元数据不含本地 path、run_dir、storage key、signed URL、secret 值或 input/config 快照。workflow 中的业务相对 artifact path 和 artifact/log 的用户内容仍按原读取语义返回，不能把内容本身当作授权元数据。
+- DTO 是显式 allowlist。target active-workflow 仅含 `state/revision/workflow`，不含 home authoring 的 `definition_yaml` 或 `workflow_key`，因此 vault `secret_ref` 与 secret config_schema 不会经不透明 YAML 字符串泄露；公开 DAG/节点结构保留。target job detail 仅含 `job/nodes/runs/artifacts`，不含 home 诊断面的 `suggested_actions`；响应元数据不含本地 path、run_dir、storage key、signed URL、secret 值或 input/config 快照。workflow 中的业务相对 artifact path 和 artifact/log 的用户内容仍按原读取语义返回，不能把内容本身当作授权元数据。
 - 拒绝在 target guard 完成，未授权请求不会构造读服务，更不会产生 revision、draft、job、S3 或 local repo 副作用。
 
 ## Quality Impact

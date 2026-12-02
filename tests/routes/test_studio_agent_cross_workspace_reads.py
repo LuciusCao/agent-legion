@@ -69,6 +69,33 @@ def workspaces(client, job_db) -> None:
     )
 
 
+def _publish_secret_workflow(job_db) -> None:
+    from server.app.services.workflow_draft_publish import publish_workflow_draft
+
+    definition_yaml = f"""
+key: {TARGET}
+label: Public Target
+nodes:
+  {NODE}:
+    type: code
+    capability: {NODE}
+    config_schema:
+      type: object
+      properties:
+        api_key:
+          type: string
+          secret: true
+        kept:
+          type: string
+    config:
+      kept: visible
+      api_key: {{secret_ref: "node:{TARGET}:{NODE}:api_key"}}
+    outputs: [knowledge_point.json]
+"""
+    ok, errors = publish_workflow_draft(job_db, TARGET, definition_yaml)
+    assert (ok, errors) == (True, [])
+
+
 def _seed_job(
     job_db,
     workspace_id: str,
@@ -326,6 +353,33 @@ def test_bound_home_token_can_read_member_target_but_legacy_home_guard_is_unchan
     assert "bound" in legacy.json()["detail"]
 
 
+def test_target_active_workflow_omits_authoring_yaml_and_secret_metadata(
+    client, job_db, workspaces
+) -> None:
+    del workspaces
+    _publish_secret_workflow(job_db)
+    user_id = _user(job_db, "cross-secret-workflow")
+    job_db.upsert_workspace_member(TARGET, user_id, "viewer")
+    scoped = _scoped(client, job_db, user_id)
+
+    response = scoped.get(_target_url(TARGET, "workflow/active"))
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["state"] == "active"
+    assert body["revision"]["workspace_id"] == TARGET
+    assert body["workflow"]["key"] == TARGET
+    public_node = next(node for node in body["workflow"]["nodes"] if node["key"] == NODE)
+    assert public_node["label"] == NODE
+    assert "definition_yaml" not in body
+    assert "workflow_key" not in body
+    assert "secret_ref" not in response.text
+    assert "api_key" not in response.text
+    assert "secret" not in response.text.lower()
+    assert "config" not in public_node
+    assert "config_schema" not in public_node
+
+
 def test_explicit_target_read_surface_is_trimmed_and_sanitized(client, job_db, workspaces) -> None:
     del workspaces
     settings = client.app.state.settings
@@ -337,7 +391,10 @@ def test_explicit_target_read_surface_is_trimmed_and_sanitized(client, job_db, w
     active = scoped.get(_target_url(TARGET, "workflow/active"))
     assert active.status_code == 200, active.text
     assert active.json()["state"] == "active"
-    assert active.json()["workflow_key"] == TARGET
+    assert active.json()["revision"]["workspace_id"] == TARGET
+    assert active.json()["workflow"]["key"] == TARGET
+    assert "definition_yaml" not in active.json()
+    assert "workflow_key" not in active.json()
 
     code = scoped.get(_target_url(TARGET, f"nodes/{NODE}/code"))
     assert code.status_code == 200, code.text
@@ -390,6 +447,7 @@ def test_mcp_tools_call_the_real_cross_workspace_api(
 ) -> None:
     del workspaces
     _seed_read_data(job_db, client.app.state.settings)
+    _publish_secret_workflow(job_db)
     user_id = _user(job_db, "cross-real-mcp")
     job_db.upsert_workspace_member(HOME, user_id, "viewer")
     job_db.upsert_workspace_member(TARGET, user_id, "viewer")
@@ -428,6 +486,15 @@ def test_mcp_tools_call_the_real_cross_workspace_api(
 
     discovery = call("list_accessible_workspaces", {})
     assert {row["id"] for row in discovery["workspaces"]} == {HOME, TARGET}
+    active_text = call_text("get_target_active_workflow", {"target_workspace_id": TARGET})
+    active = json.loads(active_text)
+    assert active["state"] == "active"
+    assert active["revision"]["workspace_id"] == TARGET
+    assert "definition_yaml" not in active
+    assert "workflow_key" not in active
+    assert "secret_ref" not in active_text
+    assert "api_key" not in active_text
+    assert "secret" not in active_text.lower()
     detail = call("get_target_job_detail", {"target_workspace_id": TARGET, "job_id": "job-a"})
     assert detail["job"]["id"] == "job-a"
     assert "suggested_actions" not in detail
@@ -666,6 +733,10 @@ def test_target_route_inventory_is_get_only_and_uses_the_explicit_target_guard(
             assert set(operations) == {"get"}
     detail_schema = client.app.openapi()["components"]["schemas"]["StudioAgentTargetJobDetail"]
     assert set(detail_schema["properties"]) == {"job", "nodes", "runs", "artifacts"}
+    active_schema = client.app.openapi()["components"]["schemas"][
+        "StudioAgentTargetActiveWorkflowResponse"
+    ]
+    assert set(active_schema["properties"]) == {"state", "revision", "workflow"}
     # Legacy home authoring routes stay registered on their original paths.
     assert "put" in paths["/api/studio-agent/tools/workspaces/{workspace_id}/workflow/draft"]
     assert (

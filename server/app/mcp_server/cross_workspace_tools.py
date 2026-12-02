@@ -33,8 +33,9 @@ def register_cross_workspace_tools(mcp: FastMCP, client_factory: ClientFactory) 
 
     @mcp.tool(structured_output=False)
     async def get_target_active_workflow(target_workspace_id: str) -> str:
-        """Read the explicit target workspace's active workflow revision.
-        Requires the initiating user's current viewer access on that target."""
+        """Read the explicit target workspace's active revision and structured
+        workflow without the home authoring YAML or workflow key. Requires the
+        initiating user's current viewer access on that target."""
         _, client = await client_factory()
         return await client.call("GET", f"{_target(target_workspace_id)}/workflow/active")
 

@@ -58,7 +58,12 @@ class StudioAgentCrossWorkspaceReads:
         }
 
     def get_active_workflow(self, target_workspace_id: str) -> dict[str, Any]:
-        return self._workflow.get_active_revision(target_workspace_id)
+        payload = self._workflow.get_active_revision(target_workspace_id)
+        return {
+            "state": payload["state"],
+            "revision": payload.get("revision"),
+            "workflow": payload.get("workflow"),
+        }
 
     def get_node_code(self, target_workspace_id: str, node_key: str) -> dict[str, Any]:
         _require_node_key(node_key)
