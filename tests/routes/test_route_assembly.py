@@ -110,6 +110,8 @@ def test_route_assembly_preserves_mount_order_and_auth_scope(monkeypatch) -> Non
             from server.app.routes import package_shares_registration as registration
 
             monkeypatch.setattr(registration, name, fake_factory(name))
+        elif name == "create_studio_agent_cross_workspace_tools_router":
+            monkeypatch.setattr(assembly, "cw", fake_factory(name))
         else:
             monkeypatch.setattr(assembly, name, fake_factory(name))
 
