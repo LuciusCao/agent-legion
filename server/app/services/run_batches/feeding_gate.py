@@ -20,6 +20,8 @@ def run_batch_watermark(settings: Settings) -> int:
 
 def workspace_backlog(job_db: JobQueries, workspace_id: str) -> int:
     counts = job_db.count_jobs_by_status(workspace_id)
+    for status, count in job_db.count_internal_planning_jobs_by_status(workspace_id).items():
+        counts[status] = counts.get(status, 0) + count
     return int(counts.get("pending", 0)) + int(counts.get("running", 0))
 
 

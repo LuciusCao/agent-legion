@@ -19,6 +19,25 @@ text 物化前置条件（对象存储未配置 → 503，与同步路径同）�
 冻结——所以被拒的提交照样不留 run 行。逐项解析（材料存在性/就绪、连接可用性）与
 去重推迟到 feeder，错误按 chunk 记录（见 §3），不再以 400 拒整批。
 
+material/bundle item 可显式携带非敏感 `params` JSON object（#1565 通用子切片）。值原样进入
+`jobs.input_json`；节点通过 `ctx.batch_payload["task_candidates"][0]["params"]` 读取，
+Host 与 Worker 都复用该既有通道。省略 `params` 时 input 仍是 legacy 的 type + id 两键形状；
+ref 的自由-form params 与 text 契约不变。平台不解释 params 的业务键，也不把它并入 job
+identity：需要同内容多个变体的调用方使用不同 `client_token`。同一 token 同 params 的
+重试保持幂等，同批或既有 job 上同 token 不同 params 拒绝（同步为 400；异步跨请求冲突按
+feeder chunk error 记录）。dedup 按实际 shared-resource pins 命名空间返回命中行并比较冻结
+params（空 pins 也覆盖多个实际命中，不推算 job id）；若两个请求都漏读 dedup，
+`create_jobs_bulk` 在既有 job-mutation 锁内、INSERT 前复验，竞态
+落败也不能把参数漂移静默当成普通重复。
+
+params 只接受标准 JSON null/boolean/string/finite number/array/object，根必须是 object。
+单条目按 canonical JSON 计算至多 16 KiB UTF-8；根深度为 1、总深度至多 4，总键数至多 64，
+键名为 1–64 字符，字符串值至多 2 KiB UTF-8，每个数组至多 64 项。任意嵌套位置的
+`secret` / `secret_ref` / `secret_set` 与常见 password/token/api_key/credential/private_key
+形态均拒绝；secret 只能继续走节点 `config_schema` + vault，params 不做 vault 解析。这些
+形状与同批 token 参数冲突属于廉价校验，同步/异步受理都在首个 run 写入前拒绝；跨请求
+冲突仍遵循同步 dedup/异步 feeder 边界，同步在 collect 失败时只补偿本次新建且仍为空的 run。
+
 响应：
 
 - 同步：200 `RunCreateResponse`（不变）。
@@ -63,6 +82,9 @@ run_batches(
 损坏等；瞬时 DB 抖动走退避不转 failed）| `cancelled`（任意非终态）。DDL 走
 apply fn（postgres_schema.sql 体积预算上限，v76 先例），fresh 与升级库同
 路径，parity 测试钉两边一致。
+
+v111 仅为 `run_expansion` 增加 `planning` 与 `awaiting_confirmation` 两个状态及内部
+planning/退避列；上表是普通 async items run 的既有状态机，展开专用转换见 §7。
 
 `target_spec_json` 冻结面：`items`（原始提交条目，text 条目按原文携带）、
 `workflow_revision_id`、`node_config`、`node_code_versions`、
@@ -142,8 +164,9 @@ Studio 任务中心（`/workspaces/:id/tasks`）以 `run_batches` 为唯一数�
 同时开放给 #626 机器通道（「提交 → 轮询 → 取消 → 归档」闭环收尾臂）：
 
 - `GET /workspaces/{id}/run-batches?view=active|ended|archived&limit&cursor`：
-  三视图。`active` = pending/running/paused（进行中按发起时间倒序、排队按
-  提交顺序；全量不分页，响应恒带 `active_count` 徽标计数）；`ended` = 终态
+  三视图。`active` = pending/running/paused，v111 起也包括 expansion 的
+  planning/awaiting_confirmation（进行中按发起时间倒序、排队按提交顺序；
+  全量不分页，响应恒带 `active_count` 徽标计数）；`ended` = 终态
   且未归档且仍在自动归档窗口内（finished_at ≥ now−7d），keyset
   (finished_at desc, run_id desc)；`archived` = 终态且（`archived_at` 置位
   或 finished_at < now−7d），keyset (coalesce(archived_at, finished_at)
@@ -164,3 +187,67 @@ Studio 任务中心（`/workspaces/:id/tasks`）以 `run_batches` 为唯一数�
 - 卡片数据模型 source-agnostic（`kind: run-batch | job-batch-op`）；本切片
   只接 run_batches，job_batch_operations 的任务中心接入复用同一页面与卡片
   组件（前端 `features/taskCenter`）。
+
+## 7. 通用批量展开与 lineage（#1565，schema v111）
+
+目标 workflow 的唯一 start entry 可声明 `run_expansion: {node, artifact}`。`node`
+必须是可执行节点，`artifact` 必须逐字等于该节点 `outputs` 中的一项。planning 的
+祖先闭包不得包含 `approval`：隐藏 planning job 无法提供人工审批面；planning 之后
+真实 jobs 中的审批门不受此限制。提交仍走
+`POST /workspaces/{id}/runs`（sync/async 都返回 202），但输入必须且只能是一份由
+#1548 生成的 package-share manifest material；平台校验 manifest 字节 hash、ready
+receipt、source package/job/artifact、普通 bundle 与 material provenance 的一致性，
+不接受任意 material/bundle id 作为展开描述符来源。
+
+- 原 run 仍只有一条 `run_batches` 行，不引入 RunPlan、planning 列表或新的用户资源。
+  内部 planning run 使用 `source_kind=run_expansion_planning`，普通 runs 列表在 SQL `ORDER/LIMIT`
+  之前过滤，避免最新 limit 个 internal 挤出较老用户 run；普通 run 详情对 planning run 与
+  unknown/foreign 一样返回 404，内部读取仍用原始 `get_run` 或显式 `include_internal=True`；
+  planning job 同样从普通 Jobs 列表、snapshot、facets、统计与事件 patch 中排除，直接详情、
+  产物、日志、input-sources 与操作路由统一 404；合法 workspace API token 的 external status、
+  artifact manifest/local/object raw 也在服务层复用同一可见性复核，显式/筛选批量选择不能变更它；
+  failed-node-runs、
+  Studio recent-failures、DAG node counts 及 rerun-by-failure 初始页/流式续页同样隐藏。
+  原始空 ids 且无 filter 才表示「全部可见失败 jobs」；显式 ids/filter 经可见性过滤为空只能 no-op，
+  不得回退成全量选择，planning id 也不冻结进 async operation。scheduler、feeder 与内部 artifact
+  核查继续走原始 `get_job` 或显式 `include_internal=True`。
+  planning job 使用同一 frozen revision/config/code，以 `until_node` 执行声明节点；
+  execution mode 在 `create_jobs_bulk` 的 INSERT 内原子确定，不存在先 full 后切换的调度窗口。
+- planning 阶段为 `planning → running（单 tick）→ awaiting_confirmation`；目标节点以
+  既有 `paused/target_reached` 或 `completed` 收尾后，feeder 读取**该节点该名称**的精确
+  artifact（对象副本校验 SHA256；无对象清单时只允许新 job 的受控本地副本），上限 64 MiB。
+  存储瞬时故障释放为 `planning` 并写 `planning_not_before`， malformed、hash 不符、节点失败、
+  缺失 artifact 均为确定性 `failed`。
+- `run_items.json` 只接受 `{format: "agent-legion-run-items-v1", items: [...]}`。每个
+  descriptor 只允许 `source_job_id`、可选 `params` 与可选 `title`；title 是 Unicode 非空、
+  最多 200 字符且不含 Cc 控制字符的展示元数据，缺省为 `source_job_id 末12位 + 全局 item 序号`；
+  legacy 缺 title 的 expanded_items 在 500/chunk 创建时也使用同一全局位置，preview 与 jobs.title 不漂移。
+  title 冻结进 expanded_items 并同时出现在预览与最终 jobs.title，但不进入 client_token、job id、
+  dedup、params 或 storage path，重复标题不是身份；planning_content_hash 覆盖 descriptor 原文。
+  非空、去重、上限为
+  `min(workflows.max_items_per_run, 30000)`（配置 0 时取 30000）。`source_job_id` 必须属于
+  manifest，平台把它映射为该 share 已发布的普通 bundle。`params` 原样冻结并复用 §1 的
+  非敏感 JSON 限制；平台不解释任何业务键。
+- `GET /workspaces/{id}/run-expansion` 复用 run-confirmation 的 workspace-member 只读边界，
+  仅投影 `{run_expansion, node:{key,label,config_schema}}`；`secret`/`secret_ref` 字段及其 required
+  引用被移除，无展开声明时两个字段均为 null。它不返回完整 authoring YAML、节点执行档案、配置值
+  或 secret，也不放宽 `/workflow-revisions/active` 的 admin-only 权限。
+- `GET /workspaces/{id}/runs/{run_id}/items?cursor&limit` 从 `awaiting_confirmation`
+  起可分页预览（limit ≤ 500，position keyset），响应同时投影同一 payload 快照中的
+  `planning_content_hash` 供确认前内容校验，预览条目同时返回与最终 Job 一致的 `title`，
+  但不暴露 `target_spec` 或 storage key。
+  `resume` 从 `awaiting_confirmation` 进入 `pending`
+  即完成确认并开始按 500/chunk 创建真实 jobs；`pause` 可作用于 planning、awaiting 与 feeding，
+  `resume_status` 使暂停后恢复先回到原阶段。重复 resume 在未暂停/非 awaiting 时仍为 409。
+  `cancel` 只终止原 batch 后续推进，不取消已经创建的 planning 或真实 jobs。
+- 展开 item 的 `client_token` 是 `sha256(run_id, item_index, source_job_id)` 的 64 字符
+  不透明编码，不含 params 或变体名。重放保持同一 job id；同 token params 漂移继续由 M53
+  dedup 复检拒绝。每个 expansion chunk 在 job 写入后重建缺失 lineage，再推进游标；任何可能
+  发生在 job commit 后的创建/lineage 异常都使 batch `failed` 且游标不动，瞬时错误与确定性复验
+  冲突均不得 record-and-skip 或完成。相同输入重提交后，dedup + lineage `ON CONFLICT` 重放补齐
+  同一 job 的来源链，不会双建或改写来源；普通非展开 run 的 chunk 容错语义不变。
+- `run_item_sources` 固定 run item/job 到 source workspace/package/job/artifact/version/hash
+  与普通 target bundle/material/hash 的关系，params 快照与 job input 同步核对，行更新由 DB
+  trigger 拒绝。`GET /workspaces/{id}/jobs/{job_id}/input-sources` 返回该通用来源链和 params，
+  不暴露 storage key；普通 job 返回空 sources。上述两个新 GET 只继承普通 workspace 读权限，
+  不扩大 Studio scoped token 的直接副作用面。

@@ -21,8 +21,10 @@ from typing import TYPE_CHECKING, Any
 
 from server.app.db.rowmap import iso_optional
 from server.app.jobs import JobQueries
+from server.app.jobs.queries.run_expansion_batches import RunExpansionBatchQueries
 from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
 from server.app.services.job_intake_workspace import get_workspace
+from server.app.services.run_expansion import RunExpansionService, resume_expansion_batch
 from server.app.services.run_item_client_token import drop_null_client_tokens
 from server.app.services.run_item_types import validate_run_item_types
 from server.app.services.run_text_items import is_text_item
@@ -134,6 +136,14 @@ def accept_async_run(
 
     prepared = prepare_submission(service, workspace_id, workflow_key, items)
     workspace, active_revision, definition, items = prepared
+    if definition.start_node.run_expansion is not None:
+        return RunExpansionService(service).accept(
+            workspace_id,
+            workflow_key=workflow_key,
+            items=items,
+            created_by=created_by,
+            prepared=prepared,
+        )
     if any(is_text_item(item) for item in items) and (
         service.materials_service is None or service.materials_service.storage is None
     ):
@@ -229,7 +239,10 @@ def _transition(
     batch = get_run_batch_for_run(job_db, workspace_id, run_id)
     if batch is None:
         raise NotFoundError("Run batch not found (run was created synchronously)")
-    updated = job_db.transition_run_batch(run_id, from_statuses=from_statuses, to_status=to_status)
+    if batch.get("planning_run_id") and to_status == "pending":
+        return resume_expansion_batch(job_db, workspace_id, run_id)
+    queries = RunExpansionBatchQueries(job_db) if batch.get("planning_run_id") else job_db
+    updated = queries.transition_run_batch(run_id, from_statuses=from_statuses, to_status=to_status)
     if updated is None:
         raise ConflictError(f"{mismatch} (status: {batch['status']})")
     return run, updated
@@ -240,7 +253,7 @@ def pause_run_batch(job_db: JobQueries, workspace_id: str, run_id: str) -> tuple
         job_db,
         workspace_id,
         run_id,
-        from_statuses=("pending", "running"),
+        from_statuses=("pending", "planning", "running", "awaiting_confirmation"),
         to_status="paused",
         mismatch="Run batch is not feeding",
     )
@@ -251,9 +264,9 @@ def resume_run_batch(job_db: JobQueries, workspace_id: str, run_id: str) -> tupl
         job_db,
         workspace_id,
         run_id,
-        from_statuses=("paused",),
+        from_statuses=("paused", "awaiting_confirmation"),
         to_status="pending",
-        mismatch="Run batch is not paused",
+        mismatch="Run batch is not paused or awaiting confirmation",
     )
 
 
@@ -263,7 +276,7 @@ def cancel_run_batch(job_db: JobQueries, workspace_id: str, run_id: str) -> tupl
         job_db,
         workspace_id,
         run_id,
-        from_statuses=("pending", "running", "paused"),
+        from_statuses=("pending", "planning", "running", "awaiting_confirmation", "paused"),
         to_status="cancelled",
         mismatch="Run batch is already terminal",
     )

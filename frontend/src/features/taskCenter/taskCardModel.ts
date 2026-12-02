@@ -1,9 +1,9 @@
-import type { RunBatchListItem } from '../../api/runBatchesApi'
 import type { FeedingGateCardModel } from './taskCardGateModel'
 
 // job-batch-op（#946）适配器姊妹分列在 jobBatchOpCardModel.ts（体积预算），
 // 此处 re-export 保持既有 import 路径稳定。
 export { jobBatchOpToCard, shortOpRef, topReasons } from './jobBatchOpCardModel'
+export { runBatchToCard, shortRunRef } from './runBatchCardModel'
 
 /**
  * 任务中心卡片数据模型（#1157 phase3）——source-agnostic：run_batches
@@ -14,6 +14,8 @@ export type TaskCardKind = 'run-batch' | 'job-batch-op'
 
 export type TaskCardStatus =
   | 'running'
+  | 'planning'
+  | 'awaiting'
   | 'queued'
   | 'paused'
   | 'done'
@@ -63,69 +65,6 @@ export type TaskCardModel = FeedingGateCardModel & {
   createdBy: string
   archivedAt: string | null
   archiveSource: 'manual' | 'auto' | null
-}
-
-/** mono 引用取 run id 尾段 digest——run id 前段是 workspace/workflow 前缀，
- * 同 workspace 内无区分度（reviewer r1 P2-5）。 */
-export function shortRunRef(runId: string): string {
-  return runId.startsWith('run-') ? runId : `run-${runId.slice(-8)}`
-}
-
-/** run_batches 列表项 → 卡片模型。跳过数 = 已处理 − 新建 − chunk 失败
- * （reviewer r1 P2-1：chunk 容错跳过的条目不是「已有任务」，拆为独立
- * 失败计数）；completed 且有 chunk 错误记为部分完成。 */
-export function runBatchToCard(item: RunBatchListItem): TaskCardModel {
-  const chunkErrors = item.chunk_errors?.length ?? 0
-  const statusMap: Record<string, TaskCardStatus> = {
-    pending: 'queued',
-    running: 'running',
-    paused: 'paused',
-    failed: 'failed',
-    cancelled: 'cancelled',
-  }
-  const status: TaskCardStatus =
-    item.status === 'completed'
-      ? chunkErrors > 0
-        ? 'partial'
-        : 'done'
-      : (statusMap[item.status] ?? 'queued')
-  const firstError = chunkErrors > 0 ? item.chunk_errors[0] : null
-  const errorMessage =
-    item.error_message || String(firstError?.error ?? firstError ?? '')
-  const failedCount = item.failed_item_count ?? 0
-  return {
-    kind: 'run-batch',
-    id: item.run_id,
-    icon: 'add_task',
-    title: '批量创建',
-    subtitle: '添加条目',
-    status,
-    refLabel: '运行',
-    refId: shortRunRef(item.run_id),
-    startedAt: item.created_at,
-    finishedAt: item.finished_at,
-    processed: item.processed_count,
-    total: item.items_total,
-    okCount: item.jobs_created,
-    okLabel: '新建',
-    skippedCount: Math.max(
-      0,
-      item.processed_count - item.jobs_created - failedCount
-    ),
-    skipNote: '已有任务',
-    failedCount,
-    failedLowerBound: item.failed_item_count_lower_bound ?? false,
-    reasons: [],
-    downloadUrl: null,
-    controllable: true,
-    errorMessage,
-    createdBy: item.created_by,
-    archivedAt: item.archived_at,
-    archiveSource: item.archive_source ?? null,
-    feedingGated: item.feeding_gated ?? false,
-    workspaceBacklog: item.workspace_backlog ?? null,
-    watermark: item.watermark ?? null,
-  }
 }
 
 const MINUTE = 60

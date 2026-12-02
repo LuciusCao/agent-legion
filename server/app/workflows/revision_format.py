@@ -82,7 +82,14 @@ def workflow_definition_to_response_payload(definition: WorkflowDefinition) -> d
                 "capability": node.capability,
                 "node_type": node.node_type,
                 "accepted_item_types": list(node.accepted_item_types),
-                "text_input": text_input_payload(node.text_input),
+                "text_input": (
+                    {
+                        **(text_input_payload(node.text_input) or {}),
+                        "run_expansion": asdict(node.run_expansion),
+                    }
+                    if node.run_expansion is not None
+                    else text_input_payload(node.text_input)
+                ),
                 "after": node.after,
                 "inputs": node.inputs,
                 "outputs": node.outputs,
