@@ -189,6 +189,10 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
   await expect(
     runDialog.getByRole('spinbutton', { name: 'variant_count' })
   ).toBeVisible()
+  await runDialog
+    .getByRole('spinbutton', { name: 'consume_delay_seconds' })
+    .fill('10')
+  await runDialog.getByRole('button', { name: '保存配置' }).click()
   await capture(page, '01-target-config-desktop', '[role="dialog"]')
   const [acceptedResponse] = await Promise.all([
     page.waitForResponse(
@@ -247,7 +251,54 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
   await runCard.getByRole('button', { name: '下一页' }).click()
   await expect(runCard.getByText(sourceJobs[1]).first()).toBeVisible()
   await expect(runCard.getByText('#6', { exact: true })).toBeVisible()
+  const username = `e2e-handoff-viewer-${suffix}`
+  const password = 'e2e-handoff-viewer-password-1'
+  const userResponse = await page.request.post('/api/users', {
+    headers: CSRF_HEADERS,
+    data: {
+      username,
+      password,
+      display_name: 'E2E Handoff Viewer',
+      role: 'member',
+    },
+  })
+  expect(userResponse.ok()).toBeTruthy()
+  const user =
+    (await userResponse.json()) as components['schemas']['UserResponse']
+  const membership = await page.request.put(
+    `/api/workspaces/${targetId}/members`,
+    {
+      headers: CSRF_HEADERS,
+      data: { user_id: user.id, role: 'viewer' },
+    }
+  )
+  expect(membership.ok()).toBeTruthy()
+  const viewerContext = await browser.newContext({
+    baseURL: new URL(page.url()).origin,
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 2,
+    locale: 'zh-CN',
+  })
+  const viewerPage = await viewerContext.newPage()
+  const login = await viewerPage.request.post('/api/auth/login', {
+    headers: CSRF_HEADERS,
+    data: { username, password },
+  })
+  expect(login.ok()).toBeTruthy()
+
   await runCard.getByRole('button', { name: '确认并创建' }).click()
+  await viewerPage.goto(`/workspaces/${targetId}/tasks`)
+  const viewerRunningCard = viewerPage.getByTestId(`task-card-${runId}`)
+  await expect(
+    viewerRunningCard.getByText('进行中', { exact: true })
+  ).toBeVisible()
+  await expect(
+    viewerRunningCard.getByRole('button', { name: '暂停' })
+  ).toHaveCount(0)
+  await expect(
+    viewerRunningCard.getByRole('button', { name: '取消' })
+  ).toHaveCount(0)
+  await capture(viewerPage, '15-viewer-running-mobile')
 
   let targetJobs: components['schemas']['JobSummaryResponse'][] = []
   await expect(async () => {
@@ -355,6 +406,9 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
   await cancelDialog
     .getByRole('spinbutton', { name: 'variant_count' })
     .fill('4')
+  await cancelDialog
+    .getByRole('spinbutton', { name: 'consume_delay_seconds' })
+    .fill('0')
   await expect(
     cancelDialog.getByRole('button', { name: '创建运行' })
   ).toBeDisabled()
@@ -479,56 +533,22 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
     editorCard.getByRole('button', { name: '确认并创建' })
   ).toBeVisible()
   await capture(editorPage, '06-editor-awaiting-desktop')
+  await editorCard.getByRole('button', { name: '暂停' }).click()
+  await expect(editorCard.getByRole('button', { name: '继续' })).toBeVisible()
+  await capture(editorPage, '14-editor-awaiting-paused-desktop')
   await editorContext.close()
 
-  const username = `e2e-handoff-viewer-${suffix}`
-  const password = 'e2e-handoff-viewer-password-1'
-  const userResponse = await page.request.post('/api/users', {
-    headers: CSRF_HEADERS,
-    data: {
-      username,
-      password,
-      display_name: 'E2E Handoff Viewer',
-      role: 'member',
-    },
-  })
-  expect(userResponse.ok()).toBeTruthy()
-  const user =
-    (await userResponse.json()) as components['schemas']['UserResponse']
-  const membership = await page.request.put(
-    `/api/workspaces/${targetId}/members`,
-    {
-      headers: CSRF_HEADERS,
-      data: { user_id: user.id, role: 'viewer' },
-    }
-  )
-  expect(membership.ok()).toBeTruthy()
-  const viewerContext = await browser.newContext({
-    baseURL: new URL(page.url()).origin,
-    viewport: { width: 390, height: 844 },
-    deviceScaleFactor: 2,
-    locale: 'zh-CN',
-  })
-  const viewerPage = await viewerContext.newPage()
-  const login = await viewerPage.request.post('/api/auth/login', {
-    headers: CSRF_HEADERS,
-    data: { username, password },
-  })
-  expect(login.ok()).toBeTruthy()
   await viewerPage.goto(`/workspaces/${targetId}/tasks`)
   const viewerRunCard = viewerPage.getByTestId(
     `task-card-${editorAccepted.run.id}`
   )
-  await expect(viewerRunCard.getByText('共 4 条 · 等待确认')).toBeVisible()
-  await expect(
-    viewerRunCard.getByText('第 2 项 · variant').first()
-  ).toBeVisible()
+  await expect(viewerRunCard.getByText('已暂停', { exact: true })).toBeVisible()
+  await expect(viewerRunCard.getByText(/已暂停 · 后台处理已挂起/)).toBeVisible()
   expect(
     await viewerRunCard.evaluate(
       (element) => element.scrollWidth <= element.clientWidth + 1
     )
   ).toBe(true)
-  await expect(viewerRunCard.getByText(sourceJobs[0]).first()).toBeVisible()
   await expect(
     viewerRunCard.getByRole('button', { name: '确认并创建' })
   ).toHaveCount(0)
@@ -538,10 +558,23 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
   await expect(viewerRunCard.getByRole('button', { name: '取消' })).toHaveCount(
     0
   )
-  await expect(
-    viewerRunCard.getByRole('button', { name: '下一页' })
-  ).toBeVisible()
+  await expect(viewerRunCard.getByRole('button', { name: '继续' })).toHaveCount(
+    0
+  )
   await capture(viewerPage, '07-viewer-task-center-mobile')
+
+  const viewerDoneCard = viewerPage.getByTestId(`task-card-${runId}`)
+  await expect(
+    viewerDoneCard.getByText('已完成', { exact: true })
+  ).toBeVisible()
+  await expect(
+    viewerDoneCard.getByRole('button', { name: '查看任务' })
+  ).toBeVisible()
+  await expect(
+    viewerDoneCard.getByRole('button', { name: '归档' })
+  ).toHaveCount(0)
+  await capture(viewerPage, '16-viewer-done-cancelled-mobile')
+
   await viewerPage.goto(`/workspaces/${targetId}`)
   await expect(viewerPage.locator('[data-job]')).toHaveCount(6)
   await viewerPage.goto(`/workspaces/${targetId}/jobs/${targetJobs[0].id}`)
@@ -580,7 +613,6 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
     '04-viewer-input-sources-mobile',
     'section[aria-label="输入与来源"]'
   )
-  await viewerContext.close()
 
   await page.goto(`/workspaces/${targetId}`)
   await page.getByRole('button', { name: '添加', exact: true }).click()
@@ -666,4 +698,17 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
   await page.goto(`/workspaces/${targetId}`)
   await expect(page.locator('[data-job]')).toHaveCount(6)
   await capture(page, '08-failed-planning-hidden-desktop')
+
+  await viewerPage.goto(`/workspaces/${targetId}/tasks`)
+  const viewerFailedCard = viewerPage.getByTestId(
+    `task-card-${failureAccepted.run.id}`
+  )
+  await expect(
+    viewerFailedCard.getByText('失败', { exact: true })
+  ).toBeVisible()
+  await expect(
+    viewerFailedCard.getByRole('button', { name: '归档' })
+  ).toHaveCount(0)
+  await capture(viewerPage, '17-viewer-failed-mobile')
+  await viewerContext.close()
 })
