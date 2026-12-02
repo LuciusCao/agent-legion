@@ -250,6 +250,14 @@ server/app/
 | GET | `/studio-agent/tools/workspaces/{workspace_id}/runtime-models` | `get_runtime_models` | routes/studio_agent_catalog_read_tools.py |
 | GET | `/studio-agent/tools/workspaces/{workspace_id}/agent-runtimes` | `get_agent_runtimes` | routes/studio_agent_catalog_read_tools.py |
 | GET | `/studio-agent/tools/chat-sessions/{session_id}/context` | `get_chat_session_context` | routes/studio_agent_context.py |
+| GET | `/studio-agent/tools/accessible-workspaces` | `list_accessible_workspaces` | routes/studio_agent_cross_workspace_tools.py |
+| GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/workflow/active` | `get_target_active_workflow` | routes/studio_agent_cross_workspace_tools.py |
+| GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/nodes/{node_key}/code` | `get_target_node_code` | routes/studio_agent_cross_workspace_tools.py |
+| GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/jobs` | `list_target_jobs` | routes/studio_agent_cross_workspace_tools.py |
+| GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/jobs/compare` | `compare_target_jobs` | routes/studio_agent_cross_workspace_tools.py |
+| GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/jobs/{job_id}` | `get_target_job_detail` | routes/studio_agent_cross_workspace_tools.py |
+| GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/jobs/{job_id}/logs` | `get_target_node_logs` | routes/studio_agent_cross_workspace_tools.py |
+| GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/jobs/{job_id}/artifacts/{artifact_name:path}` | `read_target_artifact` | routes/studio_agent_cross_workspace_tools.py |
 | GET | `/studio-agent/tools/workspaces/{workspace_id}/workflow/draft` | `get_workflow_draft_route` | routes/studio_agent_draft_tools.py |
 | PUT | `/studio-agent/tools/workspaces/{workspace_id}/workflow/draft` | `save_workflow_draft_route` | routes/studio_agent_draft_tools.py |
 | GET | `/studio-agent/tools/chat-sessions/{session_id}/job-context` | `get_job_context` | routes/studio_agent_job_tools.py |
@@ -626,6 +634,10 @@ server/app/
 | StudioContextEdge | BaseModel | source: str, target: str | app/routes/studio_agent_context_contracts.py |
 | StudioContextWorkflow | BaseModel | workflow_key: str, version: int, nodes: list[StudioContextNode], edges: list[... | app/routes/studio_agent_context_contracts.py |
 | StudioChatContextResponse | BaseModel | workspace_id: str, selected_node_key: str | None, draft_yaml: str | None, wor... | app/routes/studio_agent_context_contracts.py |
+| StudioAgentAccessibleWorkspace | BaseModel | id: str, name: str, effective_role: Literal['viewer', 'editor', 'admin'] | app/routes/studio_agent_cross_workspace_contracts.py |
+| StudioAgentAccessibleWorkspacesResponse | BaseModel | home_workspace_id: str | None, workspaces: list[StudioAgentAccessibleWorkspace] | app/routes/studio_agent_cross_workspace_contracts.py |
+| StudioAgentTargetActiveWorkflowResponse | BaseModel | state: Literal['active', 'empty'], revision: WorkflowRevisionSummary | None, ... | app/routes/studio_agent_cross_workspace_contracts.py |
+| StudioAgentTargetJobDetail | BaseModel | job: StudioAgentJobView, nodes: list[StudioAgentJobNode], runs: list[StudioAg... | app/routes/studio_agent_cross_workspace_contracts.py |
 | StudioAgentWorkflowDraftSaveRequest | BaseModel | definition_yaml: str, base_generation: int | app/routes/studio_agent_draft_tools.py |
 | StudioAgentWorkflowDraftResponse | BaseModel | definition_yaml: str | None, updated_at: str | None, definition_hash: str | N... | app/routes/studio_agent_draft_tools.py |
 | StudioAgentJobSummaryNode | BaseModel | node_key: str, label: str, status: str, error_message: str | app/routes/studio_agent_job_tool_contracts.py |
@@ -997,7 +1009,10 @@ loader 校验、旧 snapshot、lease/no-lease PostgreSQL、declared/已知规则
   校验）、`enforce_scoped_workspace_binding`（读面：绑定 token 只读自己的
   workspace）。不经此模块的面：Worker token 鉴权（`routes/agent_workers.py` 的
   `authorize_worker`）与 Studio MCP mount（ASGI 级 scoped-token 检查，Mount 绕过
-  路由层依赖，STUDIO-AGENT-001）。
+  路由层依赖，STUDIO-AGENT-001）。显式 target 跨 workspace 只读面是独立
+  例外：`studio_agent_cross_workspace_tools` 不经过 home binding，每次按 target
+  实时检查当前用户的 viewer membership；它不注册写操作，也不改变 legacy home
+  工具绑定（STUDIO-AGENT-003，详见 studio-agent-cross-workspace-access.md）。
 - `server.app.auth.workspace_access` 负责 generic/job 路由入口；两者在 API-scope
   与绑定裁决后共用 `dependencies.require_workspace_role`，但保留各自的 403/404
   防枚举形状。`server.app.auth.skill_access` 统一 skill key/绝对路径归属与 group

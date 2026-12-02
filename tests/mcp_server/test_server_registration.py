@@ -51,6 +51,14 @@ _REGISTRATION_ORDER = [
     "read_artifact",
     "list_jobs",
     "compare_jobs",
+    "list_accessible_workspaces",
+    "get_target_active_workflow",
+    "get_target_node_code",
+    "list_target_jobs",
+    "get_target_job_detail",
+    "get_target_node_logs",
+    "read_target_artifact",
+    "compare_target_jobs",
 ]
 
 _TOOL_CONTRACTS = {
