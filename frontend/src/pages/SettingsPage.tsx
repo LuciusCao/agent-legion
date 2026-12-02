@@ -14,6 +14,7 @@ import { MaterialIcon } from '../components/MaterialIcon'
 import { BasicInfoSection } from '../components/settings/BasicInfoSection'
 import { DangerZone } from '../components/settings/DangerZone'
 import { PreviewConfigSection } from '../components/settings/PreviewConfigSection'
+import { ReleaseManifestSection } from '../components/settings/ReleaseManifestSection'
 import { WorkerTokensSection } from '../components/settings/WorkerTokensSection'
 import { ApiAccessSection } from '../components/settings/ApiAccessSection'
 import { WorkspaceWorkersSection } from '../components/settings/WorkspaceWorkersSection'
@@ -21,6 +22,7 @@ import { WorkerConsoleGuide } from '../components/settings/WorkerConsoleGuide'
 import { WorkspaceMembersSection } from '../components/settings/WorkspaceMembersSection'
 import { codePoolNodes } from '../components/codePoolNodes'
 import styles from './SettingsPage.module.css'
+import './SettingsPage.mobile.css'
 
 export function SettingsPage() {
   const { workspaceId } = useParams<{ workspaceId: string }>()
@@ -63,6 +65,7 @@ export function SettingsPage() {
   const navItems = useMemo(
     () => [
       { id: 'basic-info', label: '基础信息' },
+      { id: 'release-manifest', label: '发布清单' },
       { id: 'agent-workers', label: 'Agent 与 Worker' },
       ...(isAdmin ? [{ id: 'api-access', label: '外部对接' }] : []),
       ...(isAdmin ? [{ id: 'workspace-members', label: '成员管理' }] : []),
@@ -104,18 +107,18 @@ export function SettingsPage() {
       )}
       mainClassName="settings-main"
     >
-      <div className={styles.settingsLayout}>
-        <nav className={styles.navSidebar}>
-          <ul className={styles.navList}>
+      <div className={`${styles.settingsLayout} settings-layout`}>
+        <nav className={`${styles.navSidebar} settings-nav`}>
+          <ul className={`${styles.navList} settings-nav-list`}>
             {navItems.map((item) => (
               <li key={item.id}>
                 <button
                   type="button"
-                  className={
+                  className={`${
                     activeSection === item.id
                       ? styles.navItemActive
                       : styles.navItem
-                  }
+                  } settings-nav-item`}
                   aria-current={activeSection === item.id ? 'true' : undefined}
                   onClick={() => scrollToSection(item.id)}
                 >
@@ -126,7 +129,7 @@ export function SettingsPage() {
           </ul>
         </nav>
 
-        <div className={styles.contentArea} ref={contentRef}>
+        <div className="settings-content" ref={contentRef}>
           <BasicInfoSection
             workspaceName={workspaceName}
             workspaceDescription={workspaceDescription}
@@ -141,6 +144,11 @@ export function SettingsPage() {
             settings={settings}
             workflowDefinition={workflowDefinition}
             setSettings={setSettings}
+          />
+
+          <ReleaseManifestSection
+            workspaceId={workspaceId}
+            workflowDefinition={workflowDefinition}
           />
 
           {/* schema v62：workflow key 与 workspace id 绑定且不可变，
