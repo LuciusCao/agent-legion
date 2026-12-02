@@ -9,10 +9,11 @@ import type { WorkspaceRecord } from '../types'
  * 派生态（如当前路由对应的 workspace）由 useCurrentWorkspace 计算，
  * 不再写回任何全局 store。
  */
-export function useWorkspaces() {
+export function useWorkspaces(enabled = true) {
   return useQuery({
     queryKey: queryKeys.workspaces(),
     queryFn: async ({ signal }) => (await fetchWorkspaces(signal)).workspaces,
+    enabled,
   })
 }
 

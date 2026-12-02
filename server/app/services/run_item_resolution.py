@@ -16,6 +16,8 @@ from typing import Any
 
 from server.app.services.job_errors import InvalidOperationError, NotFoundError
 from server.app.services.run_item_client_token import item_client_token, scoped_entity_id
+from server.app.services.run_item_params import input_with_params, validate_run_item_params
+from server.app.workflows.start_run_expansion import expansion_item_title
 
 
 def create_run_response(
@@ -36,7 +38,9 @@ def create_run_response(
     }
 
 
-def resolve_run_items(job_db: Any, workspace_id: str, items: list[dict[str, Any]]) -> list[dict]:
+def resolve_run_items(
+    job_db: Any, workspace_id: str, items: list[dict[str, Any]], *, start_index: int = 0
+) -> list[dict]:
     """Resolve items into job candidates, preserving item order.
 
     Error mapping per item type is the pre-chunking contract verbatim
@@ -44,11 +48,14 @@ def resolve_run_items(job_db: Any, workspace_id: str, items: list[dict[str, Any]
     400; unknown/disabled connection key → 400). Shape errors (non-object
     items, missing ids, unsupported types, invalid ``client_token``) raise
     before any probe runs. #813: a ``client_token`` scopes the candidate's
-    ``entity_id`` (run_item_client_token) — dedup key and job id follow it;
-    the job ``input`` document stays the plain material/bundle shape.
+    ``entity_id`` (run_item_client_token) — dedup key and job id follow it.
+    Explicit generic params ride the material/bundle input document verbatim;
+    omitted params preserve the legacy two-key shape. Token identity itself
+    never enters the input.
     """
+    validate_run_item_params(items)
     material_specs: list[tuple[int, dict[str, Any]]] = []
-    bundle_specs: list[tuple[int, dict[str, Any]]] = []
+    bundle_specs: list[tuple[int, int, dict[str, Any]]] = []
     ref_specs: list[tuple[int, dict[str, Any]]] = []
     for index, item in enumerate(items):
         if not isinstance(item, dict):
@@ -64,7 +71,7 @@ def resolve_run_items(job_db: Any, workspace_id: str, items: list[dict[str, Any]
             bundle_id = str(item.get("bundle_id") or "").strip()
             if not bundle_id:
                 raise InvalidOperationError("bundle item requires bundle_id")
-            bundle_specs.append((index, item))
+            bundle_specs.append((index, index + start_index, item))
         elif item_type == "ref":
             connection_key = str(item.get("connection_key") or "").strip()
             external_id = str(item.get("external_id") or "").strip()
@@ -99,16 +106,16 @@ def _resolve_materials(
             "entity_id": scoped_entity_id(material_id, item),
             "title": str(row["filename"]),
             "stem": "",
-            "input": {"type": "material", "material_id": material_id},
+            "input": input_with_params(item, "material", material_id),
         }
 
 
 def _resolve_bundles(
-    job_db: Any, workspace_id: str, specs: list[tuple[int, dict]], resolved: dict[int, dict]
+    job_db: Any, workspace_id: str, specs: list[tuple[int, int, dict]], resolved: dict[int, dict]
 ) -> None:
-    ids = [str(item["bundle_id"]).strip() for _, item in specs]
+    ids = [str(item["bundle_id"]).strip() for _, _, item in specs]
     by_id = job_db.fetch_bundles_by_ids(workspace_id, ids)
-    for (index, item), bundle_id in zip(specs, ids, strict=True):
+    for (index, title_index, item), bundle_id in zip(specs, ids, strict=True):
         row = by_id.get(bundle_id)
         if row is None:
             raise NotFoundError(f"Material bundle not found: {bundle_id}")
@@ -121,9 +128,13 @@ def _resolve_bundles(
         resolved[index] = {
             "entity_type": "bundle",
             "entity_id": scoped_entity_id(bundle_id, item),
-            "title": str(row["name"]),
+            "title": (
+                expansion_item_title(item, title_index)
+                if "source_job_id" in item or "title" in item
+                else str(row["name"])
+            ),
             "stem": "",
-            "input": {"type": "bundle", "bundle_id": bundle_id},
+            "input": input_with_params(item, "bundle", bundle_id),
         }
 
 

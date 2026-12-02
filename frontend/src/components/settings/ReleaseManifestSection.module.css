@@ -1,0 +1,231 @@
+.hint {
+  margin: 0 0 16px;
+  color: #616161;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.summary,
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.actions {
+  justify-content: flex-end;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f0f0f0;
+  color: #43474e;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.dirtyChip {
+  background: #fff4e5;
+  color: #8a4b00;
+}
+
+.status,
+.permission {
+  margin: 8px 0 12px;
+  color: #616161;
+  font-size: 13px;
+}
+
+.permission {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f0f0f0;
+}
+
+.empty {
+  padding: 32px 16px;
+  text-align: center;
+  color: #74777f;
+}
+
+.empty h3 {
+  margin: 8px 0 4px;
+  color: #1a1c1e;
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.empty p {
+  margin: 0 0 16px;
+  font-size: 13px;
+}
+
+.groups {
+  display: grid;
+  gap: 16px;
+}
+
+.group + .group {
+  padding-top: 16px;
+  border-top: 1px solid #e0e0e0;
+}
+
+.groupTitle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+  color: #43474e;
+  font-size: 13px;
+}
+
+.groupTitle strong {
+  color: #1a1c1e;
+  font-weight: 500;
+}
+
+.groupTitle code {
+  overflow-wrap: anywhere;
+  color: #74777f;
+}
+
+.artifactList {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.artifactRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.artifactName {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: #43474e;
+}
+
+.artifactName code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: #1a1c1e;
+  font-size: 13px;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid #e0e0e0;
+}
+
+.footerSummary {
+  color: #74777f;
+  font-size: 12px;
+}
+
+.pickerLabel {
+  margin-bottom: 8px;
+  color: #43474e;
+  font-size: 12px;
+}
+
+.pickerEmpty {
+  margin: 12px 0;
+  color: #74777f;
+  font-size: 13px;
+}
+
+.artifactPicker {
+  display: grid;
+  gap: 4px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.artifactPicker :global(.MuiFormControlLabel-root).artifactOption {
+  align-items: center;
+  margin: 0;
+  padding: 4px 8px;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+}
+
+.optionLabel {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.optionLabel code {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  .toolbar,
+  .footer {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .toolbar .actions,
+  .footer .actions {
+    justify-content: flex-start;
+    width: 100%;
+  }
+
+  .toolbar .actions > *,
+  .footer .actions > * {
+    flex: 1 1 auto;
+  }
+
+  .artifactRow {
+    gap: 8px;
+    padding-left: 8px;
+  }
+
+  .artifactName {
+    align-items: flex-start;
+  }
+
+  .artifactName > svg {
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+
+  .groupTitle {
+    align-items: flex-start;
+  }
+}
