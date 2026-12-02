@@ -382,6 +382,8 @@ class StudioAgentActionRequestsService:
                 idempotency_key=self._business_key(row),
                 created_by=created_by,
             )
+            if receipt["status"] != "ready":
+                raise ConflictError("Package share copy is still in progress")
             return {
                 "package_id": int(receipt["source_package_id"]),
                 "package_manifest_hash": str(receipt["package_manifest_hash"]),

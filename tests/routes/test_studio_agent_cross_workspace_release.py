@@ -430,6 +430,78 @@ def test_share_receipt_recovery_query_failure_stays_confirming(client, job_db, m
     assert _domain_counts(job_db) == counts
 
 
+def test_share_copying_receipt_waits_for_stale_copy_reclaim(client, job_db, monkeypatch) -> None:
+    _workspaces(client)
+    package_id, _storage = _seed_package(client)
+    session, user_id = create_user(
+        client, "agent-share-copying-editor", {SOURCE: "viewer", TARGET: "editor"}
+    )
+    scoped = _scoped(client, job_db, user_id)
+    request = _create(scoped, _share_action(job_db, package_id), "share-copying-recovery").json()[
+        "request"
+    ]
+    original_claim = PackageShareQueries.claim
+
+    def crash_claim(*args, **kwargs):
+        original_claim(*args, **kwargs)
+        raise RuntimeError("simulated post-share-copy crash")
+
+    monkeypatch.setattr(PackageShareQueries, "claim", crash_claim)
+    with pytest.raises(RuntimeError, match="simulated post-share-copy crash"):
+        _confirm(session, request)
+    accepted_share = PackageShareQueries(job_db).get_by_key(
+        SOURCE, f"studio-agent-action:{request['id']}"
+    )
+    counts = _domain_counts(job_db)
+    assert accepted_share["status"] == "copying"
+    monkeypatch.setattr(PackageShareQueries, "claim", original_claim)
+    with job_db.write() as conn:
+        conn.execute(
+            "update studio_agent_action_requests"
+            " set claim_expires_at=current_timestamp - interval '1 second' where id=%s",
+            (request["id"],),
+        )
+
+    recovered = _confirm(session, request)
+
+    assert recovered.status_code == 409, recovered.text
+    current = job_db.get_studio_agent_action_request(request["id"])
+    assert current["status"] == "confirming"
+    cancelled = session.post(
+        f"/api/studio-agent/action-requests/{request['id']}/cancel",
+        json={
+            "expected_payload_hash": request["payload_hash"],
+            "expected_version": current["version"],
+        },
+    )
+    assert cancelled.status_code == 409, cancelled.text
+    assert _domain_counts(job_db) == counts
+    with job_db.write() as conn:
+        conn.execute(
+            "update package_shares"
+            " set claimed_at=current_timestamp - interval '16 minutes' where id=%s",
+            (accepted_share["id"],),
+        )
+        conn.execute(
+            "update studio_agent_action_requests"
+            " set claim_expires_at=current_timestamp - interval '1 second' where id=%s",
+            (request["id"],),
+        )
+
+    reclaimed = _confirm(session, request)
+
+    assert reclaimed.status_code == 200, reclaimed.text
+    assert reclaimed.json()["request"]["result"]["share_status"] == "ready"
+    assert reclaimed.json()["request"]["result"]["share_id"] == accepted_share["id"]
+    completed_counts = _domain_counts(job_db)
+    assert completed_counts["package_shares"] == counts["package_shares"]
+    assert completed_counts["workspace_packages"] == counts["workspace_packages"]
+    assert completed_counts["material_bundles"] == 1
+    replayed = _confirm(session, request)
+    assert replayed.status_code == 200, replayed.text
+    assert _domain_counts(job_db) == completed_counts
+
+
 def test_share_confused_deputy_and_scoped_direct_write_are_refused(client, job_db) -> None:
     _workspaces(client)
     package_id, storage = _seed_package(client)
