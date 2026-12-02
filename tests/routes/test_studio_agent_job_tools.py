@@ -619,19 +619,23 @@ def test_get_job_context_404_for_cross_workspace_session_or_job(tools_client) ->
     _seed_job(job_db, workspace_id="ws-home2", job_id="job-a", job_status="failed", nodes=[])
 
     # Session of another workspace than the token binding.
-    assert (
-        bound.get(
-            f"/api/studio-agent/tools/chat-sessions/{other_session}/job-context?job_id=job-b"
-        ).status_code
-        == 404
+    foreign_session = bound.get(
+        f"/api/studio-agent/tools/chat-sessions/{other_session}/job-context?job_id=job-b"
     )
+    unknown_session = bound.get(
+        "/api/studio-agent/tools/chat-sessions/sess-nope/job-context?job_id=job-b"
+    )
+    assert foreign_session.status_code == unknown_session.status_code == 404
+    assert foreign_session.json() == unknown_session.json() == {"detail": "Chat session not found"}
     # Job of another workspace than the session's.
-    assert (
-        bound.get(
-            f"/api/studio-agent/tools/chat-sessions/{session_id}/job-context?job_id=job-b"
-        ).status_code
-        == 404
+    foreign_job = bound.get(
+        f"/api/studio-agent/tools/chat-sessions/{session_id}/job-context?job_id=job-b"
     )
+    unknown_job = bound.get(
+        f"/api/studio-agent/tools/chat-sessions/{session_id}/job-context?job_id=job-nope"
+    )
+    assert foreign_job.status_code == unknown_job.status_code == 404
+    assert foreign_job.json() == unknown_job.json() == {"detail": "Job not found"}
     # Unknown session id.
     assert (
         bound.get(
@@ -639,3 +643,63 @@ def test_get_job_context_404_for_cross_workspace_session_or_job(tools_client) ->
         ).status_code
         == 404
     )
+
+
+@pytest.mark.parametrize("bound", [True, False], ids=["bound", "unbound"])
+def test_job_context_member_removal_hides_all_diagnosis_payloads(tools_client, bound: bool) -> None:
+    job_db = tools_client.app.state.job_db
+    workspace_id = "ws-revoked-bound" if bound else "ws-revoked-unbound"
+    _seed_workspace(job_db, workspace_id)
+    _seed_job(
+        job_db,
+        workspace_id=workspace_id,
+        job_id="job-now",
+        nodes=[("write_script", "failed", "private-current-error")],
+    )
+    _seed_run(job_db, job_id="job-now", node_key="write_script", error="private-run-error")
+    _seed_job(
+        job_db,
+        workspace_id=workspace_id,
+        job_id="job-earlier",
+        nodes=[("write_script", "failed", "private-earlier-error")],
+    )
+    _seed_run(job_db, job_id="job-earlier", node_key="write_script", error="private-earlier-error")
+    job_dir = tools_client.app.state.settings.jobs_dir / "job-now"
+    job_dir.mkdir(parents=True, exist_ok=True)
+    (job_dir / "private-artifact.json").write_text("private-artifact", encoding="utf-8")
+
+    user_id = str(job_db.create_user("job-revoked-member", password_hash=None)["id"])
+    job_db.upsert_workspace_member(workspace_id, user_id, "editor")
+    token = scoped_tokens.mint_scoped_token(
+        job_db,
+        user_id,
+        origin="run" if bound else "user",
+        workspace_id=workspace_id if bound else None,
+    )
+    scoped = tools_client.__class__(tools_client.app)
+    scoped.headers["authorization"] = f"Bearer {token}"
+    session_id = job_db.create_studio_chat_session(workspace_id, user_id, "agent-x")
+    url = (
+        f"/api/studio-agent/tools/chat-sessions/{session_id}/job-context"
+        "?job_id=job-now&node_key=write_script"
+    )
+
+    allowed = scoped.get(url)
+    assert allowed.status_code == 200, allowed.text
+    payload = allowed.json()
+    assert payload["job"]["job"]["error_summary"] == "private-current-error"
+    assert payload["job"]["runs"][0]["error_message"] == "private-run-error"
+    assert payload["job"]["artifacts"] == ["private-artifact.json"]
+    assert payload["recent_failures"][0]["error_message"] == "private-earlier-error"
+
+    job_db.upsert_workspace_member(workspace_id, user_id, "viewer")
+    assert scoped.get(url).status_code == 200
+
+    job_db.delete_workspace_member(workspace_id, user_id)
+    revoked = scoped.get(url)
+    unknown = scoped.get(
+        "/api/studio-agent/tools/chat-sessions/sess-nope/job-context?job_id=job-now"
+    )
+    assert revoked.status_code == unknown.status_code == 404
+    assert revoked.json() == unknown.json() == {"detail": "Chat session not found"}
+    assert "private-" not in revoked.text

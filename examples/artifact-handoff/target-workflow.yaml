@@ -1,0 +1,36 @@
+key: artifact-handoff-target
+label: Artifact handoff target
+nodes:
+  start:
+    type: start
+    accepted_item_types: [material]
+    run_expansion: {node: prepare, artifact: run_items.json}
+  prepare:
+    type: code
+    outputs: [run_items.json]
+    config:
+      variant_count: 3
+      variant_prefix: variant
+    config_schema:
+      type: object
+      properties:
+        variant_count:
+          type: integer
+          default: 3
+          minimum: 1
+          maximum: 9
+          description: Number of parameter variants generated for each source job
+        variant_prefix:
+          type: string
+          default: variant
+          description: Prefix used in each generated variant label
+        invalid_descriptor:
+          type: boolean
+          default: false
+          description: Fail the planning node to test failure visibility and rerun handling
+  consume:
+    type: code
+    outputs: [output.json]
+edges:
+  - {from: start, to: prepare}
+  - {from: start, to: consume}

@@ -8,11 +8,16 @@ import pytest
 from server.app.jobs import JobQueries
 from server.app.services.job_packages import (
     JobPackageResult,
-    JobPackageService,
     WorkspacePackageLockedError,
 )
 from server.app.settings import Settings
 from server.app.storage_paths import resolve_job_dir
+from tests.fakes.storage import FakeObjectStorage
+from tests.services.artifact_release.release_package_helpers import (
+    make_service,
+    set_manifest,
+    snapshot,
+)
 
 
 def _create_settings(tmp_path: Path, database_url: str) -> Settings:
@@ -53,9 +58,13 @@ def _create_job(
         f"Job {source_id}",
         ["extract_question"],
         workspace_id=workspace_id,
+        workflow_revision_id=f"revision-{workspace_id}",
+        workflow_definition_hash="frozen-hash",
+        workflow_definition_snapshot_json=snapshot(["question_context.json"]),
     )
     if status != "queued":
         job_db.update_job_status(job["id"], status)
+    set_manifest(job_db, workspace_id, ["question_context.json"])
     return job
 
 
@@ -71,7 +80,7 @@ def test_package_returns_ordered_results_with_reason_codes(
     job_db: JobQueries, tmp_path: Path
 ) -> None:
     settings = _create_settings(tmp_path, str(job_db.dsn_identity))
-    service = JobPackageService(job_db, settings)
+    service = make_service(job_db, settings, FakeObjectStorage())
 
     workspace_id = "pkg-ws"
     completed_a = _create_job(job_db, workspace_id, "Q100", status="completed")
@@ -124,7 +133,7 @@ def test_package_returns_ordered_results_with_reason_codes(
 
 def test_package_requires_at_least_one_eligible_job(job_db: JobQueries, tmp_path: Path) -> None:
     settings = _create_settings(tmp_path, str(job_db.dsn_identity))
-    service = JobPackageService(job_db, settings)
+    service = make_service(job_db, settings, FakeObjectStorage())
 
     workspace_id = "empty-pkg-ws"
     incomplete = _create_job(job_db, workspace_id, "Q200", status="queued")
@@ -144,7 +153,7 @@ def test_package_creates_workspace_package_record_and_marks_jobs_packed(
     job_db: JobQueries, tmp_path: Path
 ) -> None:
     settings = _create_settings(tmp_path, str(job_db.dsn_identity))
-    service = JobPackageService(job_db, settings)
+    service = make_service(job_db, settings, FakeObjectStorage())
 
     workspace_id = "pkg-ws-record"
     completed_a = _create_job(job_db, workspace_id, "Q300", status="completed")
@@ -170,9 +179,30 @@ def test_package_creates_workspace_package_record_and_marks_jobs_packed(
     assert job_db.get_job(completed_b["id"])["packed"] == 1
 
 
+def test_package_preserves_source_and_unlisted_files(job_db: JobQueries, tmp_path: Path) -> None:
+    settings = _create_settings(tmp_path, str(job_db.dsn_identity))
+    service = make_service(job_db, settings, FakeObjectStorage())
+    completed = _create_job(job_db, "pkg-ws-preserve", "Q325", status="completed")
+    _write_artifact(completed, settings)
+    job_dir = resolve_job_dir(completed, settings.jobs_dir)
+    job_dir.mkdir(parents=True, exist_ok=True)
+    preserved = {
+        "source.mp4": b"\x00source-video\xff",
+        "source_input.json": b'{"keep":"input"}',
+        "intermediate.tmp": b"keep intermediate",
+    }
+    for name, content in preserved.items():
+        (job_dir / name).write_bytes(content)
+
+    response = service.package("pkg-ws-preserve", [completed["id"]])
+
+    assert response["succeeded_count"] == 1
+    assert {name: (job_dir / name).read_bytes() for name in preserved} == preserved
+
+
 def test_clear_packed_status_keeps_package_history(job_db: JobQueries, tmp_path: Path) -> None:
     settings = _create_settings(tmp_path, str(job_db.dsn_identity))
-    service = JobPackageService(job_db, settings)
+    service = make_service(job_db, settings, FakeObjectStorage())
 
     workspace_id = "pkg-ws-clear-status"
     completed = _create_job(job_db, workspace_id, "Q350", status="completed")
@@ -198,7 +228,7 @@ def test_clear_packed_status_rejects_jobs_outside_workspace(
     job_db: JobQueries, tmp_path: Path
 ) -> None:
     settings = _create_settings(tmp_path, str(job_db.dsn_identity))
-    service = JobPackageService(job_db, settings)
+    service = make_service(job_db, settings, FakeObjectStorage())
     job = _create_job(job_db, "other-workspace", "Q351", status="completed")
     job_db.set_jobs_packed([job["id"]], packed=1)
 
@@ -213,7 +243,7 @@ def test_clear_packed_status_rejects_jobs_outside_workspace(
 
 def test_workspace_package_lifecycle_respects_locked(job_db: JobQueries, tmp_path: Path) -> None:
     settings = _create_settings(tmp_path, str(job_db.dsn_identity))
-    service = JobPackageService(job_db, settings)
+    service = make_service(job_db, settings, FakeObjectStorage())
 
     workspace_id = "pkg-ws-lifecycle"
     completed = _create_job(job_db, workspace_id, "Q400", status="completed")
@@ -235,7 +265,7 @@ def test_workspace_package_lifecycle_respects_locked(job_db: JobQueries, tmp_pat
 
 def test_rerun_resets_packed_flag(job_db: JobQueries, tmp_path: Path) -> None:
     settings = _create_settings(tmp_path, str(job_db.dsn_identity))
-    service = JobPackageService(job_db, settings)
+    service = make_service(job_db, settings, FakeObjectStorage())
 
     workspace_id = "pkg-ws-rerun"
     completed = _create_job(job_db, workspace_id, "Q500", status="completed")

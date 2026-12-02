@@ -17,11 +17,11 @@ fn inner() -> Vec<String> {
 #[test]
 fn bwrap_argv_selective_binds_plus_write_binds() {
     let rw = vec![
-        PathBuf::from("/job/dir"),
-        PathBuf::from("/job/dir/session"),
+        PathBuf::from("/tmp/pytest/job"),
+        PathBuf::from("/tmp/pytest/job/session"),
         PathBuf::from("/tmp"),
     ];
-    let ro = vec![PathBuf::from("/skill/dir")];
+    let ro = vec![PathBuf::from("/tmp/pytest/cache")];
     let argv = bwrap_argv(&ro, &rw, &inner(), false);
     let joined = argv.join(" ");
     assert!(joined.contains("--die-with-parent"));
@@ -35,8 +35,8 @@ fn bwrap_argv_selective_binds_plus_write_binds() {
     assert!(joined.contains("--ro-bind /usr /usr"));
     assert!(joined.contains("--ro-bind /etc /etc"));
     // Read-only roots are bound read-only, never read-write.
-    assert!(joined.contains("--ro-bind /skill/dir /skill/dir"));
-    assert!(!joined.contains("--bind /skill/dir"));
+    assert!(joined.contains("--ro-bind /tmp/pytest/cache /tmp/pytest/cache"));
+    assert!(!joined.contains("--bind /tmp/pytest/cache"));
     // #922 R-1 / #715: private pid namespace (the mounted /proc is the
     // sandbox's own) and, by default, a private network namespace.
     assert!(joined.contains("--unshare-pid"));
@@ -51,12 +51,14 @@ fn bwrap_argv_selective_binds_plus_write_binds() {
     );
     // /tmp is the tmpfs, never a bind.
     assert!(
-        !joined.contains("--bind /tmp"),
+        !joined.contains("--bind /tmp "),
         "unexpected /tmp bind: {joined}"
     );
-    assert!(joined.contains("--bind /job/dir /job/dir"));
-    assert!(joined.contains("--bind /job/dir/session /job/dir/session"));
-    // tmpfs must precede the binds (later mounts win).
+    assert!(joined.contains("--bind /tmp/pytest/job /tmp/pytest/job"));
+    assert!(joined.contains("--bind /tmp/pytest/job/session /tmp/pytest/job/session"));
+    // tmpfs must precede both read-only and read-write nested roots.
+    let cache_bind = joined.find("--ro-bind /tmp/pytest/cache").unwrap();
+    assert!(joined.find("--tmpfs /tmp").unwrap() < cache_bind);
     assert!(
         argv.iter().position(|a| a == "--tmpfs").unwrap()
             < argv.iter().position(|a| a == "--bind").unwrap()

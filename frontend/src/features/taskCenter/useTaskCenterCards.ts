@@ -5,6 +5,7 @@ import {
   type TaskCardModel,
 } from './taskCardModel'
 import { useActiveRunBatches, useRunBatchWaterfall } from './useRunBatches'
+import { isLiveTaskCardStatus } from './taskCardStatus'
 import {
   useActiveJobBatchOps,
   useJobBatchOpWaterfall,
@@ -22,12 +23,8 @@ const timeMs = (iso: string | null): number => (iso ? Date.parse(iso) || 0 : 0)
 /** active 混排（M44 裁决）：进行中/已暂停按发起时间倒序在前，排队按提交
  * 顺序（升序）在后。 */
 export function sortActiveCards(cards: TaskCardModel[]): TaskCardModel[] {
-  const live = cards.filter(
-    (card) => card.status === 'running' || card.status === 'paused'
-  )
-  const queued = cards.filter(
-    (card) => card.status !== 'running' && card.status !== 'paused'
-  )
+  const live = cards.filter((card) => isLiveTaskCardStatus(card.status))
+  const queued = cards.filter((card) => !isLiveTaskCardStatus(card.status))
   live.sort((a, b) => timeMs(b.startedAt) - timeMs(a.startedAt))
   queued.sort((a, b) => timeMs(a.startedAt) - timeMs(b.startedAt))
   return [...live, ...queued]

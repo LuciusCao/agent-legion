@@ -1493,7 +1493,7 @@ invariants:
         gate: quick
 
   - id: DB-JOB-STATUS-COUNTS-001
-    statement: "workspace_job_status_counts is the compact base for count_jobs_by_status (event aggregator flush, job list snapshot, intake/deletion broadcasts); a group-by over the workspace's whole jobs slice is O(workspace jobs) per call and does not scale to 200k-job workspaces. Triggers on jobs are STATEMENT-LEVEL with transition tables (three single-event AFTER INSERT/UPDATE/DELETE triggers per family): they aggregate each statement's net (workspace_id, status) change. Since v82 (#659), every firing first appends that net change to workspace_job_status_count_deltas, then uses pg_try_advisory_xact_lock to elect an opportunistic folder. A loser returns without waiting or touching shared base-counter rows; a winner atomically claims visible deltas with DELETE ... RETURNING and folds them into the base table. The read sums base + pending deltas in one MVCC snapshot, so it is exact before and after a fold commit and introduces no jobs-row × advisory-lock wait cycle. A later writer folds any committed tail. The v36 backfill rebuilds the base from jobs and is idempotent. The read path preserves the legacy queued → pending merge and omits zero-count statuses, so results are identical to the group-by it replaced."
+    statement: "workspace_job_status_counts is the compact base for count_jobs_by_status (event aggregator flush, job list snapshot, intake/deletion broadcasts); a group-by over the workspace's whole jobs slice is O(workspace jobs) per call and does not scale to 200k-job workspaces. Triggers on jobs are STATEMENT-LEVEL with transition tables (three single-event AFTER INSERT/UPDATE/DELETE triggers per family): they aggregate each statement's net (workspace_id, status) change. Since v82 (#659), every firing first appends that net change to workspace_job_status_count_deltas, then uses pg_try_advisory_xact_lock to elect an opportunistic folder. A loser returns without waiting or touching shared base-counter rows; a winner atomically claims visible deltas with DELETE ... RETURNING and folds them into the base table. The read sums base + pending deltas in one MVCC snapshot, so it is exact before and after a fold commit and introduces no jobs-row × advisory-lock wait cycle. A later writer folds any committed tail. The v36 backfill rebuilds the base from jobs and is idempotent. The read path preserves the legacy queued → pending merge and omits zero-count statuses. Ordinary user surfaces subtract run_expansion_planning jobs in the same MVCC snapshot as the compact base+delta read, never via a workspace-wide group-by; the internal complement restores the raw scheduler/feeder backlog, while workspaces without planning jobs retain results identical to the original group-by."
     owner: jobs
     risk: high
     evidence:
@@ -1505,7 +1505,7 @@ invariants:
         gate: quick
 
   - id: DB-JOB-NODE-STATUS-COUNTS-001
-    statement: "workspace_job_node_status_counts is the compact base for count_workspace_job_nodes_by_status (the workspace DAG endpoint); a join+group-by over job_nodes ⋈ jobs is O(workspace job_nodes) per call and does not scale to large workspaces (issue #121). Triggers keep the counters transactionally in sync across every write path: per-row on job_nodes (insert/delete/update of status, node_key, job_id, deriving workspace_id from the parent jobs row), BEFORE DELETE on jobs (the cascaded job_nodes deletes afterwards find no parent and skip; a workspace cascade skips entirely), and AFTER UPDATE OF workspace_id on jobs (re-key moves every node count). Since v88 (#690) every one of them writes only through bump_job_node_status_counts, which applies v82's protocol: pg_try_advisory_xact_lock(88, ws) elects the one transaction that alone writes the workspace's base rows until it ends (folding the committed delta tail with DELETE ... RETURNING first), while every other writer appends an insert-only row to workspace_job_node_status_count_deltas without waiting. No acquisition in the family blocks, so it adds no wait-for edge (no counter-row AB-BA ring, no row-lock × advisory ring, no lock order to keep against the job family's classes 82/83). bump_job_node_status_counts lives only in the v88 migration SQL so a schema-file replay cannot restore the blocking body. The read sums base + pending deltas in one MVCC snapshot and omits zero totals, so results are identical to the group-by it replaced. The v56 backfill rebuilds the base from job_nodes ⋈ jobs and is idempotent."
+    statement: "workspace_job_node_status_counts is the compact base for count_workspace_job_nodes_by_status (the workspace DAG endpoint); a join+group-by over job_nodes ⋈ jobs is O(workspace job_nodes) per call and does not scale to large workspaces (issue #121). Triggers keep the counters transactionally in sync across every write path: per-row on job_nodes (insert/delete/update of status, node_key, job_id, deriving workspace_id from the parent jobs row), BEFORE DELETE on jobs (the cascaded job_nodes deletes afterwards find no parent and skip; a workspace cascade skips entirely), and AFTER UPDATE OF workspace_id on jobs (re-key moves every node count). Since v88 (#690) every one of them writes only through bump_job_node_status_counts, which applies v82's protocol: pg_try_advisory_xact_lock(88, ws) elects the one transaction that alone writes the workspace's base rows until it ends (folding the committed delta tail with DELETE ... RETURNING first), while every other writer appends an insert-only row to workspace_job_node_status_count_deltas without waiting. No acquisition in the family blocks, so it adds no wait-for edge (no counter-row AB-BA ring, no row-lock × advisory ring, no lock order to keep against the job family's classes 82/83). bump_job_node_status_counts lives only in the v88 migration SQL so a schema-file replay cannot restore the blocking body. The read sums base + pending deltas in one MVCC snapshot and omits zero totals; the public DAG projection subtracts run_expansion_planning nodes in that same snapshot rather than scanning the whole workspace, while workspaces without planning jobs retain results identical to the original group-by. The v56 backfill rebuilds the base from job_nodes ⋈ jobs and is idempotent."
     owner: jobs
     risk: high
     evidence:
@@ -1631,6 +1631,33 @@ invariants:
         gate: quick
       - kind: integration
         target: tests/services/test_run_payload.py
+        gate: quick
+
+  - id: RUN-EXPANSION-001
+    statement: "Generic run expansion (#1565) reuses run_batches rather than adding a RunPlan entity: a start-only run_expansion {node,artifact} declaration accepts exactly one verified package-share manifest, an internal until_node planning job uses the same frozen revision/config/code, and only bounded source_job_id+params descriptors with an optional display-only Unicode title (non-empty, <=200 chars, no Cc controls; generic source-short-id/global-item-index fallback preserved across every 500-item feeder chunk) may enter awaiting_confirmation before the existing resume/500-chunk feeder creates real jobs. Titles freeze identically into preview and jobs.title, are covered by planning_content_hash, and never enter client_token/job identity/dedup/params/storage paths or rewrite historical jobs. Planning runs are excluded by the SQL predicate before ordinary run-list ordering/limits, so internal rows cannot displace older visible runs and internal callers must opt into include_internal=True; planning jobs are likewise excluded from user Jobs lists/snapshots/facets/counts/event patches, failed-node-runs/Studio recent-failures/DAG node counts and rerun-by-failure initial/streaming pages, and rejected by direct read/mutation surfaces, while scheduler/feeder retain explicit internal reads. Only an originally empty id selection without a filter means all visible failures; explicit ids/filter selections that become empty after visibility filtering are no-ops and never freeze planning ids into async operations. A member-readable runtime projection exposes only the expansion declaration, node label and secret-free form schema; item preview exposes planning_content_hash without the internal spec. Exact artifact hash, share/source/material consistency, non-secret params, opaque deterministic client tokens, CAS operator intent, durable retry backoff and crash-safe lineage revalidation are mandatory. Any post-commit expansion creation/lineage failure preserves the cursor and fails the batch for dedup+lineage replay instead of record-and-skip completion. run_item_sources is immutable audit lineage and input-sources responses never expose storage keys or expand scoped-token side effects."
+    owner: workspace-executor
+    risk: high
+    evidence:
+      - kind: contract
+        target: tests/services/run_expansion/test_run_item_descriptors.py
+        gate: quick
+      - kind: integration
+        target: tests/services/run_expansion/test_run_expansion_lifecycle.py
+        gate: quick
+      - kind: integration
+        target: tests/services/run_expansion/test_run_expansion_scale.py
+        gate: quick
+      - kind: integration
+        target: tests/services/run_expansion/test_run_expansion_code_e2e.py
+        gate: quick
+      - kind: integration
+        target: tests/services/run_expansion/test_run_expansion_task_center.py
+        gate: quick
+      - kind: integration
+        target: tests/routes/run_expansion/test_run_expansion_api.py
+        gate: quick
+      - kind: integration
+        target: tests/db/run_expansion/test_run_expansion_migration.py
         gate: quick
 
   - id: EXEC-ARTIFACT-STORE-001
@@ -1957,3 +1984,79 @@ invariants:
       - kind: integration
         target: tests/full/test_shared_resource_worker_e2e.py
         gate: full
+
+  - id: DB-RELEASE-MANIFEST-001
+    statement: "A workspace release manifest is an append-only history of canonical artifact-name arrays with per-revision content hashes, never a live projection of node outputs or the active workflow revision. New workspaces use the implicit empty revision 0; schema v108 backfills only pre-existing workspaces once from the three legacy generic package files plus the then-active revision's declared outputs. Both v108 and PUT validate downloadable names, canonicalize valid aliases before set/hash, and reject non-downloadable inputs; a non-downloadable stored output fails the whole migration with workspace/name context instead of entering immutable history. The greatest stored revision is current; updates validate expected_revision under the workspace write lock and append rather than mutate, stale writes receive the current manifest, and unchanged content does not append. Database triggers reject historical UPDATE/DELETE while preserving workspace cascade deletion. Reads require workspace membership and writes require editor/admin with scoped-token side effects refused. Service persistence stays behind the JobQueries adjunct."
+    owner: jobs
+    risk: high
+    evidence:
+      - kind: integration
+        target: tests/db/artifact_release/test_release_manifest_migration.py
+        gate: quick
+      - kind: integration
+        target: tests/services/artifact_release/test_manifest.py
+        gate: quick
+      - kind: integration
+        target: tests/routes/artifact_release/test_manifest_api.py
+        gate: quick
+      - kind: integration
+        target: tests/db/test_schema_upgrade_parity.py
+        gate: quick
+
+
+  - id: DB-RELEASE-PACKAGE-001
+    statement: "Schema v109 release packages freeze the concrete job IDs, exact release-manifest revision/hash, each job's frozen workflow revision and exact source artifact identity at acceptance, bound to an idempotency key and request hash. Before intent insertion, source jobs and artifact rows are rechecked under globally ordered job-mutation locks in the same transaction; any generation, revision, status or manifest-row drift rejects the whole acceptance with a retryable conflict, so an old revision cannot be frozen with new artifacts. Package jobs are all-or-nothing: missing, ambiguous, unreadable, hash-mismatched or unavailable sources produce explicit per-job failures, never warning-only skips. Every accepted item owns a package-namespaced raw (never gzip) object-storage snapshot with one raw SHA256/size vocabulary; ZIP is only a rebuildable cache of that manifest and those snapshots; a per-package cross-process FileLock covers initial finalization and cache rebuild state reads, unique temporary ZIP generation/replace, building/token and post-write revalidation, and cancel/fail/delete cleanup (including operation-terminal get/list reconciliation, which must reread after locked cleanup), so waiting lifecycle operations cannot resurrect a deleted package and a failed builder cannot unlink another builder's file. Only the final chunk finalizes and synchronizes final per-job ZIP outcomes to operation results before counts and advance, all under that lock; non-package completion performs no package lookup or lock, and an immutable operation without a package id fails closed before advance; immutable feeder failure writes operation failed inside that lock after rereading the latest operation state, non-package and legacy/no-ID failures retain direct terminal containment, completed operations retain successful output and cancelled operations retain cancel cleanup; post-finalize failure cleanup rereads the bound operation under that lock: a committed completed operation retains ready/output/ZIP for replay without rebuilding, while every non-completed failure has ready/share/download revoked and output/ZIP cleared, including ready-record reconciliation. Every immutable download resolution, whether cache-hit or rebuild, performs that fresh-operation reconciliation under the same lock before returning bytes; synchronous packages without an operation retain their semantics. Accepted cancel clears output/ZIP and wins over any pre-advance ready, while completed operations reject cancel without changing ready. At least one complete successful job is required for ready_with_failures, zero successes means failed, and cancelled packages cannot be downloaded or shared. Sync and async paths consume the same frozen intents and replay-safe build lease, never re-resolve live configuration or eligibility; retries create new package/item IDs. Source jobs and artifacts remain read-only, source reruns cannot alter history, and legacy ZIP rows receive no synthetic content and cannot be shared. Pre-upgrade operations with empty params and their retry-failed operations retain legacy eligibility/ZIP semantics; only that historical empty-params shape enters the compatibility path, while new dispatch always carries package_id and an empty release manifest still fails immutably without a legacy ZIP bypass. Package item keys participate in object-GC liveness and age-gated orphan collection."
+    owner: jobs
+    risk: high
+    evidence:
+      - kind: integration
+        target: tests/db/artifact_release/test_release_package_migration.py
+        gate: quick
+      - kind: integration
+        target: tests/services/artifact_release/test_release_package_build.py
+        gate: quick
+      - kind: failure_injection
+        target: tests/services/artifact_release/test_release_package_failures.py
+        gate: quick
+      - kind: integration
+        target: tests/services/artifact_release/test_release_package_async.py
+        gate: quick
+      - kind: failure_injection
+        target: tests/services/artifact_release/test_release_package_races.py
+        gate: quick
+      - kind: integration
+        target: tests/routes/artifact_release/test_release_package_api.py
+        gate: quick
+      - kind: integration
+        target: tests/services/test_job_package_service.py
+        gate: quick
+      - kind: integration
+        target: tests/services/test_workspace_job_control_flow.py
+        gate: quick
+      - kind: integration
+        target: tests/db/test_schema_upgrade_parity.py
+        gate: quick
+
+  - id: DB-PACKAGE-SHARE-001
+    statement: "Schema v110 package Share copies only ready immutable package-owned raw snapshots into ordinary target materials, with source-read plus target-editor authorization and no Shared Resource tables, grants or run-item types. Idempotency keys bind the exact source package manifest, target and actor; one claimed generation stages uploading intents before object I/O, verified conditional copies and JSON writes stay outside DB transactions. Before object I/O, Share reuses the release-package records reconcile for fresh operation state; the final active-copying publication holds the same per-package FileLock as cancel/fail/delete and feeder failure-status commits before starting its transaction, then locks the source package FOR UPDATE, rechecks ready status, manifest hash and bound operation availability (failed/cancelled rejected, synchronous packages without an operation unchanged), then publishes hash-deduped ready materials, one ordinary bundle per source job, a JSON manifest material, generic material provenance and the immutable ready receipt. Copy/hash/size/ETag or publication failure exposes no consumable partial bundle; retries use fresh generations and single-use target keys, cleanup deletes only unreferenced attempt objects, and uncertain commit outcomes preserve committed ready rows. Same-key ready receipts never revive deleted targets; a new key explicitly creates a new share. Source jobs/packages remain deletion-independent audit identities, target material provenance and public failures expose no storage keys or ETags, machine tokens remain off-allowlist, every source-job bundle enforces MAX_BUNDLE_MEMBERS before object I/O, and large packages use batched source/item reads and set-based material-intent drop/insert/lookup without ZIP rebuilding, per-job SQL or per-intent SQL."
+    owner: jobs
+    risk: high
+    evidence:
+      - kind: integration
+        target: tests/db/package_shares/test_package_share_migration.py
+        gate: quick
+      - kind: integration
+        target: tests/services/package_shares/test_share_publication.py
+        gate: quick
+      - kind: failure_injection
+        target: tests/services/package_shares/test_share_failures.py
+        gate: quick
+      - kind: integration
+        target: tests/services/package_shares/test_share_scale.py
+        gate: quick
+      - kind: integration
+        target: tests/routes/package_shares/test_package_share_api.py
+        gate: quick
+      - kind: integration
+        target: tests/db/test_schema_upgrade_parity.py
+        gate: quick

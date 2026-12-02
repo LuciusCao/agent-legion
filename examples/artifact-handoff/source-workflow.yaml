@@ -1,0 +1,11 @@
+key: artifact-handoff-source
+label: Artifact handoff source
+nodes:
+  start:
+    type: start
+    accepted_item_types: [text]
+  produce:
+    type: code
+    outputs: [source_result.json]
+edges:
+  - {from: start, to: produce}

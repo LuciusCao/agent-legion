@@ -88,10 +88,13 @@ class RunQueriesMixin(SharedResourceJobPinQueriesMixin, RunQueueQueriesMixin):
             row = conn.execute("select * from runs where id=%s", (run_id,)).fetchone()
         return dict(row) if row else None
 
-    def list_runs(self, workspace_id: str, limit: int = 100) -> list[dict[str, Any]]:
+    def list_runs(
+        self, workspace_id: str, limit: int = 100, *, include_internal: bool = False
+    ) -> list[dict[str, Any]]:
+        visible = "" if include_internal else " and source_kind<>'run_expansion_planning'"
         with self._connect_read() as conn:
             rows = conn.execute(
-                "select * from runs where workspace_id=%s"
+                f"select * from runs where workspace_id=%s{visible}"
                 " order by created_at desc, id desc limit %s",
                 (workspace_id, limit),
             ).fetchall()

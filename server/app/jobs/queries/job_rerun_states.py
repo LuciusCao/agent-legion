@@ -13,6 +13,7 @@ from typing import Any
 
 from server.app.jobs.queries.connection import ConnectionQueriesMixin
 from server.app.jobs.queries.job_bulk_sql import id_chunks
+from server.app.jobs.queries.job_visibility import USER_VISIBLE_JOB_CLAUSE
 
 
 class JobRerunStateQueriesMixin(ConnectionQueriesMixin):
@@ -34,7 +35,8 @@ class JobRerunStateQueriesMixin(ConnectionQueriesMixin):
         for chunk in id_chunks(job_ids):
             sql = (
                 "select id, workspace_id, status, workflow_definition_snapshot_json"
-                f" from jobs where id in ({','.join('%s' for _ in chunk)})"
+                f" from jobs where jobs.id in ({','.join('%s' for _ in chunk)})"
+                f" and {USER_VISIBLE_JOB_CLAUSE}"
             )
             with self._connect_read() as conn:
                 rows = conn.execute(sql, chunk).fetchall()
