@@ -9243,6 +9243,8 @@ export interface components {
       items: components['schemas']['RunExpansionItemRecord'][]
       /** Next Cursor */
       next_cursor?: number | null
+      /** Planning Content Hash */
+      planning_content_hash: string
       /** Total */
       total: number
     }
