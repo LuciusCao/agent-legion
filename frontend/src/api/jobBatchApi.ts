@@ -6,7 +6,6 @@ import type {
   BatchJobMutationResult,
   BatchRunToRequest,
   JobBatchRerunRequest,
-  WorkspacePackageResult,
 } from '../types/jobTypes'
 
 // 大选择（> AGENT_LEGION_BATCH_OPS_ASYNC_THRESHOLD，默认 1000）时这些端点
@@ -57,19 +56,8 @@ export async function batchRerunJobs(
   )
 }
 
-export async function packageJobs(
-  workspaceId: string,
-  target: BatchJobTarget
-): Promise<BatchOpMaybeAccepted<WorkspacePackageResult>> {
-  return api<BatchOpMaybeAccepted<WorkspacePackageResult>>(
-    `/api/workspaces/${encodeURIComponent(workspaceId)}/jobs/package`,
-    {
-      method: 'POST',
-      body: JSON.stringify(targetBody(target)),
-      timeoutMs: BULK_REQUEST_TIMEOUT,
-    }
-  )
-}
+export { packageJobs } from './packageJobs'
+export type { PackageJobsOptions } from './packageJobs'
 
 export async function batchDeleteJobs(
   workspaceId: string,

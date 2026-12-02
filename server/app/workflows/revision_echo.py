@@ -56,7 +56,11 @@ def definition_to_yaml(definition: WorkflowDefinition) -> str:
         raw_node["type"] = node.node_type
         if node.node_type == "start":
             raw_node["accepted_item_types"] = list(node.accepted_item_types)
-            if node.text_input is not None:
+            if node.run_expansion is not None:
+                raw_node["run_expansion"] = asdict(node.run_expansion)
+            if node.text_input is not None and (
+                node.text_input.label or node.text_input.filename or node.text_input.template
+            ):
                 raw_node["text_input"] = text_input_payload(node.text_input)
         if node.node_type not in ("start", "approval"):
             raw_node["capability"] = node.capability

@@ -267,11 +267,10 @@ def test_text_batch_failure_rolls_back_every_material(
     def execute(conn, sql, params=None):
         nonlocal calls
         result = original_execute(conn, sql, params)
-        # Publication inserts (ready rows) — intent staging inserts precede the PUTs.
+        # The set-based ready INSERT is one atomic publication statement.
         if failure == "database" and sql.startswith("insert into materials") and "'ready'" in sql:
             calls += 1
-            if calls == 2:
-                raise RuntimeError("second row failed")
+            raise RuntimeError("batch insert failed")
         return result
 
     monkeypatch.setattr(storage, "put_object", put)
@@ -286,7 +285,7 @@ def test_text_batch_failure_rolls_back_every_material(
             workspace_id,
             [{"type": "text", "content": "A"}, {"type": "text", "content": "B"}],
         )
-    assert calls == 2
+    assert calls == (2 if failure == "put" else 1)
     assert _materials(client, workspace_id) == before
     assert storage.objects == {}
     assert client.get(f"/api/workspaces/{workspace_id}/runs").json()["runs"] == []

@@ -1,0 +1,139 @@
+.preview {
+  border: 1px solid #e3e8ef;
+  border-radius: 8px;
+  background: #fafbfc;
+  padding: 10px 12px;
+  display: grid;
+  gap: 10px;
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: #43474e;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.hash {
+  color: #6b7077;
+  font:
+    11px/1.4 ui-monospace,
+    monospace;
+  overflow-wrap: anywhere;
+}
+
+.items {
+  display: grid;
+  gap: 8px;
+}
+
+.item {
+  background: #fff;
+  border: 1px solid #e8ebef;
+  border-radius: 6px;
+  padding: 8px 10px;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.itemMeta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: #5f6368;
+  font-size: 12px;
+}
+
+.position {
+  color: #1976d2;
+  font-weight: 600;
+}
+
+.title {
+  min-width: 0;
+  color: #30343a;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.sourceJob {
+  color: #6b7077;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.params {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: #f4f6f8;
+  color: #34383d;
+  font:
+    11px/1.5 ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.pagerButton {
+  min-height: 30px;
+  padding: 3px 10px;
+  border: 1px solid #d4dbe3;
+  border-radius: 5px;
+  background: #fff;
+  color: #1976d2;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+
+.pagerButton:disabled {
+  color: #9aa1a9;
+  background: #f5f6f7;
+  cursor: default;
+}
+
+.status,
+.error {
+  margin: 0;
+  color: #5f6368;
+  font-size: 12px;
+}
+
+.error {
+  color: #b3261e;
+}
+
+@media (max-width: 700px) {
+  .preview {
+    padding: 9px;
+  }
+
+  .heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .pager {
+    justify-content: space-between;
+  }
+
+  .pagerButton {
+    flex: 1;
+    min-height: 36px;
+  }
+}

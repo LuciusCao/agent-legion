@@ -1,31 +1,25 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from server.app.jobs import JobQueries
-from server.app.services.job_selection_resolver import (
-    EmptyJobSelectionError,
-    resolve_batch_selection,
+from server.app.services.release_package_build import (
+    ReleasePackageBuildService,
+    job_result,
+    package_output,
 )
-from server.app.services.workspace_package_artifacts import workspace_artifact_names
-from server.app.services.workspace_package_clear_packed import (
-    WorkspacePackageClearPackedMixin,
-)
-from server.app.services.workspace_package_contracts import (
-    JobPackageItemResult,
-    JobPackageResult,
-)
-from server.app.services.workspace_package_create import (
-    WORKSPACE_PACKAGE_FILES,
-    create_workspace_package,
-)
+from server.app.services.release_package_dispatch import ReleasePackageDispatchService
+from server.app.services.release_package_intake import ReleasePackageIntakeService
+from server.app.services.release_package_objects import ReleasePackageObjectService
+from server.app.services.release_package_records import ReleasePackageRecordService
+from server.app.services.workspace_package_clear_packed import WorkspacePackageClearPackedMixin
+from server.app.services.workspace_package_contracts import JobPackageResult
 from server.app.services.workspace_package_lifecycle import (
     WorkspacePackageLifecycleMixin,
     WorkspacePackageLockedError,  # noqa: F401
     WorkspacePackageNotFoundError,  # noqa: F401
 )
 from server.app.settings import Settings
-from server.app.storage_paths import make_data_relative, resolve_job_dir
 
 
 class JobPackageService(WorkspacePackageClearPackedMixin, WorkspacePackageLifecycleMixin):
@@ -33,123 +27,133 @@ class JobPackageService(WorkspacePackageClearPackedMixin, WorkspacePackageLifecy
         self.job_db = job_db
         self.settings = settings
         self.object_store = object_store
+        self.intake = ReleasePackageIntakeService(job_db, settings, object_store)
+        self.objects = ReleasePackageObjectService(settings, object_store)
+        self.builder = ReleasePackageBuildService(job_db, settings, self.objects)
+        self.dispatcher = ReleasePackageDispatchService(job_db, self.builder)
+        self.records = ReleasePackageRecordService(job_db, self.builder)
 
     def list_workspace_packages(self, workspace_id: str, limit: int = 10) -> list[dict[str, Any]]:
-        return self.job_db.list_workspace_packages(workspace_id, limit=limit)
+        return self.records.list(workspace_id, limit)
 
-    def check_package_eligibility(
-        self, workspace_id: str, ids: list[str]
-    ) -> tuple[list[JobPackageItemResult], list[dict[str, Any]]]:
-        """Per-job eligibility verdicts + the eligible job rows (deduped).
-
-        Shared by the sync ``package`` path and the #946 async feeder's
-        per-chunk eligibility marking; verdicts are identical in both.
-        """
-        results: list[JobPackageItemResult] = []
-        eligible_jobs: list[dict[str, Any]] = []
-        seen: set[str] = set()
-
-        for job_id in ids:
-            normalized = job_id.strip()
-            if not normalized or normalized in seen:
-                continue
-            seen.add(normalized)
-
-            job = self.job_db.get_job(normalized)
-            if job is None:
-                results.append(self._result(normalized, "failed", "not_found", "Job not found"))
-                continue
-            if job["workspace_id"] != workspace_id:
-                results.append(
-                    self._result(
-                        normalized,
-                        "failed",
-                        "not_found",
-                        "Job not found",
-                    )
-                )
-                continue
-            if job.get("status") != "completed":
-                results.append(
-                    self._result(
-                        normalized,
-                        "failed",
-                        "not_completed",
-                        "Job is not completed",
-                    )
-                )
-                continue
-            eligible_jobs.append(job)
-            results.append(self._result(normalized, "succeeded"))
-        return results, eligible_jobs
-
-    def package_eligible_jobs(
-        self, workspace_id: str, eligible_jobs: list[dict[str, Any]]
-    ) -> dict[str, Any]:
-        """Packaging phase (one zip per call); returns the batch-level output.
-
-        ``{}`` when nothing is eligible; otherwise
-        ``{package_filename, download_url}``. Shared by the sync ``package``
-        path and the #946 async feeder's completion hook.
-        """
-        if not eligible_jobs:
-            return {}
-
-        workspace_packages_dir = self.settings.packages_dir / f"workspace-{workspace_id}"
-        workspace_packages_dir.mkdir(parents=True, exist_ok=True)
-        artifact_names = workspace_artifact_names(
-            self.job_db,
-            workspace_id,
-            # #211 M2: jobs lost workflow_key (v70); the active revision is
-            # resolved per workspace (the identity value since v62).
-            {str(job.get("workflow_key", "") or workspace_id) for job in eligible_jobs},
-            set(WORKSPACE_PACKAGE_FILES),
+    @staticmethod
+    def _package_result(package: dict[str, Any]) -> JobPackageResult:
+        results = [job_result(job) for job in package.pop("_jobs")]
+        output = package_output(package)
+        return cast(
+            JobPackageResult,
+            {
+                "results": results,
+                "succeeded_count": sum(result["status"] == "succeeded" for result in results),
+                "failed_count": sum(result["status"] != "succeeded" for result in results),
+                "package_id": output["package_id"],
+                "package_status": output["package_status"],
+                "package_manifest_hash": output["package_manifest_hash"],
+                "package_filename": output["package_filename"],
+                "download_url": output["download_url"],
+            },
         )
-        package_path, count = create_workspace_package(
-            eligible_jobs,
-            workspace_packages_dir,
-            self.settings.jobs_dir,
-            artifact_names=artifact_names,
-            object_store=self.object_store,
-        )
-        package_filename = package_path.name
 
-        size_bytes = package_path.stat().st_size
-        relative_path = make_data_relative(package_path, self.settings.data_dir)
-        name = f"批次 ({count}个任务)"
-        self.job_db.insert_workspace_package(
-            workspace_id, relative_path, name=name, job_count=count, size_bytes=size_bytes
-        )
-        self.job_db.set_jobs_packed([job["id"] for job in eligible_jobs], packed=1)
-        self._purge_source_videos(eligible_jobs)
-        return {
-            "package_filename": package_filename,
-            "download_url": f"/api/workspaces/{workspace_id}/packages/{package_filename}",
-        }
+    def _result_for_package(self, package: dict[str, Any]) -> JobPackageResult:
+        package = dict(package)
+        package["_jobs"] = self.job_db.list_release_package_jobs(int(package["id"]))
+        return self._package_result(package)
+
+    def _built_result(self, workspace_id: str, package_id: int) -> JobPackageResult:
+        return self._result_for_package(self.builder.build(workspace_id, package_id))
 
     def package(
         self, workspace_id: str, job_ids: list[str] | None = None, **kwargs: Any
     ) -> JobPackageResult:
-        """Package the selected jobs; kwargs take job_filter/exclude_ids."""
-        ids = resolve_batch_selection(self.job_db, workspace_id, job_ids, **kwargs)
-        if not ids:
-            raise EmptyJobSelectionError("No job_ids provided or matched by the filter")
-        results, eligible_jobs = self.check_package_eligibility(workspace_id, ids)
+        accepted = self.intake.accept(
+            workspace_id,
+            job_ids=job_ids,
+            job_filter=kwargs.get("job_filter"),
+            exclude_ids=kwargs.get("exclude_ids") or (),
+            expected_manifest_revision=kwargs.get("expected_manifest_revision"),
+            expected_manifest_hash=kwargs.get("expected_manifest_hash"),
+            idempotency_key=kwargs.get("idempotency_key"),
+            created_by=str(kwargs.get("created_by") or "user:legacy"),
+        )
+        return self._built_result(workspace_id, int(accepted["package"]["id"]))
 
-        succeeded_count = sum(1 for r in results if r["status"] == "succeeded")
-        failed_count = len(results) - succeeded_count
-
-        output = self.package_eligible_jobs(workspace_id, eligible_jobs)
+    def _dispatch_result(
+        self, workspace_id: str, accepted: dict[str, Any], created_by: str
+    ) -> dict[str, Any]:
+        dispatched = self.dispatcher.dispatch(workspace_id, accepted, created_by)
         return {
-            "results": results,
-            "succeeded_count": succeeded_count,
-            "failed_count": failed_count,
-            "package_filename": output.get("package_filename"),
-            "download_url": output.get("download_url"),
+            "operation": dispatched["operation"],
+            "result": (
+                self._result_for_package(dispatched["package"])
+                if dispatched["package"] is not None
+                else None
+            ),
         }
 
-    def _purge_source_videos(self, jobs: list[dict[str, Any]]) -> None:
-        """Drop the original source.mp4 once packaged; preview falls back to source_url."""
-        for job in jobs:
-            source_path = resolve_job_dir(job, self.settings.jobs_dir) / "source.mp4"
-            source_path.unlink(missing_ok=True)
+    def package_dispatch(
+        self,
+        workspace_id: str,
+        *,
+        job_ids: list[str] | None,
+        job_filter: Any = None,
+        exclude_ids: Any = (),
+        expected_manifest_revision: int | None = None,
+        expected_manifest_hash: str | None = None,
+        idempotency_key: str | None,
+        created_by: str,
+    ) -> dict[str, Any]:
+        accepted = self.intake.accept(
+            workspace_id,
+            job_ids=job_ids,
+            job_filter=job_filter,
+            exclude_ids=exclude_ids,
+            expected_manifest_revision=expected_manifest_revision,
+            expected_manifest_hash=expected_manifest_hash,
+            idempotency_key=idempotency_key,
+            created_by=created_by,
+        )
+        return self._dispatch_result(workspace_id, accepted, created_by)
+
+    def retry_package_dispatch(
+        self,
+        workspace_id: str,
+        package_id: int,
+        *,
+        idempotency_key: str | None,
+        created_by: str,
+    ) -> dict[str, Any]:
+        accepted = self.intake.accept_retry(
+            workspace_id, package_id, idempotency_key=idempotency_key, created_by=created_by
+        )
+        return self._dispatch_result(workspace_id, accepted, created_by)
+
+    def build_operation_chunk(
+        self, workspace_id: str, package_id: int, job_ids: list[str]
+    ) -> list[dict[str, Any]]:
+        return cast(
+            list[dict[str, Any]], self.builder.build_chunk(workspace_id, package_id, job_ids)
+        )
+
+    def complete_operation(self, workspace_id: str, package_id: int) -> dict[str, Any]:
+        return package_output(self.builder.finalize(workspace_id, package_id))
+
+    def cancel_operation(self, workspace_id: str, package_id: int) -> None:
+        self.builder.cancel(workspace_id, package_id)
+
+    def fail_operation(self, workspace_id: str, package_id: int, message: str) -> None:
+        self.builder.fail(workspace_id, package_id, message)
+
+    def get_release_package(self, workspace_id: str, package_id: int) -> dict[str, Any]:
+        return self.records.get(workspace_id, package_id)
+
+    release_package_record = staticmethod(ReleasePackageRecordService.record)
+
+    def release_jobs_page(
+        self, workspace_id: str, package_id: int, *, limit: int, after_seq: int | None
+    ) -> dict[str, Any]:
+        return self.records.jobs_page(workspace_id, package_id, limit=limit, after_seq=after_seq)
+
+    def release_items_page(
+        self, workspace_id: str, package_id: int, *, limit: int, after_seq: int | None
+    ) -> dict[str, Any]:
+        return self.records.items_page(workspace_id, package_id, limit=limit, after_seq=after_seq)

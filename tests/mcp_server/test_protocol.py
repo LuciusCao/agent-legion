@@ -96,6 +96,7 @@ def test_mcp_stdio_handshake_and_tool_call(stub_backend: str) -> None:
             names = sorted(tool.name for tool in tools.tools)
             assert names == [
                 "compare_jobs",
+                "compare_target_jobs",
                 "compare_workflow",
                 "create_skill",
                 "get_active_workflow",
@@ -115,9 +116,16 @@ def test_mcp_stdio_handshake_and_tool_call(stub_backend: str) -> None:
                 "get_shared_materials",
                 "get_skill",
                 "get_studio_context",
+                "get_target_active_workflow",
+                "get_target_job_detail",
+                "get_target_node_code",
+                "get_target_node_logs",
                 "get_workflow_draft",
+                "list_accessible_workspaces",
                 "list_jobs",
+                "list_target_jobs",
                 "read_artifact",
+                "read_target_artifact",
                 "request_workflow_publish",
                 "save_node_code_draft",
                 "save_node_prompt",
@@ -162,7 +170,7 @@ def test_mcp_stdio_handshake_and_tool_call(stub_backend: str) -> None:
     asyncio.run(asyncio.wait_for(run(), timeout=60))
 
 
-def test_mcp_stdio_without_session_lists_31_tools(stub_backend: str) -> None:
+def test_mcp_stdio_without_session_lists_39_tools(stub_backend: str) -> None:
     # #660 phase C: a static config without AGENT_LEGION_MCP_SESSION_ID never
     # registers the two session-bound tools (external self-service setups).
     async def run() -> None:
@@ -182,7 +190,7 @@ def test_mcp_stdio_without_session_lists_31_tools(stub_backend: str) -> None:
             await session.initialize()
             tools = await session.list_tools()
             names = {tool.name for tool in tools.tools}
-            assert len(names) == 31
+            assert len(names) == 39
             assert "get_studio_context" not in names
             assert "get_job_context" not in names
 
