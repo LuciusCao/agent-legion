@@ -105,7 +105,12 @@ def test_route_assembly_preserves_mount_order_and_auth_scope(monkeypatch) -> Non
         return create
 
     for name in _FACTORY_NAMES:
-        monkeypatch.setattr(assembly, name, fake_factory(name))
+        if name == "create_package_shares_router":
+            from server.app.routes import package_shares_registration as registration
+
+            monkeypatch.setattr(registration, name, fake_factory(name))
+        else:
+            monkeypatch.setattr(assembly, name, fake_factory(name))
 
     def fake_job_routes(group: APIRouter, *args, **kwargs) -> None:
         async def endpoint() -> None:
@@ -157,3 +162,27 @@ def test_route_assembly_preserves_mount_order_and_auth_scope(monkeypatch) -> Non
     assert _dependencies(router, "/api/create_shared_resource_share_router") == []
     assert _dependencies(router, "/api/create_package_shares_router") == []
     assert _dependencies(router, "/api/job-group") == [require_job_workspace_access]
+
+
+def test_package_shares_registration_delegates_current_router_deps() -> None:
+    from server.app.routes import package_shares_registration as registration
+
+    calls = []
+
+    def fake_factory(received):
+        calls.append(received)
+        router = APIRouter()
+
+        async def endpoint() -> None:
+            return None
+
+        router.add_api_route("/package-shares-probe", endpoint, methods=["GET"])
+        return router
+
+    router = APIRouter()
+    deps = SimpleNamespace(job_db=object(), job_packages=SimpleNamespace(records=None))
+
+    registration.register_package_shares(router, deps, fake_factory)
+
+    assert calls == [deps]
+    assert router.routes[0].path == "/package-shares-probe"

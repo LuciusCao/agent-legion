@@ -123,6 +123,34 @@ describe('job batch api', () => {
     )
   })
 
+  it('pins the release manifest and idempotency key when packaging', async () => {
+    const fetchMock = mockFetchJson({ results: [] })
+    global.fetch = fetchMock
+
+    await packageJobs(
+      'ws1',
+      { jobIds: ['j1', 'j2'] },
+      {
+        idempotencyKey: 'package-attempt-1',
+        expectedReleaseManifestHash: 'a'.repeat(64),
+        expectedReleaseManifestRevision: 3,
+      }
+    )
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/workspaces/ws1/jobs/package',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          job_ids: ['j1', 'j2'],
+          idempotency_key: 'package-attempt-1',
+          expected_release_manifest_hash: 'a'.repeat(64),
+          expected_release_manifest_revision: 3,
+        }),
+      })
+    )
+  })
+
   it('deletes a batch with a DELETE body', async () => {
     const payload = { results: [] }
     const fetchMock = mockFetchJson(payload)
