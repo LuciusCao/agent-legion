@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from server.app.auth import scoped_tokens
+from server.app.jobs.queries.run_expansion_batches import RunExpansionBatchQueries
+from server.app.services.run_batch_feeder import RunBatchFeeder
 from server.app.services.run_service import RunService
 from server.app.services.workflow_revisions import WorkflowRevisionService
 from server.app.workflows.definition import workflow_definition_from_dict
 from tests.fakes.storage import FakeObjectStorage
 from tests.services.run_expansion.helpers import (
+    complete_planning_with_items,
     manifest_item,
     publish_expansion_workflow,
     seed_share,
@@ -272,3 +277,70 @@ def test_async_reset_failure_does_not_record_acceptance(client, monkeypatch) -> 
     assert job_db.get_run_batch(run_id)["status"] == "failed"
     assert job_db.get_studio_agent_action_request(second["id"])["status"] == "confirming"
     assert _acceptance_request_ids(job_db, run_id) == {first["id"]}
+
+
+def test_resume_action_requires_atomic_awaiting_to_feeding_transition(client, monkeypatch) -> None:
+    job_db, settings, _storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    create_request = _create(
+        scoped,
+        {"kind": "run_create", "items": [manifest_item(receipt, jobs)]},
+        "atomic-resume-create",
+    ).json()["request"]
+    created = _confirm(client, create_request)
+    assert created.status_code == 200, created.text
+    run_id = created.json()["request"]["result"]["run_id"]
+    batch = job_db.get_run_batch(run_id)
+    complete_planning_with_items(
+        job_db,
+        settings,
+        batch,
+        [{"source_job_id": str(job["id"])} for job in jobs],
+    )
+    feeder = RunBatchFeeder(job_db, settings, materials_service=client.app.state.materials_service)
+    assert feeder.consume_once() is True
+    batch = job_db.get_run_batch(run_id)
+    assert batch["status"] == "awaiting_confirmation"
+    spec = json.loads(str(batch["target_spec_json"]))
+    request = _create(
+        scoped,
+        {
+            "kind": "run_expansion_resume",
+            "run_id": run_id,
+            "planning_content_hash": spec["planning_artifact"]["content_hash"],
+            "items_total": int(batch["items_total"]),
+        },
+        "atomic-resume-gate",
+    ).json()["request"]
+    original_get_run = job_db.get_run
+    calls = 0
+
+    def pause_before_execute(run_id):
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            RunExpansionBatchQueries(job_db).transition_run_batch(
+                run_id, from_statuses=("awaiting_confirmation",), to_status="paused"
+            )
+        return original_get_run(run_id)
+
+    monkeypatch.setattr(job_db, "get_run", pause_before_execute)
+    _expire_lease(job_db, request["id"])
+
+    paused = _confirm(client, request)
+
+    assert paused.status_code == 409, paused.text
+    assert calls == 3
+    assert job_db.get_run_batch(run_id)["status"] == "paused"
+    assert job_db.get_studio_agent_action_request(request["id"])["status"] == "confirming"
+    monkeypatch.setattr(job_db, "get_run", original_get_run)
+    resumed = RunService(
+        job_db, settings, materials_service=client.app.state.materials_service
+    ).resume_run_batch("agent-preflight-target", run_id)
+    assert resumed["batch"]["status"] == "awaiting_confirmation"
+    _expire_lease(job_db, request["id"])
+
+    recovered = _confirm(client, request)
+
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["request"]["result"]["batch_status"] == "pending"
+    assert job_db.get_run_batch(run_id)["status"] == "pending"

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from server.app.jobs.queries.studio_agent_run_acceptances import resume_studio_agent_run_batch
 from server.app.services.job_errors import ConflictError, NotFoundError
 from server.app.services.studio_agent_cross_workspace_reads import has_control_characters
 from server.app.services.studio_agent_run_preflight import preflight_run_submission
@@ -89,10 +90,10 @@ class StudioAgentRunRequests:
         return _result(response["run"], response.get("batch"))
 
     def resume(self, row: dict[str, Any], action: dict[str, Any]) -> dict[str, Any]:
-        response = self._run_service.resume_run_batch(
-            str(row["target_workspace_id"]), str(action["run_id"])
-        )
-        return _result(response["run"], response["batch"])
+        resumed = resume_studio_agent_run_batch(self._job_db, str(row["target_workspace_id"]), str(action["run_id"]))  # fmt: skip
+        if resumed is None:
+            raise ConflictError("Run expansion is not awaiting confirmation")
+        return _result(*resumed)
 
     def recover_resume(self, target: str, action: dict[str, Any]) -> dict[str, Any] | None:
         if has_control_characters(str(action["run_id"])):

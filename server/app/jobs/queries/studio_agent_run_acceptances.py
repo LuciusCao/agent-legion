@@ -29,6 +29,24 @@ def record_studio_agent_run_acceptance_tx(conn: Any, created_by: str, run_id: st
     )
 
 
+def resume_studio_agent_run_batch(
+    job_db: Any, target_workspace_id: str, run_id: str
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    run = job_db.get_run(run_id)
+    if run is None or str(run["workspace_id"]) != target_workspace_id:
+        return None
+    with job_db.write() as conn:
+        row = conn.execute(
+            "update run_batches set status='pending',"
+            " target_spec_json=jsonb_set(target_spec_json::jsonb, '{phase}',"
+            " '\"feeding\"'::jsonb, true)::text,"
+            " resume_status='', planning_not_before=null, updated_at=current_timestamp"
+            " where run_id=%s and status='awaiting_confirmation' returning *",
+            (run_id,),
+        ).fetchone()
+    return (run, dict(row)) if row else None
+
+
 class StudioAgentRunAcceptanceQueriesMixin(ConnectionQueriesMixin):
     def record_studio_agent_run_acceptance(self, created_by: str, run_id: str) -> None:
         with self.write() as conn:
