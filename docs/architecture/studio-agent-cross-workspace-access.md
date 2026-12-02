@@ -22,7 +22,7 @@ REST 前缀均为 `/api/studio-agent/tools`，MCP server 只薄转发并仍由�
 | job 列表 | `GET /target-workspaces/{target_workspace_id}/jobs` | `list_target_jobs(target_workspace_id, ...)` |
 | job 详情 | `GET /target-workspaces/{target_workspace_id}/jobs/{job_id}` | `get_target_job_detail(target_workspace_id, job_id)` |
 | 节点日志 | `GET /target-workspaces/{target_workspace_id}/jobs/{job_id}/logs` | `get_target_node_logs(target_workspace_id, job_id, ...)` |
-| 文本产物 | `GET /target-workspaces/{target_workspace_id}/jobs/{job_id}/artifacts/{artifact_name}` | `read_target_artifact(target_workspace_id, job_id, artifact_name)` |
+| 文本产物 | `GET /target-workspaces/{target_workspace_id}/jobs/{job_id}/artifacts/{artifact_name:path}` | `read_target_artifact(target_workspace_id, job_id, artifact_name)` |
 | job 对比 | `GET /target-workspaces/{target_workspace_id}/jobs/compare` | `compare_target_jobs(target_workspace_id, job_id_a, job_id_b)` |
 
 `target_workspace_id` 对所有 target 工具必传，不以 home、session context 或资源 ID 反推授权域。job compare 的两个 ID 必须属于同一个显式 target。

@@ -76,7 +76,7 @@ job 观测组没有任何生效工具：重跑类动作由 agent 引用 `suggest
 
 - `list_accessible_workspaces`：按当前 scoped token 的发起用户列出可见 workspace 的 `id/name/effective_role` 与 `home_workspace_id`；普通 non-member 不出现，全局 admin 沿用全 workspace 可见语义。角色经一次批量 join 查询取得。
 - `get_target_active_workflow` / `get_target_node_code`：读取显式 target 的 active workflow 与节点代码。
-- `list_target_jobs` / `get_target_job_detail` / `get_target_node_logs` / `read_target_artifact` / `compare_target_jobs`：读取显式 target 的 job 列表、详情、消毒日志、文本产物和同 workspace 对比；target job detail 不含 `suggested_actions`。
+- `list_target_jobs` / `get_target_job_detail` / `get_target_node_logs` / `read_target_artifact` / `compare_target_jobs`：读取显式 target 的 job 列表、详情、消毒日志、文本产物和同 workspace 对比；target job detail 不含 `suggested_actions`。产物名支持 `reports/final.json` 等合法嵌套相对路径，MCP 的 `%2F` 编码由 `{artifact_name:path}` 路由承接；`..`、绝对路径、反斜杠与编码 traversal 仍由现有白名单拒绝，不存在的合法名称返回 404。
 - 每个 target 工具的 `target_workspace_id` 必传，每次按该 target 的当前 viewer membership 实时鉴权。non-member 与 unknown target 同形 404，foreign 与 unknown job 同形 404；viewer/editor/admin 在本组都只有读能力，没有 target 写工具或 action request。
 
 **权限边界**：MCP server 只是薄转发，真正的约束在后端——scoped token 只能走工具面（草稿/校验/读取，外加上文 Skill 写工具对本地 skill 仓库的提交——它们对 `latest` 节点立即生效），workflow 发布、回滚、归档与预览面板发布等生效操作永远由人在 Studio 里完成（STUDIO-AGENT-001）。token 只存 sha256 digest，明文只在铸造时返回一次。Studio 对话内铸造的 run token（origin='run'）还绑定会话所在 workspace（schema v45，绑定与 token 行同一条 INSERT 原子写入）：legacy home workspace 路径的工具端点对其它 workspace 一律 403；显式 `target-workspaces` 只读子面是唯一例外，按目标 workspace 的实时 membership 鉴权，non-member/unknown 同形 404，不改变 home 草稿、Skill 与 local repo 写语义。自助 token（origin='user'，本文档流程铸造的）不带绑定，按 workspace 成员关系校验（成员/admin 放行，非成员 404）。注意铸造端点自 P4 起 admin-only——「自助」仅指 admin 用户自助，member 无法铸造新 token（已铸造未过期的 token 在 TTL 内仍可用）。

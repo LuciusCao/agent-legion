@@ -8742,20 +8742,6 @@ export interface components {
       /** Requires Confirmation */
       requires_confirmation: boolean
     }
-    /** StudioAgentTargetActiveWorkflowResponse */
-    StudioAgentTargetActiveWorkflowResponse: {
-      /** Definition Yaml */
-      definition_yaml?: string | null
-      revision?: components['schemas']['WorkflowRevisionSummary'] | null
-      /**
-       * State
-       * @enum {string}
-       */
-      state: 'active' | 'empty'
-      workflow?: components['schemas']['WorkflowDefinitionResponse'] | null
-      /** Workflow Key */
-      workflow_key?: string | null
-    }
     /**
      * StudioAgentTargetJobDetail
      * @description Target reads omit the home diagnosis surface's suggested action cards.
@@ -12890,7 +12876,7 @@ export interface operations {
           [name: string]: unknown
         }
         content: {
-          'application/json': components['schemas']['StudioAgentTargetActiveWorkflowResponse']
+          'application/json': components['schemas']['StudioAgentActiveWorkflowResponse']
         }
       }
       /** @description Validation Error */

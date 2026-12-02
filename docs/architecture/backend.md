@@ -257,7 +257,7 @@ server/app/
 | GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/jobs/compare` | `compare_target_jobs` | routes/studio_agent_cross_workspace_tools.py |
 | GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/jobs/{job_id}` | `get_target_job_detail` | routes/studio_agent_cross_workspace_tools.py |
 | GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/jobs/{job_id}/logs` | `get_target_node_logs` | routes/studio_agent_cross_workspace_tools.py |
-| GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/jobs/{job_id}/artifacts/{artifact_name}` | `read_target_artifact` | routes/studio_agent_cross_workspace_tools.py |
+| GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/jobs/{job_id}/artifacts/{artifact_name:path}` | `read_target_artifact` | routes/studio_agent_cross_workspace_tools.py |
 | GET | `/studio-agent/tools/workspaces/{workspace_id}/workflow/draft` | `get_workflow_draft_route` | routes/studio_agent_draft_tools.py |
 | PUT | `/studio-agent/tools/workspaces/{workspace_id}/workflow/draft` | `save_workflow_draft_route` | routes/studio_agent_draft_tools.py |
 | GET | `/studio-agent/tools/chat-sessions/{session_id}/job-context` | `get_job_context` | routes/studio_agent_job_tools.py |

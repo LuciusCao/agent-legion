@@ -110,6 +110,8 @@ def _seed_read_data(job_db, settings) -> int:
         f"{settings.root_dir.resolve()}\n{secret}\nError: boom\n", encoding="utf-8"
     )
     (job_dir / "report.json").write_text('{"ok": true}', encoding="utf-8")
+    (job_dir / "reports").mkdir(exist_ok=True)
+    (job_dir / "reports" / "final.json").write_text('{"nested": true}', encoding="utf-8")
     return _seed_run(job_db, "job-a", log_path)
 
 
@@ -367,6 +369,14 @@ def test_explicit_target_read_surface_is_trimmed_and_sanitized(client, job_db, w
     assert artifact.json() == {"name": "report.json", "content": '{"ok": true}', "truncated": False}
     _assert_no_sensitive_metadata(artifact.json())
 
+    nested = scoped.get(_target_url(TARGET, "jobs/job-a/artifacts/reports/final.json"))
+    assert nested.status_code == 200, nested.text
+    assert nested.json() == {
+        "name": "reports/final.json",
+        "content": '{"nested": true}',
+        "truncated": False,
+    }
+
     compared = scoped.get(
         _target_url(TARGET, "jobs/compare"), params={"job_id_a": "job-a", "job_id_b": "job-b"}
     )
@@ -421,6 +431,15 @@ def test_mcp_tools_call_the_real_cross_workspace_api(
     detail = call("get_target_job_detail", {"target_workspace_id": TARGET, "job_id": "job-a"})
     assert detail["job"]["id"] == "job-a"
     assert "suggested_actions" not in detail
+    nested = call(
+        "read_target_artifact",
+        {"target_workspace_id": TARGET, "job_id": "job-a", "artifact_name": "reports/final.json"},
+    )
+    assert nested == {
+        "name": "reports/final.json",
+        "content": '{"nested": true}',
+        "truncated": False,
+    }
 
     bad_id = "bad\x00id"
     malformed_calls = [
@@ -580,6 +599,34 @@ def test_artifact_name_control_character_keeps_existing_400(client, job_db, work
     response = scoped.get(_target_url(TARGET, f"jobs/job-a/artifacts/{artifact_name}"))
 
     assert response.status_code == 400, response.text
+
+
+def test_nested_artifact_path_keeps_traversal_whitelist_and_missing_404(
+    client, job_db, workspaces
+) -> None:
+    del workspaces
+    _seed_read_data(job_db, client.app.state.settings)
+    user_id = _user(job_db, "cross-nested-artifact-guard")
+    job_db.upsert_workspace_member(TARGET, user_id, "viewer")
+    scoped = _scoped(client, job_db, user_id)
+
+    for artifact_name, encoded_name in (
+        ("../secret.json", quote("../secret.json", safe="")),
+        ("/etc/passwd", quote("/etc/passwd", safe="")),
+        ("..\\secret.json", quote("..\\secret.json", safe="")),
+        ("reports/../secret.json", quote("reports/../secret.json", safe="")),
+        ("reports/%2e%2e/secret.json", "reports/%2e%2e/secret.json"),
+    ):
+        response = scoped.get(_target_url(TARGET, f"jobs/job-a/artifacts/{encoded_name}"))
+        assert response.status_code == 400, (artifact_name, response.text)
+        assert "nested" not in response.text
+
+    double_encoded = quote(quote("../secret.json", safe=""), safe="")
+    response = scoped.get(_target_url(TARGET, f"jobs/job-a/artifacts/{double_encoded}"))
+    assert response.status_code == 400, response.text
+
+    missing = scoped.get(_target_url(TARGET, "jobs/job-a/artifacts/reports/missing.json"))
+    assert missing.status_code == 404, missing.text
 
 
 def test_external_id_shape_gate_does_not_narrow_legal_historical_ids() -> None:

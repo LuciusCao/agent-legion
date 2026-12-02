@@ -11,7 +11,6 @@ from server.app.routes.studio_agent_job_tool_contracts import (
     StudioAgentJobRun,
     StudioAgentJobView,
 )
-from server.app.routes.studio_agent_tool_contracts import StudioAgentActiveWorkflowResponse
 from server.app.routes.workflow_node_code_contracts import WorkflowNodeCodeResponse
 
 
@@ -28,10 +27,6 @@ class StudioAgentAccessibleWorkspacesResponse(BaseModel):
 
     home_workspace_id: str | None
     workspaces: list[StudioAgentAccessibleWorkspace]
-
-
-class StudioAgentTargetActiveWorkflowResponse(StudioAgentActiveWorkflowResponse):
-    model_config = ConfigDict(extra="forbid")
 
 
 class StudioAgentTargetNodeCodeResponse(WorkflowNodeCodeResponse):
