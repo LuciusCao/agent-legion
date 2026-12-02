@@ -5,10 +5,13 @@ import { api } from '../../api'
 import { extraQueryKeys } from '../../lib/queryKeysExtra'
 import { applySavedSettings } from '../../components/settings/NodeConfigCard'
 import { SchemaConfigForm } from '../../components/settings/SchemaConfigForm'
-import type { ConfigSchema, WorkspaceSettings } from '../../types'
+import type {
+  ConfigSchema,
+  WorkspaceSettings,
+  WorkspaceSettingsResponse,
+} from '../../types'
 import styles from './RunExpansionDialog.module.css'
 
-type SettingsResponse = { settings?: Partial<WorkspaceSettings> }
 export type RunConfigState = { dirty: boolean; saving: boolean; ready: boolean }
 
 export type ConfigFormProps = {
@@ -43,15 +46,19 @@ export function RunExpansionConfigForm({
     setSaving(true)
     setError('')
     try {
-      const result = await api<SettingsResponse>(
+      const result = await api<WorkspaceSettingsResponse>(
         `/api/workspaces/${encodeURIComponent(workspaceId)}/settings/nodes`,
         {
           method: 'PATCH',
           body: JSON.stringify({ nodeConfig: { [nodeKey]: values } }),
         }
       )
-      if (result.settings) applySavedSettings(result.settings)
-      const saved = result.settings?.nodeConfig?.[nodeKey] ?? values
+      if (!result.settings) {
+        throw new Error('保存配置失败：响应缺少 settings')
+      }
+      const savedSettings = result.settings as Partial<WorkspaceSettings>
+      applySavedSettings(savedSettings)
+      const saved = savedSettings.nodeConfig?.[nodeKey] ?? values
       setValues({ ...saved })
       setBaseline({ ...saved })
       await queryClient.invalidateQueries({
