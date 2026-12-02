@@ -38,7 +38,7 @@ const settingsSnapshot = {
   workspaceName: 'Target',
   workspaceDescription: '',
   settings: {
-    nodeConfig: { prepare: { variant_count: 3 } },
+    nodeConfig: { prepare: { variant_count: 3, variant_prefix: 'kept' } },
     nodeConfigSchemas: {
       prepare: {
         type: 'object' as const,
@@ -78,7 +78,7 @@ describe('WorkspaceRunDialog expansion flow', () => {
     })
     mockSettings.mockReturnValue({ data: settingsSnapshot } as never)
     mockApi.mockImplementation((path, init) => {
-      if (String(path).endsWith('/materials')) {
+      if (String(path).includes('/materials?')) {
         return Promise.resolve({
           materials: [
             {
@@ -88,6 +88,9 @@ describe('WorkspaceRunDialog expansion flow', () => {
               status: 'ready',
             },
           ],
+          total: 1,
+          limit: 200,
+          offset: 0,
         } as never)
       }
       if (
@@ -96,7 +99,9 @@ describe('WorkspaceRunDialog expansion flow', () => {
       ) {
         return Promise.resolve({
           settings: {
-            nodeConfig: { prepare: { variant_count: 4 } },
+            nodeConfig: {
+              prepare: { variant_count: 4, variant_prefix: 'kept' },
+            },
             nodeConfigSchemas: settingsSnapshot.settings.nodeConfigSchemas,
           },
         } as never)
@@ -153,6 +158,13 @@ describe('WorkspaceRunDialog expansion flow', () => {
         expect.objectContaining({ method: 'PATCH' })
       )
     )
+    const saveCall = mockApi.mock.calls.find(
+      ([path, init]) =>
+        String(path).endsWith('/settings/nodes') && init?.method === 'PATCH'
+    )
+    expect(JSON.parse(String(saveCall?.[1]?.body))).toEqual({
+      nodeConfig: { prepare: { variant_count: 4, variant_prefix: 'kept' } },
+    })
     await waitFor(() => expect(create).toBeEnabled())
     fireEvent.click(create)
 
@@ -170,5 +182,113 @@ describe('WorkspaceRunDialog expansion flow', () => {
     expect(onClose).toHaveBeenCalledOnce()
     expect(mockRuntime).toHaveBeenCalledWith('target')
     expect(mockRevision).not.toHaveBeenCalled()
+  })
+
+  it('waits for settings before mounting config and enabling creation', async () => {
+    let ready = false
+    mockSettings.mockImplementation(
+      () => (ready ? { data: settingsSnapshot } : { isLoading: true }) as never
+    )
+    const onClose = vi.fn()
+    const { rerender } = render(
+      <TestQueryProvider>
+        <WorkspaceRunDialog open onClose={onClose} workspaceId="target" />
+      </TestQueryProvider>
+    )
+    const radio = await screen.findByRole('radio', {
+      name: '来源 source 发布包 7',
+    })
+    await waitFor(() => expect(radio).toBeChecked())
+    const create = screen.getByRole('button', { name: '创建运行' })
+    expect(create).toBeDisabled()
+    expect(
+      screen.queryByRole('spinbutton', { name: 'variant_count' })
+    ).toBeNull()
+
+    ready = true
+    rerender(
+      <TestQueryProvider>
+        <WorkspaceRunDialog open onClose={onClose} workspaceId="target" />
+      </TestQueryProvider>
+    )
+    expect(
+      await screen.findByRole('spinbutton', { name: 'variant_count' })
+    ).toHaveValue(3)
+    await waitFor(() => expect(create).toBeEnabled())
+  })
+
+  it('shows settings failures and keeps creation disabled', async () => {
+    const refetch = vi.fn()
+    mockSettings.mockReturnValue({
+      error: new Error('settings unavailable'),
+      refetch,
+    } as never)
+    render(
+      <TestQueryProvider>
+        <WorkspaceRunDialog open onClose={vi.fn()} workspaceId="target" />
+      </TestQueryProvider>
+    )
+    const radio = await screen.findByRole('radio', {
+      name: '来源 source 发布包 7',
+    })
+    await waitFor(() => expect(radio).toBeChecked())
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      '运行配置读取失败：settings unavailable'
+    )
+    expect(screen.getByRole('button', { name: '创建运行' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(refetch).toHaveBeenCalledOnce()
+  })
+
+  it('loads every materials page before filtering shared packages', async () => {
+    mockApi.mockImplementation((path) => {
+      const url = String(path)
+      if (url.includes('/materials?')) {
+        const offset = Number(
+          new URLSearchParams(url.slice(url.indexOf('?') + 1)).get('offset')
+        )
+        return Promise.resolve({
+          materials:
+            offset === 0
+              ? Array.from({ length: 50 }, (_, index) => ({
+                  id: `other-${index}`,
+                  filename: `other-${index}.txt`,
+                  status: 'ready',
+                }))
+              : [
+                  {
+                    id: 'manifest-material-id',
+                    filename: 'package-7-share-1.json',
+                    status: 'ready',
+                  },
+                ],
+          total: 51,
+          limit: 200,
+          offset,
+        } as never)
+      }
+      return Promise.reject(new Error(`Unexpected API call: ${url}`))
+    })
+    render(
+      <TestQueryProvider>
+        <WorkspaceRunDialog open onClose={vi.fn()} workspaceId="target" />
+      </TestQueryProvider>
+    )
+    const radio = await screen.findByRole('radio', {
+      name: '来源 source 发布包 7',
+    })
+    await waitFor(() => expect(radio).toBeChecked())
+    expect(mockApi).toHaveBeenCalledWith(
+      '/api/workspaces/target/materials?limit=200&offset=0',
+      expect.anything()
+    )
+    expect(mockApi).toHaveBeenCalledWith(
+      '/api/workspaces/target/materials?limit=200&offset=50',
+      expect.anything()
+    )
+    expect(mockApi).not.toHaveBeenCalledWith(
+      expect.stringContaining('offset=200'),
+      expect.anything()
+    )
   })
 })

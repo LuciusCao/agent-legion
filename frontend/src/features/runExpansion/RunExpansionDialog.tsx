@@ -49,6 +49,7 @@ export function RunExpansionDialog({
   const [configState, setConfigState] = useState<RunConfigState>({
     dirty: false,
     saving: false,
+    ready: false,
   })
   const handleSelect = useCallback((materialId: string) => {
     setSelectedId(materialId)
@@ -59,7 +60,13 @@ export function RunExpansionDialog({
   }, [])
 
   const submit = async () => {
-    if (!selectedId || configState.dirty || configState.saving) return
+    if (
+      !selectedId ||
+      !configState.ready ||
+      configState.dirty ||
+      configState.saving
+    )
+      return
     setSubmitting(true)
     setError('')
     try {
@@ -85,6 +92,7 @@ export function RunExpansionDialog({
 
   const disabled =
     !selectedId ||
+    !configState.ready ||
     submitting ||
     configState.dirty ||
     configState.saving ||

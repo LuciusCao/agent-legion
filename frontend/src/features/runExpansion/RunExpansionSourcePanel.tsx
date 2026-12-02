@@ -6,6 +6,7 @@ import { extraQueryKeys } from '../../lib/queryKeysExtra'
 import type { MaterialListResponse } from '../../types'
 import { fetchPackageShareProvenance } from '../../api/runExpansionApi'
 import { toErrorMessage } from '../../lib/queryError'
+import { collectSourcePages } from '../sharedResources/sharedResourceSource'
 import styles from './RunExpansionDialog.module.css'
 
 export type SharedPackageOption = {
@@ -26,15 +27,22 @@ export function RunExpansionSourcePanel({
   onSelect: (materialId: string) => void
 }) {
   const materialsQuery = useQuery({
-    queryKey: extraQueryKeys.workspaceMaterials(workspaceId),
-    queryFn: () =>
-      api<MaterialListResponse>(
-        `/api/workspaces/${encodeURIComponent(workspaceId)}/materials`
-      ),
+    queryKey: [
+      ...extraQueryKeys.workspaceMaterials(workspaceId),
+      'run-expansion-all-pages',
+    ],
+    queryFn: async ({ signal }) =>
+      collectSourcePages(async (offset) => {
+        const page = await api<MaterialListResponse>(
+          `/api/workspaces/${encodeURIComponent(workspaceId)}/materials?limit=200&offset=${offset}`,
+          { signal }
+        )
+        return { items: page.materials, total: page.total }
+      }),
   })
   const candidates = useMemo(
     () =>
-      (materialsQuery.data?.materials ?? []).filter(
+      (materialsQuery.data ?? []).filter(
         (material) =>
           material.status === 'ready' &&
           /^package-\d+-share-\d+\.json$/.test(material.filename)
