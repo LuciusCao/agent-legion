@@ -44,7 +44,11 @@ def test_latest_migration_registers_action_request_schema(job_db) -> None:
         migration = conn.execute(
             "select name from schema_migrations where version=%s", (SCHEMA_VERSION,)
         ).fetchone()
+        acceptance_table = conn.execute(
+            "select to_regclass('studio_agent_action_run_acceptances') as name"
+        ).fetchone()
     assert migration["name"] == "studio_agent_action_requests"
+    assert acceptance_table["name"] is not None
     assert trigger is not None
     assert {
         "workspace_id",
@@ -201,6 +205,7 @@ def test_pending_ttl_and_cancel_are_terminal(job_db) -> None:
 @pytest.mark.fresh_schema
 def test_action_request_migration_replays_after_latest_rewind(job_db) -> None:
     with job_db.write() as conn:
+        conn.execute("drop table studio_agent_action_run_acceptances")
         conn.execute("drop table studio_agent_action_requests")
         conn.execute("drop function studio_agent_action_request_intent_immutable()")
         conn.execute("delete from schema_migrations where version=%s", (SCHEMA_VERSION,))

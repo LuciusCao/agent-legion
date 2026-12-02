@@ -185,7 +185,7 @@ def accept_async_run(
     service.job_db.create_run_batch(
         str(run["id"]), workspace_id, target_spec, len(items), created_by
     )
-    reset = service.job_db.reset_run_batch_for_resubmit(str(run["id"]), target_spec, len(items))
+    reset = service.job_db.reset_run_batch_for_resubmit(str(run["id"]), target_spec, len(items), created_by)  # fmt: skip
     if reset is not None:
         # The terminal-state heal reopens the batch; re-align the run row
         # immediately (feeder advances recompute it anyway, but the handle

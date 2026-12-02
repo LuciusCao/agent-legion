@@ -6,6 +6,9 @@ import json
 import uuid
 from typing import Any
 
+from server.app.jobs.queries.studio_agent_run_acceptances import (
+    StudioAgentRunAcceptanceQueriesMixin,
+)
 from server.app.jobs.queries.studio_agent_workspace_roles import (
     StudioAgentWorkspaceRoleQueriesMixin,
 )
@@ -36,7 +39,9 @@ def _expire_tx(conn: Any, row: dict[str, Any] | None) -> dict[str, Any] | None:
     return _row(expired) or row
 
 
-class StudioAgentActionRequestQueriesMixin(StudioAgentWorkspaceRoleQueriesMixin):
+class StudioAgentActionRequestQueriesMixin(
+    StudioAgentRunAcceptanceQueriesMixin, StudioAgentWorkspaceRoleQueriesMixin
+):
     def _get_with_expiry(self, predicate: str, params: tuple[Any, ...]) -> dict[str, Any] | None:
         with self.write() as conn:
             row = _row(conn.execute(f"{_SELECT} where {predicate}", params).fetchone())
@@ -44,17 +49,6 @@ class StudioAgentActionRequestQueriesMixin(StudioAgentWorkspaceRoleQueriesMixin)
 
     def get_studio_agent_action_request(self, request_id: str) -> dict[str, Any] | None:
         return self._get_with_expiry("id=%s", (request_id,))
-
-    def get_studio_agent_run_batches_by_created_by(
-        self, target_workspace_id: str, created_by: str
-    ) -> list[dict[str, Any]]:
-        with self.read() as conn:
-            rows = conn.execute(
-                "select * from run_batches where workspace_id=%s and created_by=%s"
-                " order by created_at desc, run_id desc limit 2",
-                (target_workspace_id, created_by),
-            ).fetchall()
-        return [dict(row) for row in rows]
 
     def get_studio_agent_action_request_by_key(
         self, requested_by: str, target_workspace_id: str, kind: str, idempotency_key: str
@@ -179,17 +173,6 @@ class StudioAgentActionRequestQueriesMixin(StudioAgentWorkspaceRoleQueriesMixin)
                 ),
             ).fetchone()
             return ("claimed", _row(row)) if row is not None else ("conflict", current)
-
-    def get_studio_agent_runs_by_created_by(
-        self, target_workspace_id: str, created_by: str
-    ) -> list[dict[str, Any]]:
-        with self.read() as conn:
-            rows = conn.execute(
-                "select * from runs where workspace_id=%s and created_by=%s"
-                " order by created_at, id",
-                (target_workspace_id, created_by),
-            ).fetchall()
-        return [dict(row) for row in rows]
 
     def mark_studio_agent_action_accepting(
         self, request_id: str, claim_token: str

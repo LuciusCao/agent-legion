@@ -1,0 +1,274 @@
+"""Accepted-run associations survive idempotent existing batches and resets."""
+
+from __future__ import annotations
+
+import pytest
+
+from server.app.auth import scoped_tokens
+from server.app.services.run_service import RunService
+from server.app.services.workflow_revisions import WorkflowRevisionService
+from server.app.workflows.definition import workflow_definition_from_dict
+from tests.fakes.storage import FakeObjectStorage
+from tests.services.run_expansion.helpers import (
+    manifest_item,
+    publish_expansion_workflow,
+    seed_share,
+)
+
+SOURCE = "agent-preflight-source"
+TARGET = "agent-preflight-target"
+
+
+def _scoped(client, job_db, user_id: str):
+    token = scoped_tokens.mint_scoped_token(job_db, user_id)
+    scoped = client.__class__(client.app)
+    scoped.headers["authorization"] = f"Bearer {token}"
+    return scoped
+
+
+def _create(scoped, action: dict, key: str):
+    return scoped.post(
+        f"/api/studio-agent/tools/target-workspaces/{TARGET}/action-requests",
+        json={"action": action, "idempotency_key": key},
+    )
+
+
+def _confirm(client, request: dict):
+    return client.post(
+        f"/api/studio-agent/action-requests/{request['id']}/confirm",
+        json={
+            "expected_payload_hash": request["payload_hash"],
+            "expected_version": request["version"],
+            "confirmation_key": "preflight-confirm",
+        },
+    )
+
+
+def _setup(client, monkeypatch, *, publish: bool = True):
+    job_db = client.app.state.job_db
+    settings = client.app.state.settings
+    monkeypatch.setattr(settings.executor_runtime.workflows, "custom_nodes_enabled", True)
+    storage = FakeObjectStorage()
+    client.app.state.materials_service.storage = storage
+    client.app.state.job_artifact_objects.storage = storage
+    receipt, jobs = seed_share(
+        job_db,
+        settings,
+        storage,
+        source_workspace_id=SOURCE,
+        target_workspace_id=TARGET,
+    )
+    if publish:
+        publish_expansion_workflow(job_db, TARGET)
+    admin_id = str(job_db.get_user_credentials("admin")["id"])
+    scoped = _scoped(client, job_db, admin_id)
+    return job_db, settings, storage, receipt, jobs, scoped
+
+
+def _publish_plain(job_db, accepted: list[str], *, resource_id: str = "") -> None:
+    raw = {
+        "key": TARGET,
+        "label": TARGET,
+        "nodes": {
+            "start": {"type": "start", "accepted_item_types": accepted},
+            "prepare": {
+                "type": "code",
+                "outputs": ["run_items.json"],
+                "shared_resources": [resource_id] if resource_id else [],
+            },
+        },
+        "edges": [{"source": "start", "target": "prepare"}],
+    }
+    WorkflowRevisionService(job_db).publish_workspace_revision(
+        TARGET, workflow_definition_from_dict(raw)
+    )
+
+
+def _target_effects(job_db) -> dict[str, int]:
+    with job_db.read() as conn:
+        return {
+            table: int(
+                conn.execute(
+                    f"select count(*) as n from {table} where workspace_id=%s", (TARGET,)
+                ).fetchone()["n"]
+            )
+            for table in ("runs", "jobs", "run_batches")
+        }
+
+
+def _expire_lease(job_db, request_id: str) -> None:
+    with job_db.write() as conn:
+        conn.execute(
+            "update studio_agent_action_requests"
+            " set claim_expires_at=current_timestamp - interval '1 second' where id=%s",
+            (request_id,),
+        )
+
+
+def _acceptance_request_ids(job_db, run_id: str) -> set[str]:
+    with job_db.read() as conn:
+        rows = conn.execute(
+            "select request_id from studio_agent_action_run_acceptances where run_id=%s",
+            (run_id,),
+        ).fetchall()
+    return {str(row["request_id"]) for row in rows}
+
+
+def _crash_receipt(job_db, monkeypatch, message: str) -> None:
+    def crash_resolve(*args, **kwargs):
+        raise RuntimeError(message)
+
+    monkeypatch.setattr(job_db, "resolve_studio_agent_action_request", crash_resolve)
+
+
+def _restore_receipt(job_db, monkeypatch, original) -> None:
+    monkeypatch.setattr(job_db, "resolve_studio_agent_action_request", original)
+
+
+def test_expansion_existing_batch_recovers_original_and_new_requests(client, monkeypatch) -> None:
+    job_db, _settings, _storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    original_resolve = job_db.resolve_studio_agent_action_request
+    first = _create(
+        scoped,
+        {"kind": "run_create", "items": [manifest_item(receipt, jobs)]},
+        "acceptance-expansion-first",
+    ).json()["request"]
+    _crash_receipt(job_db, monkeypatch, "first expansion receipt crash")
+    with pytest.raises(RuntimeError, match="first expansion receipt crash"):
+        _confirm(client, first)
+    _restore_receipt(job_db, monkeypatch, original_resolve)
+    _expire_lease(job_db, first["id"])
+    first_recovered = _confirm(client, first)
+    assert first_recovered.status_code == 200, first_recovered.text
+    run_id = first_recovered.json()["request"]["result"]["run_id"]
+    before = _target_effects(job_db)
+
+    second = _create(
+        scoped,
+        {"kind": "run_create", "items": [manifest_item(receipt, jobs)]},
+        "acceptance-expansion-second",
+    ).json()["request"]
+    _crash_receipt(job_db, monkeypatch, "second expansion receipt crash")
+    with pytest.raises(RuntimeError, match="second expansion receipt crash"):
+        _confirm(client, second)
+    assert job_db.get_studio_agent_action_request(second["id"])["status"] == "confirming"
+    _restore_receipt(job_db, monkeypatch, original_resolve)
+    _expire_lease(job_db, second["id"])
+
+    recovered = _confirm(client, second)
+
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["request"]["result"]["run_id"] == run_id
+    assert _target_effects(job_db) == before
+    assert _acceptance_request_ids(job_db, run_id) == {first["id"], second["id"]}
+    batch = job_db.get_run_batch(run_id)
+    assert first["id"] in batch["created_by"]
+    assert second["id"] not in batch["created_by"]
+
+
+def test_expansion_run_service_batch_recovers_action_after_receipt_crash(
+    client, monkeypatch
+) -> None:
+    job_db, settings, _storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    service = RunService(job_db, settings, materials_service=client.app.state.materials_service)
+    accepted = service.create_run(
+        "agent-preflight-target",
+        workflow_key="agent-preflight-target",
+        items=[manifest_item(receipt, jobs)],
+        created_by="ordinary-expansion-seed",
+    )
+    run_id = str(accepted["run"]["id"])
+    before = _target_effects(job_db)
+    request = _create(
+        scoped,
+        {"kind": "run_create", "items": [manifest_item(receipt, jobs)]},
+        "acceptance-expansion-run-service",
+    ).json()["request"]
+    original_resolve = job_db.resolve_studio_agent_action_request
+    _crash_receipt(job_db, monkeypatch, "ordinary expansion receipt crash")
+    with pytest.raises(RuntimeError, match="ordinary expansion receipt crash"):
+        _confirm(client, request)
+    _restore_receipt(job_db, monkeypatch, original_resolve)
+    _expire_lease(job_db, request["id"])
+
+    recovered = _confirm(client, request)
+
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["request"]["result"]["run_id"] == run_id
+    assert _target_effects(job_db) == before
+    assert _acceptance_request_ids(job_db, run_id) == {request["id"]}
+    assert "ordinary-expansion-seed" in job_db.get_run_batch(run_id)["created_by"]
+
+
+@pytest.mark.parametrize("terminal", ["failed", "cancelled"])
+def test_async_terminal_reset_recovers_after_receipt_crash(
+    client, monkeypatch, terminal: str
+) -> None:
+    job_db, _settings, _storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    _publish_plain(job_db, ["material"])
+    first = _create(
+        scoped,
+        {"kind": "run_create", "mode": "async", "items": [manifest_item(receipt, jobs)]},
+        f"acceptance-async-first-{terminal}",
+    ).json()["request"]
+    accepted = _confirm(client, first)
+    assert accepted.status_code == 200, accepted.text
+    run_id = accepted.json()["request"]["result"]["run_id"]
+    if terminal == "failed":
+        job_db.fail_run_batch(run_id, "seed terminal failure")
+    else:
+        job_db.transition_run_batch(
+            run_id, from_statuses=("pending", "running"), to_status="cancelled"
+        )
+    assert job_db.get_run_batch(run_id)["status"] == terminal
+    before = _target_effects(job_db)
+    second = _create(
+        scoped,
+        {"kind": "run_create", "mode": "async", "items": [manifest_item(receipt, jobs)]},
+        f"acceptance-async-reset-{terminal}",
+    ).json()["request"]
+    original_resolve = job_db.resolve_studio_agent_action_request
+    _crash_receipt(job_db, monkeypatch, f"async {terminal} reset receipt crash")
+    with pytest.raises(RuntimeError, match=f"async {terminal} reset receipt crash"):
+        _confirm(client, second)
+    assert job_db.get_run_batch(run_id)["status"] == "pending"
+    assert job_db.get_studio_agent_action_request(second["id"])["status"] == "confirming"
+    _restore_receipt(job_db, monkeypatch, original_resolve)
+    _expire_lease(job_db, second["id"])
+
+    recovered = _confirm(client, second)
+
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["request"]["result"]["run_id"] == run_id
+    assert recovered.json()["request"]["result"]["batch_status"] == "pending"
+    assert _target_effects(job_db) == before
+    assert _acceptance_request_ids(job_db, run_id) == {first["id"], second["id"]}
+
+
+def test_async_reset_failure_does_not_record_acceptance(client, monkeypatch) -> None:
+    job_db, _settings, _storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    _publish_plain(job_db, ["material"])
+    first = _create(
+        scoped,
+        {"kind": "run_create", "mode": "async", "items": [manifest_item(receipt, jobs)]},
+        "acceptance-reset-noop-first",
+    ).json()["request"]
+    accepted = _confirm(client, first)
+    run_id = accepted.json()["request"]["result"]["run_id"]
+    job_db.fail_run_batch(run_id, "reset remains failed")
+    second = _create(
+        scoped,
+        {"kind": "run_create", "mode": "async", "items": [manifest_item(receipt, jobs)]},
+        "acceptance-reset-noop-second",
+    ).json()["request"]
+
+    def fail_reset(*args, **kwargs):
+        raise RuntimeError("reset did not happen")
+
+    monkeypatch.setattr(job_db, "reset_run_batch_for_resubmit", fail_reset)
+    with pytest.raises(RuntimeError, match="reset did not happen"):
+        _confirm(client, second)
+
+    assert job_db.get_run_batch(run_id)["status"] == "failed"
+    assert job_db.get_studio_agent_action_request(second["id"])["status"] == "confirming"
+    assert _acceptance_request_ids(job_db, run_id) == {first["id"]}

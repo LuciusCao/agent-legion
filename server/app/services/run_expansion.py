@@ -233,6 +233,7 @@ class RunExpansionService:
                 target_spec=current,
                 items_total=0 if restart else len(current.get("expanded_items") or []),
                 restart_planning=restart,
+                created_by=created_by,
             )
             if reset is not None:
                 batch = reset
@@ -246,6 +247,7 @@ class RunExpansionService:
         if current.get("phase") == "planning":
             self.ensure_planning_job(batch)
             batch = self.job_db.get_run_batch(run_id) or batch
+        self.job_db.record_studio_agent_run_acceptance(created_by, run_id)
         return run, batch
 
     def ensure_planning_job(self, batch: dict[str, Any]) -> str:

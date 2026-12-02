@@ -45,7 +45,10 @@ from tests.postgres_support import BASE_DATABASE_URL, TEST_DATABASE_URL, TEST_SC
 
 # Effects the newest migration (v112, studio_agent_action_requests) must leave
 # behind so the undo step rewinds a current-shape database to exactly v111.
-_NEWEST_MIGRATION_TABLES: tuple[str, ...] = ("studio_agent_action_requests",)
+_NEWEST_MIGRATION_TABLES: tuple[str, ...] = (
+    "studio_agent_action_run_acceptances",
+    "studio_agent_action_requests",
+)
 _NEWEST_MIGRATION_COLUMNS: tuple[tuple[str, str, str], ...] = ()
 _NEWEST_MIGRATION_INDEXES: tuple[str, ...] = (
     "idx_studio_agent_action_requests_target",

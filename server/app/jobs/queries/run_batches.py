@@ -15,6 +15,9 @@ import json
 from typing import Any
 
 from server.app.jobs.queries.connection import ConnectionQueriesMixin
+from server.app.jobs.queries.studio_agent_run_acceptances import (
+    record_studio_agent_run_acceptance_tx,
+)
 
 
 class RunBatchQueriesMixin(ConnectionQueriesMixin):
@@ -47,9 +50,14 @@ class RunBatchQueriesMixin(ConnectionQueriesMixin):
                 """,
                 (run_id, workspace_id, status, spec_json, items_total, created_by, planning_run_id),
             )
+            current = conn.execute(
+                "select status from run_batches where run_id=%s", (run_id,)
+            ).fetchone()
+            if current is not None and current["status"] not in ("failed", "cancelled"):
+                record_studio_agent_run_acceptance_tx(conn, created_by, run_id)
 
     def reset_run_batch_for_resubmit(
-        self, run_id: str, target_spec: dict[str, Any], items_total: int
+        self, run_id: str, target_spec: dict[str, Any], items_total: int, created_by: str = ""
     ) -> dict[str, Any] | None:
         """Self-heal a terminal batch on identical resubmission (one UPDATE).
 
@@ -80,6 +88,8 @@ class RunBatchQueriesMixin(ConnectionQueriesMixin):
                 """,
                 (spec_json, items_total, run_id, run_id),
             ).fetchone()
+            if row is not None:
+                record_studio_agent_run_acceptance_tx(conn, created_by, run_id)
         return dict(row) if row else None
 
     def get_run_batch(self, run_id: str) -> dict[str, Any] | None:

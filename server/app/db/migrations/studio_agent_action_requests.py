@@ -37,6 +37,15 @@ create index if not exists idx_studio_agent_action_requests_target
 create index if not exists idx_studio_agent_action_requests_expiry
   on studio_agent_action_requests(status, expires_at);
 
+create table if not exists studio_agent_action_run_acceptances (
+  request_id text not null references studio_agent_action_requests(id) on delete cascade,
+  run_id text not null references runs(id) on delete cascade,
+  created_at timestamptz not null default current_timestamp,
+  primary key(request_id, run_id)
+);
+create index if not exists idx_studio_agent_run_acceptances_run
+  on studio_agent_action_run_acceptances(run_id);
+
 create or replace function studio_agent_action_request_intent_immutable()
 returns trigger language plpgsql as $$
 begin

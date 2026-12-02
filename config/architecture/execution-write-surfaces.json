@@ -204,6 +204,12 @@
       "via": [],
       "note": "JobQueries 数据层门面：jobs.packed 打包标记，非执行态翻转"
     },
+    "server/app/jobs/queries/studio_agent_run_acceptances.py": {
+      "via": [
+        "record_studio_agent_run_acceptance_tx"
+      ],
+      "note": "request↔run 多 action 关联的唯一写入 helper 与按 request 恢复查询；旧 created_by 只读兼容"
+    },
     "server/app/jobs/run_to_mutation.py": {
       "via": [
         "apply_run_to",

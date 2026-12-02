@@ -9,6 +9,9 @@ from typing import Any
 from server.app.jobs.queries.batch_queue_sql import RUN_UPSERT_CONFLICT
 from server.app.jobs.queries.connection import ConnectionQueriesMixin
 from server.app.jobs.queries.run_healing import deterministic_run_id
+from server.app.jobs.queries.studio_agent_run_acceptances import (
+    record_studio_agent_run_acceptance_tx,
+)
 from server.app.workflows.shared_resources import (
     make_resource_freeze,
     resource_freeze_from_run,
@@ -145,6 +148,7 @@ def create_resource_run_tx(
     ).fetchone()
     if row is None:
         raise RuntimeError("resource run upsert did not return a row")
+    record_studio_agent_run_acceptance_tx(conn, created_by, run_id)
     created = bool(row["inserted"])
     result = dict(row)
     result.pop("inserted", None)
