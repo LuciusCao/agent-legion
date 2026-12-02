@@ -165,7 +165,6 @@ export function SharePackageDialog({
 
   const startShare = async (renew = false) => {
     if (!target || busyRef.current || !user) return
-    pendingCompletionRef.current = null
     busyRef.current = true
     setBusy(true)
     setError(null)
@@ -196,6 +195,7 @@ export function SharePackageDialog({
       )
       onReceipt(target.id, response.share)
       if (response.share.status === 'ready') {
+        pendingCompletionRef.current = null
         completePackageShareRenewal(user.id, workspaceId, pkg.id, target.id)
         setNotice(shareCompletionNotice(previous?.id, response.share, renew))
       } else if (
