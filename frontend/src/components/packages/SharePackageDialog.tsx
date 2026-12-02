@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Alert,
   Button,
@@ -19,6 +19,7 @@ import {
 } from '../../api/packageShares'
 import type { ReleasePackage } from '../../api/releasePackages'
 import {
+  completePackageShareRenewal,
   packageShareAttemptKey,
   renewPackageShareAttemptKey,
 } from '../../lib/packageShareAttempts'
@@ -50,12 +51,12 @@ export function SharePackageDialog({
   onClose: () => void
 }) {
   const user = useAuthStore((state) => state.user)
+  const queryClient = useQueryClient()
   const sourceAccess = useWorkspaceAccess(workspaceId)
   const targets = useEditableWorkspaceTargets(workspaceId)
   const [selectedId, setSelectedId] = useState('')
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
-  const renewalIntentRef = useRef<string | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [notice, setNotice] = useState('')
   const [confirmNewShare, setConfirmNewShare] = useState(false)
@@ -96,10 +97,7 @@ export function SharePackageDialog({
 
   const beginNewShare = () => {
     if (!target || !user || busyRef.current) return
-    if (renewalIntentRef.current !== target.id) {
-      renewPackageShareAttemptKey(user.id, workspaceId, pkg.id, target.id)
-      renewalIntentRef.current = target.id
-    }
+    renewPackageShareAttemptKey(user.id, workspaceId, pkg.id, target.id)
     setError(null)
     setNotice('')
     setConfirmNewShare(true)
@@ -127,8 +125,14 @@ export function SharePackageDialog({
         target.id,
         idempotencyKey
       )
+      queryClient.setQueryData(
+        ['package-share', workspaceId, pkg.id, response.share.id],
+        response
+      )
       onReceipt(target.id, response.share)
-      if (renew) renewalIntentRef.current = null
+      if (renew) {
+        completePackageShareRenewal(user.id, workspaceId, pkg.id, target.id)
+      }
       setNotice(
         previous?.id === response.share.id
           ? '此前已分享至此 Workspace，本次返回同一分享，无需重复操作。'
@@ -195,7 +199,6 @@ export function SharePackageDialog({
             disabled={busy || targets.isLoading}
             onChange={(event) => {
               setSelectedId(event.target.value)
-              renewalIntentRef.current = null
               setError(null)
               setNotice('')
               setConfirmNewShare(false)

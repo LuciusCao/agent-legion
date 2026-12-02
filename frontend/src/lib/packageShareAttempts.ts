@@ -1,37 +1,21 @@
 import { newSubmissionKey } from '../features/sharedResources/sharedResourceSource'
+import {
+  packageShareStorageKey,
+  readStoredValue,
+  removeStoredValue,
+  writeStoredValue,
+} from './packageShareAttemptStorage'
 
-const memoryKeys = new Map<string, string>()
-
-function storageKey(
-  userId: string,
-  sourceWorkspaceId: string,
-  packageId: number,
-  targetWorkspaceId: string
-) {
-  return [
-    'agent-legion.package-share.v1',
-    userId,
-    sourceWorkspaceId,
-    String(packageId),
-    targetWorkspaceId,
-  ].join(':')
+function pendingRenewalStorageKey(key: string) {
+  return `${key}:renewal-pending`
 }
 
-function readKey(key: string) {
-  try {
-    return window.localStorage.getItem(key) ?? memoryKeys.get(key) ?? null
-  } catch {
-    return memoryKeys.get(key) ?? null
-  }
+function hasPendingRenewal(key: string) {
+  return readStoredValue(pendingRenewalStorageKey(key)) === '1'
 }
 
-function writeKey(key: string, value: string) {
-  memoryKeys.set(key, value)
-  try {
-    window.localStorage.setItem(key, value)
-  } catch {
-    // The in-memory key still protects retries when storage is unavailable.
-  }
+function markPendingRenewal(key: string) {
+  writeStoredValue(pendingRenewalStorageKey(key), '1')
 }
 
 export function packageShareAttemptKey(
@@ -40,16 +24,16 @@ export function packageShareAttemptKey(
   packageId: number,
   targetWorkspaceId: string
 ): string {
-  const key = storageKey(
+  const key = packageShareStorageKey(
     userId,
     sourceWorkspaceId,
     packageId,
     targetWorkspaceId
   )
-  const existing = readKey(key)
+  const existing = readStoredValue(key)
   if (existing) return existing
   const created = newSubmissionKey()
-  writeKey(key, created)
+  writeStoredValue(key, created)
   return created
 }
 
@@ -59,13 +43,37 @@ export function renewPackageShareAttemptKey(
   packageId: number,
   targetWorkspaceId: string
 ): string {
-  const key = storageKey(
+  const key = packageShareStorageKey(
     userId,
     sourceWorkspaceId,
     packageId,
     targetWorkspaceId
   )
+  if (hasPendingRenewal(key)) {
+    return packageShareAttemptKey(
+      userId,
+      sourceWorkspaceId,
+      packageId,
+      targetWorkspaceId
+    )
+  }
+  markPendingRenewal(key)
   const created = newSubmissionKey()
-  writeKey(key, created)
+  writeStoredValue(key, created)
   return created
+}
+
+export function completePackageShareRenewal(
+  userId: string,
+  sourceWorkspaceId: string,
+  packageId: number,
+  targetWorkspaceId: string
+) {
+  const key = packageShareStorageKey(
+    userId,
+    sourceWorkspaceId,
+    packageId,
+    targetWorkspaceId
+  )
+  removeStoredValue(pendingRenewalStorageKey(key))
 }

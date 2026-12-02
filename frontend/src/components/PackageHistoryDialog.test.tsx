@@ -343,6 +343,70 @@ describe('PackageHistoryDialog', () => {
     ).toBeGreaterThanOrEqual(2)
   })
 
+  it('skips overlapping polls and resumes refreshing after a slow request', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const summary = makePackageSummary()
+    const building = makeReleasePackage({
+      status: 'building',
+      package_status: 'building',
+      package_manifest_hash: null,
+      succeeded_count: 0,
+      failed_count: 0,
+      shareable: false,
+      finished_at: null,
+    })
+    const ready = makeReleasePackage({
+      status: 'ready',
+      package_status: 'ready',
+      failed_count: 0,
+    })
+    let resolveSecondList:
+      | ((value: { packages: ReturnType<typeof makePackageSummary>[] }) => void)
+      | undefined
+    vi.mocked(fetchWorkspacePackages)
+      .mockResolvedValueOnce({ packages: [summary] })
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveSecondList = resolve
+        })
+      )
+      .mockResolvedValue({ packages: [summary] })
+    vi.mocked(fetchReleasePackage)
+      .mockResolvedValueOnce(building)
+      .mockResolvedValueOnce(building)
+      .mockResolvedValue(ready)
+    renderDialog()
+
+    expect(await screen.findByText('创建中')).toBeInTheDocument()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    expect(fetchWorkspacePackages).toHaveBeenCalledTimes(2)
+    expect(
+      await screen.findByText(/慢响应期间保留当前结果/)
+    ).toBeInTheDocument()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6000)
+    })
+    expect(fetchWorkspacePackages).toHaveBeenCalledTimes(2)
+
+    await act(async () => {
+      resolveSecondList?.({ packages: [summary] })
+      await Promise.resolve()
+    })
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '刷新' })).toBeEnabled()
+    )
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+
+    expect(await screen.findByText('已完成')).toBeInTheDocument()
+    expect(fetchWorkspacePackages).toHaveBeenCalledTimes(3)
+    expect(fetchReleasePackage).toHaveBeenCalledTimes(3)
+  })
+
   it('derives partial building counts only after contents are loaded', async () => {
     const jobs = [
       makeReleasePackageJob({ job_id: 'success-job', seq: 0 }),

@@ -876,6 +876,7 @@
     "frontend/src/lib/onboardingWorkerSteps.ts": 77,
     "frontend/src/lib/opsMetricsBuckets.ts": 38,
     "frontend/src/lib/opsMetricsWindow.ts": 41,
+    "frontend/src/lib/packageShareAttemptStorage.ts": 46,
     "frontend/src/lib/packageShareAttempts.ts": 64,
     "frontend/src/lib/parsers.ts": 59,
     "frontend/src/lib/previewKind.ts": 58,

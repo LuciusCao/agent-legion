@@ -45,8 +45,11 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
   const [sharePackage, setSharePackage] = useState<ReleasePackage | null>(null)
   const [receipts, setReceipts] = useState<Record<string, PackageShare>>({})
   const requestId = useRef(0)
+  const loadingRef = useRef(false)
 
   const load = useCallback(async () => {
+    if (loadingRef.current) return
+    loadingRef.current = true
     const request = ++requestId.current
     setRefreshing(true)
     setLoadError(null)
@@ -75,6 +78,7 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
     } catch (error) {
       if (request === requestId.current) setLoadError(error)
     } finally {
+      loadingRef.current = false
       if (request === requestId.current) setRefreshing(false)
     }
   }, [workspaceId])
