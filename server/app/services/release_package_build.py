@@ -75,7 +75,7 @@ class ReleasePackageBuildService:
                 "Package is already building or no longer buildable"
             )
         try:
-            self._build_jobs(package_id, token)
+            self._build_jobs(workspace_id, package_id, token)
             return self._finalize_claimed(claimed, token)
         finally:
             self.job_db.release_release_package_build(package_id, token)
@@ -97,7 +97,7 @@ class ReleasePackageBuildService:
                 "Package is already building or no longer buildable"
             )
         try:
-            return self._build_jobs(package_id, token, job_ids)
+            return self._build_jobs(workspace_id, package_id, token, job_ids)
         finally:
             self.job_db.release_release_package_build(package_id, token)
 
@@ -155,15 +155,16 @@ class ReleasePackageBuildService:
             return destination
 
     def _build_jobs(
-        self, package_id: int, token: str, job_ids: list[str] | None = None
+        self, workspace_id: str, package_id: int, token: str, job_ids: list[str] | None = None
     ) -> list[dict[str, Any]]:
+        """Serialize snapshot I/O and cleanup; a stale claimant waits for key ownership."""
         jobs = self.job_db.list_release_package_jobs(package_id)
         selected = set(job_ids) if job_ids is not None else None
+        jobs = [job for job in jobs if selected is None or str(job["job_id"]) in selected]
         results: list[dict[str, Any]] = []
         for job in jobs:
-            if selected is not None and str(job["job_id"]) not in selected:
-                continue
-            results.append(self._build_job(job, token))
+            with self.package_lock(workspace_id, package_id):
+                results.append(self._build_job(job, token))
             if not self.job_db.heartbeat_release_package_build(package_id, token):
                 raise ReleasePackageBuildSuperseded("Package build was cancelled or superseded")
         if job_ids is not None and len(results) != len(set(job_ids)):
