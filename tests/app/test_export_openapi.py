@@ -324,7 +324,6 @@ def test_main_allows_derived_database(tmp_path, monkeypatch):
 # and the legacy settings-section request (no-op when equal to the id).
 _SURVIVING_WORKFLOW_KEY_MEMBERS = {
     ("StudioAgentActiveWorkflowResponse", "workflow_key"),
-    ("StudioAgentTargetActiveWorkflowResponse", "workflow_key"),
     ("StudioContextWorkflow", "workflow_key"),
     ("WorkspaceSettingsSectionRequest", "workflowKey"),
 }

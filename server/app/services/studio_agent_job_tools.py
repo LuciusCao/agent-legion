@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from server.app.auth.studio_agent_workspace_access import may_read_studio_chat_session
+from server.app.auth.studio_agent_workspace_access import may_read_studio_agent_workspace
 from server.app.jobs import JobQueries
 from server.app.jobs.queries.job_filtering import JobListFilter
 from server.app.jobs.queries.job_pagination import list_jobs_paginated
@@ -308,9 +308,9 @@ class StudioAgentJobToolsService:
         """Session-bound job context for the ``get_job_context`` MCP tool.
 
         Mirrors build_session_context's authorization: bound and unbound
-        tokens first require current admin/membership, then admin or session
-        ownership. Mismatches are 404 (not 403) so other senders' sessions and
-        jobs cannot be probed.
+        tokens both require current admin/membership, and a bound run token
+        may only read sessions of its own workspace. Mismatches are 404 (not
+        403) so other workspaces' sessions/jobs cannot be probed.
         """
         session = self._job_db.get_studio_chat_session(session_id)
         if session is None or not self._may_read_session(session, user):
@@ -354,4 +354,4 @@ class StudioAgentJobToolsService:
         return failures[:_RECENT_FAILURES_LIMIT]
 
     def _may_read_session(self, session: dict[str, Any], user: dict[str, Any]) -> bool:
-        return may_read_studio_chat_session(self._job_db, session, user)
+        return may_read_studio_agent_workspace(self._job_db, str(session["workspace_id"]), user)
