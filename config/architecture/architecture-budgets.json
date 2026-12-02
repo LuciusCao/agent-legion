@@ -1746,7 +1746,7 @@
     "server/app/routes/studio_agent_catalog_read_tools.py": 66,
     "server/app/routes/studio_agent_context.py": 29,
     "server/app/routes/studio_agent_context_contracts.py": 32,
-    "server/app/routes/studio_agent_cross_workspace_contracts.py": 39,
+    "server/app/routes/studio_agent_cross_workspace_contracts.py": 36,
     "server/app/routes/studio_agent_cross_workspace_tools.py": 130,
     "server/app/routes/studio_agent_draft_tools.py": 63,
     "server/app/routes/studio_agent_job_tool_contracts.py": 119,
