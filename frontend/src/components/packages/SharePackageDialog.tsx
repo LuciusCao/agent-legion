@@ -130,9 +130,7 @@ export function SharePackageDialog({
         response
       )
       onReceipt(target.id, response.share)
-      if (renew) {
-        completePackageShareRenewal(user.id, workspaceId, pkg.id, target.id)
-      }
+      completePackageShareRenewal(user.id, workspaceId, pkg.id, target.id)
       setNotice(
         previous?.id === response.share.id
           ? '此前已分享至此 Workspace，本次返回同一分享，无需重复操作。'
