@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from server.app.jobs import JobQueries
+from server.app.jobs.queries.job_visibility import user_visible_workspace_where
+
+if TYPE_CHECKING:
+    from server.app.jobs import JobQueries
 
 # Mirrors the frontend normalizeJobStatus folding: any status outside the
 # known non-pending set (queued or anything unknown) is surfaced as "pending".
@@ -103,7 +106,7 @@ def filter_clauses(f: JobListFilter) -> tuple[list[str], list[Any]]:
 
 def _where(workspace_id: str, f: JobListFilter) -> tuple[str, list[Any]]:
     clauses, params = filter_clauses(f)
-    where = f" where workspace_id = %s{''.join(f' and {c}' for c in clauses)}"
+    where = user_visible_workspace_where(clauses)
     return where, [workspace_id, *params]
 
 

@@ -41,6 +41,7 @@ from server.app.services.agent_node_profile_catalog import legacy_agent_catalog
 from server.app.services.job_errors import InvalidOperationError
 from server.app.services.node_code_resolution import freeze_node_code_versions
 from server.app.services.node_config import resolve_workflow_node_configs
+from server.app.services.run_item_params import dedup_keys_with_valid_params
 from server.app.services.run_partial_failure import (
     compensate_partial_creation,
     raise_compensated_partial_creation,
@@ -139,14 +140,12 @@ class JobCreationPipeline:
 
         Accepted keys grow the set so intra-request duplicates filter exactly
         like pre-existing jobs; a new selection revision does not hit old pins.
+        Dedup hits are first checked against the frozen params in the actual
+        resource-pins job-id namespace, so a same-token retry cannot hide a
+        params change behind ordinary duplicate filtering.
         """
-        existing_keys = self.probe_existing_keys(
-            workspace_id,
-            (
-                (str(candidate["entity_type"]), str(candidate["entity_id"]))
-                for candidate in candidates
-            ),
-            resource_pins_hash,
+        existing_keys = dedup_keys_with_valid_params(
+            self.job_db, workspace_id, candidates, resource_pins_hash
         )
         fresh: list[dict[str, Any]] = []
         for candidate in candidates:
@@ -210,6 +209,7 @@ class JobCreationPipeline:
         intake_error_contract: bool = False,
         precreated_run: dict[str, Any] | None = None,
         resource_pins_hash: str = "",
+        created_by: str = "",
     ) -> tuple[dict[str, Any], list[str]]:
         """create_run → create_jobs_bulk → #501 compensation → notify.
 
@@ -225,6 +225,7 @@ class JobCreationPipeline:
             source_payload,
             workspace_id=workspace_id,
             frozen_pins={"node_code_versions": node_code_versions},
+            created_by=created_by,
         )
         try:
             # notify deliberately stays OUTSIDE the insert (below): a notify

@@ -1,0 +1,320 @@
+// @vitest-environment jsdom
+
+import { beforeEach, describe, expect, it } from 'vitest'
+import {
+  actionRequestFromToolCall,
+  actionStatusLabel,
+  requestPreview,
+} from './studioAgentActionRequests'
+import {
+  ConfirmationIdentity,
+  confirmationKeyFor,
+} from './studioAgentConfirmationIdentity'
+import {
+  makeRunCreateRequest,
+  makeRunResumeRequest,
+  makeStudioActionRequest,
+} from '../../../testing/studioAgentWorkspaceFixtures'
+import type { ToolCallView } from './studioChatMessages'
+
+function call(output: unknown): ToolCallView {
+  return {
+    toolCallId: 'call-1',
+    title: 'request_run_create',
+    status: 'completed',
+    rawInput: null,
+    outputText: typeof output === 'string' ? output : JSON.stringify(output),
+  }
+}
+
+function memoryStorage(): Storage {
+  const store = new Map<string, string>()
+  return {
+    get length() {
+      return store.size
+    },
+    clear: () => store.clear(),
+    getItem: (key) => store.get(key) ?? null,
+    key: (index) => [...store.keys()][index] ?? null,
+    removeItem: (key) => void store.delete(key),
+    setItem: (key, value) => void store.set(key, String(value)),
+  }
+}
+
+function installLocalStorageStub() {
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    value: memoryStorage(),
+  })
+}
+
+function installWebLocksStub() {
+  let queue = Promise.resolve()
+  const request = (_name: string, callback: () => unknown) => {
+    const result = queue.then(() => callback())
+    queue = result.then(
+      () => undefined,
+      () => undefined
+    )
+    return result
+  }
+  Object.defineProperty(window.navigator, 'locks', {
+    configurable: true,
+    value: { request },
+  })
+}
+
+function webLockManager(): LockManager {
+  let queue = Promise.resolve()
+  const request = <T>(
+    _name: string,
+    optionsOrCallback: LockOptions | LockGrantedCallback<T>,
+    maybeCallback?: LockGrantedCallback<T>
+  ): Promise<T> => {
+    const callback =
+      typeof optionsOrCallback === 'function'
+        ? optionsOrCallback
+        : maybeCallback!
+    const result = queue.then(() => callback(null)) as Promise<T>
+    queue = result.then(
+      () => undefined,
+      () => undefined
+    )
+    return result
+  }
+  return {
+    request,
+    query: async () => ({ held: [], pending: [] }),
+  }
+}
+
+describe('studio agent action request model', () => {
+  beforeEach(() => {
+    installLocalStorageStub()
+    installWebLocksStub()
+    window.sessionStorage.clear()
+    window.localStorage.clear()
+  })
+
+  it('parses only strict request receipts and keeps run gate bindings', () => {
+    const request = makeRunResumeRequest()
+    expect(actionRequestFromToolCall(call({ request }))?.action).toEqual(
+      request.action
+    )
+    expect(
+      actionRequestFromToolCall(call({ request: { id: 'forged' } }))
+    ).toBeNull()
+    expect(actionRequestFromToolCall(call('HTTP 403: denied'))).toBeNull()
+    expect(requestPreview(request)).toEqual({
+      runId: 'run-1',
+      itemsTotal: 6,
+      planningHash: 'b'.repeat(64),
+      awaitingResume: true,
+    })
+  })
+
+  it('derives planning from the server receipt rather than a timer', () => {
+    const request = makeRunCreateRequest({
+      status: 'confirmed',
+      result: {
+        run_id: 'run-1',
+        run_status: 'running',
+        batch_status: 'awaiting_confirmation',
+        items_total: 6,
+      },
+    })
+    expect(requestPreview(request)?.awaitingResume).toBe(true)
+    expect(actionStatusLabel(request)).toBe('awaiting_confirmation')
+    expect(makeStudioActionRequest().result).toBeNull()
+  })
+
+  it('reuses one confirmation idempotency key across reload-style reads', async () => {
+    const first = await confirmationKeyFor('request-1')
+    expect(await confirmationKeyFor('request-1')).toBe(first)
+    expect(await confirmationKeyFor('request-2')).not.toBe(first)
+  })
+
+  it('restores and migrates confirmation identity after the original tab closes', async () => {
+    const first = await confirmationKeyFor('request-persistent')
+    window.sessionStorage.clear()
+    expect(await confirmationKeyFor('request-persistent')).toBe(first)
+
+    window.sessionStorage.setItem(
+      'studio-agent-confirmation:request-legacy',
+      'legacy-confirmation-key'
+    )
+    expect(await confirmationKeyFor('request-legacy')).toBe(
+      'legacy-confirmation-key'
+    )
+    window.sessionStorage.clear()
+    expect(await confirmationKeyFor('request-legacy')).toBe(
+      'legacy-confirmation-key'
+    )
+  })
+
+  it('serializes first allocation across two tabs', async () => {
+    const key = 'studio-agent-confirmation:request-race'
+    let uuid = 0
+    window.crypto.randomUUID = () =>
+      `key-${++uuid}` as ReturnType<typeof window.crypto.randomUUID>
+    const read = window.localStorage.getItem
+    let nested: Promise<string> | string | undefined
+    let first = true
+    window.localStorage.getItem = (name) => {
+      const current = read.call(window.localStorage, name)
+      if (name === key && first) {
+        first = false
+        nested = confirmationKeyFor('request-race')
+      }
+      return current
+    }
+
+    const outer = confirmationKeyFor('request-race')
+    const outerKey = await outer
+    const nestedKey = await nested
+
+    expect(outerKey).toBe(nestedKey)
+    expect(window.localStorage.getItem(key)).toBe(outerKey)
+  })
+
+  it('recovers the accepted key rather than a local or legacy replacement', async () => {
+    window.localStorage.setItem(
+      'studio-agent-confirmation:request-recovery',
+      'local-replacement'
+    )
+    window.sessionStorage.setItem(
+      'studio-agent-confirmation:request-recovery',
+      'legacy-replacement'
+    )
+    expect(await confirmationKeyFor('request-recovery', 'accepted-key')).toBe(
+      'accepted-key'
+    )
+  })
+
+  it('fails closed when persistent reads or writes throw', async () => {
+    const read = window.localStorage.getItem
+    window.localStorage.getItem = () => {
+      throw new DOMException('read denied', 'SecurityError')
+    }
+    await expect(confirmationKeyFor('request-read-failure')).rejects.toThrow(
+      'confirmation identity unavailable'
+    )
+    expect(
+      await confirmationKeyFor('request-read-failure', 'accepted-key')
+    ).toBe('accepted-key')
+
+    window.localStorage.getItem = read
+    window.localStorage.setItem = () => {
+      throw new DOMException('quota full', 'QuotaExceededError')
+    }
+    await expect(confirmationKeyFor('request-write-failure')).rejects.toThrow(
+      'confirmation identity unavailable'
+    )
+    expect(
+      await confirmationKeyFor('request-write-failure', 'accepted-key')
+    ).toBe('accepted-key')
+  })
+
+  it('fails closed for new allocation without Web Locks', async () => {
+    Object.defineProperty(window.navigator, 'locks', {
+      configurable: true,
+      value: undefined,
+    })
+    await expect(confirmationKeyFor('request-no-locks')).rejects.toThrow(
+      'confirmation identity unavailable'
+    )
+    expect(await confirmationKeyFor('request-no-locks', 'accepted-key')).toBe(
+      'accepted-key'
+    )
+  })
+
+  it('serializes different legacy session keys before first confirmation', async () => {
+    const key = 'studio-agent-confirmation:request-legacy-race'
+    const localStorage = memoryStorage()
+    const firstSession = memoryStorage()
+    const secondSession = memoryStorage()
+    firstSession.setItem(key, 'legacy-A')
+    secondSession.setItem(key, 'legacy-B')
+    const first = new ConfirmationIdentity({
+      localStorage,
+      sessionStorage: firstSession,
+      locks: window.navigator.locks,
+    })
+    const second = new ConfirmationIdentity({
+      localStorage,
+      sessionStorage: secondSession,
+      locks: window.navigator.locks,
+    })
+
+    const [firstKey, secondKey] = await Promise.all([
+      first.forRequest('request-legacy-race'),
+      second.forRequest('request-legacy-race'),
+    ])
+
+    expect(firstKey).toBe('legacy-A')
+    expect(secondKey).toBe('legacy-A')
+    expect(localStorage.getItem(key)).toBe('legacy-A')
+    expect(await second.forRequest('request-legacy-race', 'accepted-key')).toBe(
+      'legacy-A'
+    )
+  })
+
+  it('converges independent browser profiles on the accepted key', async () => {
+    const first = new ConfirmationIdentity({
+      localStorage: memoryStorage(),
+      sessionStorage: memoryStorage(),
+      locks: webLockManager(),
+    })
+    const second = new ConfirmationIdentity({
+      localStorage: memoryStorage(),
+      sessionStorage: memoryStorage(),
+      locks: webLockManager(),
+    })
+    const [localA, localB] = await Promise.all([
+      first.forRequest('request-profiles'),
+      second.forRequest('request-profiles'),
+    ])
+    expect(localA).not.toBe(localB)
+
+    const [recoveredA, recoveredB] = await Promise.all([
+      first.forRequest('request-profiles', 'accepted-B', 'confirming'),
+      second.forRequest('request-profiles', 'accepted-B', 'confirming'),
+    ])
+    expect(recoveredA).toBe('accepted-B')
+    expect(recoveredB).toBe('accepted-B')
+    expect(
+      await first.forRequest('request-profiles', 'accepted-B', 'confirmed')
+    ).toBe('accepted-B')
+    expect(
+      await second.forRequest('request-profiles', 'accepted-B', 'confirmed')
+    ).toBe('accepted-B')
+  })
+
+  it('fails closed when an accepted-state request has no accepted key', async () => {
+    const identity = new ConfirmationIdentity()
+    await identity.forRequest('request-missing-accepted')
+    await expect(
+      identity.forRequest('request-missing-accepted', null, 'confirming')
+    ).rejects.toThrow('confirmation identity unavailable')
+  })
+
+  it('keeps the current tab identity after an external rewrite', async () => {
+    const identity = new ConfirmationIdentity()
+    const allocated = await identity.forRequest('request-stable')
+    window.localStorage.setItem(
+      'studio-agent-confirmation:request-stable',
+      'external-replacement'
+    )
+    expect(await identity.forRequest('request-stable')).toBe(allocated)
+    expect(
+      await identity.forRequest(
+        'request-stable',
+        'accepted-other',
+        'confirming'
+      )
+    ).toBe('accepted-other')
+    expect(
+      await identity.forRequest('request-stable', 'accepted-other', 'confirmed')
+    ).toBe('accepted-other')
+  })
+})

@@ -69,6 +69,10 @@ vi.mock('../hooks/useWorkerPausedStatus', () => ({
   useWorkerPausedStatus: () => ({ data: workerPausedState.paused }),
 }))
 
+vi.mock('../features/sharedResources/useWorkspaceAccess', () => ({
+  useWorkspaceAccess: () => ({ canEdit: true, isLoading: false }),
+}))
+
 function batch(overrides: Record<string, unknown>) {
   return {
     run_id: 'abcdef1234567890',

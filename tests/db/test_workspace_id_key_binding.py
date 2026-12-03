@@ -94,6 +94,12 @@ def test_renames_ids_to_keys_and_cascades_children() -> None:
             " '[\"bind-rename-ws\"]', 1, current_timestamp, current_timestamp)"
             " on conflict do nothing"
         )
+        conn.execute(
+            "insert into package_shares(id, source_workspace_id, source_package_id,"
+            " target_workspace_id, idempotency_key, request_hash, package_manifest_hash, status)"
+            " values ('bind-share-1', 'bind-source-audit', 1, 'bind-rename-ws',"
+            " 'share-key', 'request', 'package', 'ready')"
+        )
 
     from server.app.db.migrations.workspace_id_key_binding import (
         migrate_workspace_id_key_binding,
@@ -120,6 +126,10 @@ def test_renames_ids_to_keys_and_cascades_children() -> None:
         worker_scope = conn.execute(
             "select allowed_workspaces_json from agent_workers where worker_id='bind-worker-1'"
         ).fetchone()["allowed_workspaces_json"]
+        share = conn.execute(
+            "select source_workspace_id, target_workspace_id from package_shares"
+            " where id='bind-share-1'"
+        ).fetchone()
     # Renamed workspace: id now equals its key.
     assert "bind-rename-ws" not in ws
     assert ws["bind_renamed_flow"] == "bind_renamed_flow"
@@ -128,6 +138,8 @@ def test_renames_ids_to_keys_and_cascades_children() -> None:
     assert job_ws == "bind_renamed_flow"
     assert metric_ws == {"bind_renamed_flow", "bind-empty-ws"}
     assert worker_scope == '["bind_renamed_flow"]'
+    assert share["target_workspace_id"] == "bind_renamed_flow"
+    assert share["source_workspace_id"] == "bind-source-audit"
     # Leave the v64 shape behind for the rest of this worker's suite.
     with write_transaction(TEST_DATABASE_URL) as conn:
         for column in (

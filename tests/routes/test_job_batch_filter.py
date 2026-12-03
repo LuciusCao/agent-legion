@@ -1,7 +1,9 @@
 """Batch job operations selected by a server-side list filter."""
 
 from server.app.storage_paths import resolve_job_dir
+from tests.fakes.storage import FakeObjectStorage
 from tests.helpers import publish_legacy_intake_revision
+from tests.services.artifact_release.release_package_helpers import set_manifest
 
 WORKFLOW_KEY = "education_video_problems_generation"
 
@@ -34,7 +36,7 @@ def _complete_job(client, job_id: str, question_id: str) -> None:
     record = job_db.get_job(job_id)
     storage_dir = resolve_job_dir(record, client.app.state.settings.jobs_dir)
     storage_dir.mkdir(parents=True, exist_ok=True)
-    (storage_dir / "questions.json").write_text('{"question_id":"' + question_id + '"}')
+    (storage_dir / "knowledge_point.json").write_text('{"question_id":"' + question_id + '"}')
     job_db.update_job_status(job_id, "completed")
 
 
@@ -226,6 +228,8 @@ def test_package_filter_selects_matching_jobs(client_factory):
         _complete_job(client, done_a, "P1")
         _complete_job(client, done_b, "P2")
         job_db.update_job_status(failed, "failed", "boom")
+        client.app.state.job_artifact_objects.storage = FakeObjectStorage()
+        set_manifest(job_db, ws_id, ["knowledge_point.json"])
 
         response = client.post(
             f"/api/workspaces/{ws_id}/jobs/package",

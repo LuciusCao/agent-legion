@@ -26,6 +26,8 @@ def authoring(tmp_path, monkeypatch):
 
     async def call(self, method, path, body=None, **kwargs):
         calls.append((method, path, body))
+        if path == "/auth/me" and kwargs.get("api_prefix") == "/api":
+            return json.dumps({"user": {"role": "admin"}})
         if path.endswith("/workflow/active"):
             return json.dumps({"state": "empty"}) if state["authorized"] else "HTTP 403: denied"
         if method == "GET":
@@ -315,7 +317,10 @@ def test_traversal_foreign_absolute_invalid_utf8_and_size(tmp_path, monkeypatch)
 
 def test_export_http_failure_does_not_create_file(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    response = asyncio.run(local_files.export_response("ws", "error.json", "HTTP 404: missing"))
+    client = ToolClient(McpServerConfig("http://backend", "token"))
+    response = asyncio.run(
+        local_files.export_response("ws", "error.json", "HTTP 404: missing", client=client)
+    )
     assert response == "HTTP 404: missing"
     assert not local_files.staging_root("ws").exists()
 

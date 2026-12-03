@@ -5,6 +5,7 @@ import { StudioChatMessageList } from './StudioChatMessageList'
 import { agentConfigView } from './agentConfigView'
 import { AgentChatStatusStrip } from './AgentChatStatusStrip'
 import { contextUsageFromSession } from './StudioChatContextRing'
+import { agentChatAccessState } from './agentChatAccess'
 import { StudioChatQueueBar } from './StudioChatQueueBar'
 import { StudioChatComposer } from './StudioChatComposer'
 import styles from './AgentChatPanel.module.css'
@@ -22,6 +23,9 @@ type Props = {
    * 展示的是会话记忆恢复的历史会话——不禁用的话变更会打到历史会话 ID，
    * 新建会话仍用原配置。 */
   configReadOnly?: boolean
+  chatMode?: 'admin' | 'editor' | 'viewer'
+  inputLocked?: boolean
+  inputLockReason?: string
   /** 消息列表与运行条之间的插槽（job 排查的动作确认卡区）。 */
   actionArea?: ReactNode
   /** 无激活会话时的占位内容。 */
@@ -60,20 +64,18 @@ export function AgentChatPanel(props: Props) {
     chat.activeSessionId,
     chat.send
   )
-  const inputDisabled = !chat.session || chat.closed || compacting
-  const disabledReason = !chat.session
-    ? props.noSessionReason
-    : chat.closed
-      ? props.closedReason
-      : compacting
-        ? '正在压缩上下文，完成后即可发送'
-        : null
   // #796 R3 chips 常驻：无激活会话时回落最近一个有配置面的历史会话
   // （agentConfigView 可见性判定），只读展示。
   const fallbackSession =
     chat.session === null
       ? (chat.sessions.find((s) => agentConfigView(s).visible) ?? null)
       : null
+  const access = agentChatAccessState(
+    props,
+    chat,
+    compacting,
+    fallbackSession !== null
+  )
 
   return (
     <div
@@ -114,6 +116,7 @@ export function AgentChatPanel(props: Props) {
         <StudioChatMessageList
           chat={chat}
           workspaceId={props.workspaceId}
+          mode={access.mode}
           onApplyWorkflowDraft={props.onApplyWorkflowDraft}
           onSelectNode={props.onSelectNode}
         />
@@ -123,17 +126,15 @@ export function AgentChatPanel(props: Props) {
       <StudioChatQueueBar queue={queue} />
       <StudioChatComposer
         busy={chat.busy}
-        disabled={inputDisabled}
-        disabledReason={disabledReason}
+        disabled={access.inputDisabled}
+        disabledReason={access.disabledReason}
         onSend={queue.submit}
         config={
           props.showAgentConfig
             ? {
                 workspaceId: props.workspaceId,
                 session: chat.session ?? fallbackSession,
-                readOnly:
-                  props.configReadOnly === true ||
-                  (chat.session === null && fallbackSession !== null),
+                readOnly: access.configReadOnly,
               }
             : undefined
         }
@@ -141,7 +142,7 @@ export function AgentChatPanel(props: Props) {
         usage={contextUsageFromSession(chat.session)}
         compacting={compacting}
         onCancel={
-          chat.busy && chat.session?.status
+          access.mode !== 'viewer' && chat.busy && chat.session?.status
             ? // 渲染时绑定会话 id（#962）：旧回调不得取消新会话的轮次。
               () => void chat.cancel(chat.activeSessionId ?? undefined)
             : undefined

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from server.app.auth.studio_agent_workspace_access import may_read_studio_chat_session
 from server.app.jobs import JobQueries
 from server.app.jobs.queries.job_filtering import JobListFilter
 from server.app.jobs.queries.job_pagination import list_jobs_paginated
@@ -115,7 +116,11 @@ class StudioAgentJobToolsService:
         # another workspace is a 404 (not 403), so ids cannot be probed across
         # workspaces.
         job = self._job_db.get_job(job_id)
-        if job is None or str(job["workspace_id"]) != workspace_id:
+        if (
+            job is None
+            or str(job["workspace_id"]) != workspace_id
+            or self._job_db.get_job_workspace(job_id) != workspace_id
+        ):
             raise NotFoundError("Job not found")
         return job
 
@@ -302,10 +307,10 @@ class StudioAgentJobToolsService:
     ) -> dict[str, Any]:
         """Session-bound job context for the ``get_job_context`` MCP tool.
 
-        Mirrors build_session_context's authorization: a bound run token may
-        only read sessions of its own workspace; an unbound self-service token
-        must belong to the session's workspace (admins pass). Mismatches are
-        404 (not 403) so other workspaces' sessions/jobs cannot be probed.
+        Mirrors build_session_context's authorization: bound and unbound
+        tokens first require current admin/membership, then admin or session
+        ownership. Mismatches are 404 (not 403) so other senders' sessions and
+        jobs cannot be probed.
         """
         session = self._job_db.get_studio_chat_session(session_id)
         if session is None or not self._may_read_session(session, user):
@@ -349,14 +354,4 @@ class StudioAgentJobToolsService:
         return failures[:_RECENT_FAILURES_LIMIT]
 
     def _may_read_session(self, session: dict[str, Any], user: dict[str, Any]) -> bool:
-        # Mirrors studio_chat_context._may_read_session (kept separate: that
-        # helper is private to its module).
-        bound = user.get("scoped_workspace_id")
-        if bound is not None:
-            return bool(session["workspace_id"] == bound)
-        if user.get("role") == "admin":
-            return True
-        return (
-            self._job_db.get_workspace_role(str(session["workspace_id"]), str(user["id"]))
-            is not None
-        )
+        return may_read_studio_chat_session(self._job_db, session, user)

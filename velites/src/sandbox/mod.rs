@@ -454,6 +454,9 @@ fn bwrap_argv(
             argv.extend(["--ro-bind".into(), system_root.into(), system_root.into()]);
         }
     }
+    if read_write.iter().any(|path| path == Path::new("/tmp")) {
+        argv.extend(["--tmpfs".into(), "/tmp".into()]);
+    }
     for path in read_only {
         let display = path.display().to_string();
         argv.extend(["--ro-bind".into(), display.clone(), display]);
@@ -463,9 +466,6 @@ fn bwrap_argv(
     // Private /proc: only meaningful (and safe to expose) inside the new pid
     // namespace created by --unshare-pid.
     argv.extend(["--proc".into(), "/proc".into()]);
-    if read_write.iter().any(|path| path == Path::new("/tmp")) {
-        argv.extend(["--tmpfs".into(), "/tmp".into()]);
-    }
     for path in read_write {
         if path == Path::new("/tmp") {
             continue;

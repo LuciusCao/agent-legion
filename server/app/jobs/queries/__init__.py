@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import server.app.jobs.queries.job_batch_operations as batch_ops
+import server.app.jobs.queries.studio_agent_action_requests as action_requests
 from server.app.jobs.queries.artifact_dangling import ArtifactDanglingQueriesMixin  # #1019
 from server.app.jobs.queries.base import JobQueriesBase
 from server.app.jobs.queries.groups import (
@@ -8,9 +10,6 @@ from server.app.jobs.queries.groups import (
     StudioChatDomainQueriesMixin,
     WorkflowRevisionDomainQueriesMixin,
     WorkspaceDomainQueriesMixin,
-)
-from server.app.jobs.queries.job_batch_operations import (  # #946
-    JobBatchOperationQueriesMixin,
 )
 from server.app.jobs.queries.job_batch_operations_listing import (  # M61
     JobBatchOperationListingQueriesMixin,
@@ -50,11 +49,12 @@ class JobQueries(
     # #1157 phase3: task-center listing/archive views (standalone mixin).
     RunBatchListingQueriesMixin,
     # #946: batch-ops async task rows (same standalone-mixin argument).
-    JobBatchOperationQueriesMixin,
+    batch_ops.JobBatchOperationQueriesMixin,
     # M61: batch-ops task-center listing/archive views (standalone mixin).
     JobBatchOperationListingQueriesMixin,
     # #1019: read-only artifact recovery dry-run scans.
     ArtifactDanglingQueriesMixin,
+    action_requests.StudioAgentActionRequestQueriesMixin,
     JobQueriesBase,
 ):
     """Backward-compatible facade for all workspace/job query operations.

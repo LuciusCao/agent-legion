@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
+from server.app.auth.studio_agent_workspace_access import may_read_studio_chat_session
 from server.app.services.job_errors import NotFoundError
 from server.app.workflows.definition import workflow_definition_from_dict
 
@@ -24,10 +25,9 @@ def build_session_context(
 ) -> dict[str, Any]:
     """Assemble the context payload for one chat session.
 
-    Authorization mirrors require_workspace_access: a bound run token may only
-    read sessions of its own workspace; an unbound self-service token must
-    belong to the session's workspace (admins pass). Mismatches are 404 (not
-    403) so other workspaces' session ids cannot be probed.
+    Bound and unbound tokens first require the user's current
+    admin/membership role, then either admin or ownership of the session.
+    Mismatches are 404 (not 403) so other senders' session ids cannot be probed.
     """
     session = job_db.get_studio_chat_session(session_id)
     if session is None or not _may_read_session(job_db, session, user):
@@ -46,12 +46,7 @@ def build_session_context(
 
 
 def _may_read_session(job_db: JobQueries, session: dict[str, Any], user: dict[str, Any]) -> bool:
-    bound = user.get("scoped_workspace_id")
-    if bound is not None:
-        return bool(session["workspace_id"] == bound)
-    if user.get("role") == "admin":
-        return True
-    return job_db.get_workspace_role(str(session["workspace_id"]), str(user["id"])) is not None
+    return may_read_studio_chat_session(job_db, session, user)
 
 
 def _active_workflow_summary(job_db: JobQueries, workspace_id: str) -> dict[str, Any] | None:

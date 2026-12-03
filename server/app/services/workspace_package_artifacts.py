@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
+
 from server.app.jobs import JobQueries
 from server.app.services.workflow_definitions import workspace_active_definition
+from server.app.services.workspace_package_contracts import WorkspacePackageNotReadyError
 
 
 def workspace_artifact_names(
@@ -23,3 +27,19 @@ def workspace_artifact_names(
         for node in definition.nodes.values():
             names.update(node.outputs)
     return sorted(names)
+
+
+def resolve_immutable_download(
+    service: Any,
+    workspace_id: str,
+    package_id: int,
+    package: dict[str, Any],
+    package_path: Path | None,
+) -> tuple[dict[str, Any], Path]:
+    with service.builder.package_lock(workspace_id, package_id):
+        package = service.records.reconcile(package)
+        if package["status"] not in {"ready", "ready_with_failures"}:
+            raise WorkspacePackageNotReadyError("Package is not ready for download")
+        if package_path is not None and package_path.exists():
+            return package, package_path
+        return package, service.builder.rebuild_download(workspace_id, package_id)
