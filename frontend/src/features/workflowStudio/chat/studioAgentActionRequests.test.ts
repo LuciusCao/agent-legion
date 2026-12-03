@@ -4,9 +4,12 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import {
   actionRequestFromToolCall,
   actionStatusLabel,
-  confirmationKeyFor,
   requestPreview,
 } from './studioAgentActionRequests'
+import {
+  ConfirmationIdentity,
+  confirmationKeyFor,
+} from './studioAgentConfirmationIdentity'
 import {
   makeRunCreateRequest,
   makeRunResumeRequest,
@@ -24,9 +27,9 @@ function call(output: unknown): ToolCallView {
   }
 }
 
-function installLocalStorageStub() {
+function memoryStorage(): Storage {
   const store = new Map<string, string>()
-  const stub: Storage = {
+  return {
     get length() {
       return store.size
     },
@@ -36,15 +39,35 @@ function installLocalStorageStub() {
     removeItem: (key) => void store.delete(key),
     setItem: (key, value) => void store.set(key, String(value)),
   }
+}
+
+function installLocalStorageStub() {
   Object.defineProperty(window, 'localStorage', {
     configurable: true,
-    value: stub,
+    value: memoryStorage(),
+  })
+}
+
+function installWebLocksStub() {
+  let queue = Promise.resolve()
+  const request = (_name: string, callback: () => unknown) => {
+    const result = queue.then(() => callback())
+    queue = result.then(
+      () => undefined,
+      () => undefined
+    )
+    return result
+  }
+  Object.defineProperty(window.navigator, 'locks', {
+    configurable: true,
+    value: { request },
   })
 }
 
 describe('studio agent action request model', () => {
   beforeEach(() => {
     installLocalStorageStub()
+    installWebLocksStub()
     window.sessionStorage.clear()
     window.localStorage.clear()
   })
@@ -81,23 +104,147 @@ describe('studio agent action request model', () => {
     expect(makeStudioActionRequest().result).toBeNull()
   })
 
-  it('reuses one confirmation idempotency key across reload-style reads', () => {
-    const first = confirmationKeyFor('request-1')
-    expect(confirmationKeyFor('request-1')).toBe(first)
-    expect(confirmationKeyFor('request-2')).not.toBe(first)
+  it('reuses one confirmation idempotency key across reload-style reads', async () => {
+    const first = await confirmationKeyFor('request-1')
+    expect(await confirmationKeyFor('request-1')).toBe(first)
+    expect(await confirmationKeyFor('request-2')).not.toBe(first)
   })
 
-  it('restores and migrates confirmation identity after the original tab closes', () => {
-    const first = confirmationKeyFor('request-persistent')
+  it('restores and migrates confirmation identity after the original tab closes', async () => {
+    const first = await confirmationKeyFor('request-persistent')
     window.sessionStorage.clear()
-    expect(confirmationKeyFor('request-persistent')).toBe(first)
+    expect(await confirmationKeyFor('request-persistent')).toBe(first)
 
     window.sessionStorage.setItem(
       'studio-agent-confirmation:request-legacy',
       'legacy-confirmation-key'
     )
-    expect(confirmationKeyFor('request-legacy')).toBe('legacy-confirmation-key')
+    expect(await confirmationKeyFor('request-legacy')).toBe(
+      'legacy-confirmation-key'
+    )
     window.sessionStorage.clear()
-    expect(confirmationKeyFor('request-legacy')).toBe('legacy-confirmation-key')
+    expect(await confirmationKeyFor('request-legacy')).toBe(
+      'legacy-confirmation-key'
+    )
+  })
+
+  it('serializes first allocation across two tabs', async () => {
+    const key = 'studio-agent-confirmation:request-race'
+    let uuid = 0
+    window.crypto.randomUUID = () =>
+      `key-${++uuid}` as ReturnType<typeof window.crypto.randomUUID>
+    const read = window.localStorage.getItem
+    let nested: Promise<string> | string | undefined
+    let first = true
+    window.localStorage.getItem = (name) => {
+      const current = read.call(window.localStorage, name)
+      if (name === key && first) {
+        first = false
+        nested = confirmationKeyFor('request-race')
+      }
+      return current
+    }
+
+    const outer = confirmationKeyFor('request-race')
+    const outerKey = await outer
+    const nestedKey = await nested
+
+    expect(outerKey).toBe(nestedKey)
+    expect(window.localStorage.getItem(key)).toBe(outerKey)
+  })
+
+  it('recovers the accepted key rather than a local or legacy replacement', async () => {
+    window.localStorage.setItem(
+      'studio-agent-confirmation:request-recovery',
+      'local-replacement'
+    )
+    window.sessionStorage.setItem(
+      'studio-agent-confirmation:request-recovery',
+      'legacy-replacement'
+    )
+    expect(await confirmationKeyFor('request-recovery', 'accepted-key')).toBe(
+      'accepted-key'
+    )
+  })
+
+  it('fails closed when persistent reads or writes throw', async () => {
+    const read = window.localStorage.getItem
+    window.localStorage.getItem = () => {
+      throw new DOMException('read denied', 'SecurityError')
+    }
+    await expect(confirmationKeyFor('request-read-failure')).rejects.toThrow(
+      'confirmation identity unavailable'
+    )
+    expect(
+      await confirmationKeyFor('request-read-failure', 'accepted-key')
+    ).toBe('accepted-key')
+
+    window.localStorage.getItem = read
+    window.localStorage.setItem = () => {
+      throw new DOMException('quota full', 'QuotaExceededError')
+    }
+    await expect(confirmationKeyFor('request-write-failure')).rejects.toThrow(
+      'confirmation identity unavailable'
+    )
+    expect(
+      await confirmationKeyFor('request-write-failure', 'accepted-key')
+    ).toBe('accepted-key')
+  })
+
+  it('fails closed for new allocation without Web Locks', async () => {
+    Object.defineProperty(window.navigator, 'locks', {
+      configurable: true,
+      value: undefined,
+    })
+    await expect(confirmationKeyFor('request-no-locks')).rejects.toThrow(
+      'confirmation identity unavailable'
+    )
+    expect(await confirmationKeyFor('request-no-locks', 'accepted-key')).toBe(
+      'accepted-key'
+    )
+  })
+
+  it('serializes different legacy session keys before first confirmation', async () => {
+    const key = 'studio-agent-confirmation:request-legacy-race'
+    const localStorage = memoryStorage()
+    const firstSession = memoryStorage()
+    const secondSession = memoryStorage()
+    firstSession.setItem(key, 'legacy-A')
+    secondSession.setItem(key, 'legacy-B')
+    const first = new ConfirmationIdentity({
+      localStorage,
+      sessionStorage: firstSession,
+      locks: window.navigator.locks,
+    })
+    const second = new ConfirmationIdentity({
+      localStorage,
+      sessionStorage: secondSession,
+      locks: window.navigator.locks,
+    })
+
+    const [firstKey, secondKey] = await Promise.all([
+      first.forRequest('request-legacy-race'),
+      second.forRequest('request-legacy-race'),
+    ])
+
+    expect(firstKey).toBe('legacy-A')
+    expect(secondKey).toBe('legacy-A')
+    expect(localStorage.getItem(key)).toBe('legacy-A')
+    expect(await second.forRequest('request-legacy-race', 'accepted-key')).toBe(
+      'legacy-A'
+    )
+  })
+
+  it('keeps the current tab identity after an external rewrite', async () => {
+    const identity = new ConfirmationIdentity()
+    const allocated = await identity.forRequest('request-stable')
+    window.localStorage.setItem(
+      'studio-agent-confirmation:request-stable',
+      'external-replacement'
+    )
+    expect(await identity.forRequest('request-stable')).toBe(allocated)
+    expect(await identity.forRequest('request-stable', 'accepted-other')).toBe(
+      allocated
+    )
   })
 })

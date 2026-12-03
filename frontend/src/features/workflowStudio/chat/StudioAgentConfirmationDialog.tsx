@@ -18,6 +18,7 @@ export function StudioAgentConfirmationDialog({
   homeWorkspaceId,
   open,
   busy,
+  confirmationKey,
   onClose,
   onConfirm,
   onRestoreFocus,
@@ -26,6 +27,7 @@ export function StudioAgentConfirmationDialog({
   homeWorkspaceId: string
   open: boolean
   busy: boolean
+  confirmationKey?: string
   onClose: () => void
   onConfirm: () => void
   onRestoreFocus: () => void
@@ -64,6 +66,7 @@ export function StudioAgentConfirmationDialog({
           request={request}
           homeWorkspaceId={homeWorkspaceId}
           includeConfirmationKey
+          confirmationKey={confirmationKey}
         />
       </DialogContent>
       <DialogActions className={styles.dialogActions}>

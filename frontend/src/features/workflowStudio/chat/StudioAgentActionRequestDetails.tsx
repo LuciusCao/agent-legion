@@ -1,7 +1,6 @@
 import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined'
 import WorkspacesOutlinedIcon from '@mui/icons-material/WorkspacesOutlined'
 import type { StudioActionRequest } from '../../../api/studioAgentWorkspace'
-import { confirmationKeyFor } from './studioAgentActionRequests'
 import { useStudioWorkspaceAccess } from './studioWorkspaceAccess'
 import styles from './StudioAgentActionRequest.module.css'
 
@@ -93,10 +92,12 @@ export function StudioAgentActionRequestDetails({
   request,
   homeWorkspaceId,
   includeConfirmationKey = false,
+  confirmationKey,
 }: {
   request: StudioActionRequest
   homeWorkspaceId: string
   includeConfirmationKey?: boolean
+  confirmationKey?: string
 }) {
   const access = useStudioWorkspaceAccess()
   const action = request.action
@@ -107,10 +108,10 @@ export function StudioAgentActionRequestDetails({
   const sourceRole = access.roleFor(sourceId) ?? '不可访问'
   const targetRole = access.roleFor(request.target_workspace_id) ?? '不可访问'
   const details = actionDetails(request)
-  if (includeConfirmationKey) {
+  if (includeConfirmationKey && confirmationKey) {
     details.push({
       label: '确认幂等键',
-      value: confirmationKeyFor(request.id),
+      value: confirmationKey,
       full: true,
     })
   }

@@ -8708,6 +8708,8 @@ export interface components {
         | components['schemas']['StudioAgentPackageShareCreateAction']
         | components['schemas']['StudioAgentRunCreateAction']
         | components['schemas']['StudioAgentRunExpansionResumeAction']
+      /** Confirmation Key */
+      confirmation_key?: string | null
       /** Confirmed By */
       confirmed_by?: string | null
       /** Created At */

@@ -49,11 +49,43 @@ function renderCard(
   )
 }
 
+function installConfirmationTestGlobals() {
+  const store = new Map<string, string>()
+  const storage: Storage = {
+    get length() {
+      return store.size
+    },
+    clear: () => store.clear(),
+    getItem: (key) => store.get(key) ?? null,
+    key: (index) => [...store.keys()][index] ?? null,
+    removeItem: (key) => void store.delete(key),
+    setItem: (key, value) => void store.set(key, String(value)),
+  }
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    value: storage,
+  })
+  let queue = Promise.resolve()
+  const request = (_name: string, callback: () => unknown) => {
+    const result = queue.then(() => callback())
+    queue = result.then(
+      () => undefined,
+      () => undefined
+    )
+    return result
+  }
+  Object.defineProperty(window.navigator, 'locks', {
+    configurable: true,
+    value: { request },
+  })
+}
+
 describe('StudioAgentActionRequestCard', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    installConfirmationTestGlobals()
     window.sessionStorage.clear()
-    window.localStorage?.clear()
+    window.localStorage.clear()
     api.accessible.mockResolvedValue(STUDIO_WORKSPACES)
     api.request.mockImplementation((_home, id) =>
       Promise.resolve({ request: makeStudioActionRequest({ id }) })
@@ -126,6 +158,55 @@ describe('StudioAgentActionRequestCard', () => {
     expect(await screen.findByText(/没有创建第二条分享/)).toBeInTheDocument()
     expect(api.confirm).toHaveBeenCalledTimes(2)
     expect(api.confirm.mock.calls[0][1]).toBe(api.confirm.mock.calls[1][1])
+  })
+
+  it('pins the current tab key when another tab rewrites storage', async () => {
+    const user = userEvent.setup()
+    renderCard()
+    const trigger = await screen.findByRole('button', {
+      name: '完整会话确认',
+    })
+    await waitFor(() => expect(trigger).toBeEnabled())
+    await user.click(trigger)
+    const dialog = screen.getByRole('dialog')
+    const allocated = within(dialog)
+      .getByText('确认幂等键', { exact: true })
+      .parentElement!.querySelector('code')!.textContent
+    window.localStorage.setItem(
+      'studio-agent-confirmation:request-1',
+      'external-replacement'
+    )
+    await user.click(
+      within(dialog).getByRole('button', { name: '完整会话确认' })
+    )
+    expect(api.confirm.mock.calls[0][1]).toBe(allocated)
+    expect(api.confirm.mock.calls[0][1]).not.toBe('external-replacement')
+  })
+
+  it('uses the accepted server key for lease recovery', async () => {
+    const user = userEvent.setup()
+    const request = makeStudioActionRequest({
+      status: 'confirming',
+      confirmation_key: 'accepted-key',
+    })
+    window.localStorage.setItem(
+      'studio-agent-confirmation:request-1',
+      'local-replacement'
+    )
+    renderCard(request)
+    const trigger = await screen.findByRole('button', { name: '恢复确认' })
+    await waitFor(() => expect(trigger).toBeEnabled())
+    await user.click(trigger)
+    const dialog = screen.getByRole('dialog')
+    expect(
+      within(dialog)
+        .getByText('确认幂等键', { exact: true })
+        .parentElement!.querySelector('code')!.textContent
+    ).toBe('accepted-key')
+    await user.click(
+      within(dialog).getByRole('button', { name: '完整会话确认' })
+    )
+    expect(api.confirm.mock.calls[0][1]).toBe('accepted-key')
   })
 
   it('locks confirm and cancel for viewer and non-member targets', async () => {

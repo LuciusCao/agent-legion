@@ -102,3 +102,54 @@ def test_scoped_token_cannot_use_full_session_workspace_reads(client, job_db) ->
         headers={"Authorization": f"Bearer {token}"},
     )
     assert response.status_code == 403
+
+
+def test_action_request_read_exposes_accepted_key_only_to_full_session_owner(
+    client, job_db
+) -> None:
+    _workspace(client, "studio_home", "Studio Home")
+    _workspace(client, "studio_target", "Studio Target")
+    editor, editor_id = _member(client, "studio-recovery-reader")
+    job_db.upsert_workspace_member("studio_home", editor_id, "editor")
+    job_db.upsert_workspace_member("studio_target", editor_id, "editor")
+    token = mint_scoped_token(job_db, editor_id, workspace_id="studio_home")
+    created = editor.post(
+        "/api/studio-agent/tools/target-workspaces/studio_target/action-requests",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "action": {
+                "kind": "run_create",
+                "items": [{"type": "text", "filename": "one.txt", "content": "one"}],
+            },
+            "idempotency_key": "studio-chat-confirmation-recovery-v1",
+        },
+    )
+    assert created.status_code == 200, created.text
+    request = created.json()["request"]
+    path = f"/api/workspaces/studio_home/studio-chat/action-requests/{request['id']}"
+    pending = editor.get(path)
+    assert pending.status_code == 200, pending.text
+    assert pending.json()["request"]["confirmation_key"] is None
+
+    outcome, claimed = job_db.claim_studio_agent_action_request(
+        request["id"],
+        payload_hash=request["payload_hash"],
+        expected_version=request["version"],
+        confirmation_key="accepted-confirmation-key",
+        confirmer_id=editor_id,
+        claim_token="accepted-claim-token",
+    )
+    assert outcome == "claimed" and claimed is not None
+
+    recovered = editor.get(path)
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["request"]["confirmation_key"] == "accepted-confirmation-key"
+    scoped = editor.get(
+        f"/api/studio-agent/tools/target-workspaces/studio_target/action-requests/{request['id']}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert scoped.status_code == 200, scoped.text
+    assert scoped.json()["request"]["confirmation_key"] is None
+    outsider, _ = _member(client, "studio-recovery-outsider")
+    assert outsider.get(path).status_code == 404
+    assert client.get(path).status_code == 404

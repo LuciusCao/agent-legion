@@ -8,33 +8,24 @@ import RefreshOutlinedIcon from '@mui/icons-material/RefreshOutlined'
 import ShareOutlinedIcon from '@mui/icons-material/ShareOutlined'
 import {
   cancelStudioActionRequest,
-  confirmStudioActionRequest,
   fetchStudioActionRequest,
   type StudioActionRequest,
   type StudioActionRequestResponse,
 } from '../../../api/studioAgentWorkspace'
-import { toErrorMessage } from '../../../lib/queryError'
 import {
   actionKindLabel,
   actionStatusLabel,
-  confirmationKeyFor,
   requestPreview,
 } from './studioAgentActionRequests'
+import {
+  failureMessage,
+  useStudioActionConfirmation,
+} from './useStudioActionConfirmation'
 import { StudioAgentActionRequestDetails } from './StudioAgentActionRequestDetails'
 import { StudioAgentConfirmationDialog } from './StudioAgentConfirmationDialog'
 import { StudioAgentRunItemsPreview } from './StudioAgentRunItemsPreview'
 import { useStudioWorkspaceAccess } from './studioWorkspaceAccess'
 import styles from './StudioAgentActionRequest.module.css'
-
-function failureMessage(error: unknown): string {
-  const status = (error as { status?: unknown })?.status
-  if (status === 403)
-    return '确认被拒绝：当前 effective_role 不足以执行；未沿用请求时权限。'
-  if (status === 404) return '目标已撤权或不存在（404）；未执行任何业务写入。'
-  if (status === 409)
-    return '请求版本、hash 或业务状态已变化；请重新读取后再确认。'
-  return toErrorMessage(error)
-}
 
 export function StudioAgentActionRequestCard({
   initialRequest,
@@ -60,16 +51,11 @@ export function StudioAgentActionRequestCard({
       query.state.data?.request.status === 'confirming' ? 1000 : false,
   })
   const request = query.data?.request ?? initialRequest
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const [confirming, setConfirming] = useState(false)
   const [cancelling, setCancelling] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [idempotentReplay, setIdempotentReplay] = useState(false)
+  const cancelInFlight = useRef(false)
   const [previewValid, setPreviewValid] = useState(
     request.action.kind !== 'run_expansion_resume'
   )
-  const inFlight = useRef(false)
-  const confirmTriggerRef = useRef<HTMLButtonElement>(null)
   const preview = requestPreview(request)
   const hasAuthoritativeSnapshot =
     query.isSuccess && query.isFetchedAfterMount && !query.isError
@@ -77,69 +63,41 @@ export function StudioAgentActionRequestCard({
     access.canRequest(request.target_workspace_id) &&
     hasAuthoritativeSnapshot &&
     !query.isError
-  const busy = confirming || cancelling
   const canConfirm =
     request.status === 'pending' ||
     request.status === 'confirming' ||
     request.status === 'confirmed'
+  const {
+    busy: confirmBusy,
+    closeDialog,
+    confirm,
+    confirmationKey,
+    confirmTriggerRef,
+    dialogOpen,
+    error,
+    idempotentReplay,
+    openDialog,
+    restoreTriggerFocus,
+    setError,
+  } = useStudioActionConfirmation({
+    request,
+    query,
+    queryKey,
+    access,
+    canConfirm,
+    canRequest,
+    previewValid,
+    hasAuthoritativeSnapshot,
+  })
+  const busy = confirmBusy || cancelling
   const onPreviewValidation = useCallback((valid: boolean) => {
     setPreviewValid(valid)
   }, [])
 
-  function restoreTriggerFocus() {
-    confirmTriggerRef.current?.focus()
-  }
-
-  function closeDialog() {
-    if (inFlight.current) return
-    setDialogOpen(false)
-    access.setActiveConfirmationId(null)
-  }
-
-  function openDialog() {
-    if (
-      !canConfirm ||
-      !canRequest ||
-      busy ||
-      access.activeConfirmationId !== null ||
-      (request.action.kind === 'run_expansion_resume' && !previewValid)
-    ) {
-      return
-    }
-    setError(null)
-    access.setActiveConfirmationId(request.id)
-    setDialogOpen(true)
-  }
-
-  async function confirm() {
-    if (inFlight.current || !dialogOpen || !hasAuthoritativeSnapshot) return
-    inFlight.current = true
-    setConfirming(true)
-    setError(null)
-    const replay = request.status === 'confirmed'
-    try {
-      const response = await confirmStudioActionRequest(
-        request,
-        confirmationKeyFor(request.id)
-      )
-      queryClient.setQueryData(queryKey, response)
-      setIdempotentReplay(replay)
-      setDialogOpen(false)
-      access.setActiveConfirmationId(null)
-    } catch (cause) {
-      setError(failureMessage(cause))
-      setDialogOpen(false)
-      access.setActiveConfirmationId(null)
-      await query.refetch()
-    } finally {
-      inFlight.current = false
-      setConfirming(false)
-    }
-  }
-
   async function cancel() {
-    if (inFlight.current || request.status !== 'pending' || !canRequest) return
-    inFlight.current = true
+    if (cancelInFlight.current || request.status !== 'pending' || !canRequest)
+      return
+    cancelInFlight.current = true
     setCancelling(true)
     setError(null)
     try {
@@ -149,7 +107,7 @@ export function StudioAgentActionRequestCard({
       setError(failureMessage(cause))
       await query.refetch()
     } finally {
-      inFlight.current = false
+      cancelInFlight.current = false
       setCancelling(false)
     }
   }
@@ -285,7 +243,7 @@ export function StudioAgentActionRequestCard({
               access.activeConfirmationId !== null ||
               (request.action.kind === 'run_expansion_resume' && !previewValid)
             }
-            onClick={openDialog}
+            onClick={() => void openDialog()}
           >
             <LockOutlinedIcon fontSize="inherit" />
             {request.status === 'confirmed'
@@ -302,7 +260,8 @@ export function StudioAgentActionRequestCard({
         request={request}
         homeWorkspaceId={homeWorkspaceId}
         open={dialogOpen}
-        busy={confirming}
+        busy={confirmBusy}
+        confirmationKey={confirmationKey ?? undefined}
         onClose={closeDialog}
         onConfirm={() => void confirm()}
         onRestoreFocus={restoreTriggerFocus}

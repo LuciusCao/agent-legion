@@ -69,27 +69,6 @@ export function actionStatusLabel(request: StudioActionRequest): string {
   return request.status
 }
 
-function confirmationStorage(): Storage {
-  try {
-    return window.localStorage ?? window.sessionStorage
-  } catch {
-    return window.sessionStorage
-  }
-}
-
-export function confirmationKeyFor(requestId: string): string {
-  const key = `studio-agent-confirmation:${requestId}`
-  const storage = confirmationStorage()
-  const existing = storage.getItem(key) ?? window.sessionStorage.getItem(key)
-  if (existing) {
-    storage.setItem(key, existing)
-    return existing
-  }
-  const value = window.crypto.randomUUID()
-  storage.setItem(key, value)
-  return value
-}
-
 export function requestPreview(request: StudioActionRequest): {
   runId: string
   itemsTotal: number | null
