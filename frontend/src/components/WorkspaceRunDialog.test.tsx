@@ -9,6 +9,7 @@ import {
 } from '../api/runExpansionApi'
 import { useWorkspaceSettingsQuery } from '../hooks/useWorkspaceSettingsQuery'
 import { useTaskCenterStore } from '../stores/taskCenterStore'
+import { useSettingStore } from '../stores/settingStore'
 import { TestQueryProvider } from '../testing/testQueryClient'
 
 vi.mock('../api', () => ({
@@ -57,10 +58,62 @@ const settingsSnapshot = {
   agentRoutes: [],
 }
 
+const savedSettings = {
+  nodeConfig: {
+    prepare: { variant_count: 5, variant_prefix: 'server-saved' },
+    publish: { retries: 2 },
+  },
+  nodeConfigSchemas: settingsSnapshot.settings.nodeConfigSchemas,
+}
+
+async function renderDirtyConfig() {
+  render(
+    <TestQueryProvider>
+      <WorkspaceRunDialog open onClose={vi.fn()} workspaceId="target" />
+    </TestQueryProvider>
+  )
+  const radio = await screen.findByRole('radio', {
+    name: '来源 source 发布包 7',
+  })
+  await waitFor(() => expect(radio).toBeChecked())
+  const count = screen.getByRole('spinbutton', { name: 'variant_count' })
+  fireEvent.change(count, { target: { value: '4' } })
+  const create = screen.getByRole('button', { name: '创建运行' })
+  expect(create).toBeDisabled()
+  return { count, create }
+}
+
+function mockPatch(patch: () => Promise<unknown>) {
+  mockApi.mockImplementation((path, init) => {
+    if (String(path).endsWith('/settings/nodes') && init?.method === 'PATCH') {
+      return patch() as never
+    }
+    return Promise.reject(new Error(`Unexpected API call: ${String(path)}`))
+  })
+}
+
 describe('WorkspaceRunDialog expansion flow', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     useTaskCenterStore.setState({ acceptedNotice: null })
+    useSettingStore.setState({
+      settings: {
+        entityType: 'question',
+        previewHidden: [],
+        nodeConfig: {
+          prepare: { variant_count: 3, variant_prefix: 'kept' },
+          publish: { retries: 1 },
+        },
+      },
+      originalSettings: {
+        entityType: 'question',
+        previewHidden: [],
+        nodeConfig: {
+          prepare: { variant_count: 3, variant_prefix: 'kept' },
+          publish: { retries: 1 },
+        },
+      },
+    })
     mockRevision.mockRejectedValue(
       Object.assign(new Error('active revision is admin-only'), { status: 403 })
     )
@@ -97,14 +150,7 @@ describe('WorkspaceRunDialog expansion flow', () => {
         String(path).endsWith('/settings/nodes') &&
         init?.method === 'PATCH'
       ) {
-        return Promise.resolve({
-          settings: {
-            nodeConfig: {
-              prepare: { variant_count: 4, variant_prefix: 'kept' },
-            },
-            nodeConfigSchemas: settingsSnapshot.settings.nodeConfigSchemas,
-          },
-        } as never)
+        return Promise.resolve({ settings: savedSettings } as never)
       }
       return Promise.reject(new Error(`Unexpected API call: ${String(path)}`))
     })
@@ -166,6 +212,23 @@ describe('WorkspaceRunDialog expansion flow', () => {
       nodeConfig: { prepare: { variant_count: 4, variant_prefix: 'kept' } },
     })
     await waitFor(() => expect(create).toBeEnabled())
+    expect(count).toHaveValue(5)
+    expect(screen.getByRole('button', { name: '保存配置' })).toBeDisabled()
+    expect(screen.queryByText('创建运行前请先保存')).not.toBeInTheDocument()
+    expect(useSettingStore.getState().settings.nodeConfig).toEqual(
+      savedSettings.nodeConfig
+    )
+    expect(useSettingStore.getState().settings.nodeConfigSchemas).toEqual(
+      savedSettings.nodeConfigSchemas
+    )
+    expect(useSettingStore.getState().originalSettings?.nodeConfig).toEqual(
+      savedSettings.nodeConfig
+    )
+
+    fireEvent.change(count, { target: { value: '4' } })
+    expect(create).toBeDisabled()
+    fireEvent.change(count, { target: { value: '5' } })
+    await waitFor(() => expect(create).toBeEnabled())
     fireEvent.click(create)
 
     await waitFor(() =>
@@ -182,6 +245,44 @@ describe('WorkspaceRunDialog expansion flow', () => {
     expect(onClose).toHaveBeenCalledOnce()
     expect(mockRuntime).toHaveBeenCalledWith('target')
     expect(mockRevision).not.toHaveBeenCalled()
+  })
+
+  it('keeps edits dirty when the save request fails', async () => {
+    const { count, create } = await renderDirtyConfig()
+    mockPatch(() => Promise.reject(new Error('保存被拒绝')))
+
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('保存被拒绝')
+    expect(count).toHaveValue(4)
+    expect(count).toBeEnabled()
+    expect(create).toBeDisabled()
+    expect(screen.getByRole('button', { name: '保存配置' })).toBeEnabled()
+    expect(screen.getByText('创建运行前请先保存')).toBeInTheDocument()
+
+    fireEvent.change(count, { target: { value: '3' } })
+    await waitFor(() => expect(create).toBeEnabled())
+    expect(mockCreate).not.toHaveBeenCalled()
+  })
+
+  it('does not treat a response without settings as a successful save', async () => {
+    const { count, create } = await renderDirtyConfig()
+    mockPatch(() => Promise.resolve({}))
+
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '响应缺少 settings'
+    )
+    expect(count).toHaveValue(4)
+    expect(count).toBeEnabled()
+    expect(create).toBeDisabled()
+    expect(screen.getByRole('button', { name: '保存配置' })).toBeEnabled()
+    expect(screen.getByText('创建运行前请先保存')).toBeInTheDocument()
+
+    fireEvent.change(count, { target: { value: '3' } })
+    await waitFor(() => expect(create).toBeEnabled())
+    expect(mockCreate).not.toHaveBeenCalled()
   })
 
   it('waits for settings before mounting config and enabling creation', async () => {
