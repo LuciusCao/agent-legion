@@ -1,4 +1,7 @@
-export async function triggerDownload(url: string) {
+export async function triggerDownload(
+  url: string,
+  options?: { fallbackToWindow?: boolean }
+) {
   try {
     const response = await fetch(url, { cache: 'no-store' })
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
@@ -16,7 +19,8 @@ export async function triggerDownload(url: string) {
     a.click()
     document.body.removeChild(a)
     URL.revokeObjectURL(blobUrl)
-  } catch {
+  } catch (error) {
+    if (options?.fallbackToWindow === false) throw error
     window.open(url, '_blank')
   }
 }

@@ -62,6 +62,7 @@ agent nodes → velites / Pi CLI → skills (local in-place git, pins in DB skil
 | 产物身份状态空间 | [artifact-identity-state-space.md](artifact-identity-state-space.md) | 产物身份协议的网格模型（#876）：生命周期六阶段 × 八变异轴 × 八不变量（EXEC-INPUT-IDENTITY-001 / EXEC-VALIDATION-VIEW-001）逐格钉测试/论证，一致性检查防腐 |
 | Studio 草稿-校验-发布契约 | [studio-draft-publish-contract.md](studio-draft-publish-contract.md) | studio 草稿编辑的三台协作状态机（保存/自动校验/发布）迁移表 + 组合 invariant 表与变更纪律（#633/#804） |
 | Studio 本地文件编辑 | [studio-local-authoring-contract.md](studio-local-authoring-contract.md) | Git 内容归属、shared 全量状态、传输预算与测试矩阵（#820） |
+| Studio Agent 跨 workspace 只读访问 | [studio-agent-cross-workspace-access.md](studio-agent-cross-workspace-access.md) | 显式 target 发现与 workflow/node/job 只读工具、实时 membership 鉴权与 IDOR/脱敏边界（#1569） |
 | Studio chat 会话运行时 | [studio-chat-session-runtime.md](studio-chat-session-runtime.md) | 服务层 create/resume 准入、在途启动排空与 shutdown 清理（STUDIO-RUNTIME-001）；会话层 Kimi 后台任务回执、空闲接续、自发回合与入站排队（#772/#806/#938/#972/#1029） |
 | 节点 SDK / code 执行 | [node-sdk-and-worker-execution.md](node-sdk-and-worker-execution.md) | code 节点执行链（Host / Worker 两入口）、运行时契约、节点 SDK API、Worker code 协议、节点代码体积上限配置 |
 | 材料与 runs | [materials-and-runs.md](materials-and-runs.md) | 条目 / 材料 / bundle / text / run 输入模型、start 入口契约、对象存储与物化缓存、产物版本 key 与直连 URL 固定（#853） |
@@ -108,6 +109,7 @@ Studio（可视化编排 + 内置 agent 对话）的文档分散在上面两张�
 |------|------|------|
 | 草稿-校验-发布状态机 | [studio-draft-publish-contract.md](studio-draft-publish-contract.md) | 现行契约 |
 | 本地文件编辑与 Git 内容归属 | [studio-local-authoring-contract.md](studio-local-authoring-contract.md) | 现行契约 |
+| Agent 跨 workspace 显式 target 只读访问 | [studio-agent-cross-workspace-access.md](studio-agent-cross-workspace-access.md) | 现行契约 |
 | 会话运行时（服务生命周期 + Kimi 后台任务接续） | [studio-chat-session-runtime.md](studio-chat-session-runtime.md) | 现行契约 |
 | MCP 工具面与外部 agent 接入 | [../studio-agent-mcp.md](../studio-agent-mcp.md) | 现行运维/集成文档 |
 | 定位与阶段路线 | [workflow-studio-evolution-design.md](workflow-studio-evolution-design.md) | 历史设计记录 |

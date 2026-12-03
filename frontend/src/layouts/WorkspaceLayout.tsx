@@ -4,7 +4,7 @@ import { useJobStore } from '../stores/jobStore'
 import { useUiStore } from '../stores/uiStore'
 import { AppShell } from './AppShell'
 import { AppBar } from '../components/AppBar'
-import { AddItemsDialog } from '../components/AddItemsDialog'
+import { WorkspaceRunDialog } from '../components/WorkspaceRunDialog'
 import { WorkspaceRunControl } from '../components/WorkspaceRunControl'
 import { LabeledIconButton } from '../components/LabeledIconButton'
 import { WorkspaceMoreMenu } from '../components/WorkspaceMoreMenu'
@@ -59,6 +59,14 @@ export default function WorkspaceLayout() {
                   }}
                 />
                 <LabeledIconButton
+                  icon="folder_open"
+                  label="资源库"
+                  onClick={() =>
+                    workspaceId &&
+                    navigate(`/workspaces/${workspaceId}/resources`)
+                  }
+                />
+                <LabeledIconButton
                   icon={selectMode ? 'close' : 'checklist'}
                   label={selectMode ? '完成' : '多选'}
                   active={selectMode}
@@ -93,7 +101,7 @@ export default function WorkspaceLayout() {
       mainClassName="workspace-main"
     >
       <WorkspacePageOutlet />
-      <AddItemsDialog
+      <WorkspaceRunDialog
         open={addItemsDialogOpen}
         onClose={() => setAddItemsDialogOpen(false)}
         workspaceId={workspaceId}

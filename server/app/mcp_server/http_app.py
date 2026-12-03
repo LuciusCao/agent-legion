@@ -28,6 +28,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from server.app.auth.scoped_tokens import STUDIO_AGENT_SCOPE, authenticate_scoped_token
 from server.app.jobs import JobQueries
 from server.app.mcp_server.config import McpServerConfig
+from server.app.mcp_server.member_access import handle_member_request
 from server.app.mcp_server.server import create_mcp_server
 
 # Mounted at MCP_MOUNT_PATH inside the FastAPI app; the FastMCP route keeps
@@ -76,6 +77,17 @@ class _ScopedTokenAuthApp:
                 }
             )
             await send({"type": "http.response.body", "body": body})
+            return
+        if user.get("role") != "admin" and scope.get("method") == "POST":
+            await handle_member_request(
+                self._app,
+                self._db,
+                scope,
+                receive,
+                send,
+                user,
+                headers.get("x-agent-legion-mcp-session-id"),
+            )
             return
         await self._app(scope, receive, send)
 

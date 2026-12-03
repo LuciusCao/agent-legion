@@ -1,0 +1,277 @@
+.dialogContent {
+  min-width: 0;
+  padding: 16px 24px;
+}
+
+.titleLine {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.titleLine h3,
+.details h4 {
+  margin: 0;
+}
+
+.nameButton {
+  padding: 0;
+  border: 0;
+  color: #1a1c1e;
+  background: transparent;
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.muted {
+  margin: 4px 0;
+  color: #43474e;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.kind {
+  color: #616161;
+  font-size: 11px;
+}
+
+.status {
+  margin: 8px 0 16px;
+  color: #43474e;
+  font-size: 13px;
+}
+
+.empty {
+  padding: 32px 16px;
+  color: #43474e;
+  text-align: center;
+}
+
+.releaseItem {
+  display: flex;
+  width: 100%;
+  padding: 14px 16px;
+  border: 0;
+  border-bottom: 1px solid #e0e0e0;
+  color: inherit;
+  background: #fff;
+  text-align: left;
+  cursor: pointer;
+}
+
+.releaseItem:last-child {
+  border-bottom: 0;
+}
+
+.releaseItem:hover,
+.releaseItem:focus-visible {
+  background: #f5f5f5;
+}
+
+.details {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.detailHeading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.detailActions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.freezeNote {
+  margin: 0;
+  padding: 12px;
+  border-left: 3px solid #616161;
+  color: #43474e;
+  background: #f5f5f5;
+  font-size: 13px;
+}
+
+.summaryGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.summaryGrid > div {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #e0e0e0;
+  border-radius: 4px;
+}
+
+.summaryGrid dt {
+  color: #616161;
+  font-size: 12px;
+}
+
+.summaryGrid dd {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.hashCell {
+  grid-column: span 1;
+}
+
+.tableWrap {
+  max-width: 100%;
+  margin-top: 8px;
+  overflow-x: auto;
+  border: 1px solid #e0e0e0;
+  border-radius: 4px;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.table th,
+.table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid #eeeeee;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.table th {
+  color: #43474e;
+  background: #fafafa;
+  font-weight: 500;
+}
+
+.table tr:last-child td {
+  border-bottom: 0;
+}
+
+.failureText {
+  display: block;
+  margin-top: 4px;
+  color: #ba1a1a;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.successText {
+  margin: 0 0 8px 32px;
+  color: #15803d;
+  font-size: 13px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 16px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.select {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid #bdbdbd;
+  border-radius: 4px;
+  color: #1a1c1e;
+  background: #fff;
+  font: inherit;
+}
+
+.shareReceipt {
+  margin-top: 20px;
+  padding: 16px;
+  border: 1px solid #e0e0e0;
+  border-radius: 4px;
+}
+
+.confirmNewShare {
+  margin-top: 12px;
+  padding: 12px;
+  background: #fff8e1;
+  border-radius: 4px;
+}
+
+@media (max-width: 700px) {
+  .dialogContent {
+    padding: 12px 16px;
+  }
+
+  .item,
+  .detailHeading {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .itemActions,
+  .detailActions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .detailActions > button {
+    flex: 1;
+    min-height: 44px;
+  }
+
+  .summaryGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .tableWrap {
+    overflow-x: visible;
+    border: 0;
+  }
+
+  .table,
+  .table tbody,
+  .table tr,
+  .table td {
+    display: block;
+    width: 100%;
+  }
+
+  .table thead {
+    display: none;
+  }
+
+  .table tr {
+    margin-bottom: 12px;
+    border: 1px solid #e0e0e0;
+    border-radius: 4px;
+  }
+
+  .table td {
+    display: grid;
+    grid-template-columns: minmax(96px, 34%) minmax(0, 1fr);
+    gap: 8px;
+    border-bottom: 1px solid #eeeeee;
+  }
+
+  .table td::before {
+    content: attr(data-label);
+    color: #616161;
+    font-size: 12px;
+  }
+
+  .shareReceipt {
+    padding: 12px;
+  }
+}

@@ -16,7 +16,9 @@ Crash/replay idempotency: a chunk that committed jobs but died before the
 cursor advance is replayed on the stale reclaim; the per-chunk dedup probe
 plus create_jobs_bulk's ON CONFLICT ownership absorb the re-walk, and
 ``jobs_created`` is recomputed as ``count_jobs_in_run`` at every advance
-rather than incremented.
+rather than incremented. Expansion chunks instead fail the batch on any
+creation/lineage error: an identical resubmission replays dedup plus lineage
+and can never advance past a committed job whose lineage is still missing.
 
 runs.status discipline: async runs only ever take created/completed/failed —
 never queued/processing, which ``claim_intake_run`` would pick up as an
@@ -33,6 +35,7 @@ from server.app.jobs import JobQueries
 from server.app.scheduler_wakeup import notify_schedulable_work
 from server.app.services.job_creation_pipeline import JobCreationPipeline
 from server.app.services.run_batches.feeding_gate import run_batch_watermark, workspace_backlog
+from server.app.services.run_expansion import PlanningRetryError, RunExpansionService
 from server.app.services.run_item_resolution import resolve_run_items
 from server.app.services.run_text_items import is_text_item, materialize_text_items
 from server.app.settings import Settings
@@ -62,6 +65,7 @@ class RunBatchFeeder:
         # #724: dedup probe / insert / notify / event record are the shared
         # pipeline stages (buffer-only event wiring, the queue's precedent).
         self.pipeline = JobCreationPipeline(job_db, settings, job_event_buffer=job_event_buffer)
+        self.expansion = RunExpansionService(self)  # type: ignore[arg-type]
 
     def _watermark(self) -> int:
         return run_batch_watermark(self.settings)
@@ -75,22 +79,32 @@ class RunBatchFeeder:
             return False
         try:
             return self._consume_chunk(batch)
+        except PlanningRetryError as exc:
+            message = str(exc)[:1000]
+            self.expansion.batch_queries.release_planning(batch, error_message=message)
+            return False
         except Exception as exc:
             # #204 broad-except audit: batch-level containment, same shape as
             # JobIntakeQueue.consume_once. _consume_chunk's inner catch
             # already contains per-chunk item failures; what reaches here is
             # the batch bookkeeping itself failing (corrupt target_spec_json,
             # a workflow revision deleted after accept, a DB failure mid
-            # status update). The claimed batch must be recorded failed (or
-            # it would be re-claimed forever); if the fail-write itself
-            # raises, that propagates to the background loop's backoff arm
-            # and the row stays claimable for a retry — both correct.
+            # status update), or an expansion chunk failing before its cursor
+            # advance so dedup + lineage must be replayed. A current claimed
+            # batch must be recorded failed (or it would be re-claimed forever);
+            # a superseded planning claim instead loses its identity CAS and
+            # leaves the replacement attempt untouched. If the fail-write
+            # itself raises, that propagates to the background loop's backoff
+            # arm and the row stays claimable for a retry — both correct.
             logger.exception("run batch %s failed", batch["run_id"])
             message = str(exc)[:1000]
-            self.job_db.fail_run_batch(str(batch["run_id"]), message)
-            self.job_db.update_intake_run(
-                str(batch["run_id"]), status="failed", error_message=message
-            )
+            if batch.get("_planning_attempt") is not None:
+                self.expansion.batch_queries.fail_planning(batch, error_message=message)
+            else:
+                self.job_db.fail_run_batch(str(batch["run_id"]), message)
+                self.job_db.update_intake_run(
+                    str(batch["run_id"]), status="failed", error_message=message
+                )
         return True
 
     def _consume_chunk(self, batch: dict[str, Any]) -> bool:
@@ -98,7 +112,11 @@ class RunBatchFeeder:
         run_id = str(batch["run_id"])
         workspace_id = str(batch["workspace_id"])
         payload = json.loads(str(batch["target_spec_json"]))
-        items = payload["items"]
+        if payload.get("phase") == "planning":
+            batch["_planning_attempt"] = int(payload.get("planning_attempt") or 1)
+            result = self.expansion.poll_planning(batch)
+            return result != "waiting"
+        items = payload["expanded_items"] if "expanded_items" in payload else payload["items"]
         start = int(batch["next_index"])
         end = min(start + RUN_BATCH_CHUNK_SIZE, len(items))
 
@@ -125,8 +143,16 @@ class RunBatchFeeder:
 
         chunk_errors = json.loads(str(batch["chunk_errors_json"] or "[]"))
         try:
-            self._create_chunk_jobs(batch, payload, definition, revision, items[start:end])
+            self._create_chunk_jobs(
+                batch, payload, definition, revision, items[start:end], start_index=start
+            )
         except Exception as exc:
+            if "expanded_items" in payload:
+                # A post-commit failure may leave real jobs whose lineage is
+                # not durable yet. The outer batch-failure arm preserves the
+                # cursor so resubmission replays dedup + ensure_lineage;
+                # record-and-skip would complete with a permanent audit gap.
+                raise
             # A bad chunk (unknown material, disabled connection, text
             # materialization failure, DB hiccup mid-insert) must not fail
             # the whole batch: record the error, skip these items, let the
@@ -137,15 +163,11 @@ class RunBatchFeeder:
             # genuinely mixed (InvalidOperationError/NotFoundError contract
             # errors, storage transport errors, psycopg surfaces) and all
             # take the same record-and-skip path because the cursor is the
-            # recovery mechanism; the outer catch contains what this misses.
+            # recovery mechanism; expansion failures re-raise above instead,
+            # and the outer catch contains what this misses.
             logger.exception("run batch %s chunk [%s:%s] failed", run_id, start, end)
             if len(chunk_errors) < MAX_CHUNK_ERRORS:
-                chunk_errors.append(
-                    {
-                        "chunk_start": start,
-                        "error": str(exc)[:300],
-                    }
-                )
+                chunk_errors.append({"chunk_start": start, "error": str(exc)[:300]})
 
         done = end >= len(items)
         error_message = "; ".join(
@@ -182,6 +204,8 @@ class RunBatchFeeder:
         definition: Any,
         revision: dict[str, Any],
         chunk: list[dict[str, Any]],
+        *,
+        start_index: int = 0,
     ) -> None:
         workspace_id = str(batch["workspace_id"])
         pins_hash = str(payload.get("resource_pins_hash") or "")
@@ -198,20 +222,21 @@ class RunBatchFeeder:
                 created_by=str(batch["created_by"] or ""),
                 default_filename=str(payload.get("text_default_filename") or ""),
             )
-        candidates = resolve_run_items(self.job_db, workspace_id, chunk)
+        candidates = resolve_run_items(self.job_db, workspace_id, chunk, start_index=start_index)
         fresh = self.pipeline.collect_fresh_candidates(workspace_id, candidates, pins_hash)
-        if not fresh:
-            return
-        job_ids = self.pipeline.insert_jobs(
-            candidates=fresh,
-            workflow_key=workspace_id,
-            run_id=str(batch["run_id"]),
-            definition=definition,
-            workspace_id=workspace_id,
-            revision=revision,
-            node_config=payload.get("node_config") or {},
-            notify=notify_schedulable_work,
-            resource_pins_hash=pins_hash,
-        )
-        if job_ids:
-            self.pipeline.record_jobs_created(workspace_id, [str(job_id) for job_id in job_ids])
+        if fresh:
+            job_ids = self.pipeline.insert_jobs(
+                candidates=fresh,
+                workflow_key=workspace_id,
+                run_id=str(batch["run_id"]),
+                definition=definition,
+                workspace_id=workspace_id,
+                revision=revision,
+                node_config=payload.get("node_config") or {},
+                notify=notify_schedulable_work,
+                resource_pins_hash=pins_hash,
+            )
+            if job_ids:
+                self.pipeline.record_jobs_created(workspace_id, [str(job_id) for job_id in job_ids])
+        if "expanded_items" in payload:
+            self.expansion.ensure_lineage(batch, start_index, start_index + len(chunk))

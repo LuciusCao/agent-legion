@@ -59,6 +59,8 @@ _EFFECTING_WRITE_ROUTES: list[tuple[str, str, dict | None]] = [
         "/api/workspaces/{workspace_id}/workflow-drafts/publish-request/{request_id}/cancel",
         None,
     ),
+    ("POST", "/api/studio-agent/action-requests/{request_id}/confirm", None),
+    ("POST", "/api/studio-agent/action-requests/{request_id}/cancel", None),
     # Studio workflow draft store (schema v61): overwrites the human editor's
     # autosaved draft; the scoped tool surface has no draft-store tool.
     (
@@ -136,7 +138,14 @@ _EFFECTING_WRITE_ROUTES: list[tuple[str, str, dict | None]] = [
     ("DELETE", "/api/workspaces/{workspace_id}/secrets/{name}", None),
     ("DELETE", "/api/workspaces/{workspace_id}/packages/{package_id:int}", None),
     ("PATCH", "/api/workspaces/{workspace_id}/packages/{package_id:int}", None),
+    ("POST", "/api/workspaces/{workspace_id}/packages/{package_id:int}/retry", None),
+    ("POST", "/api/workspaces/{workspace_id}/packages/{package_id:int}/shares", None),
     ("POST", "/api/workspaces/{workspace_id}/jobs/package", None),
+    (
+        "PUT",
+        "/api/workspaces/{workspace_id}/release-manifest",
+        {"artifact_names": [], "expected_revision": 0},
+    ),
     ("POST", "/api/workspaces/{workspace_id}/jobs/clear-packed", None),
     ("DELETE", "/api/workspaces/{workspace_id}/members/{user_id}", None),
     ("PATCH", "/api/workspaces/{workspace_id}/settings/{section}", None),
@@ -327,6 +336,10 @@ _EXEMPT_WRITE_ROUTES: dict[tuple[str, str], str] = {
         "POST",
         "/api/studio-agent/tools/workspaces/{workspace_id}/workflow/publish-request",
     ): "scoped-only tool surface",
+    (
+        "POST",
+        "/api/studio-agent/tools/target-workspaces/{target_workspace_id}/action-requests",
+    ): "pending action request only; full-session confirm/cancel stays guarded",
     # Skill read/validate/save-version tools (issue #217; workspace-scoped
     # since #710 — skills are workspace-isolated): draft-only — the save
     # endpoint commits+tags a local skill repo but never touches the skill
