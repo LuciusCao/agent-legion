@@ -4,8 +4,9 @@ import type { StudioChatSessionRecord } from './studioChatApi'
 import { StudioChatCancelButton } from './StudioChatCancelButton'
 import { StudioChatSendButton } from './StudioChatSendButton'
 import { StudioChatComposerConfig } from './StudioChatComposerConfig'
-import { StudioChatContextRing } from './StudioChatContextRing'
+import { StudioComposerContextRing } from './StudioComposerContextRing'
 import { restoreDraftText } from './restoreDraftText'
+import { useStudioComposeEvent } from './useStudioComposeEvent'
 import styles from './StudioChatComposer.module.css'
 
 type Props = {
@@ -48,6 +49,7 @@ type Props = {
  * Shift+Enter 语义与原 StudioChatInput 一致。 */
 export function StudioChatComposer(props: Props) {
   const [text, setText] = useState('')
+  const textareaRef = useStudioComposeEvent(props.disabled, setText)
 
   function submit() {
     const value = text.trim()
@@ -58,18 +60,13 @@ export function StudioChatComposer(props: Props) {
 
   // 圆环位于右组最左（模型芯片左边）：有配置芯片时经 contextRing 注入右组，
   // 无配置面时直接落在 spacer 与发送按钮之间。
-  const contextRing = (
-    <StudioChatContextRing
-      used={props.usage?.used ?? null}
-      size={props.usage?.size ?? null}
-      compacting={props.compacting ?? false}
-    />
-  )
+  const contextRing = <StudioComposerContextRing {...props} />
 
   return (
     <div className={styles.composerArea}>
       <div className={styles.composer}>
         <textarea
+          ref={textareaRef}
           aria-label="消息输入"
           placeholder={
             props.disabledReason ??

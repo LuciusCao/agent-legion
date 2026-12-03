@@ -174,8 +174,8 @@ def test_resume_live_session_is_noop(client, tmp_path) -> None:
 
 
 def test_resume_auth_boundaries(client, job_db, tmp_path) -> None:
-    """Anonymous 401, non-member 404, non-admin member 403, cross-workspace
-    404, and the session's own scoped token (studio_agent) 403."""
+    """Anonymous 401, non-member/non-owner 404, owning editor resume,
+    cross-workspace 404, and the session's own scoped token 403."""
     script_path = _register_fake_agent(client, tmp_path)
     workspace_a = _create_workspace(client, "WS A")
     workspace_b = _create_workspace(client, "WS B")
@@ -187,10 +187,7 @@ def test_resume_auth_boundaries(client, job_db, tmp_path) -> None:
         member, member_id = _member_client(client)
         assert member.post(f"{url_a}/resume").status_code == 404
         job_db.upsert_workspace_member(workspace_a, member_id, "editor")
-        assert member.post(f"{url_a}/resume").status_code == 403
-
-        assert client.post(f"{_session_url(workspace_b, session_id)}/resume").status_code == 404
-
+        assert member.post(f"{url_a}/resume").status_code == 404
         sink = [
             json.loads(line)
             for line in Path(str(script_path) + ".sink.jsonl").read_text().splitlines()
@@ -204,6 +201,16 @@ def test_resume_auth_boundaries(client, job_db, tmp_path) -> None:
         }
         scoped = {"Authorization": headers["Authorization"]}
         assert client.post(f"{url_a}/resume", headers=scoped).status_code == 403
+        with job_db.write() as conn:
+            conn.execute(
+                "update studio_chat_sessions set user_id=%s where id=%s",
+                (member_id, session_id),
+            )
+        assert client.delete(url_a).status_code == 200
+        assert member.post(f"{url_a}/resume").status_code == 200
+
+        assert client.post(f"{_session_url(workspace_b, session_id)}/resume").status_code == 404
+
     finally:
         client.delete(url_a)
 

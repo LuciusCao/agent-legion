@@ -37,7 +37,9 @@ export function TaskAcceptToast({ workspaceId }: { workspaceId?: string }) {
       <span>
         {opMeta
           ? `已受理 ${notice.itemsTotal.toLocaleString()} 个任务，正在后台${opMeta.action}。`
-          : `已受理 ${notice.itemsTotal.toLocaleString()} 个条目，正在后台创建。`}
+          : notice.preparing
+            ? '运行已受理，正在准备条目；预览并确认后才会创建任务。'
+            : `已受理 ${notice.itemsTotal.toLocaleString()} 个条目，正在后台创建。`}
         <br />
         进度见右上角「任务」，期间可以继续其他操作。
       </span>

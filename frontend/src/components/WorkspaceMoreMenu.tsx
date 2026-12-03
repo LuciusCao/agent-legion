@@ -7,7 +7,7 @@ import styles from './WorkspaceMoreMenu.module.css'
 
 /**
  * 顶栏「更多」菜单：收纳低频的管理/分析入口（打包、用量、质量、Studio、设置），
- * 让常驻工具条只保留高频操作。Studio 入口 admin-only（与路由侧自守卫同一惯例，P4）。
+ * 让常驻工具条只保留高频操作。admin 进入 Workflow authoring；member 进入独立 Agent 对话页。
  * hover 或聚焦按钮即展开面板（纯 CSS，与运行控件 popover 同一模式）。
  */
 export function WorkspaceMoreMenu() {
@@ -60,13 +60,19 @@ export function WorkspaceMoreMenu() {
             '质量闭环',
             go(`/workspaces/${workspaceId}/quality`)
           )}
-          {isAdmin &&
-            item(
-              'account_tree',
-              'Studio',
-              'Workflow Studio',
-              go(`/workspaces/${workspaceId}/workflow-studio`)
-            )}
+          {isAdmin
+            ? item(
+                'account_tree',
+                'Studio',
+                'Workflow Studio',
+                go(`/workspaces/${workspaceId}/workflow-studio`)
+              )
+            : item(
+                'smart_toy',
+                'Agent',
+                'Studio Agent',
+                go(`/workspaces/${workspaceId}/workflow-studio`)
+              )}
           {item(
             'settings',
             '设置',

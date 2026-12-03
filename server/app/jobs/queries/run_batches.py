@@ -5,7 +5,8 @@ docs/architecture/runs-async-mode.md). All transitions are guarded atomic
 UPDATEs — the check-and-set races (pause landing mid-chunk, resubmission
 meeting an in-flight feed, crash reclaim) are decided by the WHERE clause,
 never by a read-then-write sequence in the caller (多步变更纪律: revalidate
-the DECIDING state inside the mutation).
+the DECIDING state inside the mutation). v111 expansion-only states and their
+CAS adjunct are documented in docs/architecture/runs-async-mode.md §7.
 """
 
 from __future__ import annotations
@@ -14,6 +15,10 @@ import json
 from typing import Any
 
 from server.app.jobs.queries.connection import ConnectionQueriesMixin
+from server.app.jobs.queries.studio_agent_async_reset import (
+    assert_studio_agent_async_acceptable,
+    record_studio_agent_async_acceptance_tx,
+)
 
 
 class RunBatchQueriesMixin(ConnectionQueriesMixin):
@@ -24,6 +29,9 @@ class RunBatchQueriesMixin(ConnectionQueriesMixin):
         target_spec: dict[str, Any],
         items_total: int,
         created_by: str,
+        *,
+        status: str = "pending",
+        planning_run_id: str = "",
     ) -> None:
         """Insert the batch row for a freshly accepted async run.
 
@@ -36,15 +44,17 @@ class RunBatchQueriesMixin(ConnectionQueriesMixin):
             conn.execute(
                 """
                 insert into run_batches(
-                  run_id, workspace_id, status, target_spec_json, items_total, created_by
-                ) values (%s, %s, 'pending', %s, %s, %s)
+                  run_id, workspace_id, status, target_spec_json, items_total, created_by,
+                  planning_run_id
+                ) values (%s, %s, %s, %s, %s, %s, %s)
                 on conflict(run_id) do nothing
                 """,
-                (run_id, workspace_id, spec_json, items_total, created_by),
+                (run_id, workspace_id, status, spec_json, items_total, created_by, planning_run_id),
             )
+            record_studio_agent_async_acceptance_tx(conn, created_by, run_id, spec_json)
 
     def reset_run_batch_for_resubmit(
-        self, run_id: str, target_spec: dict[str, Any], items_total: int
+        self, run_id: str, target_spec: dict[str, Any], items_total: int, created_by: str = ""
     ) -> dict[str, Any] | None:
         """Self-heal a terminal batch on identical resubmission (one UPDATE).
 
@@ -75,7 +85,13 @@ class RunBatchQueriesMixin(ConnectionQueriesMixin):
                 """,
                 (spec_json, items_total, run_id, run_id),
             ).fetchone()
+            record_studio_agent_async_acceptance_tx(conn, created_by, run_id, spec_json)
         return dict(row) if row else None
+
+    def assert_studio_agent_async_acceptable(
+        self, created_by: str, run_id: str, spec_json: str
+    ) -> None:
+        assert_studio_agent_async_acceptable(self, created_by, run_id, spec_json)
 
     def get_run_batch(self, run_id: str) -> dict[str, Any] | None:
         with self._connect_read() as conn:
@@ -89,6 +105,9 @@ class RunBatchQueriesMixin(ConnectionQueriesMixin):
                 """
                 select * from run_batches
                 where status='pending'
+                   or (status='planning' and (
+                       planning_not_before is null or planning_not_before <= current_timestamp
+                   ))
                    or (status='running' and updated_at < current_timestamp - (%s * interval '1 second'))
                 order by updated_at, created_at
                 for update skip locked

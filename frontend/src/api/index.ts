@@ -31,6 +31,14 @@ export {
   fetchWorkspacePackages,
   updateWorkspacePackage,
 } from './workspacePackages'
+export {
+  fetchWorkspaceDag,
+  fetchWorkspaceReleaseManifest,
+  releaseManifestConflict,
+  updateWorkspaceReleaseManifest,
+} from './workspaceReleaseManifest'
+// prettier-ignore
+export type { WorkspaceReleaseManifest, WorkspaceReleaseManifestUpdate } from './workspaceReleaseManifest'
 // prettier-ignore
 export { compareWorkflowDraft, fetchActiveWorkflowRevision, fetchWorkflowRevisionDetail, fetchWorkflowRevisions } from './workflowRevisions'
 // prettier-ignore

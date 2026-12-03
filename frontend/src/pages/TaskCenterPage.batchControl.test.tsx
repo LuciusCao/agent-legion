@@ -48,6 +48,10 @@ vi.mock('../hooks/useWorkerPausedStatus', () => ({
   useWorkerPausedStatus: () => ({ data: false }),
 }))
 
+vi.mock('../features/sharedResources/useWorkspaceAccess', () => ({
+  useWorkspaceAccess: () => ({ canEdit: true, isLoading: false }),
+}))
+
 const mockRunList = vi.mocked(listRunBatches)
 const mockOpList = vi.mocked(listJobBatchOperations)
 const mockPause = vi.mocked(pauseJobBatchOperation)

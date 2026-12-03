@@ -6,6 +6,7 @@ import {
   continueJob as apiContinueJob,
 } from '../../../api/jobApi'
 import { isJobBatchAccepted } from '../../../api/jobBatchOperationsApi'
+import type { PackageJobsOptions } from '../../../api/jobBatchApi'
 import { useUiStore } from '../../uiStore'
 import { notifyJobBatchAccepted } from '../../taskCenterStore'
 import { applyPatchToAccumulator } from '../filterLogic/optionAccumulator'
@@ -130,12 +131,14 @@ export function batchActions(set: JobStoreSet, get: () => JobState) {
       }
     },
 
-    async batchPackage(workspaceId: string) {
+    async batchPackage(workspaceId: string, options?: PackageJobsOptions) {
       const target = resolveBatchTarget(get())
       if (!target) return { results: [], succeeded_count: 0, failed_count: 0 }
       set({ batchPackageLoading: true })
       try {
-        const data = await packageJobs(workspaceId, target)
+        const data = options
+          ? await packageJobs(workspaceId, target, options)
+          : await packageJobs(workspaceId, target)
         // 202 受理（#946）：zip 由 feeder 完成后落 output，下载入口在
         // 任务中心卡片上；这里不再出一次性 toast。
         if (isJobBatchAccepted(data)) {

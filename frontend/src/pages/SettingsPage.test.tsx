@@ -47,6 +47,14 @@ vi.mock('../hooks/useWorkflowDefinitionQuery', () => ({
   })),
 }))
 
+vi.mock('../components/settings/ReleaseManifestSection', () => ({
+  ReleaseManifestSection: () => (
+    <section id="release-manifest">
+      <h2>发布清单</h2>
+    </section>
+  ),
+}))
+
 vi.mock('../hooks/useWorkerConsoleUrl', () => ({
   useWorkerConsoleUrl: () => 'http://127.0.0.1:8789',
   useWorkerConsoleConfig: () => ({
@@ -208,6 +216,7 @@ describe('SettingsPage', () => {
     expect(headings.map((h) => h.textContent)).toEqual([
       '基本信息',
       '产物预览',
+      '发布清单',
       'Agent 与 Worker',
       '代码节点并发',
       '危险操作',
@@ -222,6 +231,7 @@ describe('SettingsPage', () => {
     const navButtons = within(nav).getAllByRole('button')
     expect(navButtons.map((b) => b.textContent)).toEqual([
       '基础信息',
+      '发布清单',
       'Agent 与 Worker',
       '危险操作',
     ])
@@ -602,6 +612,7 @@ describe('SettingsPage', () => {
           .map((b) => b.textContent)
       ).toEqual([
         '基础信息',
+        '发布清单',
         'Agent 与 Worker',
         '外部对接',
         '成员管理',

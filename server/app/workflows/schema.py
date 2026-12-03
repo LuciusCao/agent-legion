@@ -88,12 +88,27 @@ class WorkflowNodeSkill:
 
 
 @dataclass(frozen=True)
+class WorkflowRunExpansion:
+    """Start-only declaration of the internal planning node and exact artifact."""
+
+    node: str
+    artifact: str
+
+
+@dataclass(frozen=True)
 class WorkflowTextInput:
     """Start-node presentation of the ``text`` item (start_text_input.py)."""
 
     label: str = ""
     filename: str = ""
     template: str = ""
+
+
+@dataclass(frozen=True)
+class WorkflowStartOptions(WorkflowTextInput):
+    """Expansion-only carrier; ordinary start snapshots keep their legacy shape."""
+
+    run_expansion: WorkflowRunExpansion | None = None
 
 
 @dataclass(frozen=True)
@@ -138,6 +153,10 @@ class WorkflowNode:
     requires_labels: dict[str, str] = field(default_factory=dict)
     on_failure: dict[str, str] = field(default_factory=dict)
     failure_default: str = ""
+
+    @property
+    def run_expansion(self) -> WorkflowRunExpansion | None:
+        return getattr(self.text_input, "run_expansion", None)
 
 
 @dataclass(frozen=True)

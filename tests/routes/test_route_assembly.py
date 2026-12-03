@@ -21,7 +21,9 @@ _FACTORY_NAMES = [
     "create_instance_settings_router",
     "create_connections_router",
     "create_infra_connections_router",
+    "create_package_shares_router",
     "create_packages_router",
+    "create_workspace_release_manifests_router",
     "create_worker_router",
     "create_agent_workers_router",
     "create_artifacts_router",
@@ -34,6 +36,7 @@ _FACTORY_NAMES = [
     "create_workspace_api_tokens_router",
     "create_materials_router",
     "create_shared_resources_router",
+    "create_run_shared_resources_router",
     "create_shared_resource_share_router",
     "create_workflow_revisions_router",
     "create_workflow_node_codes_router",
@@ -48,6 +51,8 @@ _FACTORY_NAMES = [
     "create_preview_panels_router",
     "create_studio_agent_tools_router",
     "create_studio_agent_job_tools_router",
+    "create_studio_agent_cross_workspace_tools_router",
+    "create_studio_agent_action_requests_router",
     "create_studio_agent_context_router",
     "create_studio_agent_tokens_router",
     "create_studio_agents_admin_router",
@@ -102,7 +107,22 @@ def test_route_assembly_preserves_mount_order_and_auth_scope(monkeypatch) -> Non
         return create
 
     for name in _FACTORY_NAMES:
-        monkeypatch.setattr(assembly, name, fake_factory(name))
+        if name == "create_package_shares_router":
+            from server.app.routes import package_shares_registration as registration
+
+            monkeypatch.setattr(registration, name, fake_factory(name))
+        elif hasattr(assembly, name):
+            monkeypatch.setattr(assembly, name, fake_factory(name))
+
+    def fake_mount_target_routers(router, deps) -> None:
+        del deps
+        for name in (
+            "create_studio_agent_cross_workspace_tools_router",
+            "create_studio_agent_action_requests_router",
+        ):
+            router.include_router(fake_factory(name)())
+
+    monkeypatch.setattr(assembly, "mount_studio_agent_target_routers", fake_mount_target_routers)
 
     def fake_job_routes(group: APIRouter, *args, **kwargs) -> None:
         async def endpoint() -> None:
@@ -132,11 +152,13 @@ def test_route_assembly_preserves_mount_order_and_auth_scope(monkeypatch) -> Non
         assert require_studio_authoring not in _dependencies(router, f"/api/{name}")
     for name in (
         "create_packages_router",
+        "create_workspace_release_manifests_router",
         "create_metrics_router",
         "create_skills_router",
         "create_preview_panels_router",
         "create_studio_agent_job_tools_router",
         "create_shared_resources_router",
+        "create_run_shared_resources_router",
     ):
         assert _dependencies(router, f"/api/{name}") == [require_workspace_access]
     for name in (
@@ -150,4 +172,31 @@ def test_route_assembly_preserves_mount_order_and_auth_scope(monkeypatch) -> Non
             require_studio_authoring,
         ]
     assert _dependencies(router, "/api/create_shared_resource_share_router") == []
+    assert _dependencies(router, "/api/create_package_shares_router") == []
+    assert _dependencies(router, "/api/create_studio_agent_cross_workspace_tools_router") == []
+    assert _dependencies(router, "/api/create_studio_agent_action_requests_router") == []
     assert _dependencies(router, "/api/job-group") == [require_job_workspace_access]
+
+
+def test_package_shares_registration_delegates_current_router_deps() -> None:
+    from server.app.routes import package_shares_registration as registration
+
+    calls = []
+
+    def fake_factory(received):
+        calls.append(received)
+        router = APIRouter()
+
+        async def endpoint() -> None:
+            return None
+
+        router.add_api_route("/package-shares-probe", endpoint, methods=["GET"])
+        return router
+
+    router = APIRouter()
+    deps = SimpleNamespace(job_db=object(), job_packages=SimpleNamespace(records=None))
+
+    registration.register_package_shares(router, deps, fake_factory)
+
+    assert calls == [deps]
+    assert router.routes[0].path == "/package-shares-probe"
