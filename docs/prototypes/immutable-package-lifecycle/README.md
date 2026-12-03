@@ -58,7 +58,7 @@ HTML 内联全部样式、Material 风格 SVG 图标和脚本，无需安装依�
 1. 默认以 editor 打开混合包历史。点击行主体进入详情，使用「返回包历史」返回。
 2. 在列表行和详情顶部分别核对锁定/解锁、下载与删除入口；Share 和失败项重试保留在详情。
 3. 打开「标准发布 · 部分完成批次」。它已锁定但仍可下载、Share 和重试失败 Jobs，只有删除禁用；锁定说明明确写出这一影响面。
-4. 打开失败或已取消批次，核对失败原因与「重试失败 Jobs」。成功后进入一个新 `building` 包，详情显示「重试自 #…」，原包保持不变。
+4. 打开失败或已取消批次，核对失败原因与「重试失败 Jobs」。停留在原详情时，成功后进入一个新 `building` 包，详情显示「重试自 #…」，原包保持不变；慢 retry 在途返回列表则保留用户选择，完成后只在列表提示并出现新包，不强制重新打开详情。
 5. `building`、无可用包 Hash 的失败/取消包均不开放下载或 Share；Legacy 不出现不可变详情、Share 或 retry。
 
 ### 2. 权限
@@ -72,14 +72,14 @@ HTML 内联全部样式、Material 风格 SVG 图标和脚本，无需安装依�
 
 1. 对未锁定包点击删除。确认框核对包名、ID、类型和状态，说明不可撤销、删除包快照/ZIP 缓存、不影响源 Jobs 和已接收的 Share 材料。
 2. 取消按钮、Escape 和 backdrop 都关闭且不删除，焦点返回原删除按钮。确认按钮不是默认焦点。
-3. 「写操作结果 = 慢响应后成功」：确认后按钮进入在途状态，取消、Escape、backdrop 和重复提交均不可用；成功后列表移除该包并显示成功反馈。
-4. 「写操作结果 = 失败」：确认框显示可重试错误，包仍在；lock/unlock/download/Share/retry 同样保留旧状态并提供错误反馈。
+3. 「写操作结果 = 慢响应后成功 / 慢响应后失败」：列表与详情都显示带文字的 `role=status` busy 公告并同步聚焦；行主体、刷新、关闭和动作按钮在途禁用，不出现可聚焦但静默无效的控件。慢成功恢复到对应动作或结果，慢失败转到可重试错误；删除确认也保持取消、Escape、backdrop 和重复提交不可用。
+4. 「写操作结果 = 失败 / 慢响应后失败」：确认框或当前页面显示可重试错误，包仍在；lock/unlock/download/Share/retry 同样保留旧状态并提供错误反馈。
 5. 「服务端竞态 = 删除前被其他成员锁定」：即使打开确认框时按钮可用，最终删除仍返回 400，确认框更新为已锁定且禁止继续确认；关闭后焦点到解锁按钮。将竞态恢复为「无」后可继续演练。
 6. 「读取结果 = 慢加载 / 加载失败」：刷新列表或打开详情时显示保留现有摘要的加载/错误状态；错误可重试，不把旧快照伪装成最新成功结果。
 
 ### 4. 键盘与 390px
 
-- Tab / Shift+Tab 可到达行主体、行操作和详情操作；焦点样式清晰。删除和 Share 使用原生 modal `<dialog>`，Tab / Shift+Tab 圈定在顶层对话框内，关闭后恢复触发点焦点。
+- Tab / Shift+Tab 可到达行主体、行操作和详情操作；焦点样式清晰。慢写开始即同步聚焦可见 busy 公告，成功/失败和用户在途返回列表后均明确接管焦点，不留 `BODY` 空窗。删除和 Share 使用原生 modal `<dialog>`，Tab / Shift+Tab 圈定在顶层对话框内，关闭后恢复触发点焦点。
 - 「视口 = 390px」或直接把浏览器缩到 390px：列表操作换到行下方，详情按钮换行，摘要转单列，Jobs/Artifacts 表格转带字段名的卡片。页面本身无横向溢出。
 - 所有图标按钮有包含包 ID 的 `aria-label` 与 `title`；锁定原因同时以 chip、禁用文案和说明文字呈现，不只依赖颜色。
 
@@ -98,21 +98,26 @@ HTML 内联全部样式、Material 风格 SVG 图标和脚本，无需安装依�
 截图保存在 [`screenshots/`](screenshots/)：
 
 - `desktop-list.png`：桌面混合包历史与两种生命周期入口。
+- `desktop-list-busy.png`：桌面列表慢写公告、焦点圈与禁用静默控件。
+- `desktop-retry-list-success.png`：慢 retry 在途返回列表后，完成仍保留列表并提示新包。
 - `desktop-detail-locked.png`：已锁定、部分完成包的详情，下载/Share/retry 仍可用而删除禁用。
 - `desktop-detail-contents.png`：桌面来源 Jobs 与实际 artifact 内容清单。
 - `desktop-delete-confirm.png`：删除二次确认与影响说明。
 - `mobile-list-390.png`：390px 列表和换行操作。
+- `mobile-list-busy-390.png`：390px 慢写公告与焦点圈，无横向溢出。
 - `mobile-detail-390.png`：390px 详情、按钮和摘要。
 - `mobile-contents-390.png`：390px 实际 artifact 内容清单的卡片布局。
 - `mobile-delete-390.png`：390px 删除确认。
 
-已使用项目现有 Playwright 1.61.1 驱动真实 Chromium 完成 18 组交互检查，不以静态截图替代交互验收：列表/详情 lock/unlock、锁定包下载/Share/retry、原包不变的新包、viewer/editor/admin、慢锁定、写失败保留旧状态、删除 Tab/Shift+Tab 双向焦点圈定、Escape/backdrop 取消、在途防重复与焦点恢复、500、400 锁定竞态、慢/失败读取、慢读取关闭后重开、building/cancelled 状态、Share 键盘，以及真实 390×844 视口下的列表/详情/Share/删除/viewer 溢出检查。所有检查通过，`pageerror=0`，除加载原型自身 HTML 外无网络请求。另在 Chromium `offline=true` 下直接以 `file://` 打开，完成锁定/删除与 390px 检查，证明无需本地服务器。上述截图已逐张人工查看；其后的焦点修复不改变视觉布局。
+已使用项目现有 Playwright 1.61.1 驱动真实 Chromium 重跑原有 18 组交互检查：列表/详情 lock/unlock、锁定包下载/Share/retry、原包不变的新包、viewer/editor/admin、慢锁定、写失败保留旧状态、删除 Tab/Shift+Tab 双向焦点圈定、Escape/backdrop 取消、在途防重复与焦点恢复、500、400 锁定竞态、慢/失败读取、慢读取关闭后重开、building/cancelled 状态、Share 键盘，以及真实 390×844 视口下的列表/详情/Share/删除/viewer 溢出检查。R1 返工后这 18 组全部再次通过，全部在 `file://` + `offline=true` 下运行，`pageerror=0`，无 file:// 之外网络请求。
 
-键盘首轮检查发现 Chromium 在原生 dialog 的末位按钮继续 Tab 时会把焦点落到 `BODY`；原型已增加显式双向焦点圈定，并为在途全禁用状态把焦点移到对话框标题，随后重跑相关与后续全部检查通过。
+R1 对抗评审新增回归严格执行先失败后修复：完整 R1 集在旧提交 `034f9311a` 上为 8 个缺陷场景失败、1 个未导航 retry 对照通过；列表 slow lock 实测 `active=BODY`、status 为空、行主体与关闭仍可聚焦，详情键盘 busy、retry 鼠标/键盘返回列表的在途焦点也失败。修复后 9 组 R1 回归全部通过，覆盖列表与详情 lock/unlock/download 的慢成功/慢失败、busy 文字公告与同步焦点、禁用静默控件、retry 鼠标/键盘返回列表后的慢成功/慢失败，以及未返回时仍进入新详情；390px 的 busy 与 retry 返回列表也通过。全部 11 张截图已逐张人工查看，无视觉变化的原截图未重拍，新增 busy 与 retry 保留列表 3 张证据。
+
+早期键盘检查还发现 Chromium 在原生 dialog 的末位按钮继续 Tab 时会把焦点落到 `BODY`；原型已增加显式双向焦点圈定，并为在途全禁用状态把焦点移到对话框标题，相关与后续全部检查通过。
 
 ## Quality Impact
 
 - 对照真实 API 和现有组件检查角色、包状态、锁定和删除副作用，不虚构 unlock 之外的锁行为。
-- 真实浏览器覆盖列表/详情、viewer/editor/admin、锁定/解锁、删除取消/成功/失败/400 竞态、下载、Share、失败项重试新包、慢读写、键盘焦点圈定与恢复。
+- 真实浏览器覆盖列表/详情、viewer/editor/admin、锁定/解锁、删除取消/成功/失败/400 竞态、下载、Share、失败项重试新包、慢读写、键盘焦点圈定与恢复；R1 回归在旧 HTML 先失败后修复复绿，并重跑全部既有检查。
 - 桌面与 390px 均检查 `document.documentElement.scrollWidth <= clientWidth`，并检查原生 modal 的 Tab / Shift+Tab、Escape/backdrop、在途防重复提交。
 - 独立 fresh reviewer 按 API 与现有组件做对抗评审；修正目标问题后仍需 owner 明确确认，才可另开生产实现工作。

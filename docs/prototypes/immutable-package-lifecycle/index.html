@@ -263,6 +263,7 @@
         <select id="writeMode" aria-label="演练：写操作结果">
           <option value="success">成功</option>
           <option value="slow">慢响应后成功（1.2 秒）</option>
+          <option value="slow_error">慢响应后失败（1.2 秒）</option>
           <option value="error">失败（500，可重试）</option>
         </select>
       </label>
@@ -338,6 +339,9 @@
     const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
     const disabled = (condition) => condition ? ' disabled' : '';
     const roleCanWrite = () => state.role !== 'viewer';
+    const writeIsSlow = () => ['slow', 'slow_error'].includes(state.writeMode);
+    const writeWillFail = () => ['slow_error', 'error'].includes(state.writeMode);
+    const writeDelay = () => writeIsSlow() ? 1200 : state.writeMode === 'error' ? 250 : 0;
     const isImmutable = (pkg) => pkg.kind === 'immutable';
     const canDownload = (pkg) => !isImmutable(pkg) || ['ready', 'ready_with_failures'].includes(pkg.status);
     const canShare = (pkg) => isImmutable(pkg) && ['ready', 'ready_with_failures'].includes(pkg.status) && Boolean(pkg.packageHash);
@@ -458,33 +462,37 @@
       return { succeeded, failed };
     }
 
-    function alertHtml(severity, message, action = '') {
+    function alertHtml(severity, message, action = '', id = '') {
       const iconName = severity === 'success' ? 'success' : severity === 'info' ? 'info' : severity === 'warning' ? 'warning' : 'error';
       const role = severity === 'error' ? 'alert' : 'status';
-      return `<div class="alert ${severity}" role="${role}">${icon(iconName)}<div class="alert-content">${message}</div>${action}</div>`;
+      const identity = id ? ` id="${id}" tabindex="-1"` : '';
+      return `<div${identity} class="alert ${severity}" role="${role}">${icon(iconName)}<div class="alert-content">${message}</div>${action}</div>`;
     }
 
     function feedbackHtml() {
       if (!state.feedback) return '';
       const feedback = state.feedback;
       const retry = feedback.retry ? `<div class="alert-action"><button class="button" type="button" data-action="retry-feedback">重试</button></div>` : '';
-      return alertHtml(feedback.severity, feedback.message, retry);
+      return alertHtml(feedback.severity, feedback.message, retry, 'actionResult');
     }
 
-    function busyHtml(pkg) {
-      if (!state.busy || state.busy.id !== pkg.id) return '';
-      return `<span class="spinner" aria-hidden="true"></span>`;
+    function busyStatusHtml(id = null) {
+      if (!state.busy || (id !== null && state.busy.id !== Number(id))) return '';
+      const type = state.busy.type;
+      const packageId = state.busy.id;
+      const description = type === 'retry'
+        ? `根据发布包 #${packageId} 的失败 Jobs 创建新包`
+        : `${actionLabel[type] || '处理'}发布包 #${packageId}`;
+      return `<p class="status" id="actionStatus" role="status" aria-live="polite" tabindex="-1"><span class="spinner" aria-hidden="true"></span> 正在${description}，请等待服务端结果…</p>`;
     }
 
     function actionBusy(type, id) {
       return Boolean(state.busy && state.busy.type === type && state.busy.id === Number(id));
     }
 
-    function focusSoon(selector) {
-      requestAnimationFrame(() => {
-        const target = $(selector);
-        if (target && !target.disabled) target.focus({ preventScroll: false });
-      });
+    function focusNow(selector) {
+      const target = $(selector);
+      if (target && !target.disabled) target.focus({ preventScroll: false });
     }
 
     function announce(message) {
@@ -552,7 +560,7 @@
         <span class="muted">${immutable ? `清单版本 ${pkg.manifestRevision ?? '—'} · 查看 Jobs、失败项、Hash 与下载` : '历史包格式，不含不可变发布与分享能力。'}</span>
       </span>`;
       return `<article class="package-row" data-package-row="${pkg.id}">
-        ${immutable ? `<button class="package-open" id="open-package-${pkg.id}" type="button" data-action="open" data-id="${pkg.id}" aria-label="查看发布包 #${pkg.id}：${escapeHtml(pkg.name)}">${info}</button>` : `<div class="package-info legacy-info">${info}</div>`}
+        ${immutable ? `<button class="package-open" id="open-package-${pkg.id}" type="button" data-action="open" data-id="${pkg.id}" aria-label="查看发布包 #${pkg.id}：${escapeHtml(pkg.name)}"${disabled(Boolean(state.busy))}>${info}</button>` : `<div class="package-info legacy-info">${info}</div>`}
         ${rowActionsHtml(pkg)}
       </article>`;
     }
@@ -573,7 +581,7 @@
       } else if (packages.length > 0) {
         list = `<div class="package-list" aria-label="包历史列表">${packages.map(packageRowHtml).join('')}</div>`;
       }
-      historyContent.innerHTML = `${refreshing}${loadError}${roleNotice}${feedbackHtml()}${list}`;
+      historyContent.innerHTML = `${refreshing}${loadError}${roleNotice}${feedbackHtml()}${busyStatusHtml()}${list}`;
     }
 
     function detailActionsHtml(pkg) {
@@ -673,7 +681,7 @@
             </div>
             ${detailActionsHtml(pkg)}
           </div>
-          ${state.busy && state.busy.id === pkg.id ? `<p class="status" id="actionStatus" role="status" tabindex="-1">正在${actionLabel[state.busy.type] || '处理'}发布包 #${pkg.id}，请等待服务端结果…</p>` : ''}
+          ${busyStatusHtml(pkg.id)}
           <p class="freeze-note">来源 Jobs、Workflow revision 与 artifact hash 已在创建时冻结；源 Job 后续重跑不会改变此包。</p>
           ${lockedNotice}
           ${pkg.error ? alertHtml('error', escapeHtml(pkg.error)) : ''}
@@ -704,6 +712,7 @@
       if (selected && isImmutable(selected)) renderDetail(selected);
       else renderList();
       $('#refreshHistory').disabled = state.loadStatus === 'pending' || Boolean(state.busy);
+      $('#closeHistory').disabled = Boolean(state.busy);
       $('#refreshHistory span').textContent = state.loadStatus === 'pending' ? '正在刷新…' : '刷新';
     }
 
@@ -753,7 +762,7 @@
       state.feedback = null;
       render();
       loadContents(pkg.id);
-      focusSoon('#detailHeading');
+      focusNow('#detailHeading');
     }
 
     function refreshHistory() {
@@ -793,8 +802,8 @@
       state.feedback = null;
       setControlsBusy();
       render();
-      if (state.writeMode === 'slow') focusSoon('#actionStatus');
-      await delay(state.writeMode === 'slow' ? 1200 : state.writeMode === 'error' ? 250 : 0);
+      if (writeIsSlow()) $('#actionStatus').focus({ preventScroll: true });
+      await delay(writeDelay());
       const current = getPackage(id);
       if (!current) {
         state.busy = null;
@@ -802,12 +811,12 @@
         render();
         return;
       }
-      if (state.writeMode === 'error') {
+      if (writeWillFail()) {
         state.busy = null;
         setFeedback('error', `${actionLabel[type]}发布包 #${id} 失败：模拟 500 错误。状态未改变，可直接重试。`, { type, id });
         setControlsBusy();
         render();
-        focusSoon('[data-action="retry-feedback"]');
+        focusNow('[data-action="retry-feedback"]');
         return;
       }
       if (type === 'lock' || type === 'unlock') {
@@ -820,16 +829,18 @@
         setFeedback('success', `发布包 #${id} 下载已开始（原型模拟，不生成文件）。${current.locked ? '已锁定包仍可下载。' : ''}`);
       } else if (type === 'retry') {
         const retryPackage = makeRetryPackage(current);
+        const openRetryDetail = state.selectedId === id;
         packages.unshift(retryPackage);
-        state.selectedId = retryPackage.id;
+        state.selectedId = openRetryDetail ? retryPackage.id : null;
         state.contentsStatus = 'ready';
         setFeedback('success', `已创建发布包 #${retryPackage.id}（重试自 #${id}）。沿用原发布清单版本 ${current.manifestRevision} 与 Hash，仅纳入失败 Jobs，并在本次受理时重新冻结其当前源快照；原包及其锁定状态保持不变。`);
       }
       state.busy = null;
       setControlsBusy();
       render();
-      if (type === 'retry') focusSoon('#detailHeading');
-      else focusSoon(actionFocusSelector(type, id));
+      if (type === 'retry') {
+        focusNow(state.selectedId === null ? '#actionResult' : '#detailHeading');
+      } else focusNow(actionFocusSelector(type, id));
     }
 
     function deleteDialogHtml(pkg, options = {}) {
@@ -860,7 +871,7 @@
       deleteSucceeded = false;
       deleteDialog.innerHTML = deleteDialogHtml(pkg);
       deleteDialog.showModal();
-      focusSoon('#deleteCancel');
+      focusNow('#deleteCancel');
     }
 
     async function confirmDelete() {
@@ -872,13 +883,13 @@
       render();
       deleteDialog.innerHTML = deleteDialogHtml(pkg, { busy: true });
       $('#deleteTitle').focus({ preventScroll: true });
-      await delay(state.writeMode === 'slow' ? 1200 : state.writeMode === 'error' ? 250 : 0);
-      if (state.writeMode === 'error') {
+      await delay(writeDelay());
+      if (writeWillFail()) {
         state.busy = null;
         setControlsBusy();
         render();
         deleteDialog.innerHTML = deleteDialogHtml(pkg, { error: '删除失败：模拟 500 错误。发布包尚未删除，可关闭后重试。' });
-        focusSoon('#deleteCancel');
+        focusNow('#deleteCancel');
         return;
       }
       if (state.raceMode === 'locked') {
@@ -890,7 +901,7 @@
           conflict: true,
           error: '删除失败：Package is locked（400）。另一成员已先锁定此包；后端在删除时重新校验，未删除任何内容。关闭后可解锁，再将「服务端竞态」恢复为「无」重试。'
         });
-        focusSoon('#deleteCancel');
+        focusNow('#deleteCancel');
         return;
       }
       const id = pkg.id;
@@ -902,7 +913,7 @@
       setControlsBusy();
       deleteDialog.close();
       render();
-      focusSoon('#historyTitle');
+      focusNow('#historyTitle');
     }
 
     function shareDialogHtml(pkg) {
@@ -935,7 +946,7 @@
       shareState = { busy: false, error: '', notice: '' };
       shareDialog.innerHTML = shareDialogHtml(pkg);
       shareDialog.showModal();
-      focusSoon('#shareTarget');
+      focusNow('#shareTarget');
     }
 
     async function confirmShare() {
@@ -949,15 +960,15 @@
       render();
       shareDialog.innerHTML = shareDialogHtml(pkg);
       $('#shareTitle').focus({ preventScroll: true });
-      await delay(state.writeMode === 'slow' ? 1200 : state.writeMode === 'error' ? 250 : 0);
+      await delay(writeDelay());
       state.busy = null;
       shareState.busy = false;
-      if (state.writeMode === 'error') shareState.error = 'Share 失败：模拟 500 错误。未生成成功回执，可直接重试。';
+      if (writeWillFail()) shareState.error = 'Share 失败：模拟 500 错误。未生成成功回执，可直接重试。';
       else shareState.notice = `分享已完成（原型模拟）。发布包 #${pkg.id} ${pkg.locked ? '处于锁定状态，但 Share 不受锁定影响。' : '已成功分享。'}`;
       setControlsBusy();
       render();
       shareDialog.innerHTML = shareDialogHtml(pkg);
-      focusSoon(shareState.error ? '#shareConfirm' : '#shareClose');
+      focusNow(shareState.error ? '#shareConfirm' : '#shareClose');
     }
 
     historyContent.addEventListener('click', (event) => {
@@ -972,7 +983,8 @@
         state.feedback = null;
         state.contentsRequest += 1;
         render();
-        focusSoon(`#open-package-${previousId}`);
+        if (state.busy) $('#actionStatus').focus({ preventScroll: true });
+        else focusNow(`#open-package-${previousId}`);
       } else if (action === 'delete') openDelete(id);
       else if (action === 'share') openShare(id);
       else if (action === 'retry-feedback') {
@@ -1015,7 +1027,7 @@
       render();
       refreshHistory();
       if (state.selectedId !== null) loadContents(state.selectedId);
-      focusSoon('#historyTitle');
+      focusNow('#historyTitle');
     }
     $('#openHistoryTop').addEventListener('click', openHistory);
     $('#openHistoryHome').addEventListener('click', openHistory);
@@ -1027,7 +1039,7 @@
       state.loadStatus = 'ready';
       state.contentsStatus = 'ready';
       render();
-      focusSoon('#openHistoryTop');
+      focusNow('#openHistoryTop');
     });
     $('#refreshHistory').addEventListener('click', refreshHistory);
 
@@ -1055,7 +1067,7 @@
       });
       setControlsBusy();
       render();
-      focusSoon('#historyTitle');
+      focusNow('#historyTitle');
     });
 
     deleteDialog.addEventListener('click', (event) => {
@@ -1075,7 +1087,7 @@
       if (deleteSucceeded) {
         deleteSucceeded = false;
         deleteOrigin = null;
-        focusSoon('#historyTitle');
+        focusNow('#historyTitle');
         return;
       }
       const origin = deleteOrigin;
@@ -1084,7 +1096,7 @@
         const pkg = getPackage(origin.id);
         const action = pkg.locked ? 'unlock' : 'delete';
         const selector = origin.selectedId === origin.id ? `#detail-${action}-${origin.id}` : `[data-action="${action}"][data-id="${origin.id}"]`;
-        focusSoon(selector);
+        focusNow(selector);
       }
     });
 
@@ -1104,7 +1116,7 @@
     shareDialog.addEventListener('close', () => {
       const origin = shareOrigin;
       shareOrigin = null;
-      if (origin && getPackage(origin.id)) focusSoon(`#detail-share-${origin.id}`);
+      if (origin && getPackage(origin.id)) focusNow(`#detail-share-${origin.id}`);
     });
 
     render();
