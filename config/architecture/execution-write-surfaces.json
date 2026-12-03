@@ -271,7 +271,7 @@
         "ensure_snapshot",
         "put_stream"
       ],
-      "note": "#120 包自有 raw snapshot 唯一写面：intake 已固定单次目标 key，源只读并流式计算 raw size/SHA256，put 后再次 GET 核验；源 job/artifact authority key 绝不写入"
+      "note": "#120/#1584 包自有 raw snapshot 唯一写面：intake 已固定单次目标 key，源只读并流式计算 raw size/SHA256，put 后再次 GET 核验；per-package FileLock 串行化 stale attempts 的对象读写与补偿删除，successor 取得 build_token 后仍须等待锁才能取得共享 key；源 job/artifact authority key 绝不写入"
     }
   },
   "manifest_row_write_sites": {

@@ -1,4 +1,4 @@
-"""Cross-process per-package ZIP lifecycle locks (#120)."""
+"""Cross-process per-package snapshot and ZIP lifecycle locks (#120)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from filelock import FileLock
 
 
 def release_package_file_lock(packages_dir: Path, workspace_id: str, package_id: int) -> FileLock:
-    """Return the stable lock shared by rebuild and terminal cleanup.
+    """Return the stable lock shared by snapshot attempts, rebuild and terminal cleanup.
 
     Lock files are intentionally retained: unlinking one would let waiters lock a
     different inode and silently split the mutual-exclusion domain.

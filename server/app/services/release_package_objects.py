@@ -208,7 +208,7 @@ class ReleasePackageObjectService:
     def ensure_snapshot(
         self, item: dict[str, Any], job_snapshot: dict[str, Any]
     ) -> tuple[int, str]:
-        """Return raw size/hash after verifying or creating the package-owned copy."""
+        """Verify or populate the copy while the builder holds the package snapshot lock."""
         try:
             head = self.storage.head_object(str(item["storage_key"]))
         except (ClientError, BotoCoreError, OSError) as exc:
@@ -228,6 +228,9 @@ class ReleasePackageObjectService:
                     "snapshot_hash_mismatch", "Uploaded package snapshot failed raw verification"
                 )
             return actual_size, actual_hash
+        except ReleasePackageObjectError:
+            self._delete_quietly([str(item["storage_key"])])
+            raise
         except (ClientError, BotoCoreError, OSError, EOFError) as exc:
             self._delete_quietly([str(item["storage_key"])])
             raise ReleasePackageObjectError(
