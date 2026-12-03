@@ -14,6 +14,8 @@ the manual Studio button, or cancels. Security matrix front and center:
 
 from __future__ import annotations
 
+import pytest
+
 from tests.routes.studio_publish_request_testlib import (
     DRAFT_YAML as _DRAFT_YAML,
 )
@@ -643,9 +645,10 @@ def test_scoped_status_tool_respects_workspace_binding(client, job_db) -> None:
     request = _request_publish(unbound, workspace_a).json()["request"]
 
     bound_b = _scoped_client(client, job_db, workspace_b)
-    assert (
-        bound_b.get(f"/api/studio-agent/tools/publish-requests/{request['id']}").status_code == 404
-    )
+    foreign = bound_b.get(f"/api/studio-agent/tools/publish-requests/{request['id']}")
+    unknown = bound_b.get("/api/studio-agent/tools/publish-requests/no-such-id")
+    assert foreign.status_code == unknown.status_code == 404
+    assert foreign.json() == unknown.json() == {"detail": "Publish request not found"}
     bound_a = _scoped_client(client, job_db, workspace_a)
     assert (
         bound_a.get(f"/api/studio-agent/tools/publish-requests/{request['id']}").status_code == 200
@@ -673,3 +676,47 @@ def test_unknown_request_ids_404(client, job_db) -> None:
         ).status_code
         == 404
     )
+
+
+@pytest.mark.parametrize("bound", [True, False], ids=["bound", "unbound"])
+def test_publish_status_member_removal_hides_metadata_and_warnings(
+    client, job_db, monkeypatch, bound: bool
+) -> None:
+    from server.app.auth import scoped_tokens
+
+    workspace_id = _seed_workspace(client, job_db)
+    _put_draft(client, workspace_id, _DRAFT_YAML + "    label: 私有草稿\n")
+    monkeypatch.setattr(
+        "server.app.services.studio_publish_request_advisories.skill_repo_publish_warnings",
+        lambda *args, **kwargs: ["private-skill-warning"],
+    )
+    admin_scoped = _scoped_client(client, job_db)
+    request = _request_publish(admin_scoped, workspace_id).json()["request"]
+
+    user_id = str(job_db.create_user("publish-revoked-member", password_hash=None)["id"])
+    job_db.upsert_workspace_member(workspace_id, user_id, "editor")
+    token = scoped_tokens.mint_scoped_token(
+        job_db,
+        user_id,
+        origin="run" if bound else "user",
+        workspace_id=workspace_id if bound else None,
+    )
+    scoped = client.__class__(client.app)
+    scoped.headers["authorization"] = f"Bearer {token}"
+    url = f"/api/studio-agent/tools/publish-requests/{request['id']}"
+
+    allowed = scoped.get(url)
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["request"]["draft_hash"] == request["draft_hash"]
+    assert allowed.json()["request"]["warnings"] == ["private-skill-warning"]
+
+    job_db.upsert_workspace_member(workspace_id, user_id, "viewer")
+    assert scoped.get(url).status_code == 200
+
+    job_db.delete_workspace_member(workspace_id, user_id)
+    revoked = scoped.get(url)
+    unknown = scoped.get("/api/studio-agent/tools/publish-requests/no-such-id")
+    assert revoked.status_code == unknown.status_code == 404
+    assert revoked.json() == unknown.json() == {"detail": "Publish request not found"}
+    assert "private-" not in revoked.text
+    assert request["draft_hash"] not in revoked.text

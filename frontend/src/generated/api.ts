@@ -1073,6 +1073,57 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/studio-agent/action-requests/{request_id}/cancel': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /** Cancel Action Request */
+    post: operations['cancel_action_request_api_studio_agent_action_requests__request_id__cancel_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/studio-agent/action-requests/{request_id}/confirm': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /** Confirm Action Request */
+    post: operations['confirm_action_request_api_studio_agent_action_requests__request_id__confirm_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/studio-agent/tools/accessible-workspaces': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** List Accessible Workspaces */
+    get: operations['list_accessible_workspaces_api_studio_agent_tools_accessible_workspaces_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/studio-agent/tools/chat-sessions/{session_id}/context': {
     parameters: {
       query?: never
@@ -1122,6 +1173,278 @@ export interface paths {
      *     within the TTL. Session-bound authorization lives in the service.
      */
     get: operations['get_publish_request_status_api_studio_agent_tools_publish_requests__request_id__get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/studio-agent/tools/target-workspaces/{target_workspace_id}/action-requests': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /** Create Target Action Request */
+    post: operations['create_target_action_request_api_studio_agent_tools_target_workspaces__target_workspace_id__action_requests_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/studio-agent/tools/target-workspaces/{target_workspace_id}/action-requests/{request_id}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Target Action Request */
+    get: operations['get_target_action_request_api_studio_agent_tools_target_workspaces__target_workspace_id__action_requests__request_id__get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/studio-agent/tools/target-workspaces/{target_workspace_id}/jobs': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** List Target Jobs */
+    get: operations['list_target_jobs_api_studio_agent_tools_target_workspaces__target_workspace_id__jobs_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/studio-agent/tools/target-workspaces/{target_workspace_id}/jobs/compare': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Compare Target Jobs */
+    get: operations['compare_target_jobs_api_studio_agent_tools_target_workspaces__target_workspace_id__jobs_compare_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/studio-agent/tools/target-workspaces/{target_workspace_id}/jobs/{job_id}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Target Job Detail */
+    get: operations['get_target_job_detail_api_studio_agent_tools_target_workspaces__target_workspace_id__jobs__job_id__get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/studio-agent/tools/target-workspaces/{target_workspace_id}/jobs/{job_id}/artifacts/{artifact_name}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Read Target Artifact */
+    get: operations['read_target_artifact_api_studio_agent_tools_target_workspaces__target_workspace_id__jobs__job_id__artifacts__artifact_name__get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/studio-agent/tools/target-workspaces/{target_workspace_id}/jobs/{job_id}/input-sources': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Target Job Input Sources */
+    get: operations['get_target_job_input_sources_api_studio_agent_tools_target_workspaces__target_workspace_id__jobs__job_id__input_sources_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/studio-agent/tools/target-workspaces/{target_workspace_id}/jobs/{job_id}/logs': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Target Node Logs */
+    get: operations['get_target_node_logs_api_studio_agent_tools_target_workspaces__target_workspace_id__jobs__job_id__logs_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/studio-agent/tools/target-workspaces/{target_workspace_id}/nodes/{node_key}/code': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Target Node Code */
+    get: operations['get_target_node_code_api_studio_agent_tools_target_workspaces__target_workspace_id__nodes__node_key__code_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/studio-agent/tools/target-workspaces/{target_workspace_id}/packages/{package_id}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Target Release Package */
+    get: operations['get_target_release_package_api_studio_agent_tools_target_workspaces__target_workspace_id__packages__package_id__get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/studio-agent/tools/target-workspaces/{target_workspace_id}/packages/{package_id}/items': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** List Target Release Package Items */
+    get: operations['list_target_release_package_items_api_studio_agent_tools_target_workspaces__target_workspace_id__packages__package_id__items_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/studio-agent/tools/target-workspaces/{target_workspace_id}/packages/{package_id}/jobs': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** List Target Release Package Jobs */
+    get: operations['list_target_release_package_jobs_api_studio_agent_tools_target_workspaces__target_workspace_id__packages__package_id__jobs_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/studio-agent/tools/target-workspaces/{target_workspace_id}/release-manifest': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Target Release Manifest */
+    get: operations['get_target_release_manifest_api_studio_agent_tools_target_workspaces__target_workspace_id__release_manifest_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/studio-agent/tools/target-workspaces/{target_workspace_id}/release-manifest/revisions': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** List Target Release Manifest Revisions */
+    get: operations['list_target_release_manifest_revisions_api_studio_agent_tools_target_workspaces__target_workspace_id__release_manifest_revisions_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/studio-agent/tools/target-workspaces/{target_workspace_id}/runs/{run_id}/items': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Preview Target Run Expansion */
+    get: operations['preview_target_run_expansion_api_studio_agent_tools_target_workspaces__target_workspace_id__runs__run_id__items_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/studio-agent/tools/target-workspaces/{target_workspace_id}/workflow/active': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Target Active Workflow */
+    get: operations['get_target_active_workflow_api_studio_agent_tools_target_workspaces__target_workspace_id__workflow_active_get']
     put?: never
     post?: never
     delete?: never
@@ -2348,6 +2671,23 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/workspaces/{workspace_id}/jobs/{job_id}/input-sources': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Job Input Sources */
+    get: operations['get_job_input_sources_api_workspaces__workspace_id__jobs__job_id__input_sources_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/workspaces/{workspace_id}/jobs/{job_id}/nodes/{node_key}/approval': {
     parameters: {
       query?: never
@@ -2464,6 +2804,23 @@ export interface paths {
     put?: never
     /** Complete Material */
     post: operations['complete_material_api_workspaces__workspace_id__materials__material_id__complete_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/materials/{material_id}/package-share-provenance': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Material Package Share Provenance */
+    get: operations['get_material_package_share_provenance_api_workspaces__workspace_id__materials__material_id__package_share_provenance_get']
+    put?: never
+    post?: never
     delete?: never
     options?: never
     head?: never
@@ -2650,7 +3007,8 @@ export interface paths {
       path?: never
       cookie?: never
     }
-    get?: never
+    /** Get Workspace Package */
+    get: operations['get_workspace_package_api_workspaces__workspace_id__packages__package_id__get']
     put?: never
     post?: never
     /** Delete Workspace Package Route */
@@ -2659,6 +3017,108 @@ export interface paths {
     head?: never
     /** Update Workspace Package Route */
     patch: operations['update_workspace_package_route_api_workspaces__workspace_id__packages__package_id__patch']
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/packages/{package_id}/download': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Download Release Package */
+    get: operations['download_release_package_api_workspaces__workspace_id__packages__package_id__download_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/packages/{package_id}/items': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** List Release Package Items */
+    get: operations['list_release_package_items_api_workspaces__workspace_id__packages__package_id__items_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/packages/{package_id}/jobs': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** List Release Package Jobs */
+    get: operations['list_release_package_jobs_api_workspaces__workspace_id__packages__package_id__jobs_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/packages/{package_id}/retry': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /** Retry Workspace Package */
+    post: operations['retry_workspace_package_api_workspaces__workspace_id__packages__package_id__retry_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/packages/{package_id}/shares': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /** Share Package */
+    post: operations['share_package_api_workspaces__workspace_id__packages__package_id__shares_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/packages/{package_id}/shares/{share_id}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Package Share */
+    get: operations['get_package_share_api_workspaces__workspace_id__packages__package_id__shares__share_id__get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
     trace?: never
   }
   '/api/workspaces/{workspace_id}/preview-panel': {
@@ -2876,6 +3336,41 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/workspaces/{workspace_id}/release-manifest': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Workspace Release Manifest */
+    get: operations['get_workspace_release_manifest_api_workspaces__workspace_id__release_manifest_get']
+    /** Update Workspace Release Manifest */
+    put: operations['update_workspace_release_manifest_api_workspaces__workspace_id__release_manifest_put']
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/release-manifest/revisions': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** List Workspace Release Manifest Revisions */
+    get: operations['list_workspace_release_manifest_revisions_api_workspaces__workspace_id__release_manifest_revisions_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/workspaces/{workspace_id}/run-batches': {
     parameters: {
       query?: never
@@ -2904,6 +3399,23 @@ export interface paths {
     put?: never
     /** Archive Run Batch */
     post: operations['archive_run_batch_api_workspaces__workspace_id__run_batches__run_id__archive_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/run-expansion': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Run Expansion Runtime */
+    get: operations['get_run_expansion_runtime_api_workspaces__workspace_id__run_expansion_get']
+    put?: never
+    post?: never
     delete?: never
     options?: never
     head?: never
@@ -2956,6 +3468,23 @@ export interface paths {
     put?: never
     /** Cancel Run Batch */
     post: operations['cancel_run_batch_api_workspaces__workspace_id__runs__run_id__cancel_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/runs/{run_id}/items': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Preview Run Expansion Items */
+    get: operations['preview_run_expansion_items_api_workspaces__workspace_id__runs__run_id__items_get']
+    put?: never
+    post?: never
     delete?: never
     options?: never
     head?: never
@@ -3089,6 +3618,23 @@ export interface paths {
     head?: never
     /** Update Workspace Settings Section */
     patch: operations['update_workspace_settings_section_api_workspaces__workspace_id__settings__section__patch']
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/shared-resource-run-confirmation': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Run Confirmation */
+    get: operations['get_run_confirmation_api_workspaces__workspace_id__shared_resource_run_confirmation_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
     trace?: never
   }
   '/api/workspaces/{workspace_id}/shared-resources': {
@@ -3274,6 +3820,40 @@ export interface paths {
     }
     /** Get Workspace Stats */
     get: operations['get_workspace_stats_api_workspaces__workspace_id__stats_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/studio-chat/accessible-workspaces': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** List Accessible Workspaces */
+    get: operations['list_accessible_workspaces_api_workspaces__workspace_id__studio_chat_accessible_workspaces_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/studio-chat/action-requests/{request_id}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Read Action Request */
+    get: operations['read_action_request_api_workspaces__workspace_id__studio_chat_action_requests__request_id__get']
     put?: never
     post?: never
     delete?: never
@@ -3552,6 +4132,40 @@ export interface paths {
     put?: never
     /** Unarchive Session */
     post: operations['unarchive_session_api_workspaces__workspace_id__studio_chat_sessions__session_id__unarchive_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/studio-chat/target-workspaces/{target_workspace_id}/runs/{run_id}/items': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Read Expansion Items */
+    get: operations['read_expansion_items_api_workspaces__workspace_id__studio_chat_target_workspaces__target_workspace_id__runs__run_id__items_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/studio-chat/target-workspaces/{target_workspace_id}/workflow/active': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Read Target Workflow */
+    get: operations['read_target_workflow_api_workspaces__workspace_id__studio_chat_target_workspaces__target_workspace_id__workflow_active_get']
+    put?: never
+    post?: never
     delete?: never
     options?: never
     head?: never
@@ -5317,6 +5931,21 @@ export interface components {
        */
       workflow_version_none: boolean
     }
+    /** JobInputSourcesResponse */
+    JobInputSourcesResponse: {
+      /** Item Index */
+      item_index?: number | null
+      /** Job Id */
+      job_id: string
+      /** Params */
+      params: {
+        [key: string]: unknown
+      }
+      /** Run Id */
+      run_id: string
+      /** Sources */
+      sources?: components['schemas']['RunItemSourceRecord'][]
+    }
     /** JobLogResponse */
     JobLogResponse: {
       /** Log */
@@ -5755,6 +6384,38 @@ export interface components {
       /** Upload Url */
       upload_url: string | null
     }
+    /** MaterialProvenanceRecord */
+    MaterialProvenanceRecord: {
+      /** Created At */
+      created_at?: string | null
+      /** Details */
+      details: {
+        [key: string]: unknown
+      }
+      /** Id */
+      id: string
+      /** Material Id */
+      material_id: string
+      /** Operation Id */
+      operation_id: string
+      /** Source Hash */
+      source_hash: string
+      /** Source Id */
+      source_id: string
+      /** Source Kind */
+      source_kind: string
+      /** Source Version */
+      source_version: string
+      /** Source Workspace Id */
+      source_workspace_id: string
+      /** Workspace Id */
+      workspace_id: string
+    }
+    /** MaterialProvenanceResponse */
+    MaterialProvenanceResponse: {
+      /** Provenances */
+      provenances: components['schemas']['MaterialProvenanceRecord'][]
+    }
     /** MaterialRecord */
     MaterialRecord: {
       /** Content Hash */
@@ -5984,6 +6645,65 @@ export interface components {
       queue_alert: components['schemas']['QueueAlert'] | null
       recent_hour_runs: components['schemas']['RecentHourRunSummary']
       recent_hour_tokens: components['schemas']['RecentHourTokenSummary']
+    }
+    /** PackageShareBundleRecord */
+    PackageShareBundleRecord: {
+      /** File Count */
+      file_count: number
+      /** Id */
+      id: string
+      /** Source Job Id */
+      source_job_id: string
+    }
+    /** PackageShareCreateRequest */
+    PackageShareCreateRequest: {
+      /** Idempotency Key */
+      idempotency_key: string
+      /** Target Workspace Id */
+      target_workspace_id: string
+    }
+    /** PackageShareReceipt */
+    PackageShareReceipt: {
+      /** Bundles */
+      bundles?: components['schemas']['PackageShareBundleRecord'][]
+      /** Created At */
+      created_at?: string | null
+      /** Created By */
+      created_by: string
+      /**
+       * Error Code
+       * @default
+       */
+      error_code: string
+      /**
+       * Error Message
+       * @default
+       */
+      error_message: string
+      /** Finished At */
+      finished_at?: string | null
+      /** Generation */
+      generation: number
+      /** Id */
+      id: string
+      /** Manifest Material Id */
+      manifest_material_id?: string | null
+      /** Package Manifest Hash */
+      package_manifest_hash: string
+      /** Source Package Id */
+      source_package_id: number
+      /** Source Workspace Id */
+      source_workspace_id: string
+      /** Status */
+      status: string
+      /** Target Workspace Id */
+      target_workspace_id: string
+      /** Updated At */
+      updated_at?: string | null
+    }
+    /** PackageShareResponse */
+    PackageShareResponse: {
+      share: components['schemas']['PackageShareReceipt']
     }
     /** PreviewContextJobSummary */
     PreviewContextJobSummary: {
@@ -6669,6 +7389,139 @@ export interface components {
       /** Workspaces */
       workspaces?: components['schemas']['AgentWorkerWorkspace'][]
     }
+    /** ReleasePackageItemRecord */
+    ReleasePackageItemRecord: {
+      /** Artifact Name */
+      artifact_name: string
+      /** Artifact Version */
+      artifact_version: string
+      /** Content Hash */
+      content_hash: string
+      /** Entry Path */
+      entry_path: string
+      /** Id */
+      id: string
+      /** Job Id */
+      job_id: string
+      /** Message */
+      message?: string | null
+      /** Node Key */
+      node_key: string
+      /** Package Id */
+      package_id: number
+      /** Reason Code */
+      reason_code?: string | null
+      /** Seq */
+      seq: number
+      /** Size Bytes */
+      size_bytes?: number | null
+      /** Status */
+      status: string
+      /** Workflow Revision Id */
+      workflow_revision_id: string
+    }
+    /** ReleasePackageItemsResponse */
+    ReleasePackageItemsResponse: {
+      /** Items */
+      items: components['schemas']['ReleasePackageItemRecord'][]
+      /** Next Cursor */
+      next_cursor?: string | null
+    }
+    /** ReleasePackageJobResponse */
+    ReleasePackageJobResponse: {
+      /** Job Id */
+      job_id: string
+      /** Message */
+      message?: string | null
+      /** Reason Code */
+      reason_code?: string | null
+      /** Seq */
+      seq: number
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: 'succeeded' | 'failed'
+      /** Workflow Definition Hash */
+      workflow_definition_hash: string
+      /** Workflow Revision Id */
+      workflow_revision_id: string
+    }
+    /** ReleasePackageJobsResponse */
+    ReleasePackageJobsResponse: {
+      /** Jobs */
+      jobs: components['schemas']['ReleasePackageJobResponse'][]
+      /** Next Cursor */
+      next_cursor?: string | null
+    }
+    /** ReleasePackageRecord */
+    ReleasePackageRecord: {
+      /** Created At */
+      created_at: string
+      /**
+       * Created By
+       * @default
+       */
+      created_by: string
+      /** Download Url */
+      download_url?: string | null
+      /**
+       * Error Message
+       * @default
+       */
+      error_message: string
+      /** Failed Count */
+      failed_count?: number | null
+      /** Finished At */
+      finished_at?: string | null
+      /** Id */
+      id: number
+      /**
+       * Kind
+       * @default legacy
+       */
+      kind: string
+      /** Locked */
+      locked: number
+      /** Name */
+      name: string
+      /** Package Filename */
+      package_filename?: string | null
+      /** Package Id */
+      package_id?: number | null
+      /** Package Manifest Hash */
+      package_manifest_hash?: string | null
+      /** Package Status */
+      package_status?: string | null
+      /** Path */
+      path: string
+      /** Release Manifest Hash */
+      release_manifest_hash?: string | null
+      /** Release Manifest Revision */
+      release_manifest_revision?: number | null
+      /** Retry Of Package Id */
+      retry_of_package_id?: number | null
+      /**
+       * Shareable
+       * @default false
+       */
+      shareable: boolean
+      /** Size Bytes */
+      size_bytes: number
+      /**
+       * Status
+       * @default legacy
+       */
+      status: string
+      /** Succeeded Count */
+      succeeded_count?: number | null
+      /** Updated At */
+      updated_at?: string | null
+      /** Video Count */
+      video_count: number
+      /** Workspace Id */
+      workspace_id: string
+    }
     /**
      * RunAcceptedResponse
      * @description 202 异步受理（#1117）：run 记录 + batch 句柄；job 由 feeder 后台创建，
@@ -6745,7 +7598,7 @@ export interface components {
       run_id: string
       /**
        * Status
-       * @description pending/running/paused/completed/failed/cancelled（语义见 runs-async-mode.md §2）
+       * @description pending/planning/running/awaiting_confirmation/paused/completed/failed/cancelled（语义见 runs-async-mode.md §2/§7）
        */
       status: string
       /** Updated At */
@@ -6818,7 +7671,7 @@ export interface components {
       run_id: string
       /**
        * Status
-       * @description pending/running/paused/completed/failed/cancelled（语义见 runs-async-mode.md §2）
+       * @description pending/planning/running/awaiting_confirmation/paused/completed/failed/cancelled（语义见 runs-async-mode.md §2/§7）
        */
       status: string
       /** Updated At */
@@ -6883,6 +7736,50 @@ export interface components {
       job_stats: components['schemas']['RunJobStats']
       run: components['schemas']['RunRecord']
     }
+    /** RunExpansionItemRecord */
+    RunExpansionItemRecord: {
+      /** Bundle Id */
+      bundle_id: string
+      /** Params */
+      params: {
+        [key: string]: unknown
+      }
+      /** Position */
+      position: number
+      /** Source Job Id */
+      source_job_id: string
+      /** Title */
+      title: string
+    }
+    /** RunExpansionItemsResponse */
+    RunExpansionItemsResponse: {
+      /** Items */
+      items: components['schemas']['RunExpansionItemRecord'][]
+      /** Next Cursor */
+      next_cursor?: number | null
+      /** Planning Content Hash */
+      planning_content_hash: string
+      /** Total */
+      total: number
+    }
+    /** RunExpansionRuntimeNodeResponse */
+    RunExpansionRuntimeNodeResponse: {
+      /** Config Schema */
+      config_schema: {
+        [key: string]: unknown
+      }
+      /** Key */
+      key: string
+      /** Label */
+      label: string
+    }
+    /** RunExpansionRuntimeResponse */
+    RunExpansionRuntimeResponse: {
+      node?: components['schemas']['RunExpansionRuntimeNodeResponse'] | null
+      run_expansion?:
+        | components['schemas']['WorkflowRunExpansionResponse']
+        | null
+    }
     /** RunItemBundle */
     RunItemBundle: {
       /** Bundle Id */
@@ -6892,6 +7789,13 @@ export interface components {
        * @description 可选的条目级幂等键（#813）：参与 job 身份与 run digest 派生。同内容不同 token 各成独立 job；同 token 重复提交幂等命中同一 job；不传保持纯内容寻址。1-64 字符，[A-Za-z0-9._-]，首字符为字母或数字。
        */
       client_token?: string | null
+      /**
+       * Params
+       * @description 可选的非敏感 JSON 参数，原样冻结进 job input，节点经 SDK batch payload 读取。单条目 canonical JSON 不超过 16 KiB，深度/键值/数组有限制；禁止凭据字段与 vault secret marker。secret 仍走节点 config_schema/vault。
+       */
+      params?: {
+        [key: string]: unknown
+      }
       /**
        * @description discriminator enum property added by openapi-typescript
        * @enum {string}
@@ -6907,6 +7811,13 @@ export interface components {
       client_token?: string | null
       /** Material Id */
       material_id: string
+      /**
+       * Params
+       * @description 可选的非敏感 JSON 参数，原样冻结进 job input，节点经 SDK batch payload 读取。单条目 canonical JSON 不超过 16 KiB，深度/键值/数组有限制；禁止凭据字段与 vault secret marker。secret 仍走节点 config_schema/vault。
+       */
+      params?: {
+        [key: string]: unknown
+      }
       /**
        * @description discriminator enum property added by openapi-typescript
        * @enum {string}
@@ -6928,6 +7839,35 @@ export interface components {
        * @enum {string}
        */
       type: 'ref'
+    }
+    /** RunItemSourceRecord */
+    RunItemSourceRecord: {
+      /** Created At */
+      created_at?: string | null
+      /** Source Artifact Name */
+      source_artifact_name: string
+      /** Source Artifact Version */
+      source_artifact_version: string
+      /** Source Content Hash */
+      source_content_hash: string
+      /** Source Job Id */
+      source_job_id: string
+      /** Source Node Key */
+      source_node_key: string
+      /** Source Package Id */
+      source_package_id: number
+      /** Source Package Item Id */
+      source_package_item_id: string
+      /** Source Workflow Revision Id */
+      source_workflow_revision_id: string
+      /** Source Workspace Id */
+      source_workspace_id: string
+      /** Target Bundle Id */
+      target_bundle_id: string
+      /** Target Content Hash */
+      target_content_hash: string
+      /** Target Material Id */
+      target_material_id: string
     }
     /**
      * RunItemText
@@ -7349,6 +8289,31 @@ export interface components {
     SharedResourceResponse: {
       resource: components['schemas']['SharedResourceRecord']
     }
+    /** SharedResourceRunConfirmationNodeRecord */
+    SharedResourceRunConfirmationNodeRecord: {
+      /** Node Key */
+      node_key: string
+      /** Resource Ids */
+      resource_ids: string[]
+    }
+    /** SharedResourceRunConfirmationResourceRecord */
+    SharedResourceRunConfirmationResourceRecord: {
+      /** Access Status */
+      access_status: string
+      /** Name */
+      name: string
+      /** Resource Id */
+      resource_id: string
+      /** Version */
+      version: number | null
+    }
+    /** SharedResourceRunConfirmationResponse */
+    SharedResourceRunConfirmationResponse: {
+      /** Nodes */
+      nodes: components['schemas']['SharedResourceRunConfirmationNodeRecord'][]
+      /** Resources */
+      resources: components['schemas']['SharedResourceRunConfirmationResourceRecord'][]
+    }
     /** SharedResourceSelectionRecord */
     SharedResourceSelectionRecord: {
       /** Manifest Hash */
@@ -7662,6 +8627,145 @@ export interface components {
       /** Reachable */
       reachable: boolean
     }
+    /** StudioAgentAccessibleWorkspace */
+    StudioAgentAccessibleWorkspace: {
+      /**
+       * Effective Role
+       * @enum {string}
+       */
+      effective_role: 'viewer' | 'editor' | 'admin'
+      /** Id */
+      id: string
+      /** Name */
+      name: string
+    }
+    /** StudioAgentAccessibleWorkspacesResponse */
+    StudioAgentAccessibleWorkspacesResponse: {
+      /** Home Workspace Id */
+      home_workspace_id: string | null
+      /** Workspaces */
+      workspaces: components['schemas']['StudioAgentAccessibleWorkspace'][]
+    }
+    /** StudioAgentActionJobFilter */
+    StudioAgentActionJobFilter: {
+      /** Active Node Key */
+      active_node_key?: string | null
+      /** Packed */
+      packed?: number | null
+      /** Paused */
+      paused?: boolean | null
+      /** Search */
+      search?: string | null
+      /** Status */
+      status?: string | null
+      /** Workflow Version */
+      workflow_version?: number | null
+      /**
+       * Workflow Version None
+       * @default false
+       */
+      workflow_version_none: boolean
+    }
+    /** StudioAgentActionRequestCancel */
+    StudioAgentActionRequestCancel: {
+      /** Expected Payload Hash */
+      expected_payload_hash: string
+      /** Expected Version */
+      expected_version: number
+    }
+    /** StudioAgentActionRequestConfirm */
+    StudioAgentActionRequestConfirm: {
+      /** Confirmation Key */
+      confirmation_key: string
+      /** Expected Payload Hash */
+      expected_payload_hash: string
+      /** Expected Version */
+      expected_version: number
+    }
+    /** StudioAgentActionRequestCreate */
+    StudioAgentActionRequestCreate: {
+      /** Action */
+      action:
+        | components['schemas']['StudioAgentReleaseManifestUpdateAction']
+        | components['schemas']['StudioAgentReleasePackageCreateAction']
+        | components['schemas']['StudioAgentPackageShareCreateAction']
+        | components['schemas']['StudioAgentRunCreateAction']
+        | components['schemas']['StudioAgentRunExpansionResumeAction']
+      /** Idempotency Key */
+      idempotency_key: string
+      /**
+       * Ttl Seconds
+       * @default 3600
+       */
+      ttl_seconds: number
+    }
+    /** StudioAgentActionRequestRecord */
+    StudioAgentActionRequestRecord: {
+      /** Action */
+      action:
+        | components['schemas']['StudioAgentReleaseManifestUpdateAction']
+        | components['schemas']['StudioAgentReleasePackageCreateAction']
+        | components['schemas']['StudioAgentPackageShareCreateAction']
+        | components['schemas']['StudioAgentRunCreateAction']
+        | components['schemas']['StudioAgentRunExpansionResumeAction']
+      /** Confirmation Key */
+      confirmation_key?: string | null
+      /** Confirmed By */
+      confirmed_by?: string | null
+      /** Created At */
+      created_at?: string | null
+      /** Expires At */
+      expires_at: string
+      /** Id */
+      id: string
+      /** Payload Hash */
+      payload_hash: string
+      /** Requested By */
+      requested_by: string
+      /** Resolved At */
+      resolved_at?: string | null
+      result?: components['schemas']['StudioAgentActionResult'] | null
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: 'pending' | 'confirming' | 'confirmed' | 'cancelled' | 'expired'
+      /** Target Workspace Id */
+      target_workspace_id: string
+      /** Version */
+      version: number
+    }
+    /** StudioAgentActionRequestResponse */
+    StudioAgentActionRequestResponse: {
+      request: components['schemas']['StudioAgentActionRequestRecord']
+    }
+    /** StudioAgentActionResult */
+    StudioAgentActionResult: {
+      /** Batch Status */
+      batch_status?: string | null
+      /** Items Total */
+      items_total?: number | null
+      /** Manifest Hash */
+      manifest_hash?: string | null
+      /** Manifest Revision */
+      manifest_revision?: number | null
+      /** Operation Id */
+      operation_id?: string | null
+      /** Package Id */
+      package_id?: number | null
+      /** Package Manifest Hash */
+      package_manifest_hash?: string | null
+      /** Package Status */
+      package_status?: string | null
+      /** Run Id */
+      run_id?: string | null
+      /** Run Status */
+      run_status?: string | null
+      /** Share Id */
+      share_id?: string | null
+      /** Share Status */
+      share_status?: string | null
+    }
     /**
      * StudioAgentActiveWorkflowResponse
      * @description ``state="empty"`` (not 404) when no default key or no published revision.
@@ -7772,6 +8876,21 @@ export interface components {
       runs: components['schemas']['StudioAgentJobRun'][]
       /** Suggested Actions */
       suggested_actions: components['schemas']['StudioAgentSuggestedAction'][]
+    }
+    /** StudioAgentJobInputSourcesResponse */
+    StudioAgentJobInputSourcesResponse: {
+      /** Item Index */
+      item_index?: number | null
+      /** Job Id */
+      job_id: string
+      /** Params */
+      params: {
+        [key: string]: unknown
+      }
+      /** Run Id */
+      run_id: string
+      /** Sources */
+      sources?: components['schemas']['RunItemSourceRecord'][]
     }
     /** StudioAgentJobListResponse */
     StudioAgentJobListResponse: {
@@ -7902,6 +9021,20 @@ export interface components {
       /** Expected Capability */
       expected_capability?: string | null
     }
+    /** StudioAgentPackageShareCreateAction */
+    StudioAgentPackageShareCreateAction: {
+      /** Expected Package Manifest Hash */
+      expected_package_manifest_hash: string
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'package_share_create'
+      /** Source Package Id */
+      source_package_id: number
+      /** Source Workspace Id */
+      source_workspace_id: string
+    }
     /**
      * StudioAgentPublishRequestResponse
      * @description What the ``request_workflow_publish`` MCP tool returns: the parked
@@ -7996,6 +9129,209 @@ export interface components {
        */
       revision: string
     }
+    /** StudioAgentReleaseManifestHistoryResponse */
+    StudioAgentReleaseManifestHistoryResponse: {
+      /** Revisions */
+      revisions: components['schemas']['WorkspaceReleaseManifestRecord'][]
+    }
+    /** StudioAgentReleaseManifestRecord */
+    StudioAgentReleaseManifestRecord: {
+      /** Artifact Names */
+      artifact_names: string[]
+      /** Created At */
+      created_at: string | null
+      /** Created By */
+      created_by: string
+      /** Manifest Hash */
+      manifest_hash: string
+      /** Revision */
+      revision: number
+      /** Workspace Id */
+      workspace_id: string
+    }
+    /** StudioAgentReleaseManifestUpdateAction */
+    StudioAgentReleaseManifestUpdateAction: {
+      /** Artifact Names */
+      artifact_names: string[]
+      /** Expected Manifest Hash */
+      expected_manifest_hash: string
+      /** Expected Revision */
+      expected_revision: number
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'release_manifest_update'
+    }
+    /** StudioAgentReleasePackageCreateAction */
+    StudioAgentReleasePackageCreateAction: {
+      /** Exclude Ids */
+      exclude_ids?: string[]
+      /** Expected Release Manifest Hash */
+      expected_release_manifest_hash: string
+      /** Expected Release Manifest Revision */
+      expected_release_manifest_revision: number
+      filter?: components['schemas']['StudioAgentActionJobFilter'] | null
+      /** Job Ids */
+      job_ids?: string[] | null
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'release_package_create'
+    }
+    /** StudioAgentReleasePackageItemRecord */
+    StudioAgentReleasePackageItemRecord: {
+      /** Artifact Name */
+      artifact_name: string
+      /** Artifact Version */
+      artifact_version: string
+      /** Content Hash */
+      content_hash: string
+      /** Entry Path */
+      entry_path: string
+      /** Id */
+      id: string
+      /** Job Id */
+      job_id: string
+      /** Message */
+      message?: string | null
+      /** Node Key */
+      node_key: string
+      /** Package Id */
+      package_id: number
+      /** Reason Code */
+      reason_code?: string | null
+      /** Seq */
+      seq: number
+      /** Size Bytes */
+      size_bytes?: number | null
+      /** Status */
+      status: string
+      /** Workflow Revision Id */
+      workflow_revision_id: string
+    }
+    /** StudioAgentReleasePackageItemsResponse */
+    StudioAgentReleasePackageItemsResponse: {
+      /** Items */
+      items: components['schemas']['StudioAgentReleasePackageItemRecord'][]
+      /** Next Cursor */
+      next_cursor?: string | null
+    }
+    /** StudioAgentReleasePackageJobRecord */
+    StudioAgentReleasePackageJobRecord: {
+      /** Job Id */
+      job_id: string
+      /** Message */
+      message?: string | null
+      /** Reason Code */
+      reason_code?: string | null
+      /** Seq */
+      seq: number
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: 'succeeded' | 'failed'
+      /** Workflow Definition Hash */
+      workflow_definition_hash: string
+      /** Workflow Revision Id */
+      workflow_revision_id: string
+    }
+    /** StudioAgentReleasePackageJobsResponse */
+    StudioAgentReleasePackageJobsResponse: {
+      /** Jobs */
+      jobs: components['schemas']['StudioAgentReleasePackageJobRecord'][]
+      /** Next Cursor */
+      next_cursor?: string | null
+    }
+    /** StudioAgentReleasePackageRecord */
+    StudioAgentReleasePackageRecord: {
+      /** Created At */
+      created_at?: string | null
+      /** Created By */
+      created_by: string
+      /**
+       * Error Message
+       * @default
+       */
+      error_message: string
+      /** Failed Count */
+      failed_count?: number | null
+      /** Finished At */
+      finished_at?: string | null
+      /** Id */
+      id: number
+      /** Kind */
+      kind: string
+      /** Name */
+      name: string
+      /** Package Manifest Hash */
+      package_manifest_hash?: string | null
+      /** Release Manifest Hash */
+      release_manifest_hash?: string | null
+      /** Release Manifest Revision */
+      release_manifest_revision?: number | null
+      /**
+       * Shareable
+       * @default false
+       */
+      shareable: boolean
+      /** Size Bytes */
+      size_bytes: number
+      /** Status */
+      status: string
+      /** Succeeded Count */
+      succeeded_count?: number | null
+      /** Updated At */
+      updated_at?: string | null
+      /** Video Count */
+      video_count: number
+      /** Workspace Id */
+      workspace_id: string
+    }
+    /** StudioAgentRunCreateAction */
+    StudioAgentRunCreateAction: {
+      /** Items */
+      items: (
+        | components['schemas']['RunItemMaterial']
+        | components['schemas']['RunItemRef']
+        | components['schemas']['RunItemBundle']
+        | components['schemas']['RunItemText']
+      )[]
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'run_create'
+      /** Mode */
+      mode?: ('sync' | 'async') | null
+    }
+    /** StudioAgentRunExpansionItemsResponse */
+    StudioAgentRunExpansionItemsResponse: {
+      /** Items */
+      items: components['schemas']['RunExpansionItemRecord'][]
+      /** Next Cursor */
+      next_cursor?: number | null
+      /** Planning Content Hash */
+      planning_content_hash: string
+      /** Total */
+      total: number
+    }
+    /** StudioAgentRunExpansionResumeAction */
+    StudioAgentRunExpansionResumeAction: {
+      /** Items Total */
+      items_total: number
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'run_expansion_resume'
+      /** Planning Content Hash */
+      planning_content_hash: string
+      /** Run Id */
+      run_id: string
+    }
     /**
      * StudioAgentSuggestedAction
      * @description A suggestion payload the UI turns into a human-confirmation card; the
@@ -8012,6 +9348,60 @@ export interface components {
       node_key: string
       /** Requires Confirmation */
       requires_confirmation: boolean
+    }
+    /**
+     * StudioAgentTargetActiveWorkflowResponse
+     * @description Target active workflow without the home authoring YAML or workflow key.
+     */
+    StudioAgentTargetActiveWorkflowResponse: {
+      revision?: components['schemas']['WorkflowRevisionSummary'] | null
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'active' | 'empty'
+      workflow?: components['schemas']['WorkflowDefinitionResponse'] | null
+    }
+    /**
+     * StudioAgentTargetJobDetail
+     * @description Target reads omit the home diagnosis surface's suggested action cards.
+     */
+    StudioAgentTargetJobDetail: {
+      /** Artifacts */
+      artifacts: string[]
+      job: components['schemas']['StudioAgentJobView']
+      /** Nodes */
+      nodes: components['schemas']['StudioAgentJobNode'][]
+      /** Runs */
+      runs: components['schemas']['StudioAgentJobRun'][]
+    }
+    /** StudioAgentTargetNodeCodeResponse */
+    StudioAgentTargetNodeCodeResponse: {
+      /** Code */
+      code: string
+      /** Draft Code */
+      draft_code?: string | null
+      /** Draft Code Hash */
+      draft_code_hash?: string | null
+      /** Draft Version */
+      draft_version?: number | null
+      /**
+       * Has Draft
+       * @default false
+       */
+      has_draft: boolean
+      /**
+       * Max Code Bytes
+       * @default 65536
+       */
+      max_code_bytes: number
+      /**
+       * Origin
+       * @enum {string}
+       */
+      origin: 'builtin' | 'custom' | 'none'
+      /** Version */
+      version?: number | null
     }
     /**
      * StudioAgentTokenEntry
@@ -9215,6 +10605,13 @@ export interface components {
        */
       severity: 'none' | 'info' | 'warning' | 'breaking'
     }
+    /** WorkflowRunExpansionResponse */
+    WorkflowRunExpansionResponse: {
+      /** Artifact */
+      artifact: string
+      /** Node */
+      node: string
+    }
     /** WorkflowRuntimeRollbackRequest */
     WorkflowRuntimeRollbackRequest: {
       /** Version */
@@ -9257,6 +10654,9 @@ export interface components {
        * @default
        */
       label: string
+      run_expansion?:
+        | components['schemas']['WorkflowRunExpansionResponse']
+        | null
       /**
        * Template
        * @default
@@ -9422,6 +10822,8 @@ export interface components {
       created_at: string
       /** Id */
       id: number
+      /** Kind */
+      kind: string
       /** Locked */
       locked: number
       /** Name */
@@ -9439,7 +10841,13 @@ export interface components {
     WorkspacePackageRequest: {
       /** Exclude Ids */
       exclude_ids?: string[]
+      /** Expected Release Manifest Hash */
+      expected_release_manifest_hash?: string | null
+      /** Expected Release Manifest Revision */
+      expected_release_manifest_revision?: number | null
       filter?: components['schemas']['JobFilterPayload'] | null
+      /** Idempotency Key */
+      idempotency_key?: string | null
       /** Job Ids */
       job_ids?: string[] | null
     }
@@ -9451,6 +10859,12 @@ export interface components {
       failed_count: number
       /** Package Filename */
       package_filename?: string | null
+      /** Package Id */
+      package_id?: number | null
+      /** Package Manifest Hash */
+      package_manifest_hash?: string | null
+      /** Package Status */
+      package_status?: string | null
       /** Results */
       results: components['schemas']['WorkspacePackageResultResponse'][]
       /** Succeeded Count */
@@ -9469,6 +10883,11 @@ export interface components {
        * @enum {string}
        */
       status: 'succeeded' | 'failed'
+    }
+    /** WorkspacePackageRetryRequest */
+    WorkspacePackageRetryRequest: {
+      /** Idempotency Key */
+      idempotency_key?: string | null
     }
     /** WorkspacePackageStatusResetResponse */
     WorkspacePackageStatusResetResponse: {
@@ -9507,6 +10926,8 @@ export interface components {
     WorkspaceRecord: {
       /** Created At */
       created_at: string
+      /** Current User Role */
+      current_user_role?: ('admin' | 'editor' | 'viewer') | null
       /** Default Entity */
       default_entity: string
       /** Description */
@@ -9529,6 +10950,45 @@ export interface components {
       resource_config_json: string
       /** Updated At */
       updated_at: string
+    }
+    /** WorkspaceReleaseManifestConflictDetail */
+    WorkspaceReleaseManifestConflictDetail: {
+      current_manifest: components['schemas']['WorkspaceReleaseManifestRecord']
+      /** Expected Revision */
+      expected_revision: number
+      /** Message */
+      message: string
+    }
+    /** WorkspaceReleaseManifestConflictResponse */
+    WorkspaceReleaseManifestConflictResponse: {
+      detail: components['schemas']['WorkspaceReleaseManifestConflictDetail']
+    }
+    /** WorkspaceReleaseManifestHistoryResponse */
+    WorkspaceReleaseManifestHistoryResponse: {
+      /** Revisions */
+      revisions: components['schemas']['WorkspaceReleaseManifestRecord'][]
+    }
+    /** WorkspaceReleaseManifestRecord */
+    WorkspaceReleaseManifestRecord: {
+      /** Artifact Names */
+      artifact_names: string[]
+      /** Created At */
+      created_at: string | null
+      /** Created By */
+      created_by: string
+      /** Manifest Hash */
+      manifest_hash: string
+      /** Revision */
+      revision: number
+      /** Workspace Id */
+      workspace_id: string
+    }
+    /** WorkspaceReleaseManifestUpdateRequest */
+    WorkspaceReleaseManifestUpdateRequest: {
+      /** Artifact Names */
+      artifact_names: string[]
+      /** Expected Revision */
+      expected_revision: number
     }
     /** WorkspaceResponse */
     WorkspaceResponse: {
@@ -11702,6 +13162,96 @@ export interface operations {
       }
     }
   }
+  cancel_action_request_api_studio_agent_action_requests__request_id__cancel_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        request_id: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['StudioAgentActionRequestCancel']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentActionRequestResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  confirm_action_request_api_studio_agent_action_requests__request_id__confirm_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        request_id: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['StudioAgentActionRequestConfirm']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentActionRequestResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  list_accessible_workspaces_api_studio_agent_tools_accessible_workspaces_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentAccessibleWorkspacesResponse']
+        }
+      }
+    }
+  }
   get_chat_session_context_api_studio_agent_tools_chat_sessions__session_id__context_get: {
     parameters: {
       query?: never
@@ -11785,6 +13335,536 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['StudioAgentPublishRequestStatusResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  create_target_action_request_api_studio_agent_tools_target_workspaces__target_workspace_id__action_requests_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        target_workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['StudioAgentActionRequestCreate']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentActionRequestResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  get_target_action_request_api_studio_agent_tools_target_workspaces__target_workspace_id__action_requests__request_id__get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        target_workspace_id: string
+        request_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentActionRequestResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  list_target_jobs_api_studio_agent_tools_target_workspaces__target_workspace_id__jobs_get: {
+    parameters: {
+      query?: {
+        status?: string | null
+        limit?: number
+        cursor?: string | null
+      }
+      header?: never
+      path: {
+        target_workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentJobListResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  compare_target_jobs_api_studio_agent_tools_target_workspaces__target_workspace_id__jobs_compare_get: {
+    parameters: {
+      query: {
+        job_id_a: string
+        job_id_b: string
+      }
+      header?: never
+      path: {
+        target_workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentJobCompareResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  get_target_job_detail_api_studio_agent_tools_target_workspaces__target_workspace_id__jobs__job_id__get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        target_workspace_id: string
+        job_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentTargetJobDetail']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  read_target_artifact_api_studio_agent_tools_target_workspaces__target_workspace_id__jobs__job_id__artifacts__artifact_name__get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        target_workspace_id: string
+        job_id: string
+        artifact_name: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentArtifactResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  get_target_job_input_sources_api_studio_agent_tools_target_workspaces__target_workspace_id__jobs__job_id__input_sources_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        target_workspace_id: string
+        job_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentJobInputSourcesResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  get_target_node_logs_api_studio_agent_tools_target_workspaces__target_workspace_id__jobs__job_id__logs_get: {
+    parameters: {
+      query?: {
+        node_key?: string | null
+        run_id?: number | null
+      }
+      header?: never
+      path: {
+        target_workspace_id: string
+        job_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentJobLogsResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  get_target_node_code_api_studio_agent_tools_target_workspaces__target_workspace_id__nodes__node_key__code_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        target_workspace_id: string
+        node_key: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentTargetNodeCodeResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  get_target_release_package_api_studio_agent_tools_target_workspaces__target_workspace_id__packages__package_id__get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        target_workspace_id: string
+        package_id: number
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentReleasePackageRecord']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  list_target_release_package_items_api_studio_agent_tools_target_workspaces__target_workspace_id__packages__package_id__items_get: {
+    parameters: {
+      query?: {
+        limit?: number
+        cursor?: number | null
+      }
+      header?: never
+      path: {
+        target_workspace_id: string
+        package_id: number
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentReleasePackageItemsResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  list_target_release_package_jobs_api_studio_agent_tools_target_workspaces__target_workspace_id__packages__package_id__jobs_get: {
+    parameters: {
+      query?: {
+        limit?: number
+        cursor?: number | null
+      }
+      header?: never
+      path: {
+        target_workspace_id: string
+        package_id: number
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentReleasePackageJobsResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  get_target_release_manifest_api_studio_agent_tools_target_workspaces__target_workspace_id__release_manifest_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        target_workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentReleaseManifestRecord']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  list_target_release_manifest_revisions_api_studio_agent_tools_target_workspaces__target_workspace_id__release_manifest_revisions_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        target_workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentReleaseManifestHistoryResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  preview_target_run_expansion_api_studio_agent_tools_target_workspaces__target_workspace_id__runs__run_id__items_get: {
+    parameters: {
+      query?: {
+        cursor?: number
+        limit?: number
+      }
+      header?: never
+      path: {
+        target_workspace_id: string
+        run_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentRunExpansionItemsResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  get_target_active_workflow_api_studio_agent_tools_target_workspaces__target_workspace_id__workflow_active_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        target_workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentTargetActiveWorkflowResponse']
         }
       }
       /** @description Validation Error */
@@ -14510,6 +16590,38 @@ export interface operations {
       }
     }
   }
+  get_job_input_sources_api_workspaces__workspace_id__jobs__job_id__input_sources_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        job_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['JobInputSourcesResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
   decide_approval_api_workspaces__workspace_id__jobs__job_id__nodes__node_key__approval_post: {
     parameters: {
       query?: never
@@ -14838,6 +16950,38 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['MaterialResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  get_material_package_share_provenance_api_workspaces__workspace_id__materials__material_id__package_share_provenance_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        material_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['MaterialProvenanceResponse']
         }
       }
       /** @description Validation Error */
@@ -15286,6 +17430,38 @@ export interface operations {
       }
     }
   }
+  get_workspace_package_api_workspaces__workspace_id__packages__package_id__get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        package_id: number
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ReleasePackageRecord']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
   delete_workspace_package_route_api_workspaces__workspace_id__packages__package_id__delete: {
     parameters: {
       query?: never
@@ -15341,6 +17517,222 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['WorkspacePackageUpdateResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  download_release_package_api_workspaces__workspace_id__packages__package_id__download_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        package_id: number
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/zip': unknown
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  list_release_package_items_api_workspaces__workspace_id__packages__package_id__items_get: {
+    parameters: {
+      query?: {
+        limit?: number
+        cursor?: number | null
+      }
+      header?: never
+      path: {
+        workspace_id: string
+        package_id: number
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ReleasePackageItemsResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  list_release_package_jobs_api_workspaces__workspace_id__packages__package_id__jobs_get: {
+    parameters: {
+      query?: {
+        limit?: number
+        cursor?: number | null
+      }
+      header?: never
+      path: {
+        workspace_id: string
+        package_id: number
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ReleasePackageJobsResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  retry_workspace_package_api_workspaces__workspace_id__packages__package_id__retry_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        package_id: number
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['WorkspacePackageRetryRequest']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['WorkspacePackageResponse']
+        }
+      }
+      /** @description Accepted */
+      202: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['JobBatchOperationAcceptedResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  share_package_api_workspaces__workspace_id__packages__package_id__shares_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        package_id: number
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PackageShareCreateRequest']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['PackageShareResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  get_package_share_api_workspaces__workspace_id__packages__package_id__shares__share_id__get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        package_id: number
+        share_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['PackageShareResponse']
         }
       }
       /** @description Validation Error */
@@ -15815,6 +18207,112 @@ export interface operations {
       }
     }
   }
+  get_workspace_release_manifest_api_workspaces__workspace_id__release_manifest_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['WorkspaceReleaseManifestRecord']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  update_workspace_release_manifest_api_workspaces__workspace_id__release_manifest_put: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['WorkspaceReleaseManifestUpdateRequest']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['WorkspaceReleaseManifestRecord']
+        }
+      }
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['WorkspaceReleaseManifestConflictResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  list_workspace_release_manifest_revisions_api_workspaces__workspace_id__release_manifest_revisions_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['WorkspaceReleaseManifestHistoryResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
   list_run_batches_api_workspaces__workspace_id__run_batches_get: {
     parameters: {
       query?: {
@@ -15869,6 +18367,37 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['RunBatchArchiveResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  get_run_expansion_runtime_api_workspaces__workspace_id__run_expansion_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['RunExpansionRuntimeResponse']
         }
       }
       /** @description Validation Error */
@@ -16010,6 +18539,41 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['RunBatchResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  preview_run_expansion_items_api_workspaces__workspace_id__runs__run_id__items_get: {
+    parameters: {
+      query?: {
+        cursor?: number
+        limit?: number
+      }
+      header?: never
+      path: {
+        workspace_id: string
+        run_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['RunExpansionItemsResponse']
         }
       }
       /** @description Validation Error */
@@ -16271,6 +18835,37 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['WorkspaceSettingsResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  get_run_confirmation_api_workspaces__workspace_id__shared_resource_run_confirmation_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['SharedResourceRunConfirmationResponse']
         }
       }
       /** @description Validation Error */
@@ -16773,6 +19368,69 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['WorkspaceStatsResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  list_accessible_workspaces_api_workspaces__workspace_id__studio_chat_accessible_workspaces_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentAccessibleWorkspacesResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  read_action_request_api_workspaces__workspace_id__studio_chat_action_requests__request_id__get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        request_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentActionRequestResponse']
         }
       }
       /** @description Validation Error */
@@ -17449,6 +20107,74 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['StudioChatSessionResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  read_expansion_items_api_workspaces__workspace_id__studio_chat_target_workspaces__target_workspace_id__runs__run_id__items_get: {
+    parameters: {
+      query?: {
+        cursor?: number
+        limit?: number
+      }
+      header?: never
+      path: {
+        workspace_id: string
+        target_workspace_id: string
+        run_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentRunExpansionItemsResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  read_target_workflow_api_workspaces__workspace_id__studio_chat_target_workspaces__target_workspace_id__workflow_active_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        target_workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentTargetActiveWorkflowResponse']
         }
       }
       /** @description Validation Error */

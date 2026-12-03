@@ -1,0 +1,309 @@
+.card {
+  align-self: stretch;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  background: #fff;
+  color: #424242;
+  font-size: 12px;
+}
+
+.pending {
+  border-color: #ef6c00;
+  background: #fff3e0;
+}
+
+.waiting {
+  border-color: #ffe082;
+  background: #fffde7;
+}
+
+.success {
+  border-color: #a5d6a7;
+  background: #f1f8e9;
+}
+
+.neutral {
+  background: #fafafa;
+}
+
+.heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.heading > svg {
+  margin-top: 1px;
+  color: #b26a00;
+}
+
+.card.success .heading > svg {
+  color: #2e7d32;
+}
+
+.headingMain {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.titleLine {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.title {
+  color: #1a1c1e;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.kind {
+  color: #616161;
+  font-size: 11px;
+}
+
+.subtitle {
+  margin: 3px 0 0;
+  color: #616161;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.statusBadge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.routeSummary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1px;
+  margin-top: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(224, 224, 224, 0.85);
+  border-radius: 6px;
+  background: #e0e0e0;
+}
+
+.routeEndpoint {
+  min-width: 0;
+  padding: 9px 10px;
+  background: rgba(255, 255, 255, 0.92);
+}
+
+.endpointLabel {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #74777f;
+  font-size: 10px;
+}
+
+.endpointLabel svg {
+  font-size: 16px;
+}
+
+.routeEndpoint strong {
+  display: block;
+  margin-top: 4px;
+  color: #1a1c1e;
+  font-size: 12px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.routeEndpoint p {
+  margin: 4px 0 0;
+  color: #616161;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.detailGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  margin-top: 10px;
+}
+
+.detailItem {
+  min-width: 0;
+}
+
+.detailFull {
+  grid-column: 1 / -1;
+}
+
+.detailLabel {
+  display: block;
+  margin-bottom: 3px;
+  color: #74777f;
+  font-size: 10px;
+}
+
+.detailValue {
+  display: block;
+  color: #424242;
+  font-size: 11px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.detailValue code {
+  font-size: 11px;
+}
+
+.inlineWarning,
+.inlineInfo,
+.inlineError,
+.dialogIdentity {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 10px;
+  padding: 8px 9px;
+  border: 1px solid #ffe0b2;
+  border-radius: 6px;
+  background: #fff8ec;
+  color: #7a5d00;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.inlineInfo {
+  border-color: #bbdefb;
+  background: #e3f2fd;
+  color: #0d47a1;
+}
+
+.inlineError {
+  border-color: #ffcdd2;
+  background: #ffebee;
+  color: #b71c1c;
+}
+
+.dialogIdentity {
+  align-items: center;
+  margin: 12px 0;
+  background: #f5f5f5;
+  border-color: #e0e0e0;
+  color: #424242;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(224, 224, 224, 0.9);
+}
+
+.actionNote {
+  flex: 1 1 180px;
+  color: #616161;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.primaryButton,
+.secondaryButton,
+.dangerButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 12px;
+  border: 1px solid #1976d2;
+  border-radius: 6px;
+  background: #1976d2;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 20px;
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.secondaryButton {
+  border-color: #cfcfcf;
+  background: #fff;
+  color: #424242;
+}
+
+.dangerButton {
+  border-color: #ffcdd2;
+  background: #fff;
+  color: #c62828;
+}
+
+.primaryButton svg,
+.secondaryButton svg,
+.dangerButton svg {
+  flex: 0 0 16px;
+  font-size: 16px;
+}
+
+.primaryButton:focus-visible,
+.secondaryButton:focus-visible,
+.dangerButton:focus-visible {
+  outline: 2px solid #1976d2;
+  outline-offset: 2px;
+}
+
+.primaryButton:disabled,
+.secondaryButton:disabled,
+.dangerButton:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.dialogActions {
+  padding: 8px 24px 20px;
+}
+
+.dialogActions button {
+  min-height: 36px;
+}
+
+@media (max-width: 700px) {
+  .routeSummary,
+  .detailGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .detailFull {
+    grid-column: auto;
+  }
+
+  .actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .actionNote {
+    flex-basis: auto;
+  }
+
+  .primaryButton,
+  .secondaryButton,
+  .dangerButton {
+    width: 100%;
+    min-height: 36px;
+  }
+}

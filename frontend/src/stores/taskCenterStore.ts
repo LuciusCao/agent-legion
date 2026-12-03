@@ -13,6 +13,8 @@ export type AcceptedNotice = {
   itemsTotal: number
   /** run_batches 受理（批量创建）的句柄 id。 */
   runId?: string
+  /** 展开运行先准备条目，数量待准备完成后确认。 */
+  preparing?: boolean
   /** job_batch_operations 受理（#946 批量操作）的句柄 id 与操作类型。 */
   opId?: string
   opKind?: JobBatchOperation['kind']

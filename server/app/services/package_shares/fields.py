@@ -1,0 +1,26 @@
+"""Database field order shared by share planning and persistence."""
+
+SHARE_ITEM_DB_COLUMNS = (
+    "id",
+    "share_id",
+    "generation",
+    "seq",
+    "item_kind",
+    "source_package_item_id",
+    "source_job_id",
+    "source_workflow_revision_id",
+    "source_node_key",
+    "source_artifact_name",
+    "source_artifact_version",
+    "source_entry_path",
+    "source_storage_key",
+    "source_etag",
+    "source_content_hash",
+    "source_size_bytes",
+    "target_bundle_id",
+    "target_material_id",
+    "target_storage_key",
+    "target_content_hash",
+    "target_size_bytes",
+    "status",
+)
