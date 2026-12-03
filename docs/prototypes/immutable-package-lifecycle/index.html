@@ -1,0 +1,1113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>不可变发布包生命周期 · 交互原型</title>
+  <style>
+    * { box-sizing: border-box; }
+    :root {
+      color: #1a1c1e;
+      background: #f5f5f5;
+      font-family: Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", ui-sans-serif, system-ui, sans-serif;
+      font-synthesis: none;
+    }
+    body { margin: 0; }
+    button, select { font: inherit; }
+    button { -webkit-tap-highlight-color: transparent; }
+    button:focus-visible, select:focus-visible, [tabindex="-1"]:focus-visible {
+      outline: 2px solid #1976d2;
+      outline-offset: 2px;
+    }
+    button:disabled { cursor: default; }
+    h1, h2, h3, h4, p, dl, dd { margin: 0; }
+    code { font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; overflow-wrap: anywhere; }
+    .svg-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+    .icon { display: block; width: 20px; height: 20px; flex: 0 0 20px; fill: currentColor; }
+    .icon-small { width: 16px; height: 16px; flex-basis: 16px; }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+    }
+    .prototype-bar { max-width: 1220px; margin: 0 auto; padding: 14px 20px 12px; }
+    .prototype-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 10px; }
+    .prototype-heading h1 { font-size: 16px; font-weight: 500; }
+    .prototype-tag {
+      display: inline-flex; align-items: center; min-height: 22px; padding: 2px 7px;
+      border: 1px solid #c3c6cf; border-radius: 2px; background: #fff; color: #616161; font-size: 11px;
+    }
+    .prototype-note { margin-left: auto; color: #74777f; font-size: 12px; }
+    .prototype-controls {
+      display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px 12px;
+      padding: 12px; border: 1px solid #e0e0e0; border-radius: 6px; background: #fff;
+    }
+    .control-field { display: flex; flex-direction: column; gap: 4px; color: #43474e; font-size: 11px; }
+    .control-field select {
+      min-height: 34px; max-width: 190px; padding: 5px 28px 5px 9px;
+      border: 1px solid #bdbdbd; border-radius: 2px; background: #fff; color: #1a1c1e; font-size: 12px;
+    }
+    .control-field select:disabled { color: #9e9e9e; background: #f5f5f5; }
+    .control-separator { width: 1px; height: 34px; background: #e0e0e0; }
+    .viewport-group { display: flex; gap: 4px; }
+    .scenario-button {
+      display: inline-flex; align-items: center; justify-content: center; min-height: 34px;
+      padding: 5px 10px; border: 1px solid transparent; border-radius: 2px;
+      background: transparent; color: #616161; font-size: 12px; cursor: pointer;
+    }
+    .scenario-button:hover { background: #f5f5f5; }
+    .scenario-button.active { border-color: #1a1c1e; color: #1a1c1e; background: #f0f0f0; font-weight: 500; }
+    .prototype-frame { max-width: 1220px; margin: 0 auto; padding: 0 20px 24px; }
+    .prototype-frame.mobile { width: 390px; max-width: 100%; padding-right: 0; padding-left: 0; }
+    .workspace-shell { overflow: hidden; border: 1px solid #e0e0e0; border-radius: 6px; background: #fafafa; box-shadow: 0 2px 8px rgba(0,0,0,.06); }
+    .workspace-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      min-height: 56px; padding: 8px 16px; border-bottom: 1px solid #e0e0e0; background: #fff;
+    }
+    .workspace-title { min-width: 0; }
+    .workspace-title h2 { overflow: hidden; font-size: 16px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+    .workspace-title p { margin-top: 2px; color: #74777f; font-size: 11px; }
+    .workspace-home { padding: 48px 24px; background: #fff; text-align: center; color: #43474e; }
+    .workspace-home h2 { margin-bottom: 8px; color: #1a1c1e; font-size: 20px; font-weight: 500; }
+    .workspace-home p { margin: 0 auto 20px; max-width: 480px; font-size: 14px; line-height: 1.6; }
+    .history-dialog {
+      display: flex; flex-direction: column; width: calc(100% - 48px); max-width: 1040px;
+      margin: 28px auto; overflow: hidden; border-radius: 2px; background: #fff;
+      box-shadow: 0 8px 28px rgba(0,0,0,.18); container-type: inline-size;
+    }
+    .dialog-title { padding: 16px 24px; font-size: 20px; font-weight: 500; line-height: 1.4; }
+    .dialog-content { max-height: 66vh; padding: 0; overflow-y: auto; overscroll-behavior: contain; }
+    .dialog-content.detail { padding: 16px 24px; }
+    .dialog-actions {
+      display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+      padding: 12px 16px; border-top: 1px solid #f0f0f0;
+    }
+    .button {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      min-height: 36px; padding: 6px 16px; border: 1px solid transparent; border-radius: 2px;
+      background: transparent; color: #000; font-size: 13px; font-weight: 500;
+      line-height: 20px; letter-spacing: .02em; cursor: pointer; text-decoration: none;
+    }
+    .button:hover { background: #f0f0f0; }
+    .button.contained { background: #000; color: #fff; }
+    .button.contained:hover { background: #303030; }
+    .button.outlined { border-color: #c3c6cf; background: #fff; }
+    .button.outlined:hover { background: #f5f5f5; }
+    .button.danger { color: #ba1a1a; }
+    .button.danger.contained { background: #ba1a1a; color: #fff; }
+    .button.danger.contained:hover { background: #930f0f; }
+    .button.danger.outlined { border-color: #ba1a1a; }
+    .button:disabled, .icon-button:disabled { opacity: .42; background: transparent; color: #74777f; cursor: default; }
+    .button.contained:disabled { background: #74777f; color: #fff; }
+    .icon-button {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 40px; height: 40px; flex: 0 0 40px; padding: 0; border: 0; border-radius: 50%;
+      background: transparent; color: #43474e; cursor: pointer;
+    }
+    .icon-button:hover { background: #f0f0f0; }
+    .icon-button.danger { color: #ba1a1a; }
+    .spinner {
+      width: 15px; height: 15px; border: 2px solid currentColor; border-right-color: transparent;
+      border-radius: 50%; animation: spin .8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 1.6s; } }
+    .alert {
+      display: flex; align-items: flex-start; gap: 10px; margin: 12px 16px;
+      padding: 10px 12px; border-radius: 2px; font-size: 13px; line-height: 1.55;
+    }
+    .dialog-content.detail > .alert, .details > .alert { margin: 0; }
+    .alert .icon { margin-top: 1px; }
+    .alert.info { color: #014361; background: #e5f6fd; }
+    .alert.success { color: #1e4620; background: #edf7ed; }
+    .alert.warning { color: #663c00; background: #fff4e5; }
+    .alert.error { color: #5f2120; background: #fdeded; }
+    .alert-content { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    .alert-action { margin-left: auto; }
+    .alert .button { min-height: 30px; padding: 3px 8px; color: inherit; }
+    .status { margin: 12px 16px; color: #43474e; font-size: 13px; line-height: 1.5; }
+    .status .spinner { display: inline-block; margin-right: 6px; vertical-align: -3px; }
+    .dialog-content.detail > .status, .details > .status { margin: 0; }
+    .empty { padding: 32px 16px; color: #43474e; text-align: center; font-size: 14px; }
+    .package-list { border-top: 1px solid #f0f0f0; }
+    .package-row {
+      display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+      border-bottom: 1px solid #e0e0e0; background: #fff;
+    }
+    .package-row:last-child { border-bottom: 0; }
+    .package-row:hover, .package-row:focus-within { background: #fafafa; }
+    .package-open {
+      display: flex; width: 100%; min-width: 0; padding: 14px 8px 14px 16px;
+      border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer;
+    }
+    .package-info { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
+    .legacy-info { padding: 14px 8px 14px 16px; }
+    .title-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+    .item-name { overflow: hidden; color: #1a1c1e; font-size: 14px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+    .item-meta { color: #43474e; font-size: 12px; line-height: 1.5; }
+    .muted { color: #43474e; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+    .kind { color: #616161; font-size: 11px; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 2px 8px;
+      border: 1px solid transparent; border-radius: 10px; background: #eeeeee;
+      color: #424242; font-size: 11px; line-height: 16px; white-space: nowrap;
+    }
+    .chip.outlined { border-color: #c3c6cf; background: #fff; }
+    .chip.locked { border-color: #8b8b8b; background: #f5f5f5; color: #1a1c1e; }
+    .chip.success { background: #edf7ed; color: #1e4620; }
+    .chip.warning { background: #fff4e5; color: #663c00; }
+    .chip.error { background: #fdeded; color: #5f2120; }
+    .row-actions { display: flex; align-items: center; gap: 2px; padding-right: 10px; }
+    .details { display: flex; flex-direction: column; gap: 18px; }
+    .detail-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+    .detail-heading h3 { font-size: 18px; font-weight: 500; }
+    .detail-actions { display: flex; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: 610px; }
+    .back-button { margin-bottom: 14px; padding-left: 0; }
+    .freeze-note { padding: 12px; border-left: 3px solid #616161; background: #f5f5f5; color: #43474e; font-size: 13px; line-height: 1.6; }
+    .lock-note { border-left-color: #1a1c1e; }
+    .summary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .summary-grid > div { min-width: 0; padding: 12px; border: 1px solid #e0e0e0; border-radius: 2px; }
+    .summary-grid dt { color: #616161; font-size: 12px; }
+    .summary-grid dd { margin-top: 4px; overflow-wrap: anywhere; font-size: 14px; }
+    .details section h4 { margin-bottom: 6px; font-size: 16px; font-weight: 500; }
+    .table-wrap { max-width: 100%; margin-top: 8px; overflow-x: auto; border: 1px solid #e0e0e0; border-radius: 2px; }
+    .table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .table th, .table td { padding: 10px 12px; border-bottom: 1px solid #eee; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+    .table th { color: #43474e; background: #fafafa; font-weight: 500; }
+    .table tr:last-child td { border-bottom: 0; }
+    .failure-text { color: #ba1a1a; font-size: 12px; }
+    dialog {
+      width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0;
+      overflow: auto; border: 0; border-radius: 2px; background: #fff; color: #1a1c1e;
+      box-shadow: 0 10px 34px rgba(0,0,0,.24);
+    }
+    dialog::backdrop { background: rgba(0,0,0,.45); }
+    .confirm-body { display: flex; flex-direction: column; gap: 14px; padding: 0 24px 20px; font-size: 14px; line-height: 1.65; }
+    .confirm-body .alert { margin: 0; }
+    .confirm-identity { padding: 12px; border: 1px solid #e0e0e0; background: #fafafa; }
+    .confirm-identity strong { display: block; margin-bottom: 4px; font-weight: 500; overflow-wrap: anywhere; }
+    .confirm-warning { color: #5f2120; }
+    .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; }
+    .field select { width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid #bdbdbd; border-radius: 2px; background: #fff; color: #1a1c1e; }
+    .prototype-footnote { margin-top: 10px; color: #74777f; font-size: 11px; line-height: 1.5; text-align: center; }
+    [hidden] { display: none !important; }
+    @container (max-width: 700px) {
+      .dialog-title { padding: 16px; font-size: 19px; }
+      .dialog-content.detail { padding: 12px 16px; }
+      .detail-heading { flex-direction: column; }
+      .detail-actions { width: 100%; max-width: none; justify-content: stretch; }
+      .detail-actions .button { flex: 1 1 142px; min-height: 44px; }
+      .summary-grid { grid-template-columns: 1fr; }
+      .package-row { grid-template-columns: minmax(0, 1fr); }
+      .package-open, .legacy-info { padding-right: 16px; }
+      .row-actions { width: 100%; padding: 0 12px 10px; }
+      .row-actions .icon-button { width: 44px; height: 44px; flex-basis: 44px; }
+      .table-wrap { overflow-x: visible; border: 0; }
+      .table, .table tbody, .table tr, .table td { display: block; width: 100%; }
+      .table thead { display: none; }
+      .table tr { margin-bottom: 12px; border: 1px solid #e0e0e0; border-radius: 2px; }
+      .table td { display: grid; grid-template-columns: minmax(96px, 34%) minmax(0, 1fr); gap: 8px; }
+      .table td::before { content: attr(data-label); color: #616161; font-size: 12px; }
+      .alert { margin-right: 12px; margin-left: 12px; }
+      .dialog-content.detail > .alert, .details > .alert { margin: 0; }
+    }
+    @media (max-width: 600px) {
+      .prototype-bar { padding: 12px 10px 10px; }
+      .prototype-note { width: 100%; margin-left: 0; }
+      .prototype-controls { gap: 9px; padding: 10px; }
+      .control-field select { max-width: min(180px, calc(100vw - 46px)); }
+      .control-separator { display: none; }
+      .prototype-frame { padding: 0 8px 16px; }
+      .prototype-frame.mobile { padding-right: 0; padding-left: 0; }
+      .history-dialog { width: calc(100% - 12px); margin: 12px auto; }
+      .dialog-content { max-height: 62vh; }
+      .workspace-bar { padding: 8px 12px; }
+      .workspace-bar .button { padding-right: 10px; padding-left: 10px; }
+      .dialog-actions { padding: 10px 12px; }
+      .dialog-actions .button { min-height: 42px; }
+    }
+  </style>
+</head>
+<body>
+  <svg class="svg-sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-lock" viewBox="0 0 24 24"><path d="M17 8h-1V6a4 4 0 0 0-8 0v2H7a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2Zm-7-2a2 2 0 1 1 4 0v2h-4V6Zm3 11.73V19h-2v-1.27a2 2 0 1 1 2 0Z"/></symbol>
+    <symbol id="i-lock-open" viewBox="0 0 24 24"><path d="M17 8h-7V6a2 2 0 0 1 3.46-1.36l1.42-1.42A4 4 0 0 0 8 6v2H7a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2Zm-4 9.73V19h-2v-1.27a2 2 0 1 1 2 0Z"/></symbol>
+    <symbol id="i-delete" viewBox="0 0 24 24"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12ZM8 9h8v10H8V9Zm7.5-5-1-1h-5l-1 1H5v2h14V4h-3.5Z"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2ZM19 9h-4V3H9v6H5l7 7 7-7Z"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11A2.99 2.99 0 1 0 15 5c0 .24.04.47.09.7L8.04 9.81A3 3 0 1 0 6 15c.76 0 1.44-.3 1.96-.77l7.12 4.16c-.05.21-.08.43-.08.65a2.92 2.92 0 1 0 3-2.96Z"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m20 11-12.17 0 5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2Z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 8 8h-2a6 6 0 1 1-1.76-4.24L13 11h7V4l-2.35 2.35Z"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><path d="M11 17h2v-6h-2v6Zm0-8h2V7h-2v2Zm1-7a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16Z"/></symbol>
+    <symbol id="i-success" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-2 15-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9Z"/></symbol>
+    <symbol id="i-warning" viewBox="0 0 24 24"><path d="M1 21h22L12 2 1 21Zm12-3h-2v-2h2v2Zm0-4h-2v-4h2v4Z"/></symbol>
+    <symbol id="i-error" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 15h-2v-2h2v2Zm0-4h-2V7h2v6Z"/></symbol>
+    <symbol id="i-package" viewBox="0 0 24 24"><path d="m12 2 9 4.9v10.2L12 22l-9-4.9V6.9L12 2Zm0 2.16L7.5 6.1 12 8.55l4.5-2.45L12 4.16ZM5 7.95v7.8l6 3.27v-7.8L5 7.95Zm8 11.07 6-3.27v-7.8l-6 3.27v7.8Z"/></symbol>
+    <symbol id="i-retry" viewBox="0 0 24 24"><path d="M12 5V1L7 6l5 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8Z"/></symbol>
+  </svg>
+
+  <header class="prototype-bar">
+    <div class="prototype-heading">
+      <h1>不可变发布包生命周期 · #120</h1>
+      <span class="prototype-tag">交互原型</span>
+      <span class="prototype-tag">无真实 API / 无业务副作用</span>
+      <p class="prototype-note">以下为演练工具，不属于拟上线 UI</p>
+    </div>
+    <div class="prototype-controls" aria-label="原型演练工具">
+      <label class="control-field">来源 Workspace 角色
+        <select id="roleSelect" aria-label="演练：来源 Workspace 角色">
+          <option value="viewer">viewer（只读）</option>
+          <option value="editor" selected>editor</option>
+          <option value="admin">全局 admin</option>
+        </select>
+      </label>
+      <label class="control-field">写操作结果
+        <select id="writeMode" aria-label="演练：写操作结果">
+          <option value="success">成功</option>
+          <option value="slow">慢响应后成功（1.2 秒）</option>
+          <option value="error">失败（500，可重试）</option>
+        </select>
+      </label>
+      <label class="control-field">读取结果
+        <select id="readMode" aria-label="演练：读取结果">
+          <option value="normal">正常</option>
+          <option value="slow">慢加载（1.2 秒）</option>
+          <option value="error">加载失败</option>
+        </select>
+      </label>
+      <label class="control-field">服务端竞态
+        <select id="raceMode" aria-label="演练：服务端竞态">
+          <option value="none">无</option>
+          <option value="locked">删除前被其他成员锁定</option>
+        </select>
+      </label>
+      <span class="control-separator" aria-hidden="true"></span>
+      <div class="control-field">视口
+        <div class="viewport-group" role="group" aria-label="演练：视口">
+          <button class="scenario-button active" type="button" data-viewport="desktop" aria-pressed="true">桌面</button>
+          <button class="scenario-button" type="button" data-viewport="mobile" aria-pressed="false">390px</button>
+        </div>
+      </div>
+      <button class="scenario-button" id="resetPrototype" type="button">重置原型</button>
+    </div>
+  </header>
+
+  <main class="prototype-frame" id="prototypeFrame">
+    <section class="workspace-shell" aria-label="Package History 原型舞台">
+      <div class="workspace-bar">
+        <div class="workspace-title">
+          <h2>标准内容处理</h2>
+          <p>Workspace · 发布与任务</p>
+        </div>
+        <button class="button outlined" id="openHistoryTop" type="button">
+          <svg class="icon icon-small" aria-hidden="true"><use href="#i-package"/></svg>包历史
+        </button>
+      </div>
+      <div class="workspace-home" id="workspaceHome" hidden>
+        <h2>发布与任务</h2>
+        <p>包历史已关闭。重新打开后，会继续当前演练状态；也可以从顶部「包历史」进入。</p>
+        <button class="button contained" id="openHistoryHome" type="button">打开包历史</button>
+      </div>
+      <section class="history-dialog" id="historySurface" role="region" aria-labelledby="historyTitle">
+        <h2 class="dialog-title" id="historyTitle" tabindex="-1">包历史</h2>
+        <div class="dialog-content" id="historyContent"></div>
+        <div class="dialog-actions">
+          <button class="button" id="refreshHistory" type="button">
+            <svg class="icon icon-small" aria-hidden="true"><use href="#i-refresh"/></svg><span>刷新</span>
+          </button>
+          <button class="button" id="closeHistory" type="button">关闭</button>
+        </div>
+      </section>
+    </section>
+    <p class="prototype-footnote">全部 Workspace、发布包、Job、artifact 与 hash 均为通用虚构数据。原型不会发起网络请求，也不会生成真实下载。</p>
+  </main>
+
+  <dialog id="deleteDialog" aria-labelledby="deleteTitle"></dialog>
+  <dialog id="shareDialog" aria-labelledby="shareTitle"></dialog>
+  <div class="sr-only" id="announcer" aria-live="polite" aria-atomic="true"></div>
+
+  <script>
+    'use strict';
+
+    const $ = (selector, root = document) => root.querySelector(selector);
+    const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+    const icon = (name, small = false) => `<svg class="icon${small ? ' icon-small' : ''}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+    const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[char]);
+    const shortHash = (value) => value ? `${value.slice(0, 12)}…${value.slice(-8)}` : '—';
+    const formatBytes = (bytes) => bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`;
+    const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+    const disabled = (condition) => condition ? ' disabled' : '';
+    const roleCanWrite = () => state.role !== 'viewer';
+    const isImmutable = (pkg) => pkg.kind === 'immutable';
+    const canDownload = (pkg) => !isImmutable(pkg) || ['ready', 'ready_with_failures'].includes(pkg.status);
+    const canShare = (pkg) => isImmutable(pkg) && ['ready', 'ready_with_failures'].includes(pkg.status) && Boolean(pkg.packageHash);
+    const canRetry = (pkg) => isImmutable(pkg) && pkg.jobs.some((job) => job.status === 'failed');
+    const getPackage = (id) => packages.find((pkg) => pkg.id === Number(id));
+    const actionLabel = {
+      lock: '锁定', unlock: '解锁', delete: '删除', download: '下载', retry: '重试失败 Jobs', share: 'Share'
+    };
+
+    function makePackages() {
+      const hashA = 'a17c4f65b2e843d0a17c4f65b2e843d0a17c4f65b2e843d0a17c4f65b2e843d0';
+      const hashB = 'b28d5076c3f954e1b28d5076c3f954e1b28d5076c3f954e1b28d5076c3f954e1';
+      const manifestHash = '12ab34cd56ef789012ab34cd56ef789012ab34cd56ef789012ab34cd56ef7890';
+      return [
+        {
+          id: 240, kind: 'immutable', name: '标准发布 · 完成批次', status: 'ready', locked: false,
+          size: 1843200, created: '2026-12-03 09:42', createdBy: 'user:editor', manifestRevision: 12,
+          manifestHash, packageHash: hashA, error: '', retryOf: null,
+          jobs: [
+            { id: 'job_alpha', revision: 'rev_31', hash: hashA, status: 'succeeded', reason: '', message: '' },
+            { id: 'job_beta', revision: 'rev_31', hash: hashA, status: 'succeeded', reason: '', message: '' }
+          ],
+          items: [
+            { id: '240-1', name: 'result.json', job: 'job_alpha', node: 'publish', version: 'artifact_v3', hash: hashA, size: 4096, status: 'ready', reason: '', message: '' },
+            { id: '240-2', name: 'report.md', job: 'job_alpha', node: 'publish', version: 'artifact_v2', hash: hashB, size: 8192, status: 'ready', reason: '', message: '' },
+            { id: '240-3', name: 'result.json', job: 'job_beta', node: 'publish', version: 'artifact_v4', hash: hashB, size: 5120, status: 'ready', reason: '', message: '' }
+          ]
+        },
+        {
+          id: 239, kind: 'immutable', name: '标准发布 · 部分完成批次', status: 'ready_with_failures', locked: true,
+          size: 921600, created: '2026-12-02 16:18', createdBy: 'user:editor', manifestRevision: 12,
+          manifestHash, packageHash: hashB, error: '', retryOf: null,
+          jobs: [
+            { id: 'job_gamma', revision: 'rev_30', hash: hashB, status: 'succeeded', reason: '', message: '' },
+            { id: 'job_delta', revision: 'rev_30', hash: hashB, status: 'failed', reason: 'artifact_missing', message: '必需 artifact result.json 不存在' }
+          ],
+          items: [
+            { id: '239-1', name: 'result.json', job: 'job_gamma', node: 'publish', version: 'artifact_v2', hash: hashA, size: 4096, status: 'ready', reason: '', message: '' },
+            { id: '239-2', name: 'result.json', job: 'job_delta', node: 'publish', version: 'artifact_v1', hash: '', size: 0, status: 'failed', reason: 'artifact_missing', message: '未写入发布包' }
+          ]
+        },
+        {
+          id: 238, kind: 'immutable', name: '标准发布 · 失败批次', status: 'failed', locked: false,
+          size: 0, created: '2026-12-02 11:06', createdBy: 'user:editor', manifestRevision: 11,
+          manifestHash: hashA, packageHash: '', error: '零个来源 Job 完整成功，发布包不可用。', retryOf: null,
+          jobs: [
+            { id: 'job_epsilon', revision: 'rev_29', hash: hashA, status: 'failed', reason: 'artifact_missing', message: '必需 artifact result.json 不存在' },
+            { id: 'job_zeta', revision: 'rev_29', hash: hashA, status: 'failed', reason: 'hash_mismatch', message: 'artifact content hash 不匹配' }
+          ],
+          items: []
+        },
+        {
+          id: 237, kind: 'immutable', name: '标准发布 · 创建中批次', status: 'building', locked: false,
+          size: 0, created: '2026-12-03 10:03', createdBy: 'user:editor', manifestRevision: 12,
+          manifestHash, packageHash: '', error: '', retryOf: null,
+          jobs: [
+            { id: 'job_eta', revision: 'rev_31', hash: hashA, status: 'pending', reason: 'build_in_progress', message: '正在复制冻结快照' }
+          ],
+          items: [
+            { id: '237-1', name: 'result.json', job: 'job_eta', node: 'publish', version: 'artifact_v1', hash: hashA, size: 4096, status: 'pending', reason: 'build_in_progress', message: '正在创建' }
+          ]
+        },
+        {
+          id: 236, kind: 'immutable', name: '标准发布 · 已取消批次', status: 'cancelled', locked: false,
+          size: 0, created: '2026-12-01 14:25', createdBy: 'user:editor', manifestRevision: 11,
+          manifestHash: hashA, packageHash: '', error: '创建操作已取消；未完成的 Job 不代表源 Job 失败。', retryOf: null,
+          jobs: [
+            { id: 'job_theta', revision: 'rev_28', hash: hashB, status: 'failed', reason: 'artifact_read_failed', message: '冻结 artifact 读取失败' },
+            { id: 'job_iota', revision: 'rev_28', hash: hashB, status: 'pending', reason: 'build_in_progress', message: '未执行' }
+          ],
+          items: []
+        },
+        {
+          id: 112, kind: 'legacy', name: '历史 ZIP · Legacy', status: 'legacy', locked: false,
+          size: 614400, created: '2026-11-28 08:30', createdBy: 'user:editor', manifestRevision: null,
+          manifestHash: '', packageHash: '', error: '', retryOf: null, jobs: [], items: []
+        }
+      ];
+    }
+
+    let packages = makePackages();
+    const state = {
+      role: 'editor', writeMode: 'success', readMode: 'normal', raceMode: 'none',
+      historyOpen: true, selectedId: null, feedback: null, busy: null,
+      loadStatus: 'ready', loadRequest: 0,
+      contentsStatus: 'ready', contentsRequest: 0
+    };
+    let deleteOrigin = null;
+    let deleteSucceeded = false;
+    let shareOrigin = null;
+    let shareState = { busy: false, error: '', notice: '' };
+
+    const historySurface = $('#historySurface');
+    const historyContent = $('#historyContent');
+    const historyTitle = $('#historyTitle');
+    const deleteDialog = $('#deleteDialog');
+    const shareDialog = $('#shareDialog');
+
+    function packageStatusLabel(status) {
+      return ({
+        ready: '已完成', ready_with_failures: '部分完成', building: '创建中',
+        pending: '创建中', running: '创建中', failed: '失败', cancelled: '已取消', legacy: 'Legacy'
+      })[status] || status || '状态未知';
+    }
+
+    function statusChip(pkg) {
+      const tone = pkg.status === 'ready' ? 'success' : pkg.status === 'ready_with_failures' ? 'warning' : ['failed', 'cancelled'].includes(pkg.status) ? 'error' : 'outlined';
+      return `<span class="chip ${tone}">${packageStatusLabel(pkg.status)}</span>`;
+    }
+
+    function lockChip(pkg) {
+      return pkg.locked ? `<span class="chip locked">${icon('lock', true)}已锁定</span>` : '';
+    }
+
+    function jobCounts(pkg) {
+      const succeeded = pkg.jobs.filter((job) => job.status === 'succeeded').length;
+      const failed = pkg.jobs.filter((job) => job.status === 'failed').length;
+      return { succeeded, failed };
+    }
+
+    function alertHtml(severity, message, action = '') {
+      const iconName = severity === 'success' ? 'success' : severity === 'info' ? 'info' : severity === 'warning' ? 'warning' : 'error';
+      const role = severity === 'error' ? 'alert' : 'status';
+      return `<div class="alert ${severity}" role="${role}">${icon(iconName)}<div class="alert-content">${message}</div>${action}</div>`;
+    }
+
+    function feedbackHtml() {
+      if (!state.feedback) return '';
+      const feedback = state.feedback;
+      const retry = feedback.retry ? `<div class="alert-action"><button class="button" type="button" data-action="retry-feedback">重试</button></div>` : '';
+      return alertHtml(feedback.severity, feedback.message, retry);
+    }
+
+    function busyHtml(pkg) {
+      if (!state.busy || state.busy.id !== pkg.id) return '';
+      return `<span class="spinner" aria-hidden="true"></span>`;
+    }
+
+    function actionBusy(type, id) {
+      return Boolean(state.busy && state.busy.type === type && state.busy.id === Number(id));
+    }
+
+    function focusSoon(selector) {
+      requestAnimationFrame(() => {
+        const target = $(selector);
+        if (target && !target.disabled) target.focus({ preventScroll: false });
+      });
+    }
+
+    function announce(message) {
+      $('#announcer').textContent = '';
+      requestAnimationFrame(() => { $('#announcer').textContent = message; });
+    }
+
+    function trapDialogFocus(dialog) {
+      dialog.addEventListener('keydown', (event) => {
+        if (event.key !== 'Tab') return;
+        const focusable = $$('button:not([disabled]), select:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])', dialog)
+          .filter((element) => element.getClientRects().length > 0 && element.getAttribute('aria-hidden') !== 'true');
+        const title = $('[tabindex="-1"]', dialog);
+        if (focusable.length === 0) {
+          event.preventDefault();
+          if (title) title.focus();
+          return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const active = document.activeElement;
+        if (event.shiftKey && (active === first || !dialog.contains(active))) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && (active === last || !dialog.contains(active))) {
+          event.preventDefault();
+          first.focus();
+        }
+      });
+    }
+
+    trapDialogFocus(deleteDialog);
+    trapDialogFocus(shareDialog);
+
+    function rowActionsHtml(pkg) {
+      const busy = Boolean(state.busy);
+      const write = roleCanWrite();
+      const lockedAction = pkg.locked ? 'unlock' : 'lock';
+      const lockTitle = pkg.locked ? `解锁发布包 #${pkg.id}` : `锁定发布包 #${pkg.id}`;
+      const deleteTitle = pkg.locked ? `发布包 #${pkg.id} 已锁定，无法删除` : `删除发布包 #${pkg.id}`;
+      return `<div class="row-actions" aria-label="发布包 #${pkg.id} 操作">
+        ${write ? `<button class="icon-button" type="button" data-action="${lockedAction}" data-id="${pkg.id}" aria-label="${lockTitle}" title="${lockTitle}"${disabled(busy)}>
+          ${actionBusy(lockedAction, pkg.id) ? '<span class="spinner" aria-hidden="true"></span>' : icon(pkg.locked ? 'lock' : 'lock-open')}
+        </button>` : ''}
+        <button class="icon-button" type="button" data-action="download" data-id="${pkg.id}" aria-label="下载发布包 #${pkg.id}" title="${canDownload(pkg) ? `下载发布包 #${pkg.id}` : '仅已完成或部分完成的不可变包可下载'}"${disabled(busy || !canDownload(pkg))}>
+          ${actionBusy('download', pkg.id) ? '<span class="spinner" aria-hidden="true"></span>' : icon('download')}
+        </button>
+        ${write ? `<button class="icon-button danger" type="button" data-action="delete" data-id="${pkg.id}" aria-label="${deleteTitle}" title="${deleteTitle}"${disabled(busy || pkg.locked)}>
+          ${icon('delete')}
+        </button>` : ''}
+      </div>`;
+    }
+
+    function packageRowHtml(pkg) {
+      const counts = jobCounts(pkg);
+      const immutable = isImmutable(pkg);
+      const info = `<span class="package-info">
+        <span class="title-line">
+          <span class="item-name">${escapeHtml(pkg.name)}</span>
+          ${immutable ? '<span class="chip">不可变发布包</span>' : '<span class="kind">Legacy 包</span>'}
+          ${statusChip(pkg)}
+          ${lockChip(pkg)}
+        </span>
+        <span class="item-meta">${immutable ? `${counts.succeeded} 成功 / ${counts.failed} 失败` : '历史 ZIP'} · ${formatBytes(pkg.size)} · ${pkg.created}</span>
+        <span class="muted">${immutable ? `清单版本 ${pkg.manifestRevision ?? '—'} · 查看 Jobs、失败项、Hash 与下载` : '历史包格式，不含不可变发布与分享能力。'}</span>
+      </span>`;
+      return `<article class="package-row" data-package-row="${pkg.id}">
+        ${immutable ? `<button class="package-open" id="open-package-${pkg.id}" type="button" data-action="open" data-id="${pkg.id}" aria-label="查看发布包 #${pkg.id}：${escapeHtml(pkg.name)}">${info}</button>` : `<div class="package-info legacy-info">${info}</div>`}
+        ${rowActionsHtml(pkg)}
+      </article>`;
+    }
+
+    function renderList() {
+      historyContent.className = 'dialog-content';
+      const refreshing = state.loadStatus === 'pending' && packages.length > 0
+        ? '<p class="status" role="status"><span class="spinner" aria-hidden="true"></span> 正在刷新包状态；慢响应期间保留当前结果…</p>' : '';
+      const loadError = state.loadStatus === 'error'
+        ? alertHtml('error', '包历史加载失败：模拟读取错误。当前有效结果保持不变。', '<div class="alert-action"><button class="button" type="button" data-action="retry-load">重试</button></div>') : '';
+      const roleNotice = state.role === 'viewer'
+        ? alertHtml('info', '来源只读成员可下载和分享不可变包；锁定、解锁、删除与失败项重试不可用。Share 仍要求目标 Workspace 编辑权限。') : '';
+      let list = '';
+      if (state.loadStatus === 'pending' && packages.length === 0) {
+        list = '<div class="empty" role="status">正在加载包历史与真实包类型…</div>';
+      } else if (packages.length === 0 && state.loadStatus !== 'error') {
+        list = '<div class="empty">暂无打包记录</div>';
+      } else if (packages.length > 0) {
+        list = `<div class="package-list" aria-label="包历史列表">${packages.map(packageRowHtml).join('')}</div>`;
+      }
+      historyContent.innerHTML = `${refreshing}${loadError}${roleNotice}${feedbackHtml()}${list}`;
+    }
+
+    function detailActionsHtml(pkg) {
+      const busy = Boolean(state.busy);
+      const write = roleCanWrite();
+      const lockAction = pkg.locked ? 'unlock' : 'lock';
+      const lockText = pkg.locked ? '解锁' : '锁定';
+      const retry = write && canRetry(pkg) ? `<button class="button outlined" id="detail-retry-${pkg.id}" type="button" data-action="retry" data-id="${pkg.id}"${disabled(busy)}>
+        ${actionBusy('retry', pkg.id) ? '<span class="spinner" aria-hidden="true"></span>' : icon('retry', true)}${actionBusy('retry', pkg.id) ? '正在重试…' : '重试失败 Jobs'}
+      </button>` : '';
+      return `<div class="detail-actions" aria-label="发布包详情操作">
+        <button class="button outlined" id="detail-download-${pkg.id}" type="button" data-action="download" data-id="${pkg.id}" title="${canDownload(pkg) ? '下载 ZIP；锁定不影响下载' : '只有已完成或部分完成的包可下载'}"${disabled(busy || !canDownload(pkg))}>
+          ${actionBusy('download', pkg.id) ? '<span class="spinner" aria-hidden="true"></span>' : icon('download', true)}${actionBusy('download', pkg.id) ? '正在准备…' : '下载'}
+        </button>
+        <button class="button contained" id="detail-share-${pkg.id}" type="button" data-action="share" data-id="${pkg.id}" title="${canShare(pkg) ? '源 Workspace 可读；目标 Workspace 需编辑权限；锁定不影响 Share' : '只有 ready / ready_with_failures 且有包 Hash 的不可变包可 Share'}"${disabled(busy || !canShare(pkg))}>
+          ${icon('share', true)}Share to Workspace
+        </button>
+        ${retry}
+        ${write ? `<button class="button outlined" id="detail-${lockAction}-${pkg.id}" type="button" data-action="${lockAction}" data-id="${pkg.id}"${disabled(busy)}>
+          ${actionBusy(lockAction, pkg.id) ? '<span class="spinner" aria-hidden="true"></span>' : icon(pkg.locked ? 'lock' : 'lock-open', true)}${actionBusy(lockAction, pkg.id) ? `正在${lockText}…` : lockText}
+        </button>` : ''}
+        ${write ? `<button class="button outlined danger" id="detail-delete-${pkg.id}" type="button" data-action="delete" data-id="${pkg.id}" title="${pkg.locked ? '已锁定，无法删除；解锁不影响其他操作' : '删除前需要二次确认'}"${disabled(busy || pkg.locked)}>
+          ${icon('delete', true)}${pkg.locked ? '已锁定，无法删除' : '删除'}
+        </button>` : ''}
+      </div>`;
+    }
+
+    function jobStatusView(job, pkg) {
+      let label = '未执行';
+      if (job.status === 'succeeded') label = '成功';
+      else if (job.status === 'failed') label = '失败';
+      else if (!['failed', 'cancelled'].includes(pkg.status)) label = '创建中';
+      return `${label}${job.reason ? ` · ${escapeHtml(job.reason)}` : ''}${job.message ? `<br><span class="${job.status === 'failed' ? 'failure-text' : 'muted'}">${escapeHtml(job.message)}</span>` : ''}`;
+    }
+
+    function itemStatusView(item, pkg) {
+      let label = '未执行';
+      if (item.status === 'ready') label = '已冻结';
+      else if (item.status === 'failed') label = '失败';
+      else if (!['failed', 'cancelled'].includes(pkg.status)) label = '创建中';
+      return `${label}${item.reason ? ` · ${escapeHtml(item.reason)}` : ''}${item.message ? `<br><span class="${item.status === 'failed' ? 'failure-text' : 'muted'}">${escapeHtml(item.message)}</span>` : ''}`;
+    }
+
+    function contentsHtml(pkg) {
+      if (state.contentsStatus === 'pending') {
+        return '<p class="status" role="status"><span class="spinner" aria-hidden="true"></span> 正在加载来源 Jobs 与包详情；慢响应期间保留包摘要…</p>';
+      }
+      if (state.contentsStatus === 'error') {
+        return alertHtml('error', '包详情加载失败：模拟读取错误。', '<div class="alert-action"><button class="button" type="button" data-action="retry-contents">重试</button></div>');
+      }
+      const counts = jobCounts(pkg);
+      const failedWarning = counts.failed > 0
+        ? alertHtml('warning', `${counts.failed} 个来源 Job 未能完整打包；其他可用项仍保持冻结。重试会创建新的不可变包，不改写此包。`) : '';
+      const jobs = `<section aria-labelledby="jobsHeading">
+        <h4 id="jobsHeading">来源 Job 快照</h4>
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>Job</th><th>Workflow revision</th><th>Workflow Hash</th><th>状态与失败原因</th></tr></thead>
+          <tbody>${pkg.jobs.map((job) => `<tr>
+            <td data-label="Job">${escapeHtml(job.id)}</td>
+            <td data-label="Workflow revision">${escapeHtml(job.revision)}</td>
+            <td data-label="Workflow Hash"><code title="${escapeHtml(job.hash)}">${shortHash(job.hash)}</code></td>
+            <td data-label="状态与失败原因">${jobStatusView(job, pkg)}</td>
+          </tr>`).join('')}</tbody>
+        </table>${pkg.jobs.length === 0 ? '<p class="empty">没有来源 Job 记录</p>' : ''}</div>
+      </section>`;
+      const items = `<section aria-labelledby="itemsHeading">
+        <h4 id="itemsHeading">包内 Artifacts</h4>
+        <p class="muted">只读快照，不提供重新挑选或替换。</p>
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>Artifact</th><th>来源</th><th>版本 / Hash</th><th>状态</th></tr></thead>
+          <tbody>${pkg.items.map((item) => `<tr>
+            <td data-label="Artifact">${escapeHtml(item.name)}</td>
+            <td data-label="来源">${escapeHtml(item.job)} / ${escapeHtml(item.node)}</td>
+            <td data-label="版本 / Hash"><div>${escapeHtml(item.version)}</div><code title="${escapeHtml(item.hash)}">${shortHash(item.hash)}</code></td>
+            <td data-label="状态">${itemStatusView(item, pkg)}</td>
+          </tr>`).join('')}</tbody>
+        </table>${pkg.items.length === 0 ? '<p class="empty">零发布输出；来源 Jobs 与版本仍已冻结。</p>' : ''}</div>
+      </section>`;
+      return `${failedWarning}${jobs}${items}`;
+    }
+
+    function renderDetail(pkg) {
+      historyContent.className = 'dialog-content detail';
+      const counts = jobCounts(pkg);
+      const roleNotice = state.role === 'viewer'
+        ? alertHtml('info', '你以 viewer 查看：可读取、下载与 Share；不显示锁定、删除或失败项重试操作。') : '';
+      const lockedNotice = pkg.locked
+        ? '<p class="freeze-note lock-note">此包已锁定。锁定只阻止删除；查看、下载、Share 与重试失败 Jobs 的真实后端语义均不受锁定影响。</p>' : '';
+      historyContent.innerHTML = `
+        <button class="button back-button" type="button" data-action="back">${icon('back', true)}返回包历史</button>
+        ${roleNotice}${feedbackHtml()}
+        <div class="details">
+          <div class="detail-heading">
+            <div>
+              <div class="title-line"><h3 id="detailHeading" tabindex="-1">发布包 #${pkg.id}</h3>${statusChip(pkg)}<span class="chip outlined">不可变</span>${lockChip(pkg)}</div>
+              <p class="muted">${escapeHtml(pkg.name)} · ${pkg.created} · ${escapeHtml(pkg.createdBy)}${pkg.retryOf ? ` · 重试自 #${pkg.retryOf}` : ''}</p>
+            </div>
+            ${detailActionsHtml(pkg)}
+          </div>
+          ${state.busy && state.busy.id === pkg.id ? `<p class="status" id="actionStatus" role="status" tabindex="-1">正在${actionLabel[state.busy.type] || '处理'}发布包 #${pkg.id}，请等待服务端结果…</p>` : ''}
+          <p class="freeze-note">来源 Jobs、Workflow revision 与 artifact hash 已在创建时冻结；源 Job 后续重跑不会改变此包。</p>
+          ${lockedNotice}
+          ${pkg.error ? alertHtml('error', escapeHtml(pkg.error)) : ''}
+          <dl class="summary-grid">
+            <div><dt>发布清单版本</dt><dd>${pkg.manifestRevision ?? '—'}</dd></div>
+            <div><dt>成功 / 失败 Jobs</dt><dd>${counts.succeeded} / ${counts.failed}</dd></div>
+            <div><dt>包大小</dt><dd>${formatBytes(pkg.size)}</dd></div>
+            <div><dt>发布清单 Hash</dt><dd><code title="${pkg.manifestHash}">${shortHash(pkg.manifestHash)}</code></dd></div>
+            <div><dt>发布包 Hash</dt><dd><code title="${pkg.packageHash}">${shortHash(pkg.packageHash)}</code></dd></div>
+          </dl>
+          ${contentsHtml(pkg)}
+        </div>`;
+    }
+
+    function render() {
+      const selected = state.selectedId === null ? null : getPackage(state.selectedId);
+      if (!state.historyOpen) {
+        historySurface.hidden = true;
+        $('#workspaceHome').hidden = false;
+        $('#openHistoryTop').hidden = false;
+        return;
+      }
+      historySurface.hidden = false;
+      $('#workspaceHome').hidden = true;
+      $('#openHistoryTop').hidden = true;
+      if (state.selectedId !== null && (!selected || !isImmutable(selected))) state.selectedId = null;
+      historyTitle.textContent = selected && isImmutable(selected) ? `发布包 #${selected.id}` : '包历史';
+      if (selected && isImmutable(selected)) renderDetail(selected);
+      else renderList();
+      $('#refreshHistory').disabled = state.loadStatus === 'pending' || Boolean(state.busy);
+      $('#refreshHistory span').textContent = state.loadStatus === 'pending' ? '正在刷新…' : '刷新';
+    }
+
+    function setControlsBusy() {
+      const busy = Boolean(state.busy);
+      ['#roleSelect', '#writeMode', '#readMode', '#raceMode', '#resetPrototype'].forEach((selector) => {
+        $(selector).disabled = busy;
+      });
+      $$('[data-viewport]').forEach((button) => { button.disabled = busy; });
+    }
+
+    function actionFocusSelector(type, id) {
+      const pkg = getPackage(id);
+      if (state.selectedId === Number(id)) {
+        if (type === 'lock' || type === 'unlock') {
+          const next = pkg && pkg.locked ? 'unlock' : 'lock';
+          return `#detail-${next}-${id}`;
+        }
+        return `#detail-${type}-${id}`;
+      }
+      const nextType = type === 'lock' || type === 'unlock'
+        ? (pkg && pkg.locked ? 'unlock' : 'lock') : type;
+      return `[data-action="${nextType}"][data-id="${id}"]`;
+    }
+
+    function setFeedback(severity, message, retry = null) {
+      state.feedback = { severity, message, retry };
+      announce(message.replace(/<[^>]*>/g, ''));
+    }
+
+    function loadContents(id) {
+      const request = ++state.contentsRequest;
+      state.contentsStatus = state.readMode === 'normal' ? 'ready' : 'pending';
+      render();
+      if (state.readMode === 'normal') return;
+      delay(state.readMode === 'slow' ? 1200 : 250).then(() => {
+        if (request !== state.contentsRequest || state.selectedId !== Number(id)) return;
+        state.contentsStatus = state.readMode === 'error' ? 'error' : 'ready';
+        render();
+      });
+    }
+
+    function openPackage(id) {
+      const pkg = getPackage(id);
+      if (!pkg || !isImmutable(pkg) || state.busy) return;
+      state.selectedId = pkg.id;
+      state.feedback = null;
+      render();
+      loadContents(pkg.id);
+      focusSoon('#detailHeading');
+    }
+
+    function refreshHistory() {
+      if (state.busy) return;
+      const request = ++state.loadRequest;
+      state.loadStatus = 'pending';
+      render();
+      delay(state.readMode === 'slow' ? 1200 : state.readMode === 'error' ? 250 : 0).then(() => {
+        if (request !== state.loadRequest) return;
+        state.loadStatus = state.readMode === 'error' ? 'error' : 'ready';
+        render();
+      });
+    }
+
+    function makeRetryPackage(source) {
+      const id = Math.max(...packages.map((pkg) => pkg.id)) + 1;
+      return {
+        ...source,
+        id,
+        name: `${source.name} · 重试`,
+        status: 'building', locked: false, size: 0, created: '2026-12-03 10:12',
+        createdBy: `user:${state.role}`, packageHash: '', error: '', retryOf: source.id,
+        jobs: source.jobs.filter((job) => job.status === 'failed').map((job) => ({
+          ...job, status: 'pending', reason: 'build_in_progress', message: '已按原发布清单创建新包'
+        })),
+        items: []
+      };
+    }
+
+    async function performAction(type, id) {
+      const pkg = getPackage(id);
+      if (!pkg || state.busy) return;
+      if (['lock', 'unlock', 'retry'].includes(type) && !roleCanWrite()) return;
+      if (type === 'download' && !canDownload(pkg)) return;
+      if (type === 'retry' && !canRetry(pkg)) return;
+      state.busy = { type, id: pkg.id };
+      state.feedback = null;
+      setControlsBusy();
+      render();
+      if (state.writeMode === 'slow') focusSoon('#actionStatus');
+      await delay(state.writeMode === 'slow' ? 1200 : state.writeMode === 'error' ? 250 : 0);
+      const current = getPackage(id);
+      if (!current) {
+        state.busy = null;
+        setControlsBusy();
+        render();
+        return;
+      }
+      if (state.writeMode === 'error') {
+        state.busy = null;
+        setFeedback('error', `${actionLabel[type]}发布包 #${id} 失败：模拟 500 错误。状态未改变，可直接重试。`, { type, id });
+        setControlsBusy();
+        render();
+        focusSoon('[data-action="retry-feedback"]');
+        return;
+      }
+      if (type === 'lock' || type === 'unlock') {
+        current.locked = type === 'lock';
+        const message = current.locked
+          ? `发布包 #${id} 已锁定。锁定只阻止删除，不影响查看、下载${isImmutable(current) ? '、Share 或重试失败 Jobs' : ''}。`
+          : `发布包 #${id} 已解锁，现在可以删除；其他操作语义不变。`;
+        setFeedback('success', message);
+      } else if (type === 'download') {
+        setFeedback('success', `发布包 #${id} 下载已开始（原型模拟，不生成文件）。${current.locked ? '已锁定包仍可下载。' : ''}`);
+      } else if (type === 'retry') {
+        const retryPackage = makeRetryPackage(current);
+        packages.unshift(retryPackage);
+        state.selectedId = retryPackage.id;
+        state.contentsStatus = 'ready';
+        setFeedback('success', `已创建发布包 #${retryPackage.id}（重试自 #${id}）。沿用原发布清单版本 ${current.manifestRevision} 与 Hash，仅纳入失败 Jobs，并在本次受理时重新冻结其当前源快照；原包及其锁定状态保持不变。`);
+      }
+      state.busy = null;
+      setControlsBusy();
+      render();
+      if (type === 'retry') focusSoon('#detailHeading');
+      else focusSoon(actionFocusSelector(type, id));
+    }
+
+    function deleteDialogHtml(pkg, options = {}) {
+      const busy = Boolean(options.busy);
+      const error = options.error || '';
+      const conflict = Boolean(options.conflict);
+      const immutable = isImmutable(pkg);
+      return `<h2 class="dialog-title" id="deleteTitle" tabindex="-1">确认删除发布包</h2>
+        <div class="confirm-body">
+          ${error ? alertHtml('error', escapeHtml(error)) : ''}
+          <div class="confirm-identity"><strong>${escapeHtml(pkg.name)}</strong><span class="muted">${immutable ? '不可变发布包' : 'Legacy 包'} #${pkg.id} · ${packageStatusLabel(pkg.status)}${pkg.locked ? ' · 已锁定' : ''}</span></div>
+          <p class="confirm-warning"><strong>此操作不可撤销。</strong></p>
+          <p>${immutable
+            ? '将删除发布包记录、包内快照与 ZIP 下载缓存；不会删除源 Jobs，也不会撤回其他 Workspace 已接收的 Share 材料。'
+            : '将删除这条 Legacy 包记录与 ZIP 文件；不会删除源 Jobs。'}</p>
+          ${busy ? '<p class="status" role="status"><span class="spinner" aria-hidden="true"></span> 正在删除并等待服务端最终确认；请勿重复提交…</p>' : ''}
+        </div>
+        <div class="dialog-actions">
+          <button class="button" id="deleteCancel" type="button" data-delete-action="cancel"${disabled(busy)}${!busy && !error ? ' autofocus' : ''}>${error ? '关闭' : '取消'}</button>
+          <button class="button contained danger" id="deleteConfirm" type="button" data-delete-action="confirm"${disabled(busy || conflict)}>${busy ? '删除中…' : conflict ? '已锁定，无法删除' : '删除'}</button>
+        </div>`;
+    }
+
+    function openDelete(id) {
+      const pkg = getPackage(id);
+      if (!pkg || !roleCanWrite() || pkg.locked || state.busy) return;
+      deleteOrigin = { id: pkg.id, selectedId: state.selectedId };
+      deleteSucceeded = false;
+      deleteDialog.innerHTML = deleteDialogHtml(pkg);
+      deleteDialog.showModal();
+      focusSoon('#deleteCancel');
+    }
+
+    async function confirmDelete() {
+      const pkg = deleteOrigin ? getPackage(deleteOrigin.id) : null;
+      if (!pkg || state.busy || pkg.locked) return;
+      state.busy = { type: 'delete', id: pkg.id };
+      state.feedback = null;
+      setControlsBusy();
+      render();
+      deleteDialog.innerHTML = deleteDialogHtml(pkg, { busy: true });
+      $('#deleteTitle').focus({ preventScroll: true });
+      await delay(state.writeMode === 'slow' ? 1200 : state.writeMode === 'error' ? 250 : 0);
+      if (state.writeMode === 'error') {
+        state.busy = null;
+        setControlsBusy();
+        render();
+        deleteDialog.innerHTML = deleteDialogHtml(pkg, { error: '删除失败：模拟 500 错误。发布包尚未删除，可关闭后重试。' });
+        focusSoon('#deleteCancel');
+        return;
+      }
+      if (state.raceMode === 'locked') {
+        pkg.locked = true;
+        state.busy = null;
+        setControlsBusy();
+        render();
+        deleteDialog.innerHTML = deleteDialogHtml(pkg, {
+          conflict: true,
+          error: '删除失败：Package is locked（400）。另一成员已先锁定此包；后端在删除时重新校验，未删除任何内容。关闭后可解锁，再将「服务端竞态」恢复为「无」重试。'
+        });
+        focusSoon('#deleteCancel');
+        return;
+      }
+      const id = pkg.id;
+      packages = packages.filter((item) => item.id !== id);
+      if (state.selectedId === id) state.selectedId = null;
+      state.busy = null;
+      deleteSucceeded = true;
+      setFeedback('success', `发布包 #${id} 已删除。源 Jobs 与其他 Workspace 已接收的 Share 材料未受影响。`);
+      setControlsBusy();
+      deleteDialog.close();
+      render();
+      focusSoon('#historyTitle');
+    }
+
+    function shareDialogHtml(pkg) {
+      const busy = shareState.busy;
+      return `<h2 class="dialog-title" id="shareTitle" tabindex="-1">Share to Workspace</h2>
+        <div class="confirm-body">
+          <p class="muted">发布包 #${pkg.id} · 不可变快照 · <code>${shortHash(pkg.packageHash)}</code>${pkg.locked ? ' · 已锁定（不影响 Share）' : ''}</p>
+          <p class="freeze-note">只分享包内已冻结的可用 artifacts；失败项与源 Job 后续重跑不会进入目标。</p>
+          ${state.role === 'viewer' ? alertHtml('info', '你在来源 Workspace 为只读成员，可以读取并分享此包；目标仍需编辑权限。') : ''}
+          ${shareState.error ? alertHtml('error', escapeHtml(shareState.error)) : ''}
+          ${shareState.notice ? alertHtml('success', escapeHtml(shareState.notice)) : ''}
+          <label class="field">目标 Workspace
+            <select id="shareTarget" aria-label="目标 Workspace"${disabled(busy)}>
+              <option value="review">区域审核（当前用户：editor）</option>
+            </select>
+          </label>
+          <p class="muted">只列出你有编辑权限的目标；可见不等于可写。</p>
+          ${busy ? '<p class="status" role="status"><span class="spinner" aria-hidden="true"></span> 正在分享并校验目标输入；请求在服务端继续时不会提供假取消…</p>' : ''}
+        </div>
+        <div class="dialog-actions">
+          <button class="button" id="shareClose" type="button" data-share-action="close"${disabled(busy)}>关闭</button>
+          <button class="button contained" id="shareConfirm" type="button" data-share-action="confirm"${disabled(busy)}>${busy ? '正在分享…' : shareState.notice ? '再次 Share to Workspace' : 'Share to Workspace'}</button>
+        </div>`;
+    }
+
+    function openShare(id) {
+      const pkg = getPackage(id);
+      if (!pkg || !canShare(pkg) || state.busy) return;
+      shareOrigin = { id: pkg.id };
+      shareState = { busy: false, error: '', notice: '' };
+      shareDialog.innerHTML = shareDialogHtml(pkg);
+      shareDialog.showModal();
+      focusSoon('#shareTarget');
+    }
+
+    async function confirmShare() {
+      const pkg = shareOrigin ? getPackage(shareOrigin.id) : null;
+      if (!pkg || state.busy || !canShare(pkg)) return;
+      state.busy = { type: 'share', id: pkg.id };
+      shareState.busy = true;
+      shareState.error = '';
+      shareState.notice = '';
+      setControlsBusy();
+      render();
+      shareDialog.innerHTML = shareDialogHtml(pkg);
+      $('#shareTitle').focus({ preventScroll: true });
+      await delay(state.writeMode === 'slow' ? 1200 : state.writeMode === 'error' ? 250 : 0);
+      state.busy = null;
+      shareState.busy = false;
+      if (state.writeMode === 'error') shareState.error = 'Share 失败：模拟 500 错误。未生成成功回执，可直接重试。';
+      else shareState.notice = `分享已完成（原型模拟）。发布包 #${pkg.id} ${pkg.locked ? '处于锁定状态，但 Share 不受锁定影响。' : '已成功分享。'}`;
+      setControlsBusy();
+      render();
+      shareDialog.innerHTML = shareDialogHtml(pkg);
+      focusSoon(shareState.error ? '#shareConfirm' : '#shareClose');
+    }
+
+    historyContent.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-action]');
+      if (!button || button.disabled) return;
+      const action = button.dataset.action;
+      const id = Number(button.dataset.id || state.selectedId);
+      if (action === 'open') openPackage(id);
+      else if (action === 'back') {
+        const previousId = state.selectedId;
+        state.selectedId = null;
+        state.feedback = null;
+        state.contentsRequest += 1;
+        render();
+        focusSoon(`#open-package-${previousId}`);
+      } else if (action === 'delete') openDelete(id);
+      else if (action === 'share') openShare(id);
+      else if (action === 'retry-feedback') {
+        const retry = state.feedback && state.feedback.retry;
+        if (retry) performAction(retry.type, retry.id);
+      } else if (action === 'retry-load') refreshHistory();
+      else if (action === 'retry-contents') loadContents(state.selectedId);
+      else if (['lock', 'unlock', 'download', 'retry'].includes(action)) performAction(action, id);
+    });
+
+    $('#roleSelect').addEventListener('change', (event) => {
+      state.role = event.target.value;
+      state.feedback = null;
+      render();
+    });
+    $('#writeMode').addEventListener('change', (event) => { state.writeMode = event.target.value; });
+    $('#raceMode').addEventListener('change', (event) => { state.raceMode = event.target.value; });
+    $('#readMode').addEventListener('change', (event) => {
+      state.readMode = event.target.value;
+      if (state.historyOpen) {
+        refreshHistory();
+        if (state.selectedId !== null) loadContents(state.selectedId);
+      }
+    });
+
+    $$('[data-viewport]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const mobile = button.dataset.viewport === 'mobile';
+        $('#prototypeFrame').classList.toggle('mobile', mobile);
+        $$('[data-viewport]').forEach((item) => {
+          const active = item === button;
+          item.classList.toggle('active', active);
+          item.setAttribute('aria-pressed', String(active));
+        });
+      });
+    });
+
+    function openHistory() {
+      state.historyOpen = true;
+      render();
+      refreshHistory();
+      if (state.selectedId !== null) loadContents(state.selectedId);
+      focusSoon('#historyTitle');
+    }
+    $('#openHistoryTop').addEventListener('click', openHistory);
+    $('#openHistoryHome').addEventListener('click', openHistory);
+    $('#closeHistory').addEventListener('click', () => {
+      if (state.busy) return;
+      state.historyOpen = false;
+      state.loadRequest += 1;
+      state.contentsRequest += 1;
+      state.loadStatus = 'ready';
+      state.contentsStatus = 'ready';
+      render();
+      focusSoon('#openHistoryTop');
+    });
+    $('#refreshHistory').addEventListener('click', refreshHistory);
+
+    $('#resetPrototype').addEventListener('click', () => {
+      if (state.busy) return;
+      if (deleteDialog.open) deleteDialog.close();
+      if (shareDialog.open) shareDialog.close();
+      packages = makePackages();
+      Object.assign(state, {
+        role: 'editor', writeMode: 'success', readMode: 'normal', raceMode: 'none',
+        historyOpen: true, selectedId: null, feedback: null, busy: null,
+        loadStatus: 'ready', contentsStatus: 'ready'
+      });
+      state.loadRequest += 1;
+      state.contentsRequest += 1;
+      $('#roleSelect').value = 'editor';
+      $('#writeMode').value = 'success';
+      $('#readMode').value = 'normal';
+      $('#raceMode').value = 'none';
+      $('#prototypeFrame').classList.remove('mobile');
+      $$('[data-viewport]').forEach((item) => {
+        const active = item.dataset.viewport === 'desktop';
+        item.classList.toggle('active', active);
+        item.setAttribute('aria-pressed', String(active));
+      });
+      setControlsBusy();
+      render();
+      focusSoon('#historyTitle');
+    });
+
+    deleteDialog.addEventListener('click', (event) => {
+      if (event.target === deleteDialog) {
+        if (!state.busy) deleteDialog.close();
+        return;
+      }
+      const button = event.target.closest('[data-delete-action]');
+      if (!button || button.disabled) return;
+      if (button.dataset.deleteAction === 'cancel') deleteDialog.close();
+      else confirmDelete();
+    });
+    deleteDialog.addEventListener('cancel', (event) => {
+      if (state.busy) event.preventDefault();
+    });
+    deleteDialog.addEventListener('close', () => {
+      if (deleteSucceeded) {
+        deleteSucceeded = false;
+        deleteOrigin = null;
+        focusSoon('#historyTitle');
+        return;
+      }
+      const origin = deleteOrigin;
+      deleteOrigin = null;
+      if (origin && getPackage(origin.id)) {
+        const pkg = getPackage(origin.id);
+        const action = pkg.locked ? 'unlock' : 'delete';
+        const selector = origin.selectedId === origin.id ? `#detail-${action}-${origin.id}` : `[data-action="${action}"][data-id="${origin.id}"]`;
+        focusSoon(selector);
+      }
+    });
+
+    shareDialog.addEventListener('click', (event) => {
+      if (event.target === shareDialog) {
+        if (!shareState.busy) shareDialog.close();
+        return;
+      }
+      const button = event.target.closest('[data-share-action]');
+      if (!button || button.disabled) return;
+      if (button.dataset.shareAction === 'close') shareDialog.close();
+      else confirmShare();
+    });
+    shareDialog.addEventListener('cancel', (event) => {
+      if (shareState.busy) event.preventDefault();
+    });
+    shareDialog.addEventListener('close', () => {
+      const origin = shareOrigin;
+      shareOrigin = null;
+      if (origin && getPackage(origin.id)) focusSoon(`#detail-share-${origin.id}`);
+    });
+
+    render();
+  </script>
+</body>
+</html>
