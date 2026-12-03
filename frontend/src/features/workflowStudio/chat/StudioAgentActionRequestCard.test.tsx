@@ -53,6 +53,7 @@ describe('StudioAgentActionRequestCard', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     window.sessionStorage.clear()
+    window.localStorage?.clear()
     api.accessible.mockResolvedValue(STUDIO_WORKSPACES)
     api.request.mockImplementation((_home, id) =>
       Promise.resolve({ request: makeStudioActionRequest({ id }) })
