@@ -15,6 +15,10 @@ import json
 from typing import Any
 
 from server.app.jobs.queries.connection import ConnectionQueriesMixin
+from server.app.jobs.queries.studio_agent_async_reset import (
+    assert_studio_agent_async_acceptable,
+    record_studio_agent_async_acceptance_tx,
+)
 
 
 class RunBatchQueriesMixin(ConnectionQueriesMixin):
@@ -47,9 +51,10 @@ class RunBatchQueriesMixin(ConnectionQueriesMixin):
                 """,
                 (run_id, workspace_id, status, spec_json, items_total, created_by, planning_run_id),
             )
+            record_studio_agent_async_acceptance_tx(conn, created_by, run_id, spec_json)
 
     def reset_run_batch_for_resubmit(
-        self, run_id: str, target_spec: dict[str, Any], items_total: int
+        self, run_id: str, target_spec: dict[str, Any], items_total: int, created_by: str = ""
     ) -> dict[str, Any] | None:
         """Self-heal a terminal batch on identical resubmission (one UPDATE).
 
@@ -80,7 +85,13 @@ class RunBatchQueriesMixin(ConnectionQueriesMixin):
                 """,
                 (spec_json, items_total, run_id, run_id),
             ).fetchone()
+            record_studio_agent_async_acceptance_tx(conn, created_by, run_id, spec_json)
         return dict(row) if row else None
+
+    def assert_studio_agent_async_acceptable(
+        self, created_by: str, run_id: str, spec_json: str
+    ) -> None:
+        assert_studio_agent_async_acceptable(self, created_by, run_id, spec_json)
 
     def get_run_batch(self, run_id: str) -> dict[str, Any] | None:
         with self._connect_read() as conn:

@@ -6,7 +6,7 @@ from server.app.db.schema import SCHEMA_VERSION, init_db
 
 
 def test_v111_adds_internal_planning_and_lineage_without_run_plan(job_db) -> None:
-    assert SCHEMA_VERSION == 111
+    assert SCHEMA_VERSION >= 111
     with job_db.read() as conn:
         tables = {
             row["table_name"]

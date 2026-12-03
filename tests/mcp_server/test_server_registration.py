@@ -59,6 +59,19 @@ _REGISTRATION_ORDER = [
     "get_target_node_logs",
     "read_target_artifact",
     "compare_target_jobs",
+    "get_target_release_manifest",
+    "list_target_release_manifest_revisions",
+    "get_target_release_package",
+    "list_target_release_package_jobs",
+    "list_target_release_package_items",
+    "preview_target_run_expansion",
+    "get_target_job_input_sources",
+    "request_release_manifest_update",
+    "request_release_package_create",
+    "request_package_share",
+    "request_run_create",
+    "request_run_expansion_resume",
+    "get_target_action_request",
 ]
 
 _TOOL_CONTRACTS = {

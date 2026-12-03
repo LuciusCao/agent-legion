@@ -6,6 +6,7 @@ migration_chain asserts the combined registry stays sorted."""
 from __future__ import annotations
 
 from server.app.db.migration_entry import SchemaMigration
+from server.app.db.migrations import studio_agent_action_requests as ar
 from server.app.db.migrations.approval_batch import migrate_approval_batch
 from server.app.db.migrations.job_batch_operations import (
     migrate_job_batch_operations_archive,
@@ -61,4 +62,6 @@ LATEST_MIGRATIONS: list[SchemaMigration] = [
     SchemaMigration(110, "package_shares", migrate_package_shares),
     # v111 (#1565): internal expansion planning on run_batches plus immutable lineage.
     SchemaMigration(111, "run_expansion", migrate_run_expansion),
+    # v112 (#1569): scoped intents plus full-session confirmation leases.
+    SchemaMigration(112, "studio_agent_action_requests", ar.migrate_studio_agent_action_requests),
 ]

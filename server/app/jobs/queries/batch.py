@@ -7,6 +7,9 @@ from server.app.jobs.queries.batch_queue import RunQueueQueriesMixin
 from server.app.jobs.queries.batch_queue_sql import RUN_UPSERT_CONFLICT
 from server.app.jobs.queries.run_healing import deterministic_run_id
 from server.app.jobs.queries.shared_resources.job_pins import SharedResourceJobPinQueriesMixin
+from server.app.jobs.queries.studio_agent_run_acceptances import (
+    record_studio_agent_run_acceptance_tx,
+)
 
 # Shared with the plan-shape pin test (tests/db/test_run_job_status_counts_migration.py):
 # a copy of the SQL there would silently drift if this one changes (#358 review).
@@ -29,6 +32,7 @@ class RunQueriesMixin(SharedResourceJobPinQueriesMixin, RunQueueQueriesMixin):
         status: str = "created",
         frozen_pins: dict[str, Any] | None = None,
         queue_payload: dict[str, Any] | None = None,
+        created_by: str = "",
     ) -> dict[str, Any]:
         """Insert (or upsert) a run; ``digest_payload`` only derives the id.
 
@@ -59,12 +63,13 @@ class RunQueriesMixin(SharedResourceJobPinQueriesMixin, RunQueueQueriesMixin):
                 f"""
                 insert into runs(
                   id, workspace_id, source_kind, status,
-                  frozen_pins_json, queue_payload_json
-                ) values (%s, %s, %s, %s, %s, %s)
+                  frozen_pins_json, queue_payload_json, created_by
+                ) values (%s, %s, %s, %s, %s, %s, %s)
                 {RUN_UPSERT_CONFLICT}
                 """,
-                (run_id, workspace_id, source_kind, status, pins_json, queue_json),
+                (run_id, workspace_id, source_kind, status, pins_json, queue_json, created_by),
             )
+            record_studio_agent_run_acceptance_tx(conn, created_by, run_id)
             row = conn.execute("select * from runs where id=%s", (run_id,)).fetchone()
         if row is None:
             raise RuntimeError("run upsert did not return a row")

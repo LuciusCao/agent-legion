@@ -209,6 +209,7 @@ class JobCreationPipeline:
         intake_error_contract: bool = False,
         precreated_run: dict[str, Any] | None = None,
         resource_pins_hash: str = "",
+        created_by: str = "",
     ) -> tuple[dict[str, Any], list[str]]:
         """create_run → create_jobs_bulk → #501 compensation → notify.
 
@@ -224,6 +225,7 @@ class JobCreationPipeline:
             source_payload,
             workspace_id=workspace_id,
             frozen_pins={"node_code_versions": node_code_versions},
+            created_by=created_by,
         )
         try:
             # notify deliberately stays OUTSIDE the insert (below): a notify

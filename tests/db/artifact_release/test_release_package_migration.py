@@ -66,7 +66,7 @@ def _intent(job_db, workspace_id: str = "release-db") -> tuple[dict, dict, dict]
 
 
 def test_fresh_v109_schema_and_legacy_rows_have_no_synthetic_content(job_db) -> None:
-    assert SCHEMA_VERSION == 111
+    assert SCHEMA_VERSION >= 109
     job_db.create_workspace("release-legacy-db")
     legacy_id = job_db.insert_workspace_package(
         "release-legacy-db", "packages/workspace-release-legacy-db/legacy.zip", job_count=2

@@ -173,6 +173,19 @@ def test_loopback_tools_are_async() -> None:
         "get_target_node_logs",
         "read_target_artifact",
         "compare_target_jobs",
+        "get_target_release_manifest",
+        "list_target_release_manifest_revisions",
+        "get_target_release_package",
+        "list_target_release_package_jobs",
+        "list_target_release_package_items",
+        "preview_target_run_expansion",
+        "get_target_job_input_sources",
+        "request_release_manifest_update",
+        "request_release_package_create",
+        "request_package_share",
+        "request_run_create",
+        "request_run_expansion_resume",
+        "get_target_action_request",
     ):
         assert inspect.iscoroutinefunction(tools[name].fn), name
     # The local-only playbook tools never block, so they stay sync.
@@ -571,7 +584,7 @@ def test_static_config_without_session_skips_session_tools() -> None:
     # "unavailable"); the callable-resolver HTTP transport keeps them.
     server = create_mcp_server(_CONFIG)
     tools = server._tool_manager._tools  # pinned mcp==1.30 internals
-    assert len(tools) == 39
+    assert len(tools) == 52
     assert "get_studio_context" not in tools
     assert "get_job_context" not in tools
 
@@ -579,7 +592,7 @@ def test_static_config_without_session_skips_session_tools() -> None:
         McpServerConfig(api_base="http://backend.test:9000", token="t", session_id="sess-1")
     )
     bound_tools = bound._tool_manager._tools
-    assert len(bound_tools) == 41
+    assert len(bound_tools) == 54
 
 
 def test_listing_has_no_output_schema_and_slim_input_schema() -> None:

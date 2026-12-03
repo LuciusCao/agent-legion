@@ -25,17 +25,14 @@ from server.app.services.job_artifact_objects import JobArtifactObjectStore
 from server.app.services.job_artifact_row_prefix import refuse_row_outside_job_prefix
 from server.app.services.job_creation_pipeline import JobCreationPipeline
 from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
-from server.app.services.materials import MaterialStorageUnavailableError
-from server.app.services.run_expansion_share import (
-    RUN_ITEMS_MAX_BYTES,
-    load_share_context,
-)
+from server.app.services.run_expansion_share import RUN_ITEMS_MAX_BYTES
 from server.app.services.run_expansion_share import (
     parse_json_strict as _parse_json,
 )
 from server.app.services.run_expansion_share import (
     share_context_spec as _share_context_spec,
 )
+from server.app.services.run_expansion_submission import ITEMS_SOURCE_KIND
 from server.app.services.run_item_client_token import scoped_entity_id
 from server.app.services.run_item_params import canonical_item_params, validate_item_params
 from server.app.services.run_item_resolution import resolve_run_items
@@ -48,7 +45,6 @@ from server.app.workflows.start_run_expansion import expansion_item_title, publi
 if TYPE_CHECKING:
     from server.app.services.run_service import RunService
 
-ITEMS_SOURCE_KIND = "items"
 RUN_ITEMS_FORMAT = "agent-legion-run-items-v1"
 MAX_EXPANSION_ITEMS = 30000
 _WAITING_JOB_STATUSES = {"created", "queued", "running", "paused", "pending"}
@@ -138,6 +134,19 @@ class RunExpansionService:
     def enabled(self) -> bool:
         return self.materials_service is not None and self.materials_service.storage is not None
 
+    def prepare_accept(
+        self,
+        workspace_id: str,
+        *,
+        workflow_key: str,
+        prepared: tuple[dict[str, Any], dict[str, Any], Any, list[dict[str, Any]]],
+    ) -> dict[str, Any]:
+        from server.app.services.run_expansion_submission import prepare_expansion_accept
+
+        return prepare_expansion_accept(
+            self, workspace_id, workflow_key=workflow_key, prepared=prepared
+        )
+
     def accept(
         self,
         workspace_id: str,
@@ -146,36 +155,19 @@ class RunExpansionService:
         items: list[dict[str, Any]],
         created_by: str,
         prepared: tuple[dict[str, Any], dict[str, Any], Any, list[dict[str, Any]]],
+        preparation: dict[str, Any] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        workspace, active_revision, definition, items = prepared
-        start = definition.start_node
-        expansion = start.run_expansion if start is not None else None
-        if expansion is None:
-            raise InvalidOperationError("Workflow does not declare run_expansion")
-        if len(items) != 1 or items[0].get("type") != "material":
-            raise InvalidOperationError(
-                "run_expansion requires exactly one package-share manifest material"
-            )
-        if not self.enabled:
-            raise MaterialStorageUnavailableError(
-                "run_expansion requires configured material object storage"
-            )
-        node_config, node_code_versions = self.pipeline.resolve_node_setup(
-            definition, workspace, workspace_id, workflow_key, allow_shared_resources=True
+        preparation = preparation or self.prepare_accept(
+            workspace_id, workflow_key=workflow_key, prepared=prepared
         )
-        context = load_share_context(
-            self.materials_service,
-            self.sources,
-            workspace_id,
-            str(items[0].get("material_id") or ""),
-        )
-        digest_payload = {
-            "workflow_key": workflow_key,
-            "source_kind": ITEMS_SOURCE_KIND,
-            "items": items,
-            "node_config": node_config,
-            "run_expansion": asdict(expansion),
-        }
+        active_revision = preparation["revision"]
+        definition = preparation["definition"]
+        items = preparation["items"]
+        expansion = preparation["expansion"]
+        node_config = preparation["node_config"]
+        node_code_versions = preparation["node_code_versions"]
+        context = preparation["context"]
+        digest_payload = preparation["digest_payload"]
         run_id = self.batch_queries.accepted_run_id(workspace_id, workflow_key, ITEMS_SOURCE_KIND, digest_payload, declarations_for(definition))  # fmt: skip
         batch = self.job_db.get_run_batch(run_id)
         if batch is not None:
@@ -241,6 +233,7 @@ class RunExpansionService:
                 target_spec=current,
                 items_total=0 if restart else len(current.get("expanded_items") or []),
                 restart_planning=restart,
+                created_by=created_by,
             )
             if reset is not None:
                 batch = reset
@@ -254,6 +247,10 @@ class RunExpansionService:
         if current.get("phase") == "planning":
             self.ensure_planning_job(batch)
             batch = self.job_db.get_run_batch(run_id) or batch
+        self.job_db.assert_studio_agent_async_acceptable(
+            created_by, run_id, json.dumps(current, ensure_ascii=False, sort_keys=True)
+        )
+        self.job_db.record_studio_agent_run_acceptance(created_by, run_id)
         return run, batch
 
     def ensure_planning_job(self, batch: dict[str, Any]) -> str:

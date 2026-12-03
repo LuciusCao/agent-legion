@@ -31,10 +31,8 @@ from .runtime_profile import create_runtime_profile_router
 from .shared_resources import create_shared_resource_share_router, create_shared_resources_router
 from .skill_directories import create_skill_directories_router
 from .skills import create_skills_router
+from .studio_agent_action_requests import mount_studio_agent_target_routers
 from .studio_agent_context import create_studio_agent_context_router
-from .studio_agent_cross_workspace_tools import (
-    create_studio_agent_cross_workspace_tools_router as cw,
-)
 from .studio_agent_job_tools import create_studio_agent_job_tools_router
 from .studio_agent_tokens import create_studio_agent_tokens_router
 from .studio_agent_tools import create_studio_agent_tools_router
@@ -161,9 +159,11 @@ def assemble_router(deps: RouterDeps) -> APIRouter:
     chat_service = deps.studio_chat_service
     secured(create_studio_agent_tools_router(deps.job_db, deps.settings, chat_service))
     secured(
-        create_studio_agent_job_tools_router(deps.job_db, deps.settings, deps.job_artifact_objects)
+        create_studio_agent_job_tools_router(
+            deps.job_db, deps.settings, object_store=deps.job_artifact_objects
+        )
     )
-    router.include_router(cw(deps.job_db, deps.settings, deps.job_artifact_objects))
+    mount_studio_agent_target_routers(router, deps)
     secured(create_studio_agent_context_router(deps.job_db))
     secured(create_studio_agent_tokens_router(deps.job_db))
     if deps.studio_chat_service is not None:
