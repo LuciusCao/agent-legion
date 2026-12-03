@@ -86,6 +86,8 @@ def create_failed_node_runs_router(
         )
         if operation is not None:
             return accepted_202_response(job_db, operation)
+        if not scope and (payload.job_ids or payload.filter is not None):
+            return JobRerunByFailureResponse(results=[])
         results = job_rerun.rerun_by_failure_category(
             workspace_id,
             payload.category,

@@ -41,7 +41,7 @@ def register_shared_tools(mcp: FastMCP, client_factory: ClientFactory) -> None:
             f"/workspaces/{quote(workspace_id, safe='')}/skills-shared"
             + ("?for_edit=true" if output_path is not None else ""),
         )
-        return await local_files.export_response(workspace_id, output_path, response)
+        return await local_files.export_response(workspace_id, output_path, response, client=client)
 
     @mcp.tool(structured_output=False)
     async def save_shared_materials(

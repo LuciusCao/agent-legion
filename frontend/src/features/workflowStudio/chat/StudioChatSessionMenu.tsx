@@ -33,6 +33,7 @@ type Props = {
    * 「将于 N 天后自动清理」。0 / 缺省 = 未配置，不显示任何清理信息。
    * null = 未知（列表响应尚未拿到）：不当作关闭，提示给通用清理警告。 */
   retentionDays?: number | null
+  triggerClassName?: string
 }
 
 type Mode = {
@@ -193,7 +194,7 @@ export function StudioChatSessionMenu(props: Props) {
     <>
       <button
         type="button"
-        className={styles.trigger}
+        className={`${styles.trigger} ${props.triggerClassName ?? ''}`}
         aria-label="选择会话"
         aria-haspopup="dialog"
         aria-expanded={anchor !== null}

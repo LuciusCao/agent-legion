@@ -1,8 +1,10 @@
 """Authenticated HTTP client for the studio-agent tool surface.
 
-One ``call`` per tool endpoint; non-2xx responses come back as
+One ``call`` per backend endpoint; non-2xx responses come back as
 ``HTTP <code>: <body>`` text and network errors as ``request failed: ...``
-instead of raising, so a failed call never crashes the MCP session.
+instead of raising, so a failed call never crashes the MCP session. Tool calls
+use the default ``api_prefix``; the member local-staging guard uses ``/api``
+for its fresh ``/auth/me`` identity check.
 
 The client is fully async (httpx). The in-app HTTP transport executes tools
 on the uvicorn event loop, and the loopback target's sync route handlers run
@@ -55,6 +57,7 @@ class ToolClient:
         body: dict[str, Any] | None = None,
         *,
         timeout: float | None = None,
+        api_prefix: str = _TOOLS_PATH,
     ) -> str:
         try:
             # trust_env=False: the loopback target is this backend itself, so
@@ -65,7 +68,7 @@ class ToolClient:
             ) as http:
                 response = await http.request(
                     method,
-                    f"{self._api_base}{_TOOLS_PATH}{path}",
+                    f"{self._api_base}{api_prefix}{path}",
                     json=body,
                     headers=self._headers,
                 )

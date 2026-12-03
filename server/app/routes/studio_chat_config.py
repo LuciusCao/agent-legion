@@ -4,15 +4,15 @@ Split from studio_chat.py (file budget); create_studio_chat_router mounts it.
 Two independent layers live side by side here — the platform-side allow-all
 permission switch (studio policy, enforced by the backend) and the agent-side
 mode / config option switches (ACP protocol, agent self-restraint); neither
-setting rewrites the other. All three live on the guarded surface
-(reject_studio_agent_scope, STUDIO-AGENT-001): a scoped token must not
-self-approve its own permissions nor steer its own model/thinking level.
+setting rewrites the other. All three live on the admin-only guarded surface
+(reject_studio_agent_scope + require_admin): a scoped token or workspace member
+must not self-approve permissions nor steer the agent's execution controls.
 """
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from server.app.auth.dependencies import reject_studio_agent_scope
+from server.app.auth.dependencies import reject_studio_agent_scope, require_admin
 from server.app.routes.studio_chat_contracts import (
     StudioChatSessionRecord,
     StudioChatSessionResponse,
@@ -47,7 +47,7 @@ class StudioChatSetConfigOptionRequest(BaseModel):
 
 
 def create_studio_chat_config_router(service: StudioChatService) -> APIRouter:
-    router = APIRouter(dependencies=[Depends(reject_studio_agent_scope)])
+    router = APIRouter(dependencies=[Depends(reject_studio_agent_scope), Depends(require_admin)])
 
     def _session_response(session: dict) -> StudioChatSessionResponse:
         return StudioChatSessionResponse(session=StudioChatSessionRecord.model_validate(session))

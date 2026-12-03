@@ -13,7 +13,8 @@ import { NonUploadableNotice } from '../components/job/NonUploadableNotice'
 import { useJobDetail } from './jobDetail/useJobDetail'
 import { useJobDetailActions } from './jobDetail/useJobDetailActions'
 import { useJobInspectDock } from './jobDetail/useJobInspectDock'
-import { EntityPanel } from './jobDetail/EntityPanel'
+import { JobDetailEntityPanel } from './jobDetail/JobDetailEntityPanel'
+import { SharedResourceUsageList } from '../features/sharedResources/SharedResourceUsage'
 
 export default function JobDetailPage() {
   const { workspaceId, jobId } = useParams<{
@@ -128,10 +129,14 @@ export default function JobDetailPage() {
         />
       )}
 
+      {detail?.shared_resources && (
+        <SharedResourceUsageList resources={detail.shared_resources} />
+      )}
+
       <div className={styles.columns}>
         <div className={styles.left}>
           {jobId && (
-            <EntityPanel
+            <JobDetailEntityPanel
               detail={detail}
               jobId={jobId}
               workspaceId={workspaceId}

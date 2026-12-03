@@ -4,7 +4,11 @@ import { useStudioChat } from './useStudioChat'
 import { useStudioContextSync } from './useStudioContextSync'
 import { useStudioDraftSync } from './useStudioDraftSync'
 import { useStudioChatSessionManage } from './useStudioChatSessionManage'
-import { StudioChatView } from './StudioChatView'
+import { StudioChatWorkspaceView } from './StudioChatWorkspaceView'
+import {
+  StudioWorkspaceAccessProvider,
+  useStudioWorkspaceAccess,
+} from './studioWorkspaceAccess'
 import shellStyles from './AgentChatPanel.module.css'
 
 type Props = {
@@ -12,31 +16,44 @@ type Props = {
   onSelectNode?: (nodeKey: string) => void
   selectedNodeKey?: string | null
   definitionYaml?: string | null
+  memberMode?: boolean
 }
 
-/** Studio 右半的 Agent 对话面板（一等公民分栏，不再是 tab）。agent 只能产草稿，
- * 发布永远由人确认（权限提示条常驻）。外壳复用 AgentChatPanel 骨架（#695）。 */
 export function StudioChatPanel(props: Props) {
   const workspaceId = useSettingStore((s) => s.workspaceId) ?? undefined
+  const defer = !props.memberMode
+  if (!workspaceId) {
+    return <div className={shellStyles.emptyState}>未选择 workspace</div>
+  }
+  return (
+    <StudioWorkspaceAccessProvider workspaceId={workspaceId} defer={defer}>
+      <StudioChatPanelBody {...props} workspaceId={workspaceId} />
+    </StudioWorkspaceAccessProvider>
+  )
+}
+
+function StudioChatPanelBody(props: Props & { workspaceId: string }) {
+  const { workspaceId } = props
+  const access = useStudioWorkspaceAccess()
   const chat = useStudioChat(workspaceId)
   const manage = useStudioChatSessionManage(workspaceId, chat.selectSession)
-  const sessionId = chat.activeSessionId
-  useStudioContextSync(workspaceId, sessionId, props.selectedNodeKey ?? null)
-  useStudioDraftSync(workspaceId, sessionId, props.definitionYaml ?? null)
+  useStudioContextSync(
+    props.memberMode ? undefined : workspaceId,
+    chat.activeSessionId,
+    props.selectedNodeKey ?? null
+  )
+  useStudioDraftSync(
+    props.memberMode ? undefined : workspaceId,
+    chat.activeSessionId,
+    props.definitionYaml ?? null
+  )
   const [chosenAgentId, setChosenAgentId] = useState('')
-  // 渲染期校验存在性（#797 复审批次 P3，与 CustomizePreviewDock 同款）：
-  // 跨 workspace 路由复用组件时残留的 agent id 若不在当前列表即回落默认
-  // （key={workspaceId} 重挂之外的双保险），否则「＋ 新对话」会拿旧
-  // workspace 的 agent id 请求新 workspace。
   const selectedAgentId =
     chosenAgentId !== '' &&
     chat.agents.some((agent) => agent.id === chosenAgentId)
       ? chosenAgentId
       : (chat.agents[0]?.id ?? '')
 
-  if (!workspaceId) {
-    return <div className={shellStyles.emptyState}>未选择 workspace</div>
-  }
   if (chat.agentsError) {
     return (
       <div className={shellStyles.emptyState}>
@@ -53,7 +70,7 @@ export function StudioChatPanel(props: Props) {
   }
 
   return (
-    <StudioChatView
+    <StudioChatWorkspaceView
       chat={chat}
       manage={manage}
       workspaceId={workspaceId}
@@ -61,6 +78,8 @@ export function StudioChatPanel(props: Props) {
       onSelectAgent={setChosenAgentId}
       onApplyWorkflowDraft={props.onApplyWorkflowDraft}
       onSelectNode={props.onSelectNode}
+      memberMode={props.memberMode}
+      readOnly={props.memberMode && access.homeRole === 'viewer'}
     />
   )
 }
