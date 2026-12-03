@@ -33,6 +33,7 @@ export async function createReleasePackage(
     workspaceId,
     target,
     manifestHash: manifest.manifest_hash,
+    manifestRevision: manifest.revision,
   })
   if (attempt.current?.fingerprint !== fingerprint) {
     attempt.current = {

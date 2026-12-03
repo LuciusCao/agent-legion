@@ -225,8 +225,10 @@ class ReleasePackageIntakeService:
             manifest["revision"] != expected_manifest_revision
             or manifest["manifest_hash"] != expected_manifest_hash
         ):
+            current = dict(manifest)
+            current.pop("optional_artifact_names", None)
             raise ReleasePackageConflictError(
-                "Release manifest revision conflict", current_manifest=manifest
+                "Release manifest revision conflict", current_manifest=current
             )
         return self._insert(
             workspace_id,
@@ -305,9 +307,7 @@ class ReleasePackageIntakeService:
         created_by: str,
         retry_of_package_id: int | None = None,
     ) -> dict[str, Any]:
-        jobs, items, source_jobs, source_artifact_rows = self._freeze_selection(
-            workspace_id, ids, manifest
-        )
+        jobs, items, source_jobs, source_rows = self._freeze_selection(workspace_id, ids, manifest)
         package, created = self.job_db.create_release_package_intent(
             workspace_id=workspace_id,
             idempotency_key=key,
@@ -318,7 +318,7 @@ class ReleasePackageIntakeService:
             created_by=created_by,
             retry_of_package_id=retry_of_package_id,
             source_jobs=source_jobs,
-            source_artifact_rows=source_artifact_rows,
+            source_artifact_rows=source_rows,
         )
         if not created and str(package["request_hash"]) != request_hash:
             raise ReleasePackageConflictError(
