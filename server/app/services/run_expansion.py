@@ -247,6 +247,9 @@ class RunExpansionService:
         if current.get("phase") == "planning":
             self.ensure_planning_job(batch)
             batch = self.job_db.get_run_batch(run_id) or batch
+        self.job_db.assert_studio_agent_async_acceptable(
+            created_by, run_id, json.dumps(current, ensure_ascii=False, sort_keys=True)
+        )
         self.job_db.record_studio_agent_run_acceptance(created_by, run_id)
         return run, batch
 

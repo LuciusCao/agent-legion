@@ -344,3 +344,105 @@ def test_resume_action_requires_atomic_awaiting_to_feeding_transition(client, mo
     assert recovered.status_code == 200, recovered.text
     assert recovered.json()["request"]["result"]["batch_status"] == "pending"
     assert job_db.get_run_batch(run_id)["status"] == "pending"
+
+
+@pytest.mark.parametrize("outcome", ["raise", "miss"])
+def test_completed_depleted_reset_failure_never_confirms(client, monkeypatch, outcome: str) -> None:
+    job_db, settings, _storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    _publish_plain(job_db, ["material"])
+    first = _create(
+        scoped,
+        {"kind": "run_create", "mode": "async", "items": [manifest_item(receipt, jobs)]},
+        f"depleted-first-{outcome}",
+    ).json()["request"]
+    accepted = _confirm(client, first)
+    run_id = accepted.json()["request"]["result"]["run_id"]
+    feeder = RunBatchFeeder(job_db, settings, materials_service=client.app.state.materials_service)
+    assert feeder.consume_once() is True
+    assert job_db.get_run_batch(run_id)["status"] == "completed"
+    with job_db.write() as conn:
+        conn.execute("delete from jobs where run_id=%s", (run_id,))
+    assert job_db.count_jobs_in_run(run_id) == 0
+    assert int(job_db.get_run_batch(run_id)["jobs_created"]) > 0
+    before = _target_effects(job_db)
+    second = _create(
+        scoped,
+        {"kind": "run_create", "mode": "async", "items": [manifest_item(receipt, jobs)]},
+        f"depleted-second-{outcome}",
+    ).json()["request"]
+    original_reset = job_db.reset_run_batch_for_resubmit
+    original_resolve = job_db.resolve_studio_agent_action_request
+
+    if outcome == "raise":
+
+        def fail_reset(*args, **kwargs):
+            raise RuntimeError("depleted reset failed")
+
+        monkeypatch.setattr(job_db, "reset_run_batch_for_resubmit", fail_reset)
+        with pytest.raises(RuntimeError, match="depleted reset failed"):
+            _confirm(client, second)
+    else:
+        monkeypatch.setattr(job_db, "reset_run_batch_for_resubmit", lambda *args: None)
+        rejected = _confirm(client, second)
+        assert rejected.status_code == 409, rejected.text
+    _crash_receipt(job_db, monkeypatch, "depleted recovery crashed")
+    _expire_lease(job_db, second["id"])
+
+    recovered = _confirm(client, second)
+
+    assert recovered.status_code == 409, recovered.text
+    assert job_db.get_studio_agent_action_request(second["id"])["status"] == "confirming"
+    assert job_db.get_run_batch(run_id)["status"] == "completed"
+    assert _acceptance_request_ids(job_db, run_id) == {first["id"]}
+    assert _target_effects(job_db) == before
+    monkeypatch.setattr(job_db, "reset_run_batch_for_resubmit", original_reset)
+    _restore_receipt(job_db, monkeypatch, original_resolve)
+
+
+@pytest.mark.parametrize("terminal", ["failed", "cancelled"])
+def test_competitor_reset_cas_miss_recovers_action(client, monkeypatch, terminal: str) -> None:
+    job_db, _settings, _storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    _publish_plain(job_db, ["material"])
+    first = _create(
+        scoped,
+        {"kind": "run_create", "mode": "async", "items": [manifest_item(receipt, jobs)]},
+        f"competitor-first-{terminal}",
+    ).json()["request"]
+    accepted = _confirm(client, first)
+    run_id = accepted.json()["request"]["result"]["run_id"]
+    if terminal == "failed":
+        job_db.fail_run_batch(run_id, "competitor reset seed")
+    else:
+        job_db.transition_run_batch(
+            run_id, from_statuses=("pending", "running"), to_status="cancelled"
+        )
+    before = _target_effects(job_db)
+    second = _create(
+        scoped,
+        {"kind": "run_create", "mode": "async", "items": [manifest_item(receipt, jobs)]},
+        f"competitor-second-{terminal}",
+    ).json()["request"]
+    original_reset = job_db.reset_run_batch_for_resubmit
+    original_resolve = job_db.resolve_studio_agent_action_request
+
+    def competitor_reset(run_id, target_spec, items_total, created_by=""):
+        assert original_reset(run_id, target_spec, items_total) is not None
+        return original_reset(run_id, target_spec, items_total, created_by)
+
+    monkeypatch.setattr(job_db, "reset_run_batch_for_resubmit", competitor_reset)
+    _crash_receipt(job_db, monkeypatch, "competitor reset receipt crash")
+    with pytest.raises(RuntimeError, match="competitor reset receipt crash"):
+        _confirm(client, second)
+    assert job_db.get_run_batch(run_id)["status"] == "pending"
+    assert job_db.get_studio_agent_action_request(second["id"])["status"] == "confirming"
+    _restore_receipt(job_db, monkeypatch, original_resolve)
+    monkeypatch.setattr(job_db, "reset_run_batch_for_resubmit", original_reset)
+    _expire_lease(job_db, second["id"])
+
+    recovered = _confirm(client, second)
+
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["request"]["result"]["run_id"] == run_id
+    assert recovered.json()["request"]["result"]["batch_status"] == "pending"
+    assert _target_effects(job_db) == before
+    assert _acceptance_request_ids(job_db, run_id) == {first["id"], second["id"]}

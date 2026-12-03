@@ -160,7 +160,6 @@ def accept_async_run(
             prepared=preparation["prepared"],
             preparation=preparation["expansion"],
         )
-    node_code_versions = preparation["node_code_versions"]
     digest_payload = preparation["digest_payload"]
     run, pins_hash = accept_items_run(
         service.job_db,
@@ -170,7 +169,7 @@ def accept_async_run(
         source_kind=ITEMS_SOURCE_KIND,
         digest_payload=digest_payload,
         status="created",
-        node_code_versions=node_code_versions,
+        node_code_versions=preparation["node_code_versions"],
     )
     start_node = definition.start_node
     text_input = start_node.text_input if start_node is not None else None
@@ -178,7 +177,7 @@ def accept_async_run(
         "items": items,
         "workflow_revision_id": str(active_revision["id"]),
         "node_config": preparation["node_config"],
-        "node_code_versions": node_code_versions,
+        "node_code_versions": preparation["node_code_versions"],
         "text_default_filename": text_input.filename if text_input is not None else "",
         **({"resource_pins_hash": pins_hash} if pins_hash else {}),
     }
@@ -199,6 +198,7 @@ def accept_async_run(
     batch = service.job_db.get_run_batch(str(run["id"]))
     if batch is None:
         raise RuntimeError("run batch upsert did not return a row")
+    service.job_db.assert_studio_agent_async_acceptable(created_by, str(run["id"]), json.dumps(target_spec, ensure_ascii=False, sort_keys=True))  # fmt: skip
     return run, batch
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from server.app.jobs.queries import studio_agent_run_acceptances
+from server.app.jobs.queries import studio_agent_async_reset
 from server.app.jobs.queries.run_healing import deterministic_run_id
 from server.app.jobs.queries.shared_resources.run_accept import resolve_current_resource_pins_tx
 from server.app.workflows.shared_resources import resource_freeze_from_run, resource_pins_hash
@@ -142,7 +142,7 @@ class RunExpansionBatchQueries:
                     run_id,
                 ),
             ).fetchone()
-            studio_agent_run_acceptances.record_studio_agent_run_acceptance_tx(conn, created_by, run_id) if row is not None else None  # fmt: skip
+            studio_agent_async_reset.record_studio_agent_async_acceptance_tx(conn, created_by, run_id, spec_json)  # fmt: skip
         return dict(row) if row else None
 
     def set_planning_job(self, run_id: str, planning_job_id: str) -> dict[str, Any] | None:

@@ -1557,6 +1557,7 @@
     "server/app/jobs/queries/shared_resources/source.py": 107,
     "server/app/jobs/queries/status.py": 43,
     "server/app/jobs/queries/studio_agent_action_requests.py": 219,
+    "server/app/jobs/queries/studio_agent_async_reset.py": 48,
     "server/app/jobs/queries/studio_agent_run_acceptances.py": 59,
     "server/app/jobs/queries/studio_agent_workspace_roles.py": 29,
     "server/app/jobs/queries/studio_chat.py": 146,
