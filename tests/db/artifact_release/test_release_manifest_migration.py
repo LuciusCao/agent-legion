@@ -2,12 +2,21 @@ from __future__ import annotations
 
 import hashlib
 import json
+import zipfile
 
 import psycopg
 import pytest
 
 from server.app.db.migrations.release_manifest import migrate_release_manifest
 from server.app.db.schema import SCHEMA_VERSION, init_db
+from server.app.services.job_artifact_objects import JobArtifactObjectStore
+from server.app.services.workspace_package_create import create_workspace_package
+from tests.fakes.storage import FakeObjectStorage
+from tests.services.artifact_release.release_package_helpers import (
+    create_job,
+    make_service,
+    put_artifact,
+)
 
 _BASE_NAMES = ["metadata.json", "report.md", "result.json"]
 _ALIAS_OUTPUTS = [
@@ -95,6 +104,7 @@ def test_fresh_schema_registers_release_manifest(job_db) -> None:
         "workspace_id",
         "revision",
         "artifact_names_json",
+        "optional_artifact_names_json",
         "manifest_hash",
         "created_by",
         "created_at",
@@ -130,7 +140,12 @@ def test_v107_upgrade_backfills_the_frozen_active_scope_once(job_db) -> None:
         assert json.loads(rows[0]["artifact_names_json"]) == _EXPECTED_CANONICAL_NAMES
         assert rows[0]["artifact_names_json"] == expected_document
         assert rows[0]["manifest_hash"] == expected_hash
+        assert json.loads(rows[0]["optional_artifact_names_json"]) == [
+            "metadata.json",
+            "report.md",
+        ]
         assert json.loads(rows[1]["artifact_names_json"]) == _BASE_NAMES
+        assert json.loads(rows[1]["optional_artifact_names_json"]) == _BASE_NAMES
         assert all(row["revision"] == 1 for row in rows)
         assert all(row["created_by"] == "schema-v108-backfill" for row in rows)
         before = rows[0]
@@ -212,3 +227,110 @@ def test_history_rejects_mutation_but_allows_workspace_cascade(job_db) -> None:
         conn.execute("delete from workspaces where id='immutable-ws'")
     with job_db.read() as conn:
         assert _rows(conn) == []
+
+
+@pytest.mark.fresh_schema
+def test_pre_v108_upgrade_preserves_per_job_optional_generic_files(job_db, settings) -> None:
+    workspace = "legacy-generic-upgrade"
+    storage = FakeObjectStorage()
+    object_store = JobArtifactObjectStore(job_db, storage)
+    with job_db.write() as conn:
+        _rewind_v108(conn)
+        conn.execute("insert into workspaces(id, name) values (%s, 'Legacy')", (workspace,))
+        _insert_revision(conn, workspace, "legacy-active", "active", _definition(["output.json"]))
+
+    all_missing = create_job(job_db, workspace, "all-missing", outputs=["output.json"])
+    partial = create_job(job_db, workspace, "partial", outputs=["output.json"])
+    for job, payload in ((all_missing, b"first"), (partial, b"second")):
+        put_artifact(job_db, storage, job, payload, name="output.json")
+    put_artifact(job_db, storage, partial, b"report", name="report.md")
+
+    names = sorted(_BASE_NAMES + ["output.json"])
+    legacy_path, legacy_count = create_workspace_package(
+        [all_missing, partial],
+        settings.packages_dir / "legacy",
+        settings.jobs_dir,
+        artifact_names=names,
+        object_store=object_store,
+    )
+    assert legacy_count == 2
+    with zipfile.ZipFile(legacy_path) as archive:
+        assert set(archive.namelist()) == {
+            "manifest.json",
+            f"{all_missing['id']}/output.json",
+            f"{partial['id']}/output.json",
+            f"{partial['id']}/report.md",
+        }
+
+    init_db(job_db.dsn_identity)
+    with job_db.read() as conn:
+        manifest = conn.execute(
+            "select * from workspace_release_manifests where workspace_id=%s", (workspace,)
+        ).fetchone()
+    service = make_service(job_db, settings, storage)
+    result = service.package(
+        workspace,
+        [all_missing["id"], partial["id"]],
+        expected_manifest_revision=1,
+        expected_manifest_hash=manifest["manifest_hash"],
+        idempotency_key="legacy-generic-upgrade",
+    )
+
+    assert [job["reason_code"] for job in result["results"]] == [None, None]
+    assert [job["status"] for job in result["results"]] == ["succeeded", "succeeded"]
+    assert result["package_status"] == "ready"
+    items = job_db.list_release_package_items(result["package_id"])
+    assert {(item["job_id"], item["artifact_name"]) for item in items} == {
+        (all_missing["id"], "output.json"),
+        (partial["id"], "output.json"),
+        (partial["id"], "report.md"),
+    }
+    package = job_db.get_workspace_package(workspace, result["package_id"])
+    assert package["release_manifest_id"] == manifest["id"]
+    assert package["release_manifest_revision"] == 1
+    assert package["release_manifest_hash"] == manifest["manifest_hash"]
+    assert json.loads(manifest["optional_artifact_names_json"]) == _BASE_NAMES
+
+    with job_db.write() as conn:
+        migrate_release_manifest(conn)
+    init_db(job_db.dsn_identity)
+    with job_db.read() as conn:
+        replayed = conn.execute(
+            "select * from workspace_release_manifests where workspace_id=%s", (workspace,)
+        ).fetchone()
+    assert replayed == manifest
+
+
+@pytest.mark.fresh_schema
+def test_pre_v108_active_generic_output_remains_required(job_db, settings) -> None:
+    workspace = "legacy-explicit-generic"
+    storage = FakeObjectStorage()
+    with job_db.write() as conn:
+        _rewind_v108(conn)
+        conn.execute("insert into workspaces(id, name) values (%s, 'Legacy')", (workspace,))
+        _insert_revision(
+            conn,
+            workspace,
+            "legacy-active",
+            "active",
+            _definition(["output.json", "./result.json"]),
+        )
+    job = create_job(job_db, workspace, "missing-explicit", outputs=["output.json"])
+    put_artifact(job_db, storage, job, b"custom", name="output.json")
+
+    init_db(job_db.dsn_identity)
+    with job_db.read() as conn:
+        manifest = conn.execute(
+            "select * from workspace_release_manifests where workspace_id=%s", (workspace,)
+        ).fetchone()
+    assert json.loads(manifest["optional_artifact_names_json"]) == [
+        "metadata.json",
+        "report.md",
+    ]
+
+    result = make_service(job_db, settings, storage).package(workspace, [job["id"]])
+
+    assert result["package_status"] == "failed"
+    assert result["results"][0]["reason_code"] == "artifact_missing"
+    assert "result.json" in result["results"][0]["message"]
+    assert job_db.list_release_package_items(result["package_id"]) == []

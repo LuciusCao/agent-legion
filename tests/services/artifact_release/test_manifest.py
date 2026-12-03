@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -74,6 +75,46 @@ def test_empty_manifest_add_remove_and_history(service) -> None:
         == second
     )
     assert len(service.list_revisions("release-service")) == 2
+
+
+def test_explicit_resave_of_backfilled_scope_makes_every_name_required(service, job_db) -> None:
+    names = ["metadata.json", "output.json", "report.md", "result.json"]
+    document = json.dumps(names, separators=(",", ":"))
+    with job_db.write() as conn:
+        conn.execute(
+            "insert into workspace_release_manifests("
+            "id, workspace_id, revision, artifact_names_json, optional_artifact_names_json,"
+            " manifest_hash, created_by) values ("
+            "'backfilled', 'release-service', 1, %s, %s, %s, 'schema-v108-backfill')",
+            (
+                document,
+                json.dumps(["metadata.json", "report.md", "result.json"], separators=(",", ":")),
+                release_manifest_hash(names),
+            ),
+        )
+
+    explicit = service.update(
+        "release-service", artifact_names=names, expected_revision=1, created_by="editor"
+    )
+
+    assert explicit["revision"] == 2
+    assert explicit["artifact_names"] == names
+    assert explicit["manifest_hash"] == release_manifest_hash(names)
+    assert (
+        service.update(
+            "release-service", artifact_names=names, expected_revision=2, created_by="editor"
+        )
+        == explicit
+    )
+    with job_db.read() as conn:
+        rows = conn.execute(
+            "select revision, optional_artifact_names_json from workspace_release_manifests"
+            " where workspace_id='release-service' order by revision"
+        ).fetchall()
+    assert [(row["revision"], row["optional_artifact_names_json"]) for row in rows] == [
+        (1, '["metadata.json","report.md","result.json"]'),
+        (2, "[]"),
+    ]
 
 
 def test_stale_expected_revision_returns_current_without_appending(service) -> None:

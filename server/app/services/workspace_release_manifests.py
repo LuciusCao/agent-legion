@@ -1,4 +1,4 @@
-"""Workspace release manifest reads and append-only revision updates (#120)."""
+"""Workspace release manifest reads, updates and optional-provenance validation (#120)."""
 
 from __future__ import annotations
 
@@ -12,6 +12,18 @@ from server.app.jobs.queries.workspace_release_manifests import (
 )
 from server.app.services.job_artifact_names import canonical_downloadable_artifact_names
 from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
+from server.app.services.workspace_package_create import WORKSPACE_PACKAGE_FILES
+
+
+def release_manifest_optional_names(row: dict[str, Any]) -> frozenset[str]:
+    value = json.loads(str(row["optional_artifact_names_json"]))
+    if not isinstance(value, list) or any(not isinstance(name, str) for name in value):
+        raise InvalidOperationError("Release manifest optional artifacts are invalid")
+    names = frozenset(value)
+    required = frozenset(json.loads(str(row["artifact_names_json"])))
+    if value != sorted(names) or names - frozenset(WORKSPACE_PACKAGE_FILES) or names - required:
+        raise InvalidOperationError("Release manifest optional artifacts are invalid")
+    return names
 
 
 class WorkspaceReleaseManifestConflictError(ConflictError):

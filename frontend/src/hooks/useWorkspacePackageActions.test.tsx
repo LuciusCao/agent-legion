@@ -71,6 +71,36 @@ describe('useWorkspacePackageActions', () => {
     })
   })
 
+  it('uses a new failed-attempt key when the manifest revision advances with the same hash', async () => {
+    vi.mocked(fetchWorkspaceReleaseManifest)
+      .mockResolvedValueOnce(
+        makeReleaseManifest({ workspace_id: 'ws1', revision: 3 })
+      )
+      .mockResolvedValueOnce(
+        makeReleaseManifest({ workspace_id: 'ws1', revision: 4 })
+      )
+    vi.mocked(packageJobs)
+      .mockRejectedValueOnce(new Error('connection lost'))
+      .mockResolvedValueOnce(success)
+    const { result } = renderHook(() => useWorkspacePackageActions('ws1'))
+
+    await expect(result.current.handlePackage()).rejects.toThrow(
+      'connection lost'
+    )
+    await act(async () => {
+      await result.current.handlePackage()
+    })
+
+    const firstKey = vi.mocked(packageJobs).mock.calls[0][2]?.idempotencyKey
+    expect(vi.mocked(packageJobs).mock.calls[1][2]?.idempotencyKey).not.toBe(
+      firstKey
+    )
+    expect(vi.mocked(packageJobs).mock.calls[1][2]).toMatchObject({
+      expectedReleaseManifestHash: '0'.repeat(64),
+      expectedReleaseManifestRevision: 4,
+    })
+  })
+
   it('fails closed when the current release manifest cannot be read', async () => {
     vi.mocked(fetchWorkspaceReleaseManifest).mockRejectedValue(
       Object.assign(new Error('denied'), { status: 403 })

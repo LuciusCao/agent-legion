@@ -1,4 +1,8 @@
-"""Acceptance-time frozen selection for immutable release packages (#120)."""
+"""Acceptance-time frozen selection for immutable release packages (#120).
+
+Only genuinely absent v108-auto optional generic sources may skip. Registered
+but unreadable or unverifiable sources and every required name stay fail-closed.
+"""
 
 from __future__ import annotations
 
@@ -25,6 +29,7 @@ from server.app.services.job_selection_resolver import (
     resolve_batch_selection,
 )
 from server.app.services.workspace_package_create import WORKSPACE_PACKAGE_FILES
+from server.app.services.workspace_release_manifests import release_manifest_optional_names
 from server.app.storage_paths import resolve_job_dir
 
 
@@ -145,6 +150,7 @@ class ReleasePackageIntakeService:
             "id": str(row["id"]),
             "revision": int(row["revision"]),
             "artifact_names": json.loads(str(row["artifact_names_json"])),
+            "optional_artifact_names": release_manifest_optional_names(row),
             "manifest_hash": str(row["manifest_hash"]),
         }
 
@@ -219,8 +225,10 @@ class ReleasePackageIntakeService:
             manifest["revision"] != expected_manifest_revision
             or manifest["manifest_hash"] != expected_manifest_hash
         ):
+            current = dict(manifest)
+            current.pop("optional_artifact_names", None)
             raise ReleasePackageConflictError(
-                "Release manifest revision conflict", current_manifest=manifest
+                "Release manifest revision conflict", current_manifest=current
             )
         return self._insert(
             workspace_id,
@@ -274,6 +282,10 @@ class ReleasePackageIntakeService:
             "artifact_names": json.loads(str(source["release_manifest_json"])),
             "manifest_hash": str(source["release_manifest_hash"]),
         }
+        if manifest["id"]:
+            if (frozen := self._manifests.get_revision(workspace_id, source)) is None:
+                raise ReleasePackageConflictError("Release manifest identity is inconsistent")
+            manifest["optional_artifact_names"] = release_manifest_optional_names(frozen)
         return self._insert(
             workspace_id,
             ids=ids,
@@ -295,9 +307,7 @@ class ReleasePackageIntakeService:
         created_by: str,
         retry_of_package_id: int | None = None,
     ) -> dict[str, Any]:
-        jobs, items, source_jobs, source_artifact_rows = self._freeze_selection(
-            workspace_id, ids, manifest["artifact_names"]
-        )
+        jobs, items, source_jobs, source_rows = self._freeze_selection(workspace_id, ids, manifest)
         package, created = self.job_db.create_release_package_intent(
             workspace_id=workspace_id,
             idempotency_key=key,
@@ -308,7 +318,7 @@ class ReleasePackageIntakeService:
             created_by=created_by,
             retry_of_package_id=retry_of_package_id,
             source_jobs=source_jobs,
-            source_artifact_rows=source_artifact_rows,
+            source_artifact_rows=source_rows,
         )
         if not created and str(package["request_hash"]) != request_hash:
             raise ReleasePackageConflictError(
@@ -320,8 +330,10 @@ class ReleasePackageIntakeService:
         return {"package": package, "created": True, "job_ids": ids}
 
     def _freeze_selection(
-        self, workspace_id: str, ids: list[str], names: list[str]
+        self, workspace_id: str, ids: list[str], manifest: dict[str, Any]
     ) -> tuple[list[dict[str, Any]], ...]:
+        names = manifest["artifact_names"]
+        optional_names = frozenset(manifest.get("optional_artifact_names", []))
         source_job_rows = self.job_db.list_jobs_by_ids(workspace_id, ids)
         source_jobs = {str(job["id"]): job for job in source_job_rows}
         artifact_rows: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(
@@ -349,7 +361,7 @@ class ReleasePackageIntakeService:
             job = _job_record(source, seq, job_id)
             try:
                 job_items, failure = self._freeze_job_items(
-                    job, artifact_rows.get(job_id, {}), names
+                    job, artifact_rows.get(job_id, {}), names, optional_names
                 )
             except ReleasePackageIntakeError as exc:
                 job_items, failure = [], (exc.reason_code, str(exc))
@@ -403,6 +415,7 @@ class ReleasePackageIntakeService:
         job: dict[str, Any],
         rows: dict[str, list[dict[str, Any]]],
         names: list[str],
+        optional_names: frozenset[str],
     ) -> tuple[list[dict[str, Any]], tuple[str, str] | None]:
         node_names = _node_names(job["workflow_snapshot_json"])
         items: list[dict[str, Any]] = []
@@ -424,45 +437,39 @@ class ReleasePackageIntakeService:
                 row = matches[0]
                 storage_key = str(row["storage_key"])
                 source_size, source_hash = self._remote_identity(row)
-                items.append(
-                    self._item(
-                        job,
-                        name=name,
-                        node_key=str(row["node_key"]),
-                        version=_artifact_version(storage_key),
-                        storage_key=storage_key,
-                        source_size=source_size,
-                        source_hash=source_hash,
-                    )
-                )
-                continue
-            if node_candidates or name in WORKSPACE_PACKAGE_FILES:
+                node_key = str(row["node_key"])
+                version = _artifact_version(storage_key)
+            elif node_candidates or name in WORKSPACE_PACKAGE_FILES:
                 try:
                     with _open_local_artifact(
                         job["job_snapshot"], self.settings.jobs_dir, name
                     ) as stream:
-                        size, content_hash = _hash_stream(stream)
+                        source_size, source_hash = _hash_stream(stream)
                 except FileNotFoundError:
-                    missing.append(name)
+                    if name not in optional_names:
+                        missing.append(name)
                     continue
-                items.append(
-                    self._item(
-                        job,
-                        name=name,
-                        node_key=node_candidates[0] if node_candidates else "",
-                        version="",
-                        storage_key="",
-                        source_size=size,
-                        source_hash=content_hash,
-                    )
-                )
+                node_key = node_candidates[0] if node_candidates else ""
+                version = storage_key = ""
             elif job["workflow_snapshot_json"]:
                 missing.append(name)
+                continue
             else:
                 return [], (
                     "workflow_revision_unavailable",
                     f"Frozen workflow revision cannot resolve local artifact {name!r}",
                 )
+            items.append(
+                self._item(
+                    job,
+                    name=name,
+                    node_key=node_key,
+                    version=version,
+                    storage_key=storage_key,
+                    source_size=source_size,
+                    source_hash=source_hash,
+                )
+            )
         if missing:
             return [], ("artifact_missing", "Required artifacts are missing: " + ", ".join(missing))
         return items, None

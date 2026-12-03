@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from server.app.jobs.queries.workspace_release_manifests import release_manifest_hash
 from tests.fakes.storage import FakeObjectStorage
 from tests.services.artifact_release.release_package_helpers import (
     _completion_failure_setup,
@@ -165,6 +166,55 @@ def test_release_package_retry_is_new_immutable_package_and_idempotent(client_fa
         assert detail["retry_of_package_id"] == original_id
         conflict = client.post(retry_url, json={"idempotency_key": "retry-1", "unexpected": 1})
         assert conflict.status_code == 422
+
+
+@pytest.mark.parametrize("optional", [False, True], ids=["required-only", "with-optional"])
+def test_release_package_manifest_conflict_is_json_without_internal_optional(
+    client_factory, optional: bool
+) -> None:
+    with client_factory(fresh=True) as client:
+        workspace = "release-conflict-optional" if optional else "release-conflict-required"
+        _workspace(client, workspace)
+        client.app.state.job_artifact_objects.storage = FakeObjectStorage()
+        job_db = client.app.state.job_db
+        job = create_job(job_db, workspace, "job", outputs=["output.json"])
+        names = ["output.json", "result.json"]
+        if optional:
+            document = json.dumps(names, separators=(",", ":"))
+            manifest = {
+                "revision": 1,
+                "artifact_names": names,
+                "manifest_hash": release_manifest_hash(names),
+            }
+            with job_db.write() as conn:
+                conn.execute(
+                    "insert into workspace_release_manifests("
+                    "id, workspace_id, revision, artifact_names_json,"
+                    " optional_artifact_names_json, manifest_hash, created_by) values ("
+                    "'backfilled', %s, 1, %s, '[\"result.json\"]', %s, 'schema-v108-backfill')",
+                    (workspace, document, manifest["manifest_hash"]),
+                )
+        else:
+            manifest = set_manifest(job_db, workspace, names)
+
+        response = client.post(
+            f"/api/workspaces/{workspace}/jobs/package",
+            json={
+                "job_ids": [job["id"]],
+                "idempotency_key": "stale-manifest",
+                "expected_release_manifest_revision": 0,
+                "expected_release_manifest_hash": manifest["manifest_hash"],
+            },
+        )
+
+        assert response.status_code == 409, response.text
+        detail = response.json()["detail"]
+        assert detail["message"] == "Release manifest revision conflict"
+        current = detail["current_manifest"]
+        assert current["revision"] == manifest["revision"]
+        assert current["artifact_names"] == names
+        assert current["manifest_hash"] == manifest["manifest_hash"]
+        assert set(current) == {"id", "revision", "artifact_names", "manifest_hash"}
 
 
 def test_release_package_api_requires_authentication(anon_client) -> None:
