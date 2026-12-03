@@ -70,5 +70,28 @@ AGENT_LEGION_MCP_TOOL_NAMES: frozenset[str] = frozenset(
         "read_artifact",
         "list_jobs",
         "compare_jobs",
+        # cross_workspace_tools.py + cross_workspace_action_tools.py: explicit
+        # target discovery/reads and pending requests; confirmation is full-session.
+        "list_accessible_workspaces",
+        "get_target_active_workflow",
+        "get_target_node_code",
+        "list_target_jobs",
+        "get_target_job_detail",
+        "get_target_node_logs",
+        "read_target_artifact",
+        "compare_target_jobs",
+        "get_target_release_manifest",
+        "list_target_release_manifest_revisions",
+        "get_target_release_package",
+        "list_target_release_package_jobs",
+        "list_target_release_package_items",
+        "preview_target_run_expansion",
+        "get_target_job_input_sources",
+        "request_release_manifest_update",
+        "request_release_package_create",
+        "request_package_share",
+        "request_run_create",
+        "request_run_expansion_resume",
+        "get_target_action_request",
     }
 )

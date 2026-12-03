@@ -39,7 +39,7 @@ from fastapi.routing import APIRoute
 API_SCOPE_INTAKE_TAG = "api-scope-intake"
 
 # 唯一权威常量（#678 tool_names.py 形态）：按注册站点分组登记路由名。
-# runs.py：提交 + run 状态两读 + #1117 异步模式的 pause/resume/cancel
+# runs.py：提交 + run 状态两读 + #1565 展开预览/lineage 只读 + #1117 异步模式的 pause/resume/cancel
 # （effecting 面都经 require_workspace_api_intake 把关）。run_batches.py
 # （#1157 phase3）：任务中心三视图列表 + 手动归档，机器闭环的收尾臂。
 # jobs.py：jobs 列表。job_list.py：分页
@@ -53,6 +53,9 @@ API_SCOPE_INTAKE_ROUTE_NAMES: frozenset[str] = frozenset(
         "create_run",
         "list_runs",
         "get_run",
+        # #1565：展开预览与通用 lineage 的只读轮询，不增加任何 scoped 写副作用。
+        "preview_run_expansion_items",
+        "get_job_input_sources",
         # #1117：runs 异步模式控制面（暂停/恢复/取消 feeder），机器闭环的
         # 取消臂——与 create_run 同一个 require_workspace_api_intake 守卫。
         "pause_run_batch",

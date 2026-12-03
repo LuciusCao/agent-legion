@@ -37,6 +37,12 @@ describe('runBatchToCard（#1157 phase3）', () => {
   it('maps the feeder states onto card statuses', () => {
     expect(runBatchToCard(batch({ status: 'pending' })).status).toBe('queued')
     expect(runBatchToCard(batch({ status: 'running' })).status).toBe('running')
+    expect(runBatchToCard(batch({ status: 'planning' })).status).toBe(
+      'planning'
+    )
+    expect(
+      runBatchToCard(batch({ status: 'awaiting_confirmation' })).status
+    ).toBe('awaiting')
     expect(runBatchToCard(batch({ status: 'paused' })).status).toBe('paused')
     expect(runBatchToCard(batch({ status: 'cancelled' })).status).toBe(
       'cancelled'

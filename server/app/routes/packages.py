@@ -1,9 +1,9 @@
-from typing import Annotated, Any
+import re
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse
 
-from ..auth.dependencies import reject_studio_agent_scope, require_user
+from ..auth.dependencies import reject_studio_agent_scope
 from ..jobs import JobQueries
 from ..security import validate_package_filename
 from ..services.job_packages import (
@@ -11,16 +11,9 @@ from ..services.job_packages import (
     WorkspacePackageLockedError,
     WorkspacePackageNotFoundError,
 )
-from ..services.job_selection_resolver import EmptyJobSelectionError
 from ..settings import Settings
 from ..storage_paths import ManagedPathError, resolve_data_path, resolve_package_file
-from .job_batch_operations import ACCEPTED_202, async_dispatch_or_none
 from .package_clear_packed import register_clear_packed_route
-from .package_contracts import (
-    WorkspacePackageRequest,
-    WorkspacePackageResponse,
-    WorkspacePackageResultResponse,
-)
 from .package_history_contracts import (
     WorkspacePackageDeleteResponse,
     WorkspacePackageItemResponse,
@@ -28,6 +21,7 @@ from .package_history_contracts import (
     WorkspacePackageUpdate,
     WorkspacePackageUpdateResponse,
 )
+from .release_packages import create_release_packages_router
 
 
 def create_packages_router(
@@ -38,6 +32,7 @@ def create_packages_router(
     if job_packages is None:
         job_packages = JobPackageService(job_db, settings)
     router = APIRouter(tags=["packages"])
+    router.include_router(create_release_packages_router(job_db, settings, job_packages))
 
     @router.get("/workspaces/{workspace_id}/packages", response_model=WorkspacePackagesResponse)
     def list_workspace_packages(workspace_id: str) -> WorkspacePackagesResponse:
@@ -95,43 +90,10 @@ def create_packages_router(
             raise HTTPException(status_code=404, detail="Package not found") from None
         except WorkspacePackageLockedError:
             raise HTTPException(status_code=400, detail="Package is locked") from None
-
         return WorkspacePackageUpdateResponse(
             id=package_id,
             name=body.name if body.name is not None else None,
             locked=body.locked if body.locked is not None else None,
-        )
-
-    @router.post(
-        "/workspaces/{workspace_id}/jobs/package",
-        response_model=WorkspacePackageResponse,
-        responses=ACCEPTED_202,
-        dependencies=[Depends(reject_studio_agent_scope)],
-    )
-    def package_workspace_jobs(
-        workspace_id: str,
-        request: WorkspacePackageRequest,
-        user: Annotated[dict[str, Any], Depends(require_user)],
-    ) -> WorkspacePackageResponse | JSONResponse:
-        # #946: selections above the sync threshold enqueue (202 + handle);
-        # the feeder marks eligibility per chunk and packages once at
-        # completion (the zip lands in the operation's output).
-        ids, accepted = async_dispatch_or_none(job_db, workspace_id, "package", request, {}, user)
-        if accepted is not None:
-            return accepted
-        try:
-            package_result = job_packages.package(workspace_id, ids)
-        except EmptyJobSelectionError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from None
-        return WorkspacePackageResponse(
-            results=[
-                WorkspacePackageResultResponse.model_validate(result)
-                for result in package_result["results"]
-            ],
-            succeeded_count=package_result["succeeded_count"],
-            failed_count=package_result["failed_count"],
-            package_filename=package_result["package_filename"],
-            download_url=package_result["download_url"],
         )
 
     register_clear_packed_route(router, job_db, job_packages)
@@ -142,6 +104,8 @@ def create_packages_router(
         responses={200: {"content": {"application/zip": {}}}},
     )
     def download_workspace_package(workspace_id: str, filename: str) -> FileResponse:
+        if re.fullmatch(r"release-package-\d+\.zip", filename):
+            raise HTTPException(status_code=404, detail="Package not found")
         packages_dir = settings.packages_dir / f"workspace-{workspace_id}"
         try:
             validate_package_filename(filename)

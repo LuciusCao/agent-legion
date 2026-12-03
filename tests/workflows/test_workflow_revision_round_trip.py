@@ -7,7 +7,12 @@ from server.app.workflows.definition import (
     workflow_definition_from_dict,
     workflow_definition_from_mapping,
 )
-from server.app.workflows.revision_format import definition_to_yaml, serialize_definition
+from server.app.workflows.revision_format import (
+    definition_to_yaml,
+    serialize_definition,
+    workflow_definition_to_response_payload,
+)
+from tests.services.run_expansion.helpers import publish_expansion_workflow
 
 
 @pytest.mark.no_db
@@ -119,3 +124,79 @@ def test_capless_code_publish_requires_node_key_code_and_echoes_empty_string(job
     assert yaml.safe_load(definition_to_yaml(definition))["nodes"]["collect"]["capability"] == ""
     versions = codes.list_versions(workspace_id, "capless_round_trip", "collect")
     assert [row["status"] for row in versions] == ["published"]
+
+
+@pytest.mark.no_db
+def test_run_expansion_yaml_and_response_round_trip() -> None:
+    definition = workflow_definition_from_mapping(
+        {
+            "key": "artifact-handoff-target",
+            "label": "Artifact handoff target",
+            "schema_version": 2,
+            "nodes": {
+                "start": {
+                    "type": "start",
+                    "accepted_item_types": ["material"],
+                    "run_expansion": {"node": "prepare", "artifact": "run_items.json"},
+                },
+                "prepare": {
+                    "type": "code",
+                    "outputs": ["run_items.json"],
+                    "config": {"variant_count": 3, "variant_prefix": "variant"},
+                },
+                "consume": {"type": "code", "outputs": ["output.json"]},
+            },
+            "edges": [
+                {"from": "start", "to": "prepare"},
+                {"from": "start", "to": "consume"},
+            ],
+        }
+    )
+
+    published = serialize_definition(definition)
+    restored = workflow_definition_from_dict(json.loads(published))
+    echo = definition_to_yaml(restored)
+    payload = yaml.safe_load(echo)
+    assert payload["nodes"]["start"]["run_expansion"] == {
+        "node": "prepare",
+        "artifact": "run_items.json",
+    }
+    assert "text_input" not in payload["nodes"]["start"]
+    assert serialize_definition(workflow_definition_from_mapping(payload)) == published
+    assert definition_to_yaml(workflow_definition_from_mapping(payload)) == echo
+
+    start = next(
+        node
+        for node in workflow_definition_to_response_payload(restored)["nodes"]
+        if node["key"] == "start"
+    )
+    assert start["text_input"]["run_expansion"] == {
+        "node": "prepare",
+        "artifact": "run_items.json",
+    }
+    assert start["text_input"]["label"] == ""
+    assert start["text_input"]["filename"] == ""
+    assert start["text_input"]["template"] == ""
+
+
+def test_active_revision_exposes_run_expansion_to_the_frontend(client) -> None:
+    workspace_id = "expansion-active-round-trip"
+    response = client.post("/api/workspaces", json={"id": workspace_id, "name": workspace_id})
+    assert response.status_code == 200, response.text
+    publish_expansion_workflow(client.app.state.job_db, workspace_id)
+
+    active = client.get(f"/api/workspaces/{workspace_id}/workflow-revisions/active")
+
+    assert active.status_code == 200, active.text
+    body = active.json()
+    start = next(node for node in body["workflow"]["nodes"] if node["key"] == "start")
+    assert start["text_input"]["run_expansion"] == {
+        "node": "prepare",
+        "artifact": "run_items.json",
+    }
+    yaml_start = yaml.safe_load(body["definition_yaml"])["nodes"]["start"]
+    assert yaml_start["run_expansion"] == {
+        "node": "prepare",
+        "artifact": "run_items.json",
+    }
+    assert "text_input" not in yaml_start

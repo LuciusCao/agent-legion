@@ -5,6 +5,7 @@ import type {
   WorkspacePackageResult,
 } from '../../types/jobTypes'
 import type { BatchOpMaybeAccepted } from '../../api/jobBatchOperationsApi'
+import type { PackageJobsOptions } from '../../api/jobBatchApi'
 export type { UpgradeMode } from '../../types/jobTypes'
 import type { ClearPackedActions } from './actions/clearPackedActions'
 import type { ContinueJobResult, JobSupplementalActions } from './stateTypes'
@@ -112,7 +113,8 @@ export interface JobState
     workspaceId: string
   ) => Promise<BatchOpMaybeAccepted<BatchJobMutationResult>>
   batchPackage: (
-    workspaceId: string
+    workspaceId: string,
+    options?: PackageJobsOptions
   ) => Promise<BatchOpMaybeAccepted<WorkspacePackageResult>>
   batchRunTo: (
     workspaceId: string,

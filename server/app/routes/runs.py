@@ -38,6 +38,7 @@ from server.app.routes.run_contracts import (
     RunDetailResponse,
     RunListResponse,
 )
+from server.app.routes.run_expansion import register_run_expansion_routes
 from server.app.routes.runs_intake import log_api, register_run_batch_controls
 from server.app.services.materials import MaterialStorageUnavailableError
 from server.app.services.run_service import RunService
@@ -89,6 +90,8 @@ def create_runs_router(service: RunService) -> APIRouter:
         except MaterialStorageUnavailableError as exc:
             # text items need the object store (same 503 as the materials API).
             raise HTTPException(status_code=503, detail=str(exc)) from exc
+        if "batch" in result:
+            return JSONResponse(status_code=202, content=RunAcceptedResponse(**result).model_dump())
         log_api(logger, user, "run submitted", workspace_id, result["run"]["id"])
         return RunCreateResponse(**result)
 
@@ -104,6 +107,7 @@ def create_runs_router(service: RunService) -> APIRouter:
     def get_run(workspace_id: str, run_id: str) -> RunDetailResponse:
         return RunDetailResponse(**service.get_run(workspace_id, run_id))
 
+    register_run_expansion_routes(router, service)
     register_run_batch_controls(router, service)
 
     return router
