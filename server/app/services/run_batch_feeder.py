@@ -81,9 +81,7 @@ class RunBatchFeeder:
             return self._consume_chunk(batch)
         except PlanningRetryError as exc:
             message = str(exc)[:1000]
-            self.expansion.batch_queries.release_planning(
-                str(batch["run_id"]), error_message=message
-            )
+            self.expansion.batch_queries.release_planning(batch, error_message=message)
             return False
         except Exception as exc:
             # #204 broad-except audit: batch-level containment, same shape as
@@ -92,17 +90,21 @@ class RunBatchFeeder:
             # the batch bookkeeping itself failing (corrupt target_spec_json,
             # a workflow revision deleted after accept, a DB failure mid
             # status update), or an expansion chunk failing before its cursor
-            # advance so dedup + lineage must be replayed. The claimed batch
-            # must be recorded failed (or
-            # it would be re-claimed forever); if the fail-write itself
-            # raises, that propagates to the background loop's backoff arm
-            # and the row stays claimable for a retry — both correct.
+            # advance so dedup + lineage must be replayed. A current claimed
+            # batch must be recorded failed (or it would be re-claimed forever);
+            # a superseded planning claim instead loses its identity CAS and
+            # leaves the replacement attempt untouched. If the fail-write
+            # itself raises, that propagates to the background loop's backoff
+            # arm and the row stays claimable for a retry — both correct.
             logger.exception("run batch %s failed", batch["run_id"])
             message = str(exc)[:1000]
-            self.job_db.fail_run_batch(str(batch["run_id"]), message)
-            self.job_db.update_intake_run(
-                str(batch["run_id"]), status="failed", error_message=message
-            )
+            if batch.get("_planning_attempt") is not None:
+                self.expansion.batch_queries.fail_planning(batch, error_message=message)
+            else:
+                self.job_db.fail_run_batch(str(batch["run_id"]), message)
+                self.job_db.update_intake_run(
+                    str(batch["run_id"]), status="failed", error_message=message
+                )
         return True
 
     def _consume_chunk(self, batch: dict[str, Any]) -> bool:
@@ -111,14 +113,8 @@ class RunBatchFeeder:
         workspace_id = str(batch["workspace_id"])
         payload = json.loads(str(batch["target_spec_json"]))
         if payload.get("phase") == "planning":
+            batch["_planning_attempt"] = int(payload.get("planning_attempt") or 1)
             result = self.expansion.poll_planning(batch)
-            if result == "completed":
-                self.job_db.update_intake_run(
-                    run_id,
-                    created_count=self.job_db.count_jobs_in_run(run_id),
-                    status="created",
-                    error_message="",
-                )
             return result != "waiting"
         items = payload["expanded_items"] if "expanded_items" in payload else payload["items"]
         start = int(batch["next_index"])

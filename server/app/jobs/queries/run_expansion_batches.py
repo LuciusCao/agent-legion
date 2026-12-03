@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 from server.app.jobs.queries import studio_agent_async_reset
+from server.app.jobs.queries.run_expansion_attempts import RunExpansionAttemptQueries
 from server.app.jobs.queries.run_healing import deterministic_run_id
 from server.app.jobs.queries.shared_resources.run_accept import resolve_current_resource_pins_tx
 from server.app.workflows.shared_resources import resource_freeze_from_run, resource_pins_hash
@@ -16,6 +17,7 @@ class RunExpansionBatchQueries:
 
     def __init__(self, job_db: Any) -> None:
         self._job_db = job_db
+        self.attempts = RunExpansionAttemptQueries(job_db)
 
     def accepted_run_id(
         self,
@@ -145,53 +147,22 @@ class RunExpansionBatchQueries:
             studio_agent_async_reset.record_studio_agent_async_acceptance_tx(conn, created_by, run_id, spec_json)  # fmt: skip
         return dict(row) if row else None
 
-    def set_planning_job(self, run_id: str, planning_job_id: str) -> dict[str, Any] | None:
-        with self._job_db.write() as conn:
-            row = conn.execute(
-                """
-                update run_batches set planning_job_id=%s, updated_at=current_timestamp
-                where run_id=%s and status in ('planning', 'running')
-                  and target_spec_json::jsonb->>'phase'='planning'
-                  and (planning_job_id='' or planning_job_id=%s)
-                returning *
-                """,
-                (planning_job_id, run_id, planning_job_id),
-            ).fetchone()
-        return dict(row) if row else None
+    def set_planning_job(
+        self, batch: dict[str, Any], planning_job_id: str
+    ) -> dict[str, Any] | None:
+        return self.attempts.assign_job(batch, planning_job_id)
 
     def release_planning(
-        self, run_id: str, *, error_message: str = "", backoff_seconds: float = 1.0
+        self, batch: dict[str, Any], *, error_message: str = "", backoff_seconds: float = 1.0
     ) -> dict[str, Any] | None:
-        with self._job_db.write() as conn:
-            row = conn.execute(
-                """
-                update run_batches
-                set status='planning', error_message=%s, updated_at=current_timestamp,
-                    planning_not_before=current_timestamp + (%s * interval '1 second')
-                where run_id=%s and status='running'
-                  and target_spec_json::jsonb->>'phase'='planning'
-                returning *
-                """,
-                (error_message[:1000], backoff_seconds, run_id),
-            ).fetchone()
-        return dict(row) if row else None
+        return self.attempts.release(
+            batch, error_message=error_message, backoff_seconds=backoff_seconds
+        )
+
+    def fail_planning(self, batch: dict[str, Any], *, error_message: str) -> dict[str, Any] | None:
+        return self.attempts.fail(batch, error_message=error_message)
 
     def complete_planning(
-        self, run_id: str, *, target_spec: dict[str, Any], items_total: int
+        self, batch: dict[str, Any], *, target_spec: dict[str, Any], items_total: int
     ) -> dict[str, Any] | None:
-        spec_json = json.dumps(target_spec, ensure_ascii=False, sort_keys=True)
-        with self._job_db.write() as conn:
-            row = conn.execute(
-                """
-                update run_batches
-                set status='awaiting_confirmation', target_spec_json=%s, items_total=%s,
-                    next_index=0, jobs_created=0, chunk_errors_json='[]', error_message='',
-                    planning_not_before=null, resume_status='', finished_at=null,
-                    updated_at=current_timestamp
-                where run_id=%s and status='running'
-                  and target_spec_json::jsonb->>'phase'='planning'
-                returning *
-                """,
-                (spec_json, items_total, run_id),
-            ).fetchone()
-        return dict(row) if row else None
+        return self.attempts.complete(batch, target_spec=target_spec, items_total=items_total)
