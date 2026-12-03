@@ -134,6 +134,7 @@ class StudioAgentActionRequestRecord(_StrictModel):
     confirmed_by: str | None = None
     payload_hash: str = Field(pattern=_SHA256)
     result: StudioAgentActionResult | None = None
+    confirmation_key: str | None = None
     created_at: str | None = None
     expires_at: str
     resolved_at: str | None = None

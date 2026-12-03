@@ -217,7 +217,11 @@ def seed_main_flow_workspace(dsn: str, data_dir: Path) -> str:
 
     manifests = WorkspaceReleaseManifestsService(job_db)
     current_manifest = manifests.get_current(WORKSPACE_ID)
-    if set(current_manifest["artifact_names"]) != {INTAKE_OUTPUT, DRAFT_OUTPUT, PUBLISH_OUTPUT}:
+    if set(current_manifest["artifact_names"]) != {
+        INTAKE_OUTPUT,
+        DRAFT_OUTPUT,
+        PUBLISH_OUTPUT,
+    }:
         manifests.update(
             WORKSPACE_ID,
             artifact_names=[INTAKE_OUTPUT, DRAFT_OUTPUT, PUBLISH_OUTPUT],

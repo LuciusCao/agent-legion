@@ -193,7 +193,9 @@ def seed_expansion_environment(
         "source_job_ids": source_jobs,
         "package_id": package_id,
         "share_id": share["id"],
+        "manifest_material_id": share["manifest_material_id"],
         "resource_id": resource["id"],
         "run_id": run_id,
         "items_total": detail["batch"]["items_total"],
+        "viewer_user_id": viewer["id"],
     }

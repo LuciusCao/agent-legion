@@ -78,7 +78,7 @@ describe('WorkspaceRunDialog expansion flow', () => {
     })
     mockSettings.mockReturnValue({ data: settingsSnapshot } as never)
     mockApi.mockImplementation((path, init) => {
-      if (String(path).includes('/materials?')) {
+      if (String(path).includes('/materials')) {
         return Promise.resolve({
           materials: [
             {
@@ -89,7 +89,7 @@ describe('WorkspaceRunDialog expansion flow', () => {
             },
           ],
           total: 1,
-          limit: 200,
+          limit: 50,
           offset: 0,
         } as never)
       }
@@ -263,7 +263,7 @@ describe('WorkspaceRunDialog expansion flow', () => {
                   },
                 ],
           total: 51,
-          limit: 200,
+          limit: 50,
           offset,
         } as never)
       }
@@ -279,11 +279,11 @@ describe('WorkspaceRunDialog expansion flow', () => {
     })
     await waitFor(() => expect(radio).toBeChecked())
     expect(mockApi).toHaveBeenCalledWith(
-      '/api/workspaces/target/materials?limit=200&offset=0',
+      '/api/workspaces/target/materials?limit=50&offset=0',
       expect.anything()
     )
     expect(mockApi).toHaveBeenCalledWith(
-      '/api/workspaces/target/materials?limit=200&offset=50',
+      '/api/workspaces/target/materials?limit=50&offset=50',
       expect.anything()
     )
     expect(mockApi).not.toHaveBeenCalledWith(

@@ -20,6 +20,11 @@ export function StudioChatView({
   onSelectAgent,
   onApplyWorkflowDraft,
   onSelectNode,
+  chatMode = 'admin',
+  inputLocked = false,
+  inputLockReason,
+  newChatDisabled: externalNewChatDisabled = false,
+  onWorkspaceView,
 }: {
   chat: StudioChat
   manage: ReturnType<typeof useStudioChatSessionManage>
@@ -28,6 +33,11 @@ export function StudioChatView({
   onSelectAgent: (agentId: string) => void
   onApplyWorkflowDraft: (yaml: string) => void
   onSelectNode?: (nodeKey: string) => void
+  chatMode?: 'admin' | 'editor' | 'viewer'
+  inputLocked?: boolean
+  inputLockReason?: string
+  newChatDisabled?: boolean
+  onWorkspaceView?: () => void
 }) {
   const [view, setView] = useState<StudioChatViewKey>('chat')
   const baseId = useId()
@@ -39,25 +49,32 @@ export function StudioChatView({
     () => ({ ...chat, messages: background.timelineMessages }),
     [chat, background.timelineMessages]
   )
+  const readOnly = chatMode === 'viewer'
+  const newChatDisabled =
+    !selectedAgentId || chat.starting || externalNewChatDisabled
+
+  function startChat() {
+    if (!newChatDisabled && selectedAgentId)
+      void chat.startSession(selectedAgentId)
+  }
 
   return (
     <div className={shellStyles.chatPanel}>
       <StudioChatSessionBar
+        placement="dock-title"
         agents={chat.agents}
         sessions={chat.sessions}
         selectedAgentId={selectedAgentId}
         activeSessionId={chat.activeSessionId}
         onSelectAgent={onSelectAgent}
         onSelectSession={(sessionId) => void chat.selectSession(sessionId)}
-        onNewChat={() =>
-          selectedAgentId && void chat.startSession(selectedAgentId)
-        }
-        newChatDisabled={!selectedAgentId || chat.starting}
-        onRenameSession={manage.rename}
-        onDeleteSession={manage.remove}
-        archivedSessions={manage.archivedSessions}
-        onArchiveSession={manage.archive}
-        onUnarchiveSession={manage.unarchive}
+        onNewChat={startChat}
+        newChatDisabled={newChatDisabled}
+        onRenameSession={readOnly ? undefined : manage.rename}
+        onDeleteSession={readOnly ? undefined : manage.remove}
+        archivedSessions={readOnly ? undefined : manage.archivedSessions}
+        onArchiveSession={readOnly ? undefined : manage.archive}
+        onUnarchiveSession={readOnly ? undefined : manage.unarchive}
         retentionDays={manage.retentionDays}
       />
       <StudioChatViewTabs
@@ -65,6 +82,8 @@ export function StudioChatView({
         taskCount={background.tasks.length}
         baseId={baseId}
         onChange={setView}
+        workspaceId={workspaceId}
+        onWorkspaceView={onWorkspaceView}
       />
       <div
         id={`${baseId}-chat-panel`}
@@ -78,6 +97,10 @@ export function StudioChatView({
           workspaceId={workspaceId}
           className={styles.conversationPanel}
           showAgentConfig
+          configReadOnly={chatMode !== 'admin'}
+          chatMode={chatMode}
+          inputLocked={inputLocked}
+          inputLockReason={inputLockReason}
           emptyState="选择 Agent，点「＋ 新对话」开始"
           noSessionReason="先选择会话或新建对话"
           closedReason="会话已关闭或中断，点「继续对话」恢复"

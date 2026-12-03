@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useParams } from 'react-router-dom'
 import { listSharedResources } from '../../../api/sharedResources'
 import { sharedResourceKeys } from '../../sharedResources/sharedResourceQueryKeys'
-import { useSettingStore } from '../../../stores/settingStore'
 import type { WorkflowNodeRecord } from '../../../types'
 import {
   parseWorkflowNode,
@@ -18,7 +18,7 @@ export function WorkflowNodeSharedResourceSection(props: {
   setDefinitionYaml: (value: string) => void
   readOnly?: boolean
 }) {
-  const workspaceId = useSettingStore((state) => state.workspaceId)
+  const { workspaceId = '' } = useParams<{ workspaceId: string }>()
   const [patchError, setPatchError] = useState('')
   const resourcesQuery = useQuery({
     queryKey: sharedResourceKeys.list(workspaceId ?? ''),

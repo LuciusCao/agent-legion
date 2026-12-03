@@ -55,7 +55,7 @@ def register_preview_tools(mcp: FastMCP, client_factory: ClientFactory) -> None:
         and save back with html_path."""
         _, client = await client_factory()
         response = await client.call("GET", f"/workspaces/{workspace_id}/preview/panel")
-        return await local_files.export_response(workspace_id, output_path, response)
+        return await local_files.export_response(workspace_id, output_path, response, client=client)
 
     # #749（开发者契约，不入工具 docstring——docstring 会进 LLM 上下文）：
     # save_preview_panel_draft 的响应携带刚写入草稿的 html_hash。本工具面

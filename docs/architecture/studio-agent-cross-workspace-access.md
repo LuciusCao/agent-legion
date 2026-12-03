@@ -1,6 +1,6 @@
 # Studio Agent 跨 workspace 只读访问
 
-#1569 为 Studio Agent 增加显式 target workspace 的发现、只读观测面与 request → full-session 人工确认协议。它解决「home workspace 中的 agent 需要了解另一个 workspace，并按当前用户权限提出业务操作」的场景，同时保留现有 home 绑定、草稿/Skill/local repo 写语义。scoped token 只能落 pending request；revision/package/material/bundle/share/run/job/S3/local repo 业务副作用只能由 full-session human confirm 触发。本 mission 不新增生产 UI 或文件导出。
+#1569 为 Studio Agent 增加显式 target workspace 的发现、只读观测面与 request → full-session 人工确认协议。它解决「home workspace 中的 agent 需要了解另一个 workspace，并按当前用户权限提出业务操作」的场景。scoped token 只能落 pending request；revision/package/material/bundle/share/run/job/S3/local repo 业务副作用只能由 full-session human confirm 触发。admin 的 home 绑定与草稿/Skill/local repo 写语义不变，普通 member 使用下述收窄边界。
 
 ## 身份与授权
 
@@ -9,7 +9,7 @@
 - 新 target 路由在通用 `secured()` 挂载之外。每次调用都先确认 target workspace 存在，再以当前 token 对应的用户实时调用 M59 共享的 `current_workspace_role(job_db, target_workspace_id, user)`；该 helper 不做 home binding，角色不缓存进 token 或 discovery 结果供后续授权复用。带 home binding 的 `may_read_studio_agent_workspace` 不用于此 target 面。
 - 普通用户只发现其 member workspaces，`effective_role` 为当前 `viewer` / `editor`。全局 admin 与现有人工读面一致，可发现全部 workspace，`effective_role=admin`。admin 降级或成员撤权/降级在下一次请求立即生效。
 - non-member target 与 unknown target 都返回 `404 {"detail":"Workspace not found"}`；target 路径中的 foreign job 与 unknown job 同样返回 404。含 NUL/控制字符的 target workspace ID 在首次 DB 查询前拒绝，node key 在委托前拒绝，job ID 与 compare 两侧复用 `is_plausible_job_id` 在委托前拒绝，均映射为本面 404，避免 psycopg DataError/500；合法历史 Unicode/空格/标点 ID 不新增格式限制，artifact-name 仍走现有 400 白名单。viewer/editor/admin 在只读面获得相同能力；target 写意图只能走 editor/admin 的 pending action-request，不存在 scoped 直接业务写路由。
-- member 的 Studio chat 与 admin authoring 分离：viewer 只能读取自己的会话和 discovery，editor 可对话并创建 pending request；非 admin 的每个 session 请求都校验 `session.user_id`，列表也只返回当前发送者。legacy `chat-sessions/{session_id}/context` 与 `job-context` 也先检查 binding + 实时 membership，再要求 admin 或 session owner，non-owner 与 unknown 同形 404。legacy home draft/Skill/preview/publish-request 写路由对 member fail-closed，只保留读取与 editor 的无状态 validate/compare；MCP 调用层另挡 authoring 工具及 `output_path` / `files_path` 本地 staging，不能只靠隐藏按钮。
+- member 的 Studio chat 与 admin authoring 分离：viewer 只能读取自己的会话和 discovery，editor 可对话并创建 pending request；非 admin 的每个 session 请求都校验 `session.user_id`，列表也只返回当前发送者。legacy `chat-sessions/{session_id}/context` 与 `job-context` 也先检查 binding + 实时 membership，再要求 admin 或 session owner，non-owner 与 unknown 同形 404。legacy home draft/Skill/preview/publish-request 写路由对 member fail-closed，只保留读取与 editor 的无状态 validate/compare；in-app MCP 调用层另挡 authoring 工具及 `output_path` / `files_path`，stdio 与 HTTP 共用的 `local_files` 层还在任何本地读写前实时重查 `/auth/me`，仅当前全局 admin 可继续，覆盖全部 output/files/code/html/file path 与 admin 降级后的遗留 token，不能只靠隐藏按钮或单一 transport wrapper。
 
 ## API 与 MCP 工具
 
@@ -54,6 +54,13 @@ REST 前缀均为 `/api/studio-agent/tools`，MCP server 只薄转发并仍由�
 - DTO 是显式 allowlist。target active-workflow 仅含 `state/revision/workflow`，不含 home authoring 的 `definition_yaml` 或 `workflow_key`，因此 vault `secret_ref` 与 secret config_schema 不会经不透明 YAML 字符串泄露；公开 DAG/节点结构保留。target job detail 仅含 `job/nodes/runs/artifacts`，不含 home 诊断面的 `suggested_actions`；响应元数据不含本地 path、run_dir、storage key、signed URL、secret 值或 input/config 快照。workflow 中的业务相对 artifact path 和 artifact/log 的用户内容仍按原读取语义返回，不能把内容本身当作授权元数据。
 - 拒绝在 target guard 完成，未授权请求不会构造读服务，更不会产生 revision、draft、job、S3 或 local repo 副作用。
 
+## 生产 UI 与 full-session 读面
+
+- admin 继续进入完整 Workflow Studio；member 在同一 `/workspaces/{id}/workflow-studio` 路由进入独立 Studio Agent 对话页，没有 Home 画布、草稿应用或发布入口。「Workspace 权限」tab 在 Dock 内容区直接展示 Home/Target 与实时 `effective_role`，viewer 只能读取，editor/admin 只能把 Share/Run 意图填入对话，由 Agent 创建 pending request；不再有独立 Workspace drawer/overlay。
+- full-session UI 只读 BFF 挂在 `/api/workspaces/{home}/studio-chat/`：`accessible-workspaces`、`target-workspaces/{target}/workflow/active`、`action-requests/{request}` 与 `target-workspaces/{target}/runs/{run}/items`。它复用同一角色和 request-owner 校验，并拒绝 scoped identity；浏览器不持有 Agent token。confirm/cancel 仍直接调用 M61 独立 full-session 路由。
+- 工具输出只作为 request 发现线索，首次 full-session BFF 成功前 confirm/cancel 均禁用；成功后以 BFF 的 hash/version 为准，工具快照不能越权充当确认依据。确认对话框展示源/目标当前角色、payload/package/preview hash、request ID、版本与确认幂等键；仅 pending 允许按 request 经 Web Locks 串行完成本地首次分配并迁移 legacy session key；confirming/confirmed 时 full-session owner BFF 的 accepted confirmation_key 覆盖同 request 的旧缓存并固定到当前 tab，另一 tab 改写不得替换，缺失 accepted key 必须 fail-closed。BFF 补键前重查 target 当前角色，仅 editor/admin 返回该键，viewer 的 confirmation_key=null，non-owner 与 scoped target DTO 均不返回该键。Web Locks 或 localStorage getItem/setItem 不可用时新分配 fail-closed、不得发确认；已接受键由 BFF 恢复，不伪造 sessionStorage 跨 tab 能力，cancelled/expired 不直接重复。慢确认禁止 Escape/backdrop 双提交，403/404/409 与撤权清空旧权限结论。Share 回执只有 `ready` 才能恢复为 confirmed；`copying` 保持 confirming 供后续重试，不能在目标材料尚未发布时写入终态。
+- `run_create` 回执只表示 planning/既有 run；`run_expansion_resume` 另作第二门。items 预览分页只展示 `source_job_id + params`，每页同时核对 API 实际 `planning_content_hash` 与 `items_total`，并显示实际 preview hash；hash 缺失/不匹配或总数不符时禁确认。UI 不展示 target spec、bundle/storage key、签名 URL 或内部 planning 身份。
+- M57 的 `scripts/e2e/run_expansion_environment.py` 同一隔离实例增加 editor/viewer、真实 member session 和 Share target；确定性 ACP 只回放由真实 scoped token 创建的 request 回执。`smoke-studio-agent-workspace.spec.ts` 走真实 API 验证 Share、取消、双门、幂等、撤权和角色矩阵，并向统一 `UI_ACCEPTANCE_DIR/1569-studio-agent-workspace/` 输出桌面/移动截图。
 
 ## Quality Impact
 
@@ -62,4 +69,5 @@ REST 前缀均为 `/api/studio-agent/tools`，MCP server 只薄转发并仍由�
 - `tests/mcp_server/test_tool_names.py`、`test_router_contract.py`、`test_tools.py` 与 `test_action_tools.py` 钉住注册清单、真实路由模板、工具数量、严格 payload forwarding 和 async loopback 约束。
 - `tests/db/studio_agent_action_requests/` 覆盖 immutable intent、TTL、幂等、CAS、租约恢复与 migration rewind；`tests/routes/test_studio_agent_action_requests.py` 覆盖匿名/non-member/viewer/editor/admin、撤权降级、IDOR、hash 篡改、双 confirm、CSRF 与拒绝零副作用。
 - `tests/routes/test_studio_agent_cross_workspace_release.py` 用真实 package/Share service 与对象存储仿真覆盖 package 创建、source viewer+target editor、S3/material 零副作用、confused deputy 和回执崩溃恢复；`tests/services/studio_agent_action_requests/test_run_double_gate.py` 真实走 planning → preview → resume → lineage，并验证 planning 不重复。
+- `tests/routes/test_studio_chat_workspace_access.py` 与 `tests/auth/test_studio_member_tools.py` 覆盖 full-session discovery、request-owner、session IDOR、member 直接 REST 和降级/撤权；`tests/mcp_server/test_http_app.py` 对抗直接 MCP authoring 与本地 staging；`tests/mcp_server/test_member_local_staging.py` 以 viewer/editor、admin→member 遗留 token、stdio/HTTP 双 transport 和爆炸替身钉住 4 个 output_path、2 个 files_path 及 code/html/file path 在任何本地读写前拒绝，并保持 admin 与 non-member/unknown 语义。Vitest 覆盖真实 DTO、重复/慢/错误/焦点/items_total；统一隔离 Playwright 覆盖端到端业务结果和 390px/视觉间距。
 - 合并依赖中的 membership revocation 改动后，应重跑同一权限矩阵及 quick gate；独立对抗评审按 IDOR、confused deputy、撤权、payload/hash 篡改、并发双确认、崩溃恢复和敏感元数据攻击面复验。

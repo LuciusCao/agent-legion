@@ -142,11 +142,21 @@ def require_studio_agent_workspace(
     request: Request,
     user: Annotated[dict[str, Any], Depends(require_studio_agent_scope)],
 ) -> dict[str, Any]:
-    """Bind run tokens to their workspace; unbound tokens require membership."""
+    """Bind tokens and recheck member-safe home tool access on every call."""
     refuse_foreign_binding(user, workspace_id)
-    if not user.get("scoped_workspace_id"):
-        require_workspace_role(request, user, workspace_id, membership_only=True)
-    return user
+    if user.get("role") == "admin":
+        return user
+    role = request.app.state.job_db.get_workspace_role(workspace_id, str(user["id"]))
+    if role is None:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+    if request.method in _SAFE_METHODS:
+        return user
+    path = request.url.path
+    stateless_read = path.endswith(("/workflow/validate", "/workflow/compare", "/node-prompt"))
+    skill_validation = path.endswith("/validate") and "/skills/" in path
+    if role == "editor" and (stateless_read or skill_validation):
+        return user
+    raise HTTPException(status_code=403, detail="Insufficient workspace role")
 
 
 def enforce_scoped_workspace_binding(workspace_id: str, user: CurrentUser) -> dict[str, Any]:

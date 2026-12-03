@@ -1,9 +1,11 @@
 """Byte-preserving staging for MCP authoring (#767/#768).
 
 Only the dedicated per-workspace scratch directory is readable. Authorize
-through the existing backend before touching it; the backend still validates
-the complete payload and owns every authoritative write. Descriptor-relative
-opens reject symlinks in every untrusted component, including the workspace.
+through the existing backend before touching it, then freshly require the
+current global admin role on either MCP transport before any local I/O. The
+backend still validates the complete payload and owns every authoritative
+write. Descriptor-relative opens reject symlinks in every untrusted component,
+including the workspace.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from urllib.parse import quote
 import anyio
 
 from server.app import fs_safety
+from server.app.mcp_server.member_access import authorize_local_staging
 from server.app.mcp_server.tool_client import ToolClient
 
 MAX_BYTES = 16 * 1024 * 1024
@@ -122,9 +125,12 @@ def _export(workspace_id: str, output_path: str, response: str) -> str:
     )
 
 
-async def export_response(workspace_id: str, output_path: str | None, response: str) -> str:
+async def export_response(
+    workspace_id: str, output_path: str | None, response: str, *, client: ToolClient
+) -> str:
     if output_path is None or response.startswith(("HTTP ", "request failed:")):
         return response
+    await authorize_local_staging(client)
     return await anyio.to_thread.run_sync(_export, workspace_id, output_path, response)
 
 
@@ -178,6 +184,7 @@ async def prepare_files(
             raise ValueError("Supply files or files_path")
         return files, False
     await authorize(client, workspace_id)
+    await authorize_local_staging(client)
     return await anyio.to_thread.run_sync(_load_files, workspace_id, files, files_path), True
 
 
@@ -195,5 +202,6 @@ async def load_code(
     if code is not None:
         return code
     await authorize(client, workspace_id)
+    await authorize_local_staging(client)
     read = partial(read_text, workspace_id, str(code_path), max_bytes=max_bytes)
     return await anyio.to_thread.run_sync(read)

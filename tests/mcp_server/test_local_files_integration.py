@@ -29,9 +29,10 @@ def test_large_published_node_roundtrip_and_three_line_edit(client, job_db, tmp_
     service.publish(workspace, workspace, "render")
 
     async def call(self, method, path, body=None, **kwargs):
+        api_prefix = kwargs.get("api_prefix", "/api/studio-agent/tools")
         response = client.request(
             method,
-            "/api/studio-agent/tools" + path,
+            api_prefix + path,
             json=body,
             headers={"Authorization": f"Bearer {token}"},
         )
@@ -82,9 +83,10 @@ def test_preview_panel_html_path_roundtrip(client, job_db, tmp_path, monkeypatch
     token = mint_scoped_token(job_db, user_id, workspace_id=workspace)
 
     async def call(self, method, path, body=None, **kwargs):
+        api_prefix = kwargs.get("api_prefix", "/api/studio-agent/tools")
         response = client.request(
             method,
-            "/api/studio-agent/tools" + path,
+            api_prefix + path,
             json=body,
             headers={"Authorization": f"Bearer {token}"},
         )

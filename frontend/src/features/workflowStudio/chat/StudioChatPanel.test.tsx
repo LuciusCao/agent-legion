@@ -1,4 +1,11 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { StudioChatPanel } from './StudioChatPanel'
 import * as chatApi from './studioChatApi'
@@ -8,7 +15,13 @@ import { EventSourceMock } from '../../../testing/eventSourceMock'
 import { TestQueryProvider } from '../../../testing/testQueryClient'
 import { useSettingStore } from '../../../stores/settingStore'
 import type { WorkspaceSettings } from '../../../types'
+import { STUDIO_WORKSPACES } from '../../../testing/studioAgentWorkspaceFixtures'
 
+const workspaceApi = vi.hoisted(() => ({ accessible: vi.fn() }))
+vi.mock('../../../api/studioAgentWorkspace', async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchStudioAccessibleWorkspaces: workspaceApi.accessible,
+}))
 vi.mock('./studioChatApi')
 vi.mock('../../../api/workflowDraftCompare', () => ({
   compareWorkflowDraft: vi.fn(),
@@ -91,6 +104,7 @@ describe('StudioChatPanel', () => {
     EventSourceMock.reset()
     globalThis.EventSource = EventSourceMock as unknown as typeof EventSource
     vi.clearAllMocks()
+    workspaceApi.accessible.mockResolvedValue(STUDIO_WORKSPACES)
     useSettingStore.setState({ workspaceId: 'ws1', settings: baseSettings })
     mockApi.fetchStudioChatAgents.mockResolvedValue([
       { id: 'kimi', label: 'Kimi Code' },
@@ -122,6 +136,40 @@ describe('StudioChatPanel', () => {
       expect(mockApi.fetchStudioChatMessages).toHaveBeenCalledWith('ws1', 's1')
     )
     await waitFor(() => expect(EventSourceMock.instances).toHaveLength(1))
+  })
+
+  it('restores top controls and exposes workspace permissions as the third tab', async () => {
+    renderPanel()
+    const sessionControls = await screen.findByTestId(
+      'studio-chat-session-controls'
+    )
+    const tabs = screen.getByRole('tablist', { name: 'Agent 助手视图' })
+    expect(within(sessionControls).getByLabelText('选择 Agent')).toBeVisible()
+    expect(within(sessionControls).getByLabelText('选择会话')).toBeVisible()
+    expect(
+      within(sessionControls).getByRole('button', { name: '＋ 新对话' })
+    ).toBeVisible()
+    expect(
+      sessionControls.compareDocumentPosition(tabs) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+
+    const workspaceTab = within(tabs).getByRole('tab', {
+      name: 'Workspace 权限',
+    })
+    fireEvent.click(workspaceTab)
+    expect(workspaceTab).toHaveAttribute('aria-selected', 'true')
+    expect(
+      await screen.findByRole('complementary', { name: 'Workspace 权限' })
+    ).toBeVisible()
+    expect(await screen.findByText('区域运营')).toBeVisible()
+    expect(document.querySelector('.MuiDrawer-root')).toBeNull()
+
+    const tasksTab = within(tabs).getByRole('tab', { name: /后台任务/ })
+    fireEvent.click(tasksTab)
+    expect(tasksTab).toHaveAttribute('aria-selected', 'true')
+    fireEvent.keyDown(tabs, { key: 'ArrowLeft' })
+    expect(within(tabs).getByRole('tab', { name: '对话' })).toHaveFocus()
   })
 
   it('places the agent config chips inside the composer card (#658 / #695 R4)', async () => {

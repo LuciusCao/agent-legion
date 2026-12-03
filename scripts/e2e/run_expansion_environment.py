@@ -34,6 +34,8 @@ from scripts.e2e._expansion_process import (  # noqa: E402
 )
 from scripts.e2e._expansion_seed import seed_expansion_environment  # noqa: E402
 from scripts.e2e._s3 import TemporaryObjectStorage  # noqa: E402
+from scripts.e2e._studio_agent_seed import print_expansion_runtime as _print_runtime  # noqa: E402
+from scripts.e2e._studio_agent_seed import seed_studio_agent_environment  # noqa: E402
 from scripts.e2e._worker import ensure_velites_binary  # noqa: E402
 from scripts.e2e.run_browser_smoke import (  # noqa: E402
     _backend_command,
@@ -68,24 +70,6 @@ def _write_runtime(runtime: dict) -> None:
     temporary.replace(RUNTIME_PATH)
 
 
-def _print_runtime(runtime: dict) -> None:
-    printable = {
-        "url": runtime["frontend_url"],
-        "backend_url": runtime["backend_url"],
-        "admin": runtime["admin"],
-        "viewer": runtime["viewer"],
-        **({"editor": runtime["editor"]} if runtime.get("editor") else {}),
-        "workspaces": {
-            "source": runtime["seed"]["source_workspace_id"],
-            "target": runtime["seed"]["target_workspace_id"],
-        },
-        "run_id": runtime["seed"]["run_id"],
-        "prepared_items": runtime["seed"]["items_total"],
-        "runtime_file": str(RUNTIME_PATH),
-    }
-    print(json.dumps(printable, ensure_ascii=False, indent=2))
-
-
 def _cleanup(runtime: dict | None) -> None:
     if runtime is None:
         print("No initialized expansion environment.")
@@ -103,7 +87,7 @@ def _cleanup(runtime: dict | None) -> None:
 def _initialize() -> int:
     existing = _read_runtime()
     if existing and _wait_for_http(f"{existing['backend_url']}/api/health", timeout=1):
-        _print_runtime(existing)
+        _print_runtime(existing, RUNTIME_PATH)
         return 0
     if existing:
         _cleanup(existing)
@@ -161,8 +145,10 @@ def _initialize() -> int:
             viewer_username="accept-viewer",
             viewer_password=viewer_password,
         )
-        ensure_acceptance_editor(
+        studio = seed_studio_agent_environment(
+            PROJECT_ROOT,
             backend_url,
+            seed,
             admin_username="accept-admin",
             admin_password=admin_password,
             editor_username="accept-editor",
@@ -181,9 +167,10 @@ def _initialize() -> int:
             "viewer": {"username": "accept-viewer", "password": viewer_password},
             "editor": {"username": "accept-editor", "password": editor_password},
             "seed": seed,
+            "studio": studio,
         }
         _write_runtime(runtime)
-        _print_runtime(runtime)
+        _print_runtime(runtime, RUNTIME_PATH)
         return 0
     except BaseException:
         if frontend_pid:
@@ -265,7 +252,7 @@ def _refresh() -> int:
             "editor": editor,
         }
         _write_runtime(refreshed)
-        _print_runtime(refreshed)
+        _print_runtime(refreshed, RUNTIME_PATH)
         return 0
     except BaseException:
         if frontend_pid:
@@ -296,7 +283,7 @@ def main() -> int:
     if not _wait_for_http(f"{runtime['backend_url']}/api/health", timeout=1):
         print("Expansion backend is not healthy; run init to recreate the environment.")
         return 2
-    _print_runtime(runtime)
+    _print_runtime(runtime, RUNTIME_PATH)
     return 0
 
 
