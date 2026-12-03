@@ -153,3 +153,51 @@ def test_action_request_read_exposes_accepted_key_only_to_full_session_owner(
     outsider, _ = _member(client, "studio-recovery-outsider")
     assert outsider.get(path).status_code == 404
     assert client.get(path).status_code == 404
+
+    job_db.upsert_workspace_member("studio_target", editor_id, "viewer")
+    viewer_confirming = editor.get(path)
+    assert viewer_confirming.status_code == 200, viewer_confirming.text
+    assert viewer_confirming.json()["request"]["status"] == "confirming"
+    assert viewer_confirming.json()["request"]["confirmation_key"] is None
+    resolved = job_db.resolve_studio_agent_action_request(
+        request["id"], "accepted-claim-token", {"run_id": "run-accepted"}
+    )
+    assert resolved is not None
+    viewer_confirmed = editor.get(path)
+    assert viewer_confirmed.status_code == 200, viewer_confirmed.text
+    assert viewer_confirmed.json()["request"]["status"] == "confirmed"
+    assert viewer_confirmed.json()["request"]["confirmation_key"] is None
+
+    job_db.upsert_workspace_member("studio_target", editor_id, "editor")
+    editor_confirmed = editor.get(path)
+    assert editor_confirmed.status_code == 200, editor_confirmed.text
+    assert editor_confirmed.json()["request"]["confirmation_key"] == ("accepted-confirmation-key")
+
+    admin_id = job_db.get_user_credentials("admin")["id"]
+    admin_token = mint_scoped_token(job_db, admin_id, workspace_id="studio_home")
+    admin_created = client.post(
+        "/api/studio-agent/tools/target-workspaces/studio_target/action-requests",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={
+            "action": {
+                "kind": "run_create",
+                "items": [{"type": "text", "filename": "two.txt", "content": "two"}],
+            },
+            "idempotency_key": "studio-chat-admin-confirmation-recovery-v1",
+        },
+    )
+    assert admin_created.status_code == 200, admin_created.text
+    admin_request = admin_created.json()["request"]
+    outcome, claimed = job_db.claim_studio_agent_action_request(
+        admin_request["id"],
+        payload_hash=admin_request["payload_hash"],
+        expected_version=admin_request["version"],
+        confirmation_key="admin-accepted-key",
+        confirmer_id=admin_id,
+        claim_token="admin-claim-token",
+    )
+    assert outcome == "claimed" and claimed is not None
+    admin_path = f"/api/workspaces/studio_home/studio-chat/action-requests/{admin_request['id']}"
+    admin_recovered = client.get(admin_path)
+    assert admin_recovered.status_code == 200, admin_recovered.text
+    assert admin_recovered.json()["request"]["confirmation_key"] == "admin-accepted-key"

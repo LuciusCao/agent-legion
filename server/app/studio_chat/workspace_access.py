@@ -67,7 +67,12 @@ class StudioChatWorkspaceAccess:
         if row is None or str(row["requested_by"]) != str(user["id"]):
             raise NotFoundError("Action request not found")
         record = self._actions.get(str(row["target_workspace_id"]), request_id, user)
-        if row["status"] in {"confirming", "confirmed"} and row["confirmation_key"]:
+        role = current_workspace_role(self._job_db, str(row["target_workspace_id"]), user)
+        if (
+            row["status"] in {"confirming", "confirmed"}
+            and role in {"editor", "admin"}
+            and row["confirmation_key"]
+        ):
             record["confirmation_key"] = str(row["confirmation_key"])
         return {"request": record}
 

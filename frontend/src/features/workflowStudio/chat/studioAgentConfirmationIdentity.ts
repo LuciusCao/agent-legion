@@ -65,8 +65,21 @@ export class ConfirmationIdentity {
 
   async forRequest(
     requestId: string,
-    acceptedKey?: string | null
+    acceptedKey?: string | null,
+    status:
+      | 'pending'
+      | 'confirming'
+      | 'confirmed'
+      | 'cancelled'
+      | 'expired' = 'pending'
   ): Promise<string> {
+    if (acceptedKey && (status === 'confirming' || status === 'confirmed')) {
+      this.value = { requestId, key: acceptedKey }
+      return acceptedKey
+    }
+    if (status === 'confirming' || status === 'confirmed') {
+      throw new ConfirmationIdentityUnavailableError()
+    }
     if (this.value?.requestId === requestId) return this.value.key
     const key = await confirmationKeyFor(requestId, acceptedKey, this.options)
     this.value = { requestId, key }

@@ -85,7 +85,8 @@ export function useStudioActionConfirmation({
     try {
       const key = await confirmationIdentity.current.forRequest(
         request.id,
-        request.confirmation_key
+        request.confirmation_key,
+        request.status
       )
       setConfirmationKey(key)
       access.setActiveConfirmationId(request.id)

@@ -90,12 +90,13 @@ describe('StudioAgentActionRequestCard', () => {
     api.request.mockImplementation((_home, id) =>
       Promise.resolve({ request: makeStudioActionRequest({ id }) })
     )
-    api.confirm.mockImplementation((request) =>
+    api.confirm.mockImplementation((request, key) =>
       Promise.resolve({
         request: makeStudioActionRequest({
           ...request,
           status: 'confirmed',
           version: request.version + 1,
+          confirmation_key: key,
           confirmed_by: 'user-1',
           resolved_at: '2026-11-29T08:30:00Z',
           result: {},
@@ -181,6 +182,66 @@ describe('StudioAgentActionRequestCard', () => {
     )
     expect(api.confirm.mock.calls[0][1]).toBe(allocated)
     expect(api.confirm.mock.calls[0][1]).not.toBe('external-replacement')
+  })
+
+  it('adopts a different accepted key from the BFF without remounting', async () => {
+    const user = userEvent.setup()
+    const pending = makeStudioActionRequest()
+    const accepted = makeStudioActionRequest({
+      status: 'confirming',
+      confirmation_key: 'accepted-key-B',
+    })
+    renderCard(pending)
+    const trigger = await screen.findByRole('button', {
+      name: '完整会话确认',
+    })
+    await waitFor(() => expect(trigger).toBeEnabled())
+    await user.click(trigger)
+    const firstDialog = screen.getByRole('dialog')
+    const localKey = within(firstDialog)
+      .getByText('确认幂等键', { exact: true })
+      .parentElement!.querySelector('code')!.textContent
+    expect(localKey).not.toBe('accepted-key-B')
+    await user.click(within(firstDialog).getByRole('button', { name: '返回' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+
+    api.request.mockImplementationOnce(() =>
+      Promise.resolve({ request: accepted })
+    )
+    await user.click(screen.getByRole('button', { name: '重新读取' }))
+    const recovery = await screen.findByRole('button', { name: '恢复确认' })
+    await user.click(recovery)
+    const recoveryDialog = screen.getByRole('dialog')
+    expect(
+      within(recoveryDialog)
+        .getByText('确认幂等键', { exact: true })
+        .parentElement!.querySelector('code')!.textContent
+    ).toBe('accepted-key-B')
+    await user.click(
+      within(recoveryDialog).getByRole('button', { name: '完整会话确认' })
+    )
+    expect(api.confirm.mock.calls[0][1]).toBe('accepted-key-B')
+    expect(await screen.findByText('completed')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+
+    await user.click(screen.getByRole('button', { name: '重复确认（幂等）' }))
+    const replayDialog = screen.getByRole('dialog')
+    expect(
+      within(replayDialog)
+        .getByText('确认幂等键', { exact: true })
+        .parentElement!.querySelector('code')!.textContent
+    ).toBe('accepted-key-B')
+    await user.click(
+      within(replayDialog).getByRole('button', { name: '再次确认（幂等）' })
+    )
+    expect(api.confirm.mock.calls[1][1]).toBe('accepted-key-B')
+    expect(api.confirm.mock.calls.every((call) => call[1] !== localKey)).toBe(
+      true
+    )
   })
 
   it('uses the accepted server key for lease recovery', async () => {

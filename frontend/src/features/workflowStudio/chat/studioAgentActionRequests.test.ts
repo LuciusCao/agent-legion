@@ -64,6 +64,30 @@ function installWebLocksStub() {
   })
 }
 
+function webLockManager(): LockManager {
+  let queue = Promise.resolve()
+  const request = <T>(
+    _name: string,
+    optionsOrCallback: LockOptions | LockGrantedCallback<T>,
+    maybeCallback?: LockGrantedCallback<T>
+  ): Promise<T> => {
+    const callback =
+      typeof optionsOrCallback === 'function'
+        ? optionsOrCallback
+        : maybeCallback!
+    const result = queue.then(() => callback(null)) as Promise<T>
+    queue = result.then(
+      () => undefined,
+      () => undefined
+    )
+    return result
+  }
+  return {
+    request,
+    query: async () => ({ held: [], pending: [] }),
+  }
+}
+
 describe('studio agent action request model', () => {
   beforeEach(() => {
     installLocalStorageStub()
@@ -235,6 +259,45 @@ describe('studio agent action request model', () => {
     )
   })
 
+  it('converges independent browser profiles on the accepted key', async () => {
+    const first = new ConfirmationIdentity({
+      localStorage: memoryStorage(),
+      sessionStorage: memoryStorage(),
+      locks: webLockManager(),
+    })
+    const second = new ConfirmationIdentity({
+      localStorage: memoryStorage(),
+      sessionStorage: memoryStorage(),
+      locks: webLockManager(),
+    })
+    const [localA, localB] = await Promise.all([
+      first.forRequest('request-profiles'),
+      second.forRequest('request-profiles'),
+    ])
+    expect(localA).not.toBe(localB)
+
+    const [recoveredA, recoveredB] = await Promise.all([
+      first.forRequest('request-profiles', 'accepted-B', 'confirming'),
+      second.forRequest('request-profiles', 'accepted-B', 'confirming'),
+    ])
+    expect(recoveredA).toBe('accepted-B')
+    expect(recoveredB).toBe('accepted-B')
+    expect(
+      await first.forRequest('request-profiles', 'accepted-B', 'confirmed')
+    ).toBe('accepted-B')
+    expect(
+      await second.forRequest('request-profiles', 'accepted-B', 'confirmed')
+    ).toBe('accepted-B')
+  })
+
+  it('fails closed when an accepted-state request has no accepted key', async () => {
+    const identity = new ConfirmationIdentity()
+    await identity.forRequest('request-missing-accepted')
+    await expect(
+      identity.forRequest('request-missing-accepted', null, 'confirming')
+    ).rejects.toThrow('confirmation identity unavailable')
+  })
+
   it('keeps the current tab identity after an external rewrite', async () => {
     const identity = new ConfirmationIdentity()
     const allocated = await identity.forRequest('request-stable')
@@ -243,8 +306,15 @@ describe('studio agent action request model', () => {
       'external-replacement'
     )
     expect(await identity.forRequest('request-stable')).toBe(allocated)
-    expect(await identity.forRequest('request-stable', 'accepted-other')).toBe(
-      allocated
-    )
+    expect(
+      await identity.forRequest(
+        'request-stable',
+        'accepted-other',
+        'confirming'
+      )
+    ).toBe('accepted-other')
+    expect(
+      await identity.forRequest('request-stable', 'accepted-other', 'confirmed')
+    ).toBe('accepted-other')
   })
 })
