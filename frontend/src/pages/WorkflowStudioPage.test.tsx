@@ -18,6 +18,7 @@ configure({ asyncUtilTimeout: 10_000 })
 vi.mock('react-router-dom', () => ({
   useParams: () => ({ workspaceId: 'ws1' }),
   useNavigate: () => vi.fn(),
+  useSearchParams: () => [new URLSearchParams(), vi.fn()],
   Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>,
   Navigate: ({ to }: { to: string }) => (
     <div data-testid="route-navigate" data-to={to} />
@@ -198,13 +199,13 @@ describe('WorkflowStudioPage', () => {
     await waitForYamlEditorToClose()
   }
 
-  it('redirects non-admin users away from the studio (P4)', () => {
+  it('separates member chat from admin workflow authoring', () => {
     authState.user = { role: 'member' }
     renderPage()
 
-    const redirect = screen.getByTestId('route-navigate')
-    expect(redirect).toHaveAttribute('data-to', '/workspaces/ws1')
-    expect(screen.queryByTestId('app-bar')).not.toBeInTheDocument()
+    expect(screen.getByText('chat panel stub')).toBeInTheDocument()
+    expect(screen.getByText('member · 无 Home authoring')).toBeInTheDocument()
+    expect(screen.queryByTestId('route-navigate')).not.toBeInTheDocument()
   })
 
   it('renders the workflow studio shell', async () => {

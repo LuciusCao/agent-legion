@@ -50,6 +50,7 @@ const browserTestFiles = [
   // #1177 codex R5：flushNow/卸载护栏主题姊妹文件（存量超 800 随触碰拆分）。
   'src/features/workflowStudio/shared/useWorkflowDraftPersistence.flush.test.ts',
   'src/features/workflowStudio/shared/useWorkflowStudioActions.test.ts',
+  'src/features/workflowStudio/chat/studioAgentActionRequests.test.ts',
   'src/stores/agentsStore.test.ts',
   // approvalActions.test.ts 经 testing/fixtures 链到 agentsStore 的 DOM 全局。
   'src/stores/job/actions/approvalActions.test.ts',

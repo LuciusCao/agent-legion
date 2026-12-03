@@ -163,3 +163,38 @@ def test_whitespace_only_template_is_undeclared() -> None:
     assert _definition({"text_input": {"template": " \n\n "}}).start_node.text_input is None
     kept = _definition({"text_input": {"template": "  # 需求\n"}}).start_node.text_input
     assert kept is not None and kept.template == "  # 需求\n"
+
+
+def test_run_expansion_preserves_text_input_presentation() -> None:
+    definition = workflow_definition_from_mapping(
+        {
+            "key": "wf",
+            "label": "Wf",
+            "nodes": {
+                "_start": {
+                    "type": "start",
+                    "accepted_item_types": ["material", "text"],
+                    "text_input": _text_input(),
+                    "run_expansion": {"node": "intake", "artifact": "run_items.json"},
+                },
+                "intake": {"type": "code", "outputs": ["run_items.json"]},
+            },
+            "edges": [{"from": "_start", "to": "intake"}],
+        }
+    )
+
+    echoed = yaml.safe_load(definition_to_yaml(definition))
+    assert echoed["nodes"]["_start"]["text_input"] == _text_input()
+    assert echoed["nodes"]["_start"]["run_expansion"] == {
+        "node": "intake",
+        "artifact": "run_items.json",
+    }
+    response = workflow_definition_to_response_payload(definition)
+    start = next(node for node in response["nodes"] if node["key"] == "_start")
+    assert start["text_input"] == {
+        **_text_input(),
+        "run_expansion": {"node": "intake", "artifact": "run_items.json"},
+    }
+    restored = workflow_definition_from_mapping(echoed)
+    assert restored.start_node.text_input == definition.start_node.text_input
+    assert restored.start_node.run_expansion == definition.start_node.run_expansion

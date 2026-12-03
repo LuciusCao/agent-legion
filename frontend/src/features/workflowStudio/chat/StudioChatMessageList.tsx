@@ -3,7 +3,6 @@ import type { StudioChat } from './useStudioChat'
 import { useChatScroll } from './useChatScroll'
 import {
   asText,
-  statusEvent,
   streamingTextId,
   type ToolCallView,
 } from './studioChatMessages'
@@ -11,11 +10,13 @@ import { supersededCancelRequestIds } from './studioChatCancelVisibility'
 import { useQueuedMessageStates } from './studioChatTurnRecovery'
 import { MessageItem } from './StudioChatMessageItem'
 import { StudioChatWindow } from './StudioChatWindow'
+import { useVisibleStudioMessages } from './useVisibleStudioMessages'
 import styles from './StudioChatPanel.module.css'
 
 type Props = {
   chat: StudioChat
   workspaceId: string
+  mode: 'admin' | 'editor' | 'viewer'
   onApplyWorkflowDraft: (yaml: string) => void
   onSelectNode?: (nodeKey: string) => void
 }
@@ -77,26 +78,13 @@ export function StudioChatMessageList(props: Props) {
   // workflow 草稿卡的工具卡锚点由派生视图自带（mergeWorkflowDraft 记录；
   // 合成事件锚点走 anchorMessageId，见下）。
   const draftAnchorId = chat.workflowDraft?.anchorToolCallId ?? null
-  // 输给去重的合成 draft 消息不渲染（卡片已挂在胜出的锚点上）；
-  // 只保留当前锚点消息（#1123）。
-  const draftMessageAnchors = useMemo(() => {
-    const ids = new Set<string>()
-    if (chat.workflowDraft?.anchorMessageId)
-      ids.add(chat.workflowDraft.anchorMessageId)
-    for (const draft of chat.nodeDrafts) {
-      if (draft.anchorMessageId) ids.add(draft.anchorMessageId)
-    }
-    return ids
-  }, [chat.workflowDraft, chat.nodeDrafts])
-
-  // Updates of an existing tool card have no separate visual row.
-  const visibleMessages = chat.messages.filter(
-    (message) =>
-      (message.kind !== 'tool_call' ||
-        toolCallByFirstMessage.has(message.id)) &&
-      (message.kind !== 'draft' || draftMessageAnchors.has(message.id)) &&
-      !(message.kind === 'status' && statusEvent(message).event === 'turn_end')
-  )
+  const visibleMessages = useVisibleStudioMessages({
+    messages: chat.messages,
+    toolCallByFirstMessage,
+    workflowDraft: chat.workflowDraft,
+    nodeDrafts: chat.nodeDrafts,
+  })
+  const awaitingPermission = chat.session?.status === 'awaiting_permission'
   return (
     <div
       ref={listRef}
@@ -126,8 +114,9 @@ export function StudioChatMessageList(props: Props) {
               nodeDrafts={chat.nodeDrafts}
               allowAllPermissions={chat.session?.allow_all_permissions ?? false}
               permissionDisabled={
-                chat.session?.status !== 'awaiting_permission'
+                !awaitingPermission || props.mode === 'viewer'
               }
+              allowAuthoring={props.mode === 'admin'}
               workspaceId={props.workspaceId}
               onApplyWorkflowDraft={props.onApplyWorkflowDraft}
               onSelectNode={props.onSelectNode}

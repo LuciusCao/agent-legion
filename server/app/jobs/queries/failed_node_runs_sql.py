@@ -7,6 +7,8 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
+from server.app.jobs.queries.job_visibility import USER_VISIBLE_JOB_CLAUSE
+
 #: Keyset position (finished_at, node_run_id) of the last row of a page;
 #: finished_at may be NULL (rows order ``finished_at desc`` = NULLS FIRST).
 #: Cursor text codec: ``failed_run_cursor`` (kept out of the facade's import
@@ -54,9 +56,10 @@ def latest_failed_runs_sql(
 ) -> tuple[str, list[Any]]:
     """``from node_runs latest ... where ...`` over each (job, node)'s latest
     run that failed, plus its parameters; shared by the row and the job-id
-    queries. The ``not exists`` probe is the "no newer run" half of the
+    queries, with the same user-visible job predicate in both. The ``not exists``
+    probe is the "no newer run" half of the
     latest-run definition (equivalent to the retired ``row_number() = 1``)."""
-    clauses = ["latest.status = 'failed'", "jobs.workspace_id = %s"]
+    clauses = ["latest.status = 'failed'", "jobs.workspace_id = %s", USER_VISIBLE_JOB_CLAUSE]
     params: list[Any] = [workspace_id]
     # #211 Phase 3 (read-layer binding): the workflow_key predicate was
     # redundant — jobs.workspace_id (the join key above) already filters,

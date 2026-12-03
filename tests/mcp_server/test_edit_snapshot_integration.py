@@ -49,9 +49,8 @@ def snapshot_channel(client, job_db, tmp_path, monkeypatch):
     headers = {"Authorization": f"Bearer {token}"}
 
     async def call(self, method, path, body=None, **kwargs):
-        response = client.request(
-            method, "/api/studio-agent/tools" + path, json=body, headers=headers
-        )
+        api_prefix = kwargs.get("api_prefix", "/api/studio-agent/tools")
+        response = client.request(method, api_prefix + path, json=body, headers=headers)
         return (
             response.text
             if response.is_success

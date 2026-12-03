@@ -151,7 +151,7 @@ def test_scoped_token_cannot_archive_or_unarchive(client, tmp_path) -> None:
 
 @pytest.mark.parametrize(
     ("role", "expected"),
-    [(None, 404), ("viewer", 403), ("editor", 403)],
+    [(None, 404), ("viewer", 403), ("editor", 200)],
 )
 def test_member_role_matrix(client, job_db, tmp_path, role: str | None, expected: int) -> None:
     register_fake_agent(client, tmp_path)
@@ -161,14 +161,22 @@ def test_member_role_matrix(client, job_db, tmp_path, role: str | None, expected
     member, member_id = member_client(client, f"archive-{role or 'outsider'}")
     if role is not None:
         job_db.upsert_workspace_member(workspace_id, member_id, role)
+        assert member.post(f"{url}/archive").status_code == (403 if role == "viewer" else 404)
+        with job_db.write() as conn:
+            conn.execute(
+                "update studio_chat_sessions set user_id=%s where id=%s",
+                (member_id, session_id),
+            )
     assert member.post(f"{url}/archive").status_code == expected
-    assert list_ids(client, workspace_id) == [session_id]
+    assert list_ids(client, workspace_id) == ([] if role == "editor" else [session_id])
     # Unarchive is gated the same way (archived by the admin first).
     assert client.post(f"{url}/archive").status_code == 200
     assert member.post(f"{url}/unarchive").status_code == expected
     archived_view = f"/api/workspaces/{workspace_id}/studio-chat/sessions"
-    assert member.get(archived_view, params={"archived": "true"}).status_code == expected
-    assert _archived_ids(client, workspace_id) == [session_id]
+    assert member.get(archived_view, params={"archived": "true"}).status_code == (
+        404 if role is None else 200
+    )
+    assert _archived_ids(client, workspace_id) == ([] if role == "editor" else [session_id])
 
 
 def test_anonymous_archive_and_unarchive_are_401(anon_client) -> None:

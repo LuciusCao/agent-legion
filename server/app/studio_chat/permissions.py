@@ -6,8 +6,8 @@ Decision order for an ACP permission request:
 2. local read-only ACP kinds (``read`` / ``search`` — the Read/Glob/Grep
    class) auto-approve only when every declared target stays inside the
    workspace staging directory (minimal set + rationale: permission_scope.py);
-3. the per-session allow-all switch approves everything else without a
-   roundtrip;
+3. an admin owner's per-session allow-all switch approves everything else
+   without a roundtrip;
 4. otherwise the request parks for a human answer, and an unanswered prompt
    (browser closed, tab abandoned) is auto-denied after the timeout instead
    of parking the ACP thread-pool thread and the agent subprocess forever.
@@ -76,7 +76,8 @@ def handle_permission_request(
             cwd=runtime.handle.cwd,
         ):
             return auto_approve(backend, session_id, tool_call, options, decision="auto_read_only")
-        if session.get("allow_all_permissions"):
+        owner = backend.db.get_user(str(session.get("user_id") or ""))
+        if session.get("allow_all_permissions") and owner and owner.get("role") == "admin":
             return auto_approve(backend, session_id, tool_call, options, decision="allow_all")
         runtime.pending_permissions[request_id] = pending
         try:

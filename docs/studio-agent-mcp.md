@@ -1,13 +1,13 @@
 # Studio Agent MCP Server
 
-把平台的 studio-agent 工具面（`/api/studio-agent/tools/*`）以 MCP stdio server 的形式暴露给任意外部 agent（Kimi Code、Claude Code 等）。外部（自助）agent 拿到 31 个工具；Studio 对话内绑定会话时是 33 个（多 `get_studio_context` / `get_job_context` 两个会话绑定工具，无会话绑定时它们不注册，#660）。工具名的权威清单是 `server/app/mcp_server/tool_names.py`（与注册结果由测试钉成全等），下面按组说明语义。
+把平台的 studio-agent 工具面（`/api/studio-agent/tools/*`）以 MCP stdio server 的形式暴露给任意外部 agent（Kimi Code、Claude Code 等）。外部（自助）agent 拿到 52 个工具；Studio 对话内绑定会话时是 54 个（多 `get_studio_context` / `get_job_context` 两个会话绑定工具，无会话绑定时它们不注册，#660）。工具名的权威清单是 `server/app/mcp_server/tool_names.py`（与注册结果由测试钉成全等），下面按组说明语义。
 
 workflow、预览面板与节点代码 / prompt 相关工具都是**读取 / 校验 / 草稿级**：workflow 发布、回滚、归档与预览面板发布等生效操作永远由人在 Studio 里完成（见下方「权限边界」）。**Skill 写工具例外**（`save_skill_version`、`sync_shared_materials`，以及 `create_skill` 的初始 commit）：它们直接提交到 in-place skill 仓库并推进 HEAD，而节点 `skill.ref` 为空或 `latest` 时每次 dispatch 都现读该仓库 HEAD（`server/app/skills/manager.py` 的 `checkout_skill`），所以这些写入不经 Studio 发布、下一次 dispatch 即对引用该 skill 的 `latest` 节点生效；只有 pin 到具体 tag 的节点不受影响（重锁定仍是 `make skills-lock` 人操作）。workflow 没有注册概念，它就是 workspace 内部的一份 DAG（workspace id 即 workflow key）。
 
 **创作指引与会话上下文**
 
 - `get_authoring_guide`：内置创作 playbook（本地静态资源，不发 HTTP）。默认返回全文，可传 `section` 按章取：`tool-map` / `flow` / `yaml` / `capabilities` / `agents` / `skills` / `errors`。
-- `get_studio_context`：读会话上下文，含画布当前未发布的 draft YAML（仅 Studio 对话内绑定会话时注册）。
+- `get_studio_context`：读会话上下文，含画布当前未发布的 draft YAML（仅 Studio 对话内绑定会话时注册）。先检查 binding + 实时 membership，再要求 admin 或 session owner；non-owner 与 unknown 同形 404。
 
 **Workflow（读取、草稿、发布请求）**
 
@@ -54,7 +54,7 @@ Agent 定义在本工具面只有只读历史视图；agent 节点的执行档�
 
 **Job 观测**（#329，全部只读）
 
-- `get_job_context`：会话绑定的 job 上下文——job 详情 + 关注节点 + 该节点其它 job 的近期失败 + 建议动作 payload（仅绑定会话时注册）。
+- `get_job_context`：会话绑定的 job 上下文——job 详情 + 关注节点 + 该节点其它 job 的近期失败 + 建议动作 payload（仅绑定会话时注册）。与 `get_studio_context` 共用 session owner 判定，member 不能读取其他 member/admin 的会话。
 - `get_job_detail`：节点状态/错误、run 清单、产物名清单、声明的 inputs/outputs。
 - `get_node_logs`：默认取最近失败 run，路径与密钥已消毒，尾截限幅。
 - `read_artifact`：读产物内容，头截限幅。
@@ -72,7 +72,18 @@ Agent 定义在本工具面只有只读历史视图；agent 节点的执行档�
 
 job 观测组没有任何生效工具：重跑类动作由 agent 引用 `suggested_actions` payload 输出建议，UI 渲染确认卡片，人确认后由宿主会话走常规 job 路由执行（scoped token 直接调动作端点被拒）。
 
-**权限边界**：MCP server 只是薄转发，真正的约束在后端——scoped token 只能走工具面（草稿/校验/读取，外加上文 Skill 写工具对本地 skill 仓库的提交——它们对 `latest` 节点立即生效），workflow 发布、回滚、归档与预览面板发布等生效操作永远由人在 Studio 里完成（STUDIO-AGENT-001）。token 只存 sha256 digest，明文只在铸造时返回一次。Studio 对话内铸造的 run token（origin='run'）还绑定会话所在 workspace（schema v45，绑定与 token 行同一条 INSERT 原子写入）：带 workspace 路径的工具端点对其它 workspace 一律 403；自助 token（origin='user'，本文档流程铸造的）不带绑定，按 workspace 成员关系校验（成员/admin 放行，非成员 404）。注意铸造端点自 P4 起 admin-only——「自助」仅指 admin 用户自助，member 无法铸造新 token（已铸造未过期的 token 在 TTL 内仍可用）。
+**跨 workspace 显式 target 读取与 pending action request**（#1569）
+
+- `list_accessible_workspaces`：按当前 scoped token 的发起用户列出可见 workspace 的 `id/name/effective_role` 与 `home_workspace_id`；普通 non-member 不出现，全局 admin 沿用全 workspace 可见语义。角色经一次批量 join 查询取得。
+- `get_target_active_workflow` / `get_target_node_code`：读取显式 target 的 active workflow 与节点代码。active-workflow 仅返回 `state/revision/workflow` 的公开结构化内容，省略 home authoring 的 `definition_yaml` 与 `workflow_key`，不返回 vault `secret_ref` 或 secret config_schema。
+- `list_target_jobs` / `get_target_job_detail` / `get_target_node_logs` / `read_target_artifact` / `compare_target_jobs`：读取显式 target 的 job 列表、详情、消毒日志、文本产物和同 workspace 对比；target job detail 不含 `suggested_actions`。产物名支持 `reports/final.json` 等合法嵌套相对路径，MCP 的 `%2F` 编码由 `{artifact_name:path}` 路由承接；`..`、绝对路径、反斜杠与编码 traversal 仍由现有白名单拒绝，不存在的合法名称返回 404。
+- `get_target_release_manifest` / `list_target_release_manifest_revisions`：读取 release manifest 当前值与不可变历史；`get_target_release_package` / `list_target_release_package_jobs` / `list_target_release_package_items`：读取裁剪后的不可变包与冻结 job/artifact 身份，不含本地 path、storage key 或下载 URL。
+- `preview_target_run_expansion` / `get_target_job_input_sources`：读取 planning 完成后的分页 preview 与 target-owned lineage；preview 同 payload 返回 `planning_content_hash` 和 `items_total` 供第二道 request 精确绑定，不返回内部 planning spec；source 标识不构成二跳授权。
+- `request_release_manifest_update` / `request_release_package_create` / `request_package_share` / `request_run_create` / `request_run_expansion_resume`：只创建严格 kind + payload/hash + TTL 绑定的 pending request。viewer 不能创建，editor/admin 也没有直接业务副作用；Share 要求 source viewer + target editor。run expansion 的第一次 full-session confirm 才 planning，第二次 confirm 绑定 planning content hash + items_total 后才 resume。
+- `get_target_action_request`：读取发起人自己的 request 状态与裁剪后的 result；MCP 不注册 confirm/cancel，二者只能由 full-session human 调独立后端路由并完成 CSRF/权限/hash/CAS 复核。
+- 每个 target 工具的 `target_workspace_id` 必传，每次按该 target 的当前 membership 实时鉴权。non-member 与 unknown target 同形 404，foreign 与 unknown job 同形 404；viewer/editor/admin 的只读能力相同，写意图权限按上述 request 协议单独判定。
+
+**权限边界**：MCP server 只是薄转发，真正的约束在后端——scoped token 只能走工具面（草稿/校验/读取，外加上文 Skill 写工具对本地 skill 仓库的提交——它们对 `latest` 节点立即生效），workflow 发布、回滚、归档与预览面板发布等生效操作永远由人在 Studio 里完成（STUDIO-AGENT-001）。token 只存 sha256 digest，明文只在铸造时返回一次。Studio 对话内铸造的 run token（origin='run'）还绑定会话所在 workspace（schema v45，绑定与 token 行同一条 INSERT 原子写入）：legacy home workspace 路径的工具端点对其它 workspace 一律 403；显式 `target-workspaces` 读取与 pending-request 子面按目标 workspace 的实时 membership 鉴权，non-member/unknown 同形 404；admin 的 home 草稿、Skill 与 local repo 写语义不变，普通 member 仅能读取与对话，editor 另可创建 pending request，legacy home authoring 写路由和 MCP authoring 工具均 fail-closed；release/package/Share/run 的实际副作用只能由 full-session confirm 触发。自助 token（origin='user'，本文档流程铸造的）不带绑定，按 workspace 成员关系校验（成员/admin 放行，非成员 404）。注意铸造端点自 P4 起 admin-only——「自助」仅指 admin 用户自助，member 无法铸造新 token（已铸造未过期的 token 在 TTL 内仍可用）。
 
 ## 大文件的字节精确编辑（#767/#768）
 
@@ -98,7 +109,7 @@ skill/shared 的路径导出使用后端 `for_edit=true` 编辑快照，不能�
 忽略未暂存的构建残留，提交只含本次声明的文件。
 
 路径只允许该 workspace 暂存目录内的普通 UTF-8 文件，禁止越界与链接。
-导出不会覆盖已有文件，读取后仍走原来的权限和内容校验；不会直接发布。
+导出不会覆盖已有文件，读取后仍走原来的权限和内容校验；不会直接发布。普通 member 的 in-app HTTP 调用层禁止 `output_path` 与 `files_path`；两种 transport 共用的 `local_files` 层还会在任何 `_export`、`_load_files` 或 `read_text` 前通过 `/api/auth/me` 重新解析当前用户，只有当前全局 admin 才能继续。因此 stdio 同样禁止 member 使用 `output_path`、`files_path`、`code_path`、`html_path` 和条目 `file_path`，admin 降级后遗留的未过期 token 也不能触达本地 staging；即使对应读取工具本身允许使用，也不能绕过只读边界。
 Skill 是增量更新，导出后只保留要提交的非共享映射文件；映射文件应通过
 共享材料工具修改其来源。共享材料仍需提交完整文件集，skill 已存在的 tag 仍返回冲突。远程 agent
 若无法访问 MCP 主机文件系统，应继续使用 inline 参数。完整操作顺序见
@@ -144,7 +155,7 @@ curl -b /tmp/al-cookies.txt -X DELETE \
 
 - `AGENT_LEGION_STUDIO_AGENT_TOKEN`（必填，缺失即启动失败）
 - `AGENT_LEGION_MCP_API_BASE`（可选，默认 `http://127.0.0.1:8000`）
-- `AGENT_LEGION_MCP_SESSION_ID`（可选；自助配置不设置即可——不设置时 `get_studio_context` / `get_job_context` 两个会话绑定工具不注册，工具面为 31 个，#660）
+- `AGENT_LEGION_MCP_SESSION_ID`（可选；自助配置不设置即可——不设置时 `get_studio_context` / `get_job_context` 两个会话绑定工具不注册，工具面为 52 个，#660）
 
 ### Kimi Code
 
@@ -187,7 +198,7 @@ curl -b /tmp/al-cookies.txt -X DELETE \
 }
 ```
 
-配置后新 session 里会出现 31 个 `mcp__agent-legion-studio__*` 工具（无会话绑定的外部接入；Studio 对话内为 33 个）。
+配置后新 session 里会出现 52 个 `mcp__agent-legion-studio__*` 工具（无会话绑定的外部接入；Studio 对话内为 54 个）。
 - token 泄露处置：`DELETE /api/studio-agent-tokens/<id>` 吊销即可，即刻生效。
 - token 到期或吊销后 MCP 调用返回 `HTTP 401: ...` 文本，按第 1 节重新铸造并更新配置。
 - 依赖钉在 `mcp>=1.12,<2`：mcp 2.0 移除了 `mcp.server.fastmcp`，独立 fastmcp 3.x 与之不兼容（见 pyproject.toml 注释）。

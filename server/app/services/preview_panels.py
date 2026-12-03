@@ -206,7 +206,11 @@ def get_preview_context(
     selected: dict[str, Any] | None = None
     if job_id is not None:
         selected = job_db.get_job(job_id)
-        if selected is None or str(selected.get("workspace_id")) != workspace_id:
+        if (
+            selected is None
+            or str(selected.get("workspace_id")) != workspace_id
+            or job_db.get_job_workspace(job_id) != workspace_id
+        ):
             raise NotFoundError("Job not found in this workspace")
     elif jobs:
         selected = jobs[0]

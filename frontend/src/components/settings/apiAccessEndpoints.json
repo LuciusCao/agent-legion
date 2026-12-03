@@ -33,6 +33,11 @@
     },
     {
       "method": "GET",
+      "path": "/runs/{run_id}/items",
+      "purpose": "展开 items 分页预览（cursor/limit）"
+    },
+    {
+      "method": "GET",
       "path": "/run-batches",
       "purpose": "批量任务三视图列表（view=active|ended|archived，含徽标计数 active_count）"
     },
@@ -55,6 +60,11 @@
       "method": "GET",
       "path": "/jobs/{job_id}",
       "purpose": "单个 job 的轻量状态"
+    },
+    {
+      "method": "GET",
+      "path": "/jobs/{job_id}/input-sources",
+      "purpose": "job 的通用来源 lineage 与 params 快照"
     },
     {
       "method": "GET",
