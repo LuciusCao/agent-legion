@@ -32,7 +32,6 @@ describe('StudioWorkspaceDiscovery', () => {
     api.accessible.mockResolvedValue(STUDIO_WORKSPACES)
     api.workflow.mockResolvedValue({
       state: 'active',
-      workflow_key: 'target',
       revision: { version: 18 },
       workflow: { label: '区域运营 workflow' },
     })
@@ -62,6 +61,21 @@ describe('StudioWorkspaceDiscovery', () => {
     expect(await screen.findByText(/Active revision v18/)).toBeVisible()
     expect(screen.getByText(/不含授权元数据或下载凭据/)).toBeVisible()
     window.removeEventListener(STUDIO_COMPOSE_EVENT, composed)
+  })
+
+  it('uses the explicit target id when the public workflow label is absent', async () => {
+    const user = userEvent.setup()
+    api.workflow.mockResolvedValue({
+      state: 'active',
+      revision: { version: 18 },
+      workflow: {},
+    })
+    renderDiscovery()
+    const target = (await screen.findByText('区域运营')).closest('article')!
+    await user.click(within(target).getByRole('button', { name: '读取' }))
+    expect(
+      await screen.findByText('Active revision v18 · target')
+    ).toBeVisible()
   })
 
   it('keeps workspace permissions content in one scrollable panel', async () => {

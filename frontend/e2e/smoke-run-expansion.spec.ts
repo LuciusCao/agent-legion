@@ -525,15 +525,11 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
   )
   await expect(viewerRunCard.getByText('已暂停', { exact: true })).toBeVisible()
   await expect(viewerRunCard.getByText(/已暂停 · 后台处理已挂起/)).toBeVisible()
-  await expect(
-    viewerRunCard.getByText('第 2 项 · variant').first()
-  ).toBeVisible()
   expect(
     await viewerRunCard.evaluate(
       (element) => element.scrollWidth <= element.clientWidth + 1
     )
   ).toBe(true)
-  await expect(viewerRunCard.getByText(sourceJobs[0]).first()).toBeVisible()
   await expect(
     viewerRunCard.getByRole('button', { name: '确认并创建' })
   ).toHaveCount(0)

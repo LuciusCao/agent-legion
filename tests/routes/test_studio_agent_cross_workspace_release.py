@@ -11,6 +11,7 @@ import pytest
 from server.app.auth import scoped_tokens
 from server.app.jobs.queries.package_shares import PackageShareQueries
 from server.app.services.job_packages import JobPackageService
+from server.app.services.package_shares import service as package_share_service
 from server.app.services.package_shares.service import PackageSharesService
 from server.app.services.workspace_release_manifests import WorkspaceReleaseManifestsService
 from tests.fakes.storage import FakeObjectStorage
@@ -383,8 +384,8 @@ def test_copying_share_receipt_does_not_confirm_until_ready(client, job_db, monk
     def crash_before_publish(*args, **kwargs):
         raise SimulatedProcessExit
 
-    original_check_copies = PackageSharesService._check_copies
-    monkeypatch.setattr(PackageSharesService, "_check_copies", crash_before_publish)
+    original_check_copies = package_share_service.check_material_copies
+    monkeypatch.setattr(package_share_service, "check_material_copies", crash_before_publish)
     with pytest.raises(SimulatedProcessExit):
         PackageSharesService(job_db, storage).share(
             SOURCE,
@@ -452,7 +453,7 @@ def test_copying_share_receipt_does_not_confirm_until_ready(client, job_db, monk
             " set claimed_at=current_timestamp - interval '901 seconds' where id=%s",
             (receipt["id"],),
         )
-    monkeypatch.setattr(PackageSharesService, "_check_copies", staticmethod(original_check_copies))
+    monkeypatch.setattr(package_share_service, "check_material_copies", original_check_copies)
     completed = PackageSharesService(job_db, storage).share(
         SOURCE,
         package_id,

@@ -173,7 +173,7 @@ export function StudioWorkspaceDiscovery({
                 </strong>
                 <p>
                   {workflow.data.state === 'active'
-                    ? `Active revision v${workflow.data.revision?.version ?? '—'} · ${workflow.data.workflow?.label ?? workflow.data.workflow_key ?? '当前 workflow'}`
+                    ? `Active revision v${workflow.data.revision?.version ?? '—'} · ${workflow.data.workflow?.label ?? readTargetId}`
                     : '尚未发布 active workflow。'}
                 </p>
                 <span>只读回执 · 不含授权元数据或下载凭据</span>

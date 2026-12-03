@@ -234,7 +234,7 @@ async function assertLegacySessionGuards(page: Page, adminPage: Page) {
 test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动布局', async ({
   page,
   browser,
-}) => {
+}, testInfo) => {
   test.setTimeout(300_000)
   await login(page, runtime.editor)
   await page.goto(
@@ -392,8 +392,11 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
   )
   await assertLegacySessionGuards(page, adminPage)
 
+  const outsiderSuffix = `${testInfo.project.name}-${testInfo.retry}`
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '_')
   const outsiderCredentials = {
-    username: 'accept-outsider',
+    username: `accept-outsider-${outsiderSuffix}`,
     password: 'accept-outsider-password-1',
   }
   const outsider = await adminPage.request.post('/api/users', {
