@@ -7,6 +7,7 @@ import json
 import pytest
 
 from server.app.auth import scoped_tokens
+from server.app.jobs.queries import studio_agent_async_reset
 from server.app.jobs.queries.run_expansion_batches import RunExpansionBatchQueries
 from server.app.services.run_batch_feeder import RunBatchFeeder
 from server.app.services.run_service import RunService
@@ -344,6 +345,130 @@ def test_resume_action_requires_atomic_awaiting_to_feeding_transition(client, mo
     assert recovered.status_code == 200, recovered.text
     assert recovered.json()["request"]["result"]["batch_status"] == "pending"
     assert job_db.get_run_batch(run_id)["status"] == "pending"
+
+
+def test_feeding_jsonb_spec_semantics_accept_and_recover(client, monkeypatch) -> None:
+    job_db, settings, _storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    create_action = {"kind": "run_create", "items": [manifest_item(receipt, jobs)]}
+    first = _create(scoped, create_action, "jsonb-feeding-first").json()["request"]
+    created = _confirm(client, first)
+    assert created.status_code == 200, created.text
+    run_id = created.json()["request"]["result"]["run_id"]
+    batch = job_db.get_run_batch(run_id)
+    complete_planning_with_items(
+        job_db,
+        settings,
+        batch,
+        [{"source_job_id": str(job["id"])} for job in jobs],
+    )
+    feeder = RunBatchFeeder(job_db, settings, materials_service=client.app.state.materials_service)
+    assert feeder.consume_once() is True
+    batch = job_db.get_run_batch(run_id)
+    spec = json.loads(str(batch["target_spec_json"]))
+    resume = _create(
+        scoped,
+        {
+            "kind": "run_expansion_resume",
+            "run_id": run_id,
+            "planning_content_hash": spec["planning_artifact"]["content_hash"],
+            "items_total": int(batch["items_total"]),
+        },
+        "jsonb-feeding-resume",
+    ).json()["request"]
+    resumed = _confirm(client, resume)
+    assert resumed.status_code == 200, resumed.text
+    batch = job_db.get_run_batch(run_id)
+    assert batch["status"] == "pending"
+    assert json.loads(str(batch["target_spec_json"]))["phase"] == "feeding"
+    canonical = json.dumps(spec | {"phase": "feeding"}, ensure_ascii=False, sort_keys=True)
+    assert str(batch["target_spec_json"]) != canonical
+    assert json.loads(str(batch["target_spec_json"])) == json.loads(canonical)
+    before = _target_effects(job_db)
+    original_batch_created_by = batch["created_by"]
+    original_run_created_by = job_db.get_run(run_id)["created_by"]
+
+    semantic_compare = studio_agent_async_reset._json_documents_equal
+    monkeypatch.setattr(
+        studio_agent_async_reset,
+        "_json_documents_equal",
+        lambda left, right: str(left) == str(right),
+    )
+    legacy = _create(scoped, create_action, "jsonb-feeding-legacy-text").json()["request"]
+    rejected = _confirm(client, legacy)
+    assert rejected.status_code == 409, rejected.text
+    assert job_db.get_studio_agent_action_request(legacy["id"])["status"] == "confirming"
+    assert _acceptance_request_ids(job_db, run_id) == {first["id"]}
+    assert _target_effects(job_db) == before
+    monkeypatch.setattr(studio_agent_async_reset, "_json_documents_equal", semantic_compare)
+
+    second = _create(scoped, create_action, "jsonb-feeding-second").json()["request"]
+    original_resolve = job_db.resolve_studio_agent_action_request
+    _crash_receipt(job_db, monkeypatch, "jsonb feeding receipt crash")
+    with pytest.raises(RuntimeError, match="jsonb feeding receipt crash"):
+        _confirm(client, second)
+    assert job_db.get_studio_agent_action_request(second["id"])["status"] == "confirming"
+    assert _acceptance_request_ids(job_db, run_id) == {first["id"], second["id"]}
+    assert _target_effects(job_db) == before
+    _restore_receipt(job_db, monkeypatch, original_resolve)
+    _expire_lease(job_db, second["id"])
+
+    recovered = _confirm(client, second)
+
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["request"]["status"] == "confirmed"
+    assert recovered.json()["request"]["result"]["run_id"] == run_id
+    assert _confirm(client, second).status_code == 200
+    assert _acceptance_request_ids(job_db, run_id) == {first["id"], second["id"]}
+    assert legacy["id"] not in _acceptance_request_ids(job_db, run_id)
+    assert _target_effects(job_db) == before
+    assert job_db.get_run_batch(run_id)["created_by"] == original_batch_created_by
+    assert job_db.get_run(run_id)["created_by"] == original_run_created_by
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "expected"),
+    [
+        ('{"b":[2,1],"a":true}', '{ "a": true, "b": [2, 1] }', True),
+        ('{"a":1}', '{"a":2}', False),
+        ('{"a":true}', '{"a":1}', False),
+        ("1", "1.0", False),
+        ('{"a":', '{"a":1}', False),
+        ('{"a":1}', "not-json", False),
+        ("NaN", "NaN", False),
+        (None, "{}", False),
+    ],
+)
+def test_async_spec_comparison_uses_strict_json_semantics(left, right, expected: bool) -> None:
+    assert studio_agent_async_reset._json_documents_equal(left, right) is expected
+
+
+@pytest.mark.parametrize("stored_spec", ["{}", "{"])
+def test_async_different_or_malformed_spec_still_rejects(
+    client, monkeypatch, stored_spec: str
+) -> None:
+    job_db, _settings, _storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    _publish_plain(job_db, ["material"])
+    action = {"kind": "run_create", "mode": "async", "items": [manifest_item(receipt, jobs)]}
+    first = _create(scoped, action, "different-spec-first").json()["request"]
+    accepted = _confirm(client, first)
+    assert accepted.status_code == 200, accepted.text
+    run_id = accepted.json()["request"]["result"]["run_id"]
+    before = _target_effects(job_db)
+    original_created_by = job_db.get_run_batch(run_id)["created_by"]
+    with job_db.write() as conn:
+        conn.execute(
+            "update run_batches set target_spec_json=%s where run_id=%s",
+            (stored_spec, run_id),
+        )
+    second = _create(scoped, action, "different-spec-second").json()["request"]
+
+    rejected = _confirm(client, second)
+
+    assert rejected.status_code == 409, rejected.text
+    assert job_db.get_studio_agent_action_request(second["id"])["status"] == "confirming"
+    assert _acceptance_request_ids(job_db, run_id) == {first["id"]}
+    assert _target_effects(job_db) == before
+    assert job_db.get_run_batch(run_id)["created_by"] == original_created_by
 
 
 @pytest.mark.parametrize("outcome", ["raise", "miss"])

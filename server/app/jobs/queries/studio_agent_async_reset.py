@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from server.app.jobs.queries.studio_agent_run_acceptances import (
@@ -11,6 +12,23 @@ from server.app.jobs.queries.studio_agent_run_acceptances import (
 from server.app.services.job_errors import ConflictError
 
 
+def _json_documents_equal(left: Any, right: Any) -> bool:
+    try:
+        canonical = [
+            json.dumps(
+                json.loads(value),
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            )
+            for value in (left, right)
+        ]
+    except (TypeError, ValueError, RecursionError):
+        return False
+    return canonical[0] == canonical[1]
+
+
 def _acceptable(row: dict[str, Any] | None, spec_json: str) -> bool:
     if row is None or row["status"] in ("failed", "cancelled"):
         return False
@@ -18,7 +36,7 @@ def _acceptable(row: dict[str, Any] | None, spec_json: str) -> bool:
         with_job_count = row.get("jobs_created")
         if with_job_count is not None and int(with_job_count) > int(row.get("job_count") or 0):
             return False
-    return str(row["target_spec_json"]) == spec_json
+    return _json_documents_equal(row["target_spec_json"], spec_json)
 
 
 def record_studio_agent_async_acceptance_tx(
