@@ -25,6 +25,9 @@
   color: #424242;
   background: #fff;
 }
+.sessionBarInTitle .sessionPicker {
+  max-width: 120px;
+}
 .newChat {
   margin-left: auto;
   flex: none;
@@ -265,4 +268,11 @@
   color: #9e9e9e;
   /* 「已自动允许（平台工具）：mcp__…__validate_workflow」这类长 token 任意处换行 */
   overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  .sessionBarInTitle .picker,
+  .sessionBarInTitle .sessionPicker {
+    max-width: 80px;
+  }
 }

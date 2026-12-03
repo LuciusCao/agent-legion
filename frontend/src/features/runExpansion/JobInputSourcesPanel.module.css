@@ -1,0 +1,118 @@
+.panel {
+  border: 1px solid #e0e4e8;
+  border-radius: 10px;
+  background: #fff;
+  padding: 14px 16px;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid #edf0f2;
+  padding-bottom: 10px;
+}
+
+.title {
+  margin: 0;
+  color: #30343a;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.itemIndex {
+  margin-left: auto;
+  color: #6b7077;
+  font-size: 12px;
+}
+
+.paramsBlock {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.label {
+  color: #5f6368;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.params {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #f5f7f9;
+  color: #34383d;
+  font:
+    12px/1.55 ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sources {
+  display: grid;
+  gap: 10px;
+}
+
+.source {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid #edf0f2;
+}
+
+.sourceGrid {
+  display: grid;
+  grid-template-columns: minmax(110px, 0.35fr) minmax(0, 1fr);
+  gap: 5px 12px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.sourceGrid dt {
+  color: #6b7077;
+}
+
+.sourceGrid dd {
+  margin: 0;
+  color: #30343a;
+  overflow-wrap: anywhere;
+}
+
+.hashMatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #237a3b;
+  font-size: 12px;
+}
+
+.hashMismatch {
+  color: #b3261e;
+}
+
+.error {
+  margin: 0;
+  color: #b3261e;
+  font-size: 12px;
+}
+
+@media (max-width: 700px) {
+  .panel {
+    padding: 12px;
+  }
+
+  .sourceGrid {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+
+  .sourceGrid dd {
+    margin-bottom: 7px;
+  }
+}

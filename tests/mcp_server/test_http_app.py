@@ -35,9 +35,18 @@ _ACCEPT = {"Accept": "application/json, text/event-stream"}
 _HOST = {"Host": "127.0.0.1:8000"}
 
 
-def _mint(job_db, scope: str = "studio_agent") -> str:
-    user_id = str(job_db.create_user(f"mcp-http-{scope}", password_hash=None)["id"])
-    return mint_scoped_token(job_db, user_id, scope=scope, origin="run")
+def _mint(
+    job_db,
+    scope: str = "studio_agent",
+    *,
+    role: str = "admin",
+    name: str | None = None,
+    workspace_id: str | None = None,
+) -> str:
+    user_id = str(
+        job_db.create_user(name or f"mcp-http-{scope}", password_hash=None, role=role)["id"]
+    )
+    return mint_scoped_token(job_db, user_id, scope=scope, origin="run", workspace_id=workspace_id)
 
 
 def _post(client, token: str, payload: dict, session_id: str | None = None, mcp_session=None):
@@ -107,6 +116,7 @@ def test_initialize_and_tool_listing(client, job_db) -> None:
     names = sorted(tool["name"] for tool in _sse_data(response)["result"]["tools"])
     assert names == [
         "compare_jobs",
+        "compare_target_jobs",
         "compare_workflow",
         "create_skill",
         "get_active_workflow",
@@ -126,9 +136,29 @@ def test_initialize_and_tool_listing(client, job_db) -> None:
         "get_shared_materials",
         "get_skill",
         "get_studio_context",
+        "get_target_action_request",
+        "get_target_active_workflow",
+        "get_target_job_detail",
+        "get_target_job_input_sources",
+        "get_target_node_code",
+        "get_target_node_logs",
+        "get_target_release_manifest",
+        "get_target_release_package",
         "get_workflow_draft",
+        "list_accessible_workspaces",
         "list_jobs",
+        "list_target_jobs",
+        "list_target_release_manifest_revisions",
+        "list_target_release_package_items",
+        "list_target_release_package_jobs",
+        "preview_target_run_expansion",
         "read_artifact",
+        "read_target_artifact",
+        "request_package_share",
+        "request_release_manifest_update",
+        "request_release_package_create",
+        "request_run_create",
+        "request_run_expansion_resume",
         "request_workflow_publish",
         "save_node_code_draft",
         "save_node_prompt",
@@ -215,3 +245,102 @@ def test_mcp_mount_has_no_anonymous_path(anon_client) -> None:
     assert probe.json()["code"] == "studio_agent_auth_required"
     response = anon_client.post(MCP_URL, json=_INITIALIZE, headers={**_ACCEPT, **_HOST})
     assert response.status_code == 401
+
+
+def test_member_tool_calls_fail_closed_before_rest_and_local_staging(
+    client, job_db, monkeypatch
+) -> None:
+    created = client.post("/api/workspaces", json={"id": "member_home", "name": "Member Home"})
+    assert created.status_code == 200, created.text
+    editor = job_db.create_user("mcp-editor", password_hash=None, role="member")
+    viewer = job_db.create_user("mcp-viewer", password_hash=None, role="member")
+    for user, role in ((editor, "editor"), (viewer, "viewer")):
+        job_db.upsert_workspace_member("member_home", str(user["id"]), role)
+    editor_token = mint_scoped_token(job_db, str(editor["id"]), workspace_id="member_home")
+    viewer_token = mint_scoped_token(job_db, str(viewer["id"]), workspace_id="member_home")
+    editor_session = _open_session(client, editor_token)
+    viewer_session = _open_session(client, viewer_token)
+
+    async def unexpected_call(self, method: str, path: str, body=None) -> str:
+        raise AssertionError(f"denied tool reached REST: {method} {path}")
+
+    monkeypatch.setattr(ToolClient, "call", unexpected_call)
+    dangerous_calls = (
+        (
+            editor_token,
+            editor_session,
+            "save_workflow_draft",
+            {"workspace_id": "member_home", "definition_yaml": "key: x", "base_generation": 0},
+            403,
+        ),
+        (
+            editor_token,
+            editor_session,
+            "get_active_workflow",
+            {"workspace_id": "member_home", "output_path": "member-forbidden.json"},
+            403,
+        ),
+        (
+            viewer_token,
+            viewer_session,
+            "request_run_create",
+            {
+                "target_workspace_id": "member_home",
+                "items": [{"type": "text", "filename": "one.txt", "content": "one"}],
+                "idempotency_key": "viewer-request-v1",
+            },
+            403,
+        ),
+    )
+    for index, (token, mcp_session, name, arguments, status) in enumerate(dangerous_calls, 10):
+        response = _post(
+            client,
+            token,
+            {
+                "jsonrpc": "2.0",
+                "id": index,
+                "method": "tools/call",
+                "params": {"name": name, "arguments": arguments},
+            },
+            mcp_session=mcp_session,
+        )
+        assert response.status_code == status, response.text
+        assert response.json()["code"] == "studio_agent_member_forbidden"
+
+    async def allowed_call(self, method: str, path: str, body=None) -> str:
+        return "ok"
+
+    monkeypatch.setattr(ToolClient, "call", allowed_call)
+    allowed = _post(
+        client,
+        editor_token,
+        {
+            "jsonrpc": "2.0",
+            "id": 20,
+            "method": "tools/call",
+            "params": {
+                "name": "request_run_create",
+                "arguments": dangerous_calls[2][3],
+            },
+        },
+        mcp_session=editor_session,
+    )
+    assert allowed.status_code == 200, allowed.text
+    assert _sse_data(allowed)["result"]["content"][0]["text"] == "ok"
+
+    job_db.delete_workspace_member("member_home", str(editor["id"]))
+    revoked = _post(
+        client,
+        editor_token,
+        {
+            "jsonrpc": "2.0",
+            "id": 21,
+            "method": "tools/call",
+            "params": {
+                "name": "get_active_workflow",
+                "arguments": {"workspace_id": "member_home"},
+            },
+        },
+        mcp_session=editor_session,
+    )
+    assert revoked.status_code == 404
