@@ -176,7 +176,7 @@ mixed-fleet compatibility and upgrade order.
   `/api/agent-executions/{id}/heartbeat` and `/api/agent-executions/{id}/result`.
   Registration carries `protocol_version` and `image_version`; the Host rejects
   workers below `agent_workers.min_protocol_version` (DB instance settings,
-  `/api/admin/instance-settings`). Current protocol is **v6**: v2 added
+  `/api/admin/instance-settings`). Current protocol is **v7**: v2 added
   `kind: "code"` claims and heartbeat cancellation bodies; v3 adds
   runtime-scoped model declarations plus a `host_protocol_version`
   registration handshake (the Host reads an old Worker's bare provider/model
@@ -197,11 +197,20 @@ mixed-fleet compatibility and upgrade order.
   never re-GETs, so no elapsed time can prove its cached bytes match the
   bound ETag — codex r2 P1; same semantics as complete-bound rows since
   0.8.0); hash rows stay claimable (the old Worker's sha256 recompute
-  is already fail-closed). The single execution endpoint is
-  unchanged and still serves older Workers. Code capacity only requires
-  protocol ≥ v2. Rolling-upgrade note: after the Host upgrade, pre-v6
-  Workers keep claiming everything EXCEPT etag-gated material jobs — those
-  queue until the fleet upgrades; no manual drain needed.
+  is already fail-closed). v7 adds exact-pinned shared-resource descriptors
+  (#1553): resource-bearing code claims carry the frozen version/manifest hash,
+  per-file SHA256/size and a claim-time presigned GET rebuilt from the job pin;
+  Workers verify the descriptor, downloads, cache hits and final read-only tree.
+  Pre-v7 Workers would ignore that block and run with empty resources, so both
+  enqueue admission and descriptor assembly reject them with
+  `shared_resource_protocol_too_old` and leave the request queued until a v7
+  Worker (or the Host) can execute it; nodes without resource declarations are
+  unaffected. The single execution endpoint is unchanged and still serves older
+  Workers. Code capacity only requires protocol ≥ v2. Rolling-upgrade note:
+  after the Host upgrade, pre-v6 Workers keep claiming everything EXCEPT
+  etag-gated material jobs — those queue until the fleet upgrades; pre-v7
+  Workers likewise keep claiming non-resource jobs while resource-bearing code
+  claims queue for a v7 Worker. Neither gate needs a manual drain.
 
   **v5-only fleets and the material ETag gate (#1320).** A gate-hit job is
   unclaimable by pre-v6 Workers, so the Host's enqueue path checks the fleet
@@ -253,18 +262,24 @@ mixed-fleet compatibility and upgrade order.
   the report-loop heartbeat handoff are unchanged.
 
   Compatibility matrix by release (rows: Host release and its protocol;
-  columns: Worker release; `worker-v*` tags declare protocol v4, v5 or v6 —
-  worker-v0.8.0 is the first v6):
+  columns: Worker release; `worker-v*` tags declare protocol v4, v5, v6 or v7 —
+  worker-v0.8.0 is the first v6 and worker-v0.9.0 the first v7):
 
-  | Host \ Worker | worker-v0.6.0 – v0.6.1 (v4) | worker-v0.7.0 (v5) | worker-v0.7.4 – v0.7.13 (v5) | worker-v0.7.14 – v0.7.18 (v5) | worker-v0.7.19 (v5) | worker-v0.8.0 (v6) |
-  | --- | --- | --- | --- | --- | --- | --- |
-  | **v0.4.0-alpha and earlier** (≤ v3) | registration refused, exit 2 | registration refused, exit 2 | registration refused, exit 2 | registration refused, exit 2 | registration refused, exit 2 | registration refused, exit 2 |
-  | **v0.5.0 – v0.6.0** (v4) | works (gzip artifacts, per-execution heartbeats) | registration refused, exit 2 | registration refused, exit 2 | registration refused, exit 2 | registration refused, exit 2 | registration refused, exit 2 |
-  | **v0.7.0 – v0.7.11** (v5, single-object claims still served) | works (per-execution heartbeats) | works | works (batch claims from Host v0.7.4; per-claim fallback before); worker-v0.7.12+ configured above 1024 concurrency is rejected at registration (#657) | degraded (#748 / #755 row above); above 1024 concurrency rejected (#657) | **broken** (#843 row above: no v1 `X-Agent-Result` JSON → 400 → drop → lease-expiry re-run); upgrade the Host first | registration refused, exit 2 (host_protocol_version v5 < v6) |
-  | **v0.7.12 – v0.7.13** (v5) | **broken** (#547) | **broken** (#547) | works | degraded (#748 / #755 row above) | **broken** (#843 row above: 400 → drop → re-run) | registration refused, exit 2 (host_protocol_version v5 < v6) |
-  | **v0.7.14 – v0.7.18** (v5) | **broken** (#547) | **broken** (#547) | works | works | **broken** (#843 row above: 400 → drop → re-run) | registration refused, exit 2 (host_protocol_version v5 < v6) |
-  | **v0.7.19** (v5) | **broken** (#547) | **broken** (#547) | works | works (v1 header shape; the #843 dual-shape read) | works (result metadata v2) | registration refused, exit 2 (host_protocol_version v5 < v6) |
-  | **v0.8.0 and later** (v6, current) | **broken** (#547) | **broken** (#547) | works; material-etag-gated jobs stay queued for pre-v6 Workers | works (v1 header shape; the #843 dual-shape read); material-etag-gated jobs stay queued for pre-v6 Workers | works (result metadata v2); material-etag-gated jobs stay queued for pre-v6 Workers | works (material ETag consumption-side verification) |
+  | Host \ Worker | worker-v0.6.0 – v0.6.1 (v4) | worker-v0.7.0 (v5) | worker-v0.7.4 – v0.7.13 (v5) | worker-v0.7.14 – v0.7.18 (v5) | worker-v0.7.19 (v5) | worker-v0.8.0 – v0.8.6 (v6) | worker-v0.9.0 (v7) |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | **v0.4.0-alpha and earlier** (≤ v3) | registration refused, exit 2 | registration refused, exit 2 | registration refused, exit 2 | registration refused, exit 2 | registration refused, exit 2 | registration refused, exit 2 | registration refused, exit 2 |
+  | **v0.5.0 – v0.6.0** (v4) | works (gzip artifacts, per-execution heartbeats) | registration refused, exit 2 | registration refused, exit 2 | registration refused, exit 2 | registration refused, exit 2 | registration refused, exit 2 | registration refused, exit 2 |
+  | **v0.7.0 – v0.7.11** (v5, single-object claims still served) | works (per-execution heartbeats) | works | works (batch claims from Host v0.7.4; per-claim fallback before); worker-v0.7.12+ configured above 1024 concurrency is rejected at registration (#657) | degraded (#748 / #755 row above); above 1024 concurrency rejected (#657) | **broken** (#843 row above: no v1 `X-Agent-Result` JSON → 400 → drop → lease-expiry re-run); upgrade the Host first | registration refused, exit 2 (host_protocol_version v5 < v6) | registration refused, exit 2 (host_protocol_version v5 < v7) |
+  | **v0.7.12 – v0.7.13** (v5) | **broken** (#547) | **broken** (#547) | works | degraded (#748 / #755 row above) | **broken** (#843 row above: 400 → drop → re-run) | registration refused, exit 2 (host_protocol_version v5 < v6) | registration refused, exit 2 (host_protocol_version v5 < v7) |
+  | **v0.7.14 – v0.7.18** (v5) | **broken** (#547) | **broken** (#547) | works | works | **broken** (#843 row above: 400 → drop → re-run) | registration refused, exit 2 (host_protocol_version v5 < v6) | registration refused, exit 2 (host_protocol_version v5 < v7) |
+  | **v0.7.19** (v5) | **broken** (#547) | **broken** (#547) | works | works (v1 header shape; the #843 dual-shape read) | works (result metadata v2) | registration refused, exit 2 (host_protocol_version v5 < v6) | registration refused, exit 2 (host_protocol_version v5 < v7) |
+  | **v0.8.0 – v0.8.6** (v6) | **broken** (#547) | **broken** (#547) | works; material-etag-gated jobs stay queued for pre-v6 Workers | works (v1 header shape; the #843 dual-shape read); material-etag-gated jobs stay queued for pre-v6 Workers | works (result metadata v2); material-etag-gated jobs stay queued for pre-v6 Workers | works (material ETag consumption-side verification) | registration refused, exit 2 (host_protocol_version v6 < v7) |
+  | **v0.9.0** (v7, current) | **broken** (#547) | **broken** (#547) | works; material-etag-gated jobs stay queued for pre-v6 Workers | works (v1 header shape; the #843 dual-shape read); material-etag-gated jobs stay queued for pre-v6 Workers | works (result metadata v2); material-etag-gated jobs stay queued for pre-v6 Workers | works (material ETag consumption-side verification); shared-resource code claims stay queued | works (material ETag verification plus exact-pinned shared resources) |
+
+  On a v0.9.0 Host, **every** pre-v7 Worker column also has
+  `shared_resource_protocol_too_old` for resource-bearing code claims: those
+  requests stay queued rather than executing with empty resources, while
+  non-resource nodes retain the behavior shown in the matrix.
 
   **Minimum supported Worker for a current Host (v0.7.12 and later):
   worker-v0.7.4.** The recommended pairing is the Worker release of the
@@ -283,9 +298,15 @@ mixed-fleet compatibility and upgrade order.
   (never failed) until a worker-v0.8.0 exists that can claim it; hash-locked
   rows and `etag=''` rows are not gated. Upgrading any capable Worker to
   worker-v0.8.0 drains the queue automatically — no manual drain, and
-  `min_protocol_version` does not need raising for this. The v5 Worker's per-execution heartbeat
-  fallback (it degrades for good when the batch route answers 404/405,
-  with a 5s per-beat timeout; transient errors do not trigger it) is not a
+  `min_protocol_version` does not need raising for this. **The v7 shared-resource
+  gate is a second feature-specific floor above the general floor:** on a v0.9.0
+  Host, a resource-bearing code node needs worker-v0.9.0 (or Host local code
+  capacity); pre-v7 Workers continue to serve non-resource nodes and the queued
+  resource request drains automatically once a v7 Worker appears. Do not raise
+  `min_protocol_version` to emulate either feature gate. The v5 Worker's
+  per-execution heartbeat fallback (it degrades for good when the batch route
+  answers 404/405, with a 5s per-beat timeout; transient errors do not trigger
+  it) is not a
   mixed-fleet mode: it only covers a Host rolled back underneath an
   already-registered v5 Worker, which then exits 2 at its next
   registration (restart) if that Host is pre-v5.
@@ -296,7 +317,10 @@ mixed-fleet compatibility and upgrade order.
   confirm the Host is healthy, then restart Workers one by one). A v3+ Worker
   treats a missing/older `host_protocol_version` as a terminal registration
   error and exits 2, so it cannot let an old Host erase model runtimes and
-  misroute claims. Roll back Host and Workers together.
+  misroute claims. For the Artifacts Release, pair Host v0.9.0 with
+  worker-v0.9.0 and velites-v0.5.12; the v7 Worker cannot register against a v6
+  Host. Roll back Host and Workers together from a matching full backup rather
+  than pointing old binaries at schema v112.
 - **Result header (#748, v1 legacy shape — workers before worker-v0.7.19).**
   `X-Agent-Result` carries raw UTF-8 bytes (CJK error summaries are
   non-ASCII header values). Every reverse proxy / load balancer / gateway
