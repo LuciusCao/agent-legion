@@ -3,8 +3,10 @@
 Read/preview (``POST .../node-prompt``) and draft write
 (``PUT .../node-prompt``) for a workflow node's ``execution.prompt``. Both are
 draft-only by design: the save edits the workspace's unpublished draft YAML —
-publishing stays a human action in Studio (STUDIO-AGENT-001). The endpoints
-are workspace-bound, so they mount on the workspace_scoped router inside
+publishing stays a human action in Studio (STUDIO-AGENT-001). Non-admin
+members may only use the stateless POST preview; the PUT save requires an
+admin-scoped identity. The endpoints are workspace-bound, so they mount on
+the workspace_scoped router inside
 ``studio_agent_tools.create_studio_agent_tools_router`` (scoped token +
 workspace binding), split out here for the file-size budget.
 """

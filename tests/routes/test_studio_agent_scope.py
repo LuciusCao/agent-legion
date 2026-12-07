@@ -10,7 +10,8 @@ reject_studio_agent_scope and must refuse it with 403, and require_admin
 refuses scoped identities outright. Studio chat effecting endpoints (session
 create/close, message send/cancel, permission answers) are likewise guarded:
 a scoped token must not mint fresh run tokens nor self-approve permission
-prompts. Draft/validate endpoints stay reachable.
+prompts. Admin-scoped draft/validate endpoints stay reachable; non-admin
+members get only the explicit stateless POST exemptions.
 
 _ENDPOINT_INVENTORY below is the single source of truth, enforced two ways:
 the HTTP-level tests assert 403 for every enumerated endpoint, and
@@ -305,8 +306,8 @@ _EXEMPT_WRITE_ROUTES: dict[tuple[str, str], str] = {
         "PUT",
         "/api/studio-agent/tools/workspaces/{workspace_id}/nodes/{node_key}/code/draft",
     ): "scoped-only tool surface",
-    # Node prompt read/save tools: preview persists nothing; the save edits
-    # only the workspace's unpublished draft YAML (draft-only by design).
+    # Node prompt read/save tools: preview persists nothing and is available
+    # to editors via POST; the draft save remains admin-only for home tools.
     (
         "POST",
         "/api/studio-agent/tools/workspaces/{workspace_id}/node-prompt",
