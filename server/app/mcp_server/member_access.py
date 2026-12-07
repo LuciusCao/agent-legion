@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import anyio
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from server.app.mcp_server.tool_names import AGENT_LEGION_MCP_TOOL_NAMES
@@ -135,7 +136,7 @@ async def handle_member_request(
     except (UnicodeDecodeError, json.JSONDecodeError):
         payload = None
     error = (
-        member_tool_call_error(job_db, user, session_id, payload)
+        await anyio.to_thread.run_sync(member_tool_call_error, job_db, user, session_id, payload)
         if isinstance(payload, dict)
         else None
     )
