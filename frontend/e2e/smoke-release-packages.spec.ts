@@ -12,6 +12,17 @@ type PackageShareResponse = components['schemas']['PackageShareResponse']
 type WorkspaceReleaseManifestRecord =
   components['schemas']['WorkspaceReleaseManifestRecord']
 
+// Browser engines share one database. Restore dispatch after every attempt so
+// this spec's intentionally paused job cannot poison the next engine or retry.
+test.afterEach(async ({ page }) => {
+  await ensureAdminSession(page)
+  const resume = await page.request.post(
+    `/api/worker/resume?workspace_id=${SOURCE}`,
+    { headers: CSRF_HEADERS }
+  )
+  expect(resume.ok()).toBeTruthy()
+})
+
 async function createRefJob(page: Page, externalId: string) {
   const response = await page.request.post(`/api/workspaces/${SOURCE}/runs`, {
     headers: CSRF_HEADERS,
