@@ -224,7 +224,10 @@ receipt、source package/job/artifact、普通 bundle 与 material provenance �
   success/hash/descriptor/transient 结果不写 batch
   或 run，也不覆盖 pause/cancel。确定性 failure 的 batch/run 更新在同一事务；complete 的
   awaiting batch 与 run 的 created_count/status 也在同一 CAS 事务更新，避免后续 feeding
-  状态被旧 feeder 回写。
+  状态被旧 feeder 回写。终态 planning 的 accept/reset 也将调用方观察到的 planning_attempt
+  纳入同一 CAS：只有该代次仍为可重置终态才递增 attempt 并清空 assignment；stale reset 返回
+  409，batch/run/job/acceptance 均不写。活跃同 attempt 的盲重试仍幂等复用；失败后新请求读取
+  最新代次，生成新的 deterministic planning token/job，绝不复用失败 attempt。
 - `run_items.json` 只接受 `{format: "agent-legion-run-items-v1", items: [...]}`。每个
   descriptor 只允许 `source_job_id`、可选 `params` 与可选 `title`；title 是 Unicode 非空、
   最多 200 字符且不含 Cc 控制字符的展示元数据，缺省为 `source_job_id 末12位 + 全局 item 序号`；
