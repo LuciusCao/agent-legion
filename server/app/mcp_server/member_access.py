@@ -135,11 +135,15 @@ async def handle_member_request(
         payload = json.loads(request_body or b"{}")
     except (UnicodeDecodeError, json.JSONDecodeError):
         payload = None
-    error = (
-        await anyio.to_thread.run_sync(member_tool_call_error, job_db, user, session_id, payload)
-        if isinstance(payload, dict)
-        else None
-    )
+    error = None
+    if (
+        isinstance(payload, dict)
+        and user.get("role") != "admin"
+        and payload.get("method") == "tools/call"
+    ):
+        error = await anyio.to_thread.run_sync(
+            member_tool_call_error, job_db, user, session_id, payload
+        )
     if error is not None:
         await send_member_json_error(send, *error)
         return

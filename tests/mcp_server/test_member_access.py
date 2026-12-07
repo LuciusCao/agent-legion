@@ -6,10 +6,11 @@ import asyncio
 import json
 import threading
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from server.app.mcp_server import member_access
 from server.app.mcp_server.member_access import handle_member_request
 
 pytestmark = pytest.mark.no_db
@@ -142,15 +143,18 @@ def test_blocking_member_queries_do_not_block_independent_async_tasks(blocked_qu
         (_MEMBER, {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}),
     ],
 )
-def test_admin_and_non_tool_fast_paths_skip_member_queries(user, payload) -> None:
+def test_admin_and_non_tool_fast_paths_skip_member_queries(user, payload, monkeypatch) -> None:
     job_db = Mock()
     job_db.get_studio_chat_session.side_effect = AssertionError("unexpected session query")
     job_db.get_workspace_role.side_effect = AssertionError("unexpected workspace query")
+    run_sync = AsyncMock(side_effect=AssertionError("fast path entered a worker thread"))
+    monkeypatch.setattr(member_access.anyio.to_thread, "run_sync", run_sync)
 
     reached_tool, sent = asyncio.run(_handle(job_db, user, payload, session_id="session-1"))
 
     assert reached_tool == ["tool"]
     assert sent == []
+    run_sync.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
