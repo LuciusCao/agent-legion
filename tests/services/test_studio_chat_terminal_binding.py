@@ -312,6 +312,7 @@ class _Handle:
         self.cwd = cwd
         self.seen: list[dict[str, Any]] = []
         self.callbacks = self
+        self.host_terminal_allowed = lambda: True
         # #1136: instance-level fence switch; default on (fail-closed).
         self.terminal_grant_required = lambda: True
 

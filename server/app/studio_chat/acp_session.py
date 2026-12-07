@@ -106,6 +106,9 @@ class AcpSessionCallbacks(Protocol):
 class AcpSessionHandle(SessionConfigHandleMixin):
     """Owns one ACP agent subprocess plus its asyncio loop thread."""
 
+    # Fail closed until spawn injects the session-aware role probe.
+    host_terminal_allowed = staticmethod(lambda: False)
+
     def __init__(
         self,
         *,

@@ -61,6 +61,40 @@ clear 抛错时没有可用的完成证明，保留窗口和代次并以 0.1 秒
 后续通知或快照异常不回滚镜像，也不因提交点不明而盲目重复 `compact_timeout`。
 STUDIO-RUNTIME-001 同时约束该恢复路径。
 
+## ACP 宿主机终端角色边界（#1600）
+
+`create_session`、手工 resume 与发送路径 auto-resume 都经过
+`spawn_session_runtime`，为每个 `AcpSessionHandle` 注入同一个
+`studio_host_terminal_allowed(db, session_id)`。共享 ACP 入口
+`TerminalClientMixin.create_terminal` 在任何 grant 消费、grant policy 读取、cwd/env
+准备和 `AcpTerminalStore.create()` / 子进程创建之前调用它；直接构造而未注入 probe 的
+handle 默认拒绝。默认 `terminal_grant_required=false`、引擎自动批准、已有 grant 或
+session/load resume 都不能绕过这一角色栅栏。
+
+角色权威是 `studio_chat_sessions.user_id` 对应 session owner 的**当前**
+`users.role`，不是创建/runtime token 时的角色快照，也不是 auto-resume 的临时发送者。
+只有 `admin` 可创建宿主机终端；全局 member 无论 workspace 角色是 editor 还是 viewer
+都拒绝，admin→member 降级在下一次 `terminal/create` 立即生效。按 owner 而非发送者判定，
+可避免 admin 接管 member-owned session 后把终端特权回留给该会话；admin-owned session
+的既有 grant/allow-all/default-off 行为不变。session/user 不存在或角色读取异常同样拒绝；
+ACP 错误只含固定的 authorization refusal，不带命令、数据库或异常详情，服务端日志只记录
+异常类型。
+
+相邻 ACP 通道审计：`fs/read_text_file` 与 `fs/write_text_file` 在 `AcpClient` 上没有
+handler，`studio_client_capabilities` 也不声明这两项能力，SDK router 对直接请求返回
+method-not-found，不触碰文件系统。`terminal/*` 的 output/wait/release/kill 只操作本 handle
+已登记的 terminal，不能创建新进程。合法 agent-legion MCP 调用继续走 scoped token、
+workspace binding 与 member tool 权限，不经过也不替代宿主机终端角色检查。
+
+### Quality Impact（终端角色边界）
+
+`tests/services/test_studio_chat_service_permissions.py` 使用真实 PostgreSQL、真实 ACP
+JSON-RPC 和可控 terminal 进程计数，覆盖 editor/viewer 在默认 grant policy + 自动批准下
+进程创建为 0、合法 MCP 自动批准不回退、admin→member、角色读取异常、resume 以及 admin
+既有终端成功路径。`tests/services/test_studio_chat_acp_policy.py` 直接经 SDK router 证明
+角色拒绝先于 grant/process，错误不携带命令 canary，并钉住 ACP 文件读写通道的关闭语义。
+该边界属于 `STUDIO-AGENT-002`。
+
 ## ACP 进程/流退出与幂等终态（#1153）
 
 `acp_consumer.py` 在每代 handle 的同一个 asyncio event loop 中同时观察 direct

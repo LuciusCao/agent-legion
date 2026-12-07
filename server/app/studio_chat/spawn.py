@@ -20,6 +20,7 @@ from server.app.settings import Settings
 from server.app.studio_chat.acp_session import AcpSessionCallbacks, AcpSessionHandle
 from server.app.studio_chat.background_baseline import CompletionBaseline
 from server.app.studio_chat.callback_check import check_api_base, warn_callback_unreachable
+from server.app.studio_chat.host_terminal_policy import studio_host_terminal_allowed
 from server.app.studio_chat.mcp_server_spec import build_mcp_server_spec
 from server.app.studio_chat.registry import StudioAgentRegistryStore
 from server.app.studio_chat.runtime import SessionRuntime
@@ -85,6 +86,7 @@ def spawn_session_runtime(
             timing=settings.studio_timing,
             terminal_grant_required=lambda: terminal_grant_required(db),
         )
+        handle.host_terminal_allowed = lambda: studio_host_terminal_allowed(db, session_id)
         runtime = SessionRuntime(handle, token)
         runtime.background_baseline, runtime.wire_baseline = background_baseline, wire_baseline
         # #694: arm the replay-suppression window only when this spawn will
