@@ -20,31 +20,31 @@ WORKER_IMAGE = "ghcr.io/luciuscao/agent-legion-worker"
 WORKER = "WORKER_VERSION_DEFAULT"
 VELITES = "VELITES_VERSION_DEFAULT"
 HELP_OUTPUT = """\
-  --version TAG         worker 镜像 tag（默认 0.8.6；须存在 worker-v<TAG> 发布 tag）
-  --velites-version VER velites 二进制版本（默认 0.5.11）
+  --version TAG         worker 镜像 tag（默认 0.9.0；须存在 worker-v<TAG> 发布 tag）
+  --velites-version VER velites 二进制版本（默认 0.5.12）
 """
 STANDALONE = """\
 services:
   worker:
-    image: ${AGENT_WORKER_IMAGE:-ghcr.io/luciuscao/agent-legion-worker:0.8.6}
+    image: ${AGENT_WORKER_IMAGE:-ghcr.io/luciuscao/agent-legion-worker:0.9.0}
     environment:
-      AGENT_WORKER_IMAGE_VERSION: ${AGENT_WORKER_IMAGE:-ghcr.io/luciuscao/agent-legion-worker:0.8.6}
+      AGENT_WORKER_IMAGE_VERSION: ${AGENT_WORKER_IMAGE:-ghcr.io/luciuscao/agent-legion-worker:0.9.0}
 """
 PULL_EXAMPLE = """\
 services:
   worker:
     build: !reset null
-    image: ghcr.io/luciuscao/agent-legion-worker:0.8.6
+    image: ghcr.io/luciuscao/agent-legion-worker:0.9.0
     environment:
-      AGENT_WORKER_IMAGE_VERSION: ghcr.io/luciuscao/agent-legion-worker:0.8.6
+      AGENT_WORKER_IMAGE_VERSION: ghcr.io/luciuscao/agent-legion-worker:0.9.0
 """
 
 
 def _write_repo(
     root: Path,
     *,
-    repo_version: str = "0.8.6",
-    velites_version: str = "0.5.11",
+    repo_version: str = "0.9.0",
+    velites_version: str = "0.5.12",
     installer: str | None = None,
     standalone: str = STANDALONE,
     pull_example: str = PULL_EXAMPLE,
@@ -69,7 +69,7 @@ def _errors(root: Path) -> list[str]:
 
 
 def _default(variable: str) -> str:
-    return "0.8.6" if variable == WORKER else "0.5.11"
+    return "0.9.0" if variable == WORKER else "0.5.12"
 
 
 def _stale(variable: str) -> str:
@@ -154,17 +154,17 @@ def test_real_repository_pass() -> None:
 
 def test_installer_usage_derives_from_single_default(tmp_path: Path) -> None:
     source = (ROOT / "scripts/install-worker.sh").read_text(encoding="utf-8")
-    source = source.replace('WORKER_VERSION_DEFAULT="0.8.6"', 'WORKER_VERSION_DEFAULT="9.8.7"', 1)
+    source = source.replace('WORKER_VERSION_DEFAULT="0.9.0"', 'WORKER_VERSION_DEFAULT="9.8.7"', 1)
     source = source.replace(
-        'VELITES_VERSION_DEFAULT="0.5.11"', 'VELITES_VERSION_DEFAULT="6.5.4"', 1
+        'VELITES_VERSION_DEFAULT="0.5.12"', 'VELITES_VERSION_DEFAULT="6.5.4"', 1
     )
     _write_repo(
         tmp_path,
         repo_version="9.8.7",
         velites_version="6.5.4",
         installer=source,
-        standalone=STANDALONE.replace("0.8.6", "9.8.7"),
-        pull_example=PULL_EXAMPLE.replace("0.8.6", "9.8.7"),
+        standalone=STANDALONE.replace("0.9.0", "9.8.7"),
+        pull_example=PULL_EXAMPLE.replace("0.9.0", "9.8.7"),
     )
     assert _errors(tmp_path) == []
     _help(tmp_path, WORKER, "9.8.7", "sh")
@@ -316,7 +316,7 @@ def test_help_timeout_is_fail_closed(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
 
 @pytest.mark.parametrize(
-    "stdout", ["", HELP_OUTPUT + "  --version TAG         worker 镜像 tag（默认 0.8.6）\n"]
+    "stdout", ["", HELP_OUTPUT + "  --version TAG         worker 镜像 tag（默认 0.9.0）\n"]
 )
 def test_help_missing_or_duplicate_output_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stdout: str
@@ -350,7 +350,7 @@ def test_help_uses_isolated_environment(tmp_path: Path, monkeypatch: pytest.Monk
             args,
             0,
             HELP_OUTPUT
-            + "PROBE WORKER_VERSION=0.8.6 VELITES_VERSION=0.5.11 COMPOSE_REF=worker-v0.8.6\n",
+            + "PROBE WORKER_VERSION=0.9.0 VELITES_VERSION=0.5.12 COMPOSE_REF=worker-v0.9.0\n",
             "",
         )
 
@@ -386,7 +386,7 @@ def test_compose_stale_value_is_rejected(tmp_path: Path, name: str, field: str) 
     document = _set_compose_value(
         original,
         field,
-        original.split(f"{field}:", 1)[1].splitlines()[0].strip().replace("0.8.6", "0.6.0"),
+        original.split(f"{field}:", 1)[1].splitlines()[0].strip().replace("0.9.0", "0.6.0"),
     )
     _write_compose_repo(tmp_path, name, document)
     assert any(name in error and field in error for error in _errors(tmp_path))
@@ -394,18 +394,18 @@ def test_compose_stale_value_is_rejected(tmp_path: Path, name: str, field: str) 
 
 @pytest.mark.parametrize("tag", ["0.9.0-alpha", "0.8.6-r2"])
 def test_prerelease_and_refix_are_accepted(tmp_path: Path, tag: str) -> None:
-    manifest = "0.9.0a0" if tag.startswith("0.9") else "0.8.6"
+    manifest = "0.9.0a0" if tag.endswith("-alpha") else "0.8.6"
     source = (
         (ROOT / "scripts/install-worker.sh")
         .read_text(encoding="utf-8")
-        .replace('WORKER_VERSION_DEFAULT="0.8.6"', f'WORKER_VERSION_DEFAULT="{tag}"', 1)
+        .replace('WORKER_VERSION_DEFAULT="0.9.0"', f'WORKER_VERSION_DEFAULT="{tag}"', 1)
     )
     _write_repo(
         tmp_path,
         repo_version=manifest,
         installer=source,
-        standalone=STANDALONE.replace("0.8.6", tag),
-        pull_example=PULL_EXAMPLE.replace("0.8.6", tag),
+        standalone=STANDALONE.replace("0.9.0", tag),
+        pull_example=PULL_EXAMPLE.replace("0.9.0", tag),
     )
     assert _errors(tmp_path) == []
 
@@ -414,14 +414,14 @@ def test_prerelease_and_refix_are_accepted(tmp_path: Path, tag: str) -> None:
 @pytest.mark.parametrize(
     "value",
     [
-        "${AGENT_WORKER_IMAGE:-ghcr.io/luciuscao/agent-legion-worker:0.8.6}-stale",
-        "${AGENT_WORKER_IMAGE:-ghcr.io/luciuscao/agent-legion-worker:0.8.6",
-        "${AGENT_WORKER_IMAGE:-ghcr.io/luciuscao/agent-legion-worker:0.8.6} trailing",
-        "${AGENT_WORKER_IMAGE:-ghcr.io/luciuscao/agent-legion-worker:0.8.6}}",
-        "ghcr.io/luciuscao/agent-legion-worker:0.8.6",
-        '"${AGENT_WORKER_IMAGE:-ghcr.io/luciuscao/agent-legion-worker:0.8.6}"',
+        "${AGENT_WORKER_IMAGE:-ghcr.io/luciuscao/agent-legion-worker:0.9.0}-stale",
+        "${AGENT_WORKER_IMAGE:-ghcr.io/luciuscao/agent-legion-worker:0.9.0",
+        "${AGENT_WORKER_IMAGE:-ghcr.io/luciuscao/agent-legion-worker:0.9.0} trailing",
+        "${AGENT_WORKER_IMAGE:-ghcr.io/luciuscao/agent-legion-worker:0.9.0}}",
+        "ghcr.io/luciuscao/agent-legion-worker:0.9.0",
+        '"${AGENT_WORKER_IMAGE:-ghcr.io/luciuscao/agent-legion-worker:0.9.0}"',
         "",
-        "${AGENT_WORKER_IMAGE:-ghcr.io/luciuscao/agent-legion-worker:0.8.6+0.6.0}",
+        "${AGENT_WORKER_IMAGE:-ghcr.io/luciuscao/agent-legion-worker:0.9.0+0.6.0}",
     ],
 )
 def test_standalone_rejects_invalid_scalar(tmp_path: Path, field: str, value: str) -> None:
@@ -433,14 +433,14 @@ def test_standalone_rejects_invalid_scalar(tmp_path: Path, field: str, value: st
 @pytest.mark.parametrize(
     "value",
     [
-        "ghcr.io/luciuscao/agent-legion-worker:0.8.6 trailing-junk",
-        "ghcr.io/luciuscao/agent-legion-worker:0.8.6#trailing-junk",
-        "ghcr.io/luciuscao/agent-legion-worker:0.8.6-junk",
-        "ghcr.io/luciuscao/agent-legion-worker:0.8.6}",
-        "${AGENT_WORKER_IMAGE:-ghcr.io/luciuscao/agent-legion-worker:0.8.6}",
-        '"ghcr.io/luciuscao/agent-legion-worker:0.8.6"',
+        "ghcr.io/luciuscao/agent-legion-worker:0.9.0 trailing-junk",
+        "ghcr.io/luciuscao/agent-legion-worker:0.9.0#trailing-junk",
+        "ghcr.io/luciuscao/agent-legion-worker:0.9.0-junk",
+        "ghcr.io/luciuscao/agent-legion-worker:0.9.0}",
+        "${AGENT_WORKER_IMAGE:-ghcr.io/luciuscao/agent-legion-worker:0.9.0}",
+        '"ghcr.io/luciuscao/agent-legion-worker:0.9.0"',
         "",
-        "ghcr.io/luciuscao/agent-legion-worker:0.8.6+0.6.0",
+        "ghcr.io/luciuscao/agent-legion-worker:0.9.0+0.6.0",
     ],
 )
 def test_pull_rejects_invalid_scalar(tmp_path: Path, field: str, value: str) -> None:
@@ -463,7 +463,7 @@ def _duplicate_field(document: str, field: str, form: str) -> str:
     key = (
         f"{field} :" if form == "whitespace" else f"'{field}':" if form == "quoted" else f"{field}:"
     )
-    duplicate = f"{indent}{key} {line.split(':', 1)[1].strip().replace('0.8.6', '0.6.0')}"
+    duplicate = f"{indent}{key} {line.split(':', 1)[1].strip().replace('0.9.0', '0.6.0')}"
     return document.replace(line, f"{line}\n{duplicate}", 1)
 
 
@@ -492,8 +492,8 @@ def test_compose_missing_structure_fails(tmp_path: Path, field: str) -> None:
         "services: []\n",
         "services:\n  worker: []\n",
         "services:\n  worker:\n    image: []\n    environment: {}\n",
-        "services:\n  worker:\n    image: ghcr.io/luciuscao/agent-legion-worker:0.8.6\n    environment: []\n",
-        "services:\n  worker:\n    image: ghcr.io/luciuscao/agent-legion-worker:0.8.6\n    environment:\n      AGENT_WORKER_IMAGE_VERSION: []\n",
+        "services:\n  worker:\n    image: ghcr.io/luciuscao/agent-legion-worker:0.9.0\n    environment: []\n",
+        "services:\n  worker:\n    image: ghcr.io/luciuscao/agent-legion-worker:0.9.0\n    environment:\n      AGENT_WORKER_IMAGE_VERSION: []\n",
     ],
 )
 def test_compose_wrong_structure_types_fail(tmp_path: Path, document: str) -> None:
@@ -511,7 +511,7 @@ def test_compose_duplicate_structure_keys_fail(tmp_path: Path, field: str) -> No
 @pytest.mark.parametrize("name", ["standalone", "pull.example"])
 @pytest.mark.parametrize("field", ["image", "AGENT_WORKER_IMAGE_VERSION"])
 @pytest.mark.parametrize(
-    "value", ['""', "'ghcr.io/luciuscao/agent-legion-worker:0.8.6'", "[]", "null"]
+    "value", ['""', "'ghcr.io/luciuscao/agent-legion-worker:0.9.0'", "[]", "null"]
 )
 def test_compose_nonplain_or_nonstring_values_fail(
     tmp_path: Path, name: str, field: str, value: str
@@ -648,7 +648,7 @@ def test_effective_reassignment_after_derivation_fails(
 @pytest.mark.parametrize(
     ("args", "env", "worker_version", "velites_version"),
     [
-        (None, None, "0.8.6", "0.5.11"),
+        (None, None, "0.9.0", "0.5.12"),
         (
             None,
             {
@@ -722,7 +722,7 @@ def test_probe_execution_failures_are_fail_closed(
             ""
             if case == "missing"
             else HELP_OUTPUT
-            + "PROBE WORKER_VERSION=0.8.6 VELITES_VERSION=0.5.11 COMPOSE_REF=worker-v0.8.6\n" * 2
+            + "PROBE WORKER_VERSION=0.9.0 VELITES_VERSION=0.5.12 COMPOSE_REF=worker-v0.9.0\n" * 2
         )
         return subprocess.CompletedProcess(args, 0, stdout, "")
 
@@ -747,8 +747,8 @@ def test_help_nonzero_cannot_be_masked_by_normal_probe(tmp_path: Path, shell: st
         check=False,
     )
     assert direct.returncode == 7
-    assert "默认 0.8.6" in direct.stdout
-    assert "默认 0.5.11" in direct.stdout
+    assert "默认 0.9.0" in direct.stdout
+    assert "默认 0.5.12" in direct.stdout
 
     result = _probe(tmp_path, shell=shell)
     assert result.returncode == 7, result.stdout + result.stderr

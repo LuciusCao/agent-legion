@@ -293,6 +293,7 @@ def _gate_env(extra: dict[str, str] | None = None) -> dict[str, str]:
         "KEEP_COVERAGE",
     ):
         env.pop(name, None)
+    env["GATE_LANES"] = "backend frontend rust"
     if extra:
         env.update(extra)
     return env

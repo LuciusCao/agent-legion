@@ -30,8 +30,8 @@ IMAGE_REPO="ghcr.io/luciuscao/agent-legion-worker"
 # 注意 compose 文件按 worker-v<version> tag ref 拉取：自定义版本必须存在
 # 对应 tag（即经过 worker-image-release workflow 发布过）。默认值由
 # scripts/check_release_pins.py 门禁对齐发布清单（#504/#1112）。
-WORKER_VERSION_DEFAULT="0.8.6"
-VELITES_VERSION_DEFAULT="0.5.11"
+WORKER_VERSION_DEFAULT="0.9.0"
+VELITES_VERSION_DEFAULT="0.5.12"
 WORKER_VERSION="${AGENT_WORKER_VERSION:-$WORKER_VERSION_DEFAULT}"
 VELITES_VERSION="${VELITES_VERSION:-$VELITES_VERSION_DEFAULT}"
 TARGET="${AGENT_WORKER_INSTALL_DIR:-$HOME/agent-legion-worker}"
