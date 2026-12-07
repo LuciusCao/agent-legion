@@ -155,11 +155,14 @@ def resolve_failure_rerun_scope(
     job_filter: JobListFilter | None = None,
     exclude_ids: Collection[str] = (),
 ) -> tuple[list[str], list[str]]:
-    """Resolve explicit/filter ids, or every matching failure when empty."""
+    """Resolve explicit/filter ids, or every visible failure only when unspecified."""
+    selection_specified = bool(job_ids) or job_filter is not None
     ids = resolve_batch_selection(job_db, workspace_id, job_ids, job_filter, exclude_ids)
     requested = [value.strip() for value in ids if value.strip()]
     if requested:
         return requested, requested
+    if selection_specified:
+        return requested, []
     scope: list[str] = []
     cursor: str | None = None
     while True:

@@ -42,6 +42,15 @@ MATERIAL_MIN_GRACE_HOURS = 1.0
 # Keep in sync with shared_resources.keys.KEY_PREFIX. The GC CLI's isolated
 # stub copies this module without the shared-resources package.
 SHARED_RESOURCES_PREFIX = "shared-resources/"
+RELEASE_PACKAGES_PREFIX = "release-packages/"
+
+
+def release_package_key_owned(storage_key: str) -> bool:
+    """Single-use grammar accepted by the orphan GC for package snapshots."""
+    if not storage_key.startswith(RELEASE_PACKAGES_PREFIX):
+        return False
+    parts = storage_key.split("/")
+    return len(parts) == 5 and all(parts) and parts[-1] == "raw"
 
 
 @dataclass
@@ -99,7 +108,7 @@ def partition_material_orphans(
     cutoff = material_cutoff(grace_hours, now or datetime.now(UTC))
     split = MaterialOrphanSplit([], [], [])
     for entry in entries:
-        if not material_key_single_use(entry.key):
+        if not material_key_single_use(entry.key) and not release_package_key_owned(entry.key):
             split.report_only.append(entry)
         elif s3_jobs_gc._past_grace(entry, cutoff):
             split.deletable.append(entry)
@@ -153,7 +162,10 @@ def apply_material_gc(
     for batch in s3_jobs_gc._batches(entries):
         cutoff = material_cutoff(0.0, now())
         eligible = [
-            e for e in batch if material_key_single_use(e.key) and s3_jobs_gc._past_grace(e, cutoff)
+            e
+            for e in batch
+            if (material_key_single_use(e.key) or release_package_key_owned(e.key))
+            and s3_jobs_gc._past_grace(e, cutoff)
         ]
         result.withheld += len(batch) - len(eligible)
         known = revalidate([e.key for e in eligible]) if eligible else set()

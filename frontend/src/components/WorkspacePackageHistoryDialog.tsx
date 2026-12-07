@@ -10,6 +10,7 @@ export function WorkspacePackageHistoryDialog({ workspaceId }: Props) {
     useUiStore()
   return (
     <PackageHistoryDialog
+      key={workspaceId}
       open={workspacePackageDialogOpen}
       onClose={() => setWorkspacePackageDialogOpen(false)}
       workspaceId={workspaceId}

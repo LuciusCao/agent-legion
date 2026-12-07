@@ -1,0 +1,107 @@
+.releaseRow {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid #e0e0e0;
+  background: #fff;
+}
+
+.releaseRow:last-child {
+  border-bottom: 0;
+}
+
+.releaseRow:hover,
+.releaseRow:focus-within {
+  background: #f5f5f5;
+}
+
+.releaseItem {
+  display: flex;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  padding: 14px 8px 14px 16px;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.releaseItem:disabled {
+  color: inherit;
+  cursor: default;
+}
+
+.releaseItem:focus-visible,
+.focusableStatus:focus-visible {
+  outline: 2px solid #1a1c1e;
+  outline-offset: -2px;
+}
+
+.rowActions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  padding-right: 10px;
+}
+
+.focusableStatus {
+  outline: none;
+}
+
+.lockNote {
+  border-left-color: #1a1c1e;
+}
+
+.deleteContent {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.deleteIdentity {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid #e0e0e0;
+  background: #fafafa;
+  overflow-wrap: anywhere;
+}
+
+.deleteWarning,
+.deleteDescription {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.deleteWarning {
+  color: #5f2120;
+}
+
+@media (max-width: 700px) {
+  .releaseRow {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .releaseItem {
+    padding-right: 16px;
+  }
+
+  .rowActions {
+    width: 100%;
+    justify-content: flex-end;
+    padding: 0 12px 12px;
+  }
+
+  .rowActions button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .deleteContent {
+    min-width: 0;
+  }
+}

@@ -58,9 +58,12 @@ def test_upgrade_from_older_version_runs_only_the_increment() -> None:
         # Drop the runs table so the v53 cutover migration has visible work;
         # its idempotent DDL create comes from the schema file replay. Tables
         # owned by post-v47 migrations that FK into runs must drop first
-        # (v99 run_batches, #1117; v100 stays parented to workspaces, which
-        # this rewind keeps).
+        # (v99 run_batches, #1117; v111 run_item_sources, #1565; v100 stays
+        # parented to workspaces, which this rewind keeps). The M61 accepted-run
+        # association also FK-references runs and drops before runs.
+        conn.execute("drop table if exists studio_agent_action_run_acceptances")
         conn.execute("drop table if exists run_batches")
+        conn.execute("drop table if exists run_item_sources")
         conn.execute("drop table if exists runs")
 
     init_db(TEST_DATABASE_URL)

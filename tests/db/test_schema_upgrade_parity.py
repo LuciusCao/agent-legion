@@ -43,24 +43,22 @@ from server.app.db.schema import SCHEMA_VERSION, init_db
 from server.app.db.transaction import read_connection, write_transaction
 from tests.postgres_support import BASE_DATABASE_URL, TEST_DATABASE_URL, TEST_SCHEMA
 
-# Effects the newest migration (v107, shared_resources) must leave behind so
-# the undo step rewinds a current-shape database to exactly v106.
+# Effects the newest migration (v112, studio_agent_action_requests) must leave
+# behind so the undo step rewinds a current-shape database to exactly v111.
 _NEWEST_MIGRATION_TABLES: tuple[str, ...] = (
-    "shared_resource_job_pins",
-    "shared_resource_selections",
-    "shared_resource_files",
-    "shared_resource_grants",
-    "shared_resource_versions",
-    "shared_resources",
+    "studio_agent_action_run_acceptances",
+    "studio_agent_action_requests",
 )
 _NEWEST_MIGRATION_COLUMNS: tuple[tuple[str, str, str], ...] = ()
-_NEWEST_MIGRATION_INDEXES: tuple[str, ...] = ()
-_NEWEST_MIGRATION_NAME = "shared_resources"
+_NEWEST_MIGRATION_INDEXES: tuple[str, ...] = (
+    "idx_studio_agent_action_requests_target",
+    "idx_studio_agent_action_requests_expiry",
+)
+_NEWEST_MIGRATION_NAME = "studio_agent_action_requests"
 # (table, column DDL) pairs re-created by the undo step.
 _NEWEST_MIGRATION_COLUMNS_RESTORE: tuple[tuple[str, str], ...] = ()
 _NEWEST_MIGRATION_UNDO_DDL: tuple[str, ...] = (
-    "drop function if exists shared_resource_ready_files_immutable()",
-    "drop function if exists shared_resource_ready_version_immutable()",
+    "drop function if exists studio_agent_action_request_intent_immutable()",
 )
 
 # (table, column, data_type) and (table, index, indexdef) triples.

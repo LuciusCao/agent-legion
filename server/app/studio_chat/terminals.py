@@ -6,13 +6,16 @@ via ``terminal/output``. Until the backend implemented the five
 ``terminal/*`` methods, every such tool call failed with "ACP terminal
 capability is unavailable" — the agent never even asked for permission.
 
-Security model: the agent-side Bash tool is permission-gated by
-``session/request_permission`` BEFORE ``terminal/create`` reaches us (kimi
-requests approval, the human answers, only then does it spawn). The server
-does not take that ordering on trust: every create must consume a grant
-minted by a human-answered (or allow-all) permission, the child gets an
-allowlisted environment (never the server's own), and the cwd is confined
-to the session root — see terminal_policy.py / terminal_grants.py (#921). Output is capped at
+Security model: the shared create entry first requires the session owner's
+current global admin role (#1600), before consuming a grant or reaching any
+process operation. For those admin sessions, the agent-side Bash tool is
+permission-gated by ``session/request_permission`` BEFORE ``terminal/create``
+reaches us (kimi requests approval, the human answers, only then does it
+spawn). The server does not take that ordering on trust: when the grant fence
+is enabled, every create must consume a grant minted by a human-answered (or
+allow-all) permission, the child gets an allowlisted environment (never the
+server's own), and the cwd is confined to the session root — see
+terminal_policy.py / terminal_grants.py (#921). Output is capped at
 ``output_byte_limit`` (the agent sets 4 MiB) with head-truncation to keep the
 retained tail, mirroring the protocol's truncation contract.
 
@@ -274,6 +277,12 @@ class TerminalClientMixin:
         **kwargs: Any,
     ) -> CreateTerminalResponse:
         del session_id  # one store per handle; the id adds nothing here
+        if not self._handle.host_terminal_allowed():
+            reason = (
+                "terminal/create refused: host terminals require an "
+                "administrator-owned Studio session"
+            )
+            raise RequestError(-32600, f"Invalid request: {reason}", {"reason": reason})
         # Always spend a matching grant (codex P2 on #1138): a grant minted
         # while the fence is off must not survive a fence toggle-on and be
         # replayable; the switch only decides whether "no grant" refuses.

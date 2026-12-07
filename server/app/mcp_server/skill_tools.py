@@ -48,7 +48,7 @@ def register_skill_tools(mcp: FastMCP, client_factory: ClientFactory) -> None:
         if output_path is not None:
             path += ("&" if ref is not None else "?") + "for_edit=true"
         response = await client.call("GET", path)
-        return await local_files.export_response(workspace_id, output_path, response)
+        return await local_files.export_response(workspace_id, output_path, response, client=client)
 
     @mcp.tool(structured_output=False)
     async def validate_skill(workspace_id: str, skill_key: str) -> str:

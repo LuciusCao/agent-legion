@@ -4,13 +4,15 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import server.app.jobs.queries.job_visibility as job_visibility
 from server.app.jobs.job_id_encoding import encode_job_id
 from server.app.jobs.queries.job_approval_park import JobApprovalParkQueriesMixin
-from server.app.jobs.queries.job_bulk_sql import id_chunks, lock_job_mutations_sorted
+from server.app.jobs.queries.job_bulk_sql import lock_job_mutations_sorted
 from server.app.jobs.queries.job_list_columns import JOB_LIST_COLUMNS
 from server.app.jobs.queries.job_locked_rereads import JobLockedRereadQueriesMixin
 from server.app.jobs.queries.job_node_runs import JobNodeRunQueriesMixin
 from server.app.jobs.queries.job_shard_reads import JobShardReadQueriesMixin
+from server.app.jobs.queries.job_visibility import USER_VISIBLE_JOB_CLAUSE
 from server.app.jobs.storage_layout import job_storage_dir
 from server.app.storage_paths import make_data_relative
 
@@ -110,7 +112,7 @@ class JobNodeQueriesMixin(
         # workflow_key is inert (#211 M2 dropped the column): callers may keep
         # passing it, but jobs are keyed on workspace_id alone.
         del workflow_key
-        clauses: list[str] = []
+        clauses: list[str] = [USER_VISIBLE_JOB_CLAUSE]
         params: list[Any] = []
         for col, val in (
             ("workspace_id", workspace_id),
@@ -153,19 +155,21 @@ class JobNodeQueriesMixin(
         """Workspace-id projection for the auth guard (#710): jobs rows carry
         KB-scale TEXT columns, and the guard runs on every job-id route —
         selecting the single column keeps that per-request cost minimal."""
-        with self._connect_read() as conn:
-            row = conn.execute("select workspace_id from jobs where id=%s", (job_id,)).fetchone()
-        return str(row["workspace_id"]) if row else None
+        return job_visibility.user_job_workspace(self, job_id)
 
-    def list_jobs_by_ids(self, workspace_id: str, job_ids: Sequence[str]) -> list[dict[str, Any]]:
-        rows: list[dict[str, Any]] = []
-        # #712: chunked like fetch_jobs_by_ids — batch commit phases pass
-        # whole selections here.
-        for chunk in id_chunks(job_ids):
-            sql = f"select * from jobs where workspace_id=%s and id in ({','.join('%s' for _ in chunk)})"
-            with self._connect_read() as conn:
-                rows.extend(dict(row) for row in conn.execute(sql, [workspace_id, *chunk]))
-        return rows
+    def list_jobs_by_ids(
+        self,
+        workspace_id: str,
+        job_ids: Sequence[str],
+        *,
+        include_internal: bool = False,
+    ) -> list[dict[str, Any]]:
+        return job_visibility.list_user_jobs_by_ids(
+            self, workspace_id, job_ids, include_internal=include_internal
+        )
+
+    def list_internal_planning_job_ids(self, job_ids: Sequence[str]) -> list[str]:
+        return job_visibility.list_internal_planning_job_ids(self, job_ids)
 
     def update_job_status(self, job_id: str, status: str, error_message: str = "") -> None:
         with self.connect() as conn:

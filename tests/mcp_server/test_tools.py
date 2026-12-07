@@ -165,6 +165,27 @@ def test_loopback_tools_are_async() -> None:
         "read_artifact",
         "list_jobs",
         "compare_jobs",
+        "list_accessible_workspaces",
+        "get_target_active_workflow",
+        "get_target_node_code",
+        "list_target_jobs",
+        "get_target_job_detail",
+        "get_target_node_logs",
+        "read_target_artifact",
+        "compare_target_jobs",
+        "get_target_release_manifest",
+        "list_target_release_manifest_revisions",
+        "get_target_release_package",
+        "list_target_release_package_jobs",
+        "list_target_release_package_items",
+        "preview_target_run_expansion",
+        "get_target_job_input_sources",
+        "request_release_manifest_update",
+        "request_release_package_create",
+        "request_package_share",
+        "request_run_create",
+        "request_run_expansion_resume",
+        "get_target_action_request",
     ):
         assert inspect.iscoroutinefunction(tools[name].fn), name
     # The local-only playbook tools never block, so they stay sync.
@@ -186,6 +207,19 @@ def test_loopback_call_is_fully_async(monkeypatch) -> None:
     client = ToolClient(_CONFIG)
     text = asyncio.run(client.call("GET", "/workspaces/ws-1/workflow/active"))
     assert json.loads(text) == {"echo": True}
+
+
+def test_identity_probe_uses_auth_api_prefix(monkeypatch) -> None:
+    captured: dict = {}
+
+    def fake_request(method, url, json=None, headers=None, timeout=None):  # noqa: A002
+        captured["url"] = url
+        return _FakeResponse(200, {"user": {"role": "admin"}})
+
+    _patch_http_client(monkeypatch, fake_request)
+    text = asyncio.run(ToolClient(_CONFIG).call("GET", "/auth/me", api_prefix="/api"))
+    assert captured["url"] == "http://backend.test:9000/api/auth/me"
+    assert json.loads(text)["user"]["role"] == "admin"
 
 
 def test_get_active_workflow(recorded) -> None:
@@ -563,7 +597,7 @@ def test_static_config_without_session_skips_session_tools() -> None:
     # "unavailable"); the callable-resolver HTTP transport keeps them.
     server = create_mcp_server(_CONFIG)
     tools = server._tool_manager._tools  # pinned mcp==1.30 internals
-    assert len(tools) == 31
+    assert len(tools) == 52
     assert "get_studio_context" not in tools
     assert "get_job_context" not in tools
 
@@ -571,7 +605,7 @@ def test_static_config_without_session_skips_session_tools() -> None:
         McpServerConfig(api_base="http://backend.test:9000", token="t", session_id="sess-1")
     )
     bound_tools = bound._tool_manager._tools
-    assert len(bound_tools) == 33
+    assert len(bound_tools) == 54
 
 
 def test_listing_has_no_output_schema_and_slim_input_schema() -> None:

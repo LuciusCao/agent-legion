@@ -4,8 +4,8 @@
 Split from studio_chat.py (file budget); create_studio_chat_router mounts it.
 Every route here is effecting, so the sub-router mounts
 reject_studio_agent_scope (STUDIO-AGENT-001) like the parent's ``guarded``
-surface; membership/role checks come from the parent's ``secured()`` mount
-(Studio chat is admin-only authoring, P4).
+surface; membership/role and per-sender session checks come from the parent's
+mount (admin or the owning editor; viewers remain read-only).
 """
 
 from fastapi import APIRouter, Depends

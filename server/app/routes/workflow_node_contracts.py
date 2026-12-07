@@ -21,10 +21,16 @@ class WorkflowNodeSkillResponse(BaseModel):
     ref: str = ""
 
 
+class WorkflowRunExpansionResponse(BaseModel):
+    node: str
+    artifact: str
+
+
 class WorkflowTextInputResponse(BaseModel):
     label: str = ""
     filename: str = ""
     template: str = ""
+    run_expansion: WorkflowRunExpansionResponse | None = None
 
 
 class WorkflowNodeResponse(BaseModel):

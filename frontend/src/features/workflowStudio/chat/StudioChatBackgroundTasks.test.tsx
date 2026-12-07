@@ -326,9 +326,11 @@ describe('StudioChatBackgroundTasks', () => {
     renderPanel()
     await screen.findByLabelText('消息输入')
     const chatTab = screen.getByRole('tab', { name: '对话' })
+    const workspaceTab = screen.getByRole('tab', { name: 'Workspace 权限' })
     expect(chatTab).toHaveAttribute('tabindex', '0')
     expect(tasksTab()).toHaveAttribute('tabindex', '-1')
-    for (const tab of [chatTab, tasksTab()]) {
+    expect(workspaceTab).toHaveAttribute('tabindex', '-1')
+    for (const tab of [chatTab, tasksTab(), workspaceTab]) {
       const panelId = tab.getAttribute('aria-controls')!
       expect(document.getElementById(panelId)).toHaveAttribute(
         'aria-labelledby',
@@ -350,7 +352,11 @@ describe('StudioChatBackgroundTasks', () => {
     fireEvent.keyDown(screen.getByRole('tablist', { name: 'Agent 助手视图' }), {
       key: 'End',
     })
-    expect(tasksTab()).toHaveAttribute('aria-selected', 'true')
+    await screen.findByRole('complementary', { name: 'Workspace 权限' })
+    await waitFor(() => {
+      expect(workspaceTab).toHaveAttribute('aria-selected', 'true')
+      expect(workspaceTab).toHaveFocus()
+    })
   })
 
   it('ticks active elapsed time without remounting the task row', () => {

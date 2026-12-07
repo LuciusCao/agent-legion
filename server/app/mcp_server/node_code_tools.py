@@ -69,4 +69,4 @@ def register_node_code_tools(mcp: FastMCP, client_factory: ClientFactory) -> Non
             "GET",
             f"/workspaces/{workspace_id}/nodes/{node_key}/code",
         )
-        return await local_files.export_response(workspace_id, output_path, response)
+        return await local_files.export_response(workspace_id, output_path, response, client=client)

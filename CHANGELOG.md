@@ -2,20 +2,44 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to [Semantic Versioning](https://semver.org/) once 1.0.0 is released.
 
-## [Unreleased]
+## [0.9.0] - 2026-12-07
+
+本版把 0.8.7–0.8.9 已完成但未单独发布的变化与 Artifacts Release 合并交付：workspace 发布清单、不可变发布包、跨 workspace 分享、共享资源、目标 run expansion 与 Studio Agent 人工确认操作形成可追溯链路，同时收口节点执行配置、Worker 结果恢复及 Studio 安全与并发边界。Host/main 与 Worker 落版 0.9.0，velites 落版 0.5.12；schema 从 v104 前进到 v112，Worker 协议从 v6 前进到 v7。
 
 ### Added
 
+- Shared Resource Package（#1553，schema v107、Worker 协议 v7）：来源 material/bundle 经条件复制、目标 HEAD、条件 GET 与逐文件 size/SHA256 核验发布为不可变资源版本，Share 只授权给明确 workspace，各目标以 CAS 独立选择精确版本；同步/异步 run 在 accept 时冻结 version+manifest hash+pins hash，后续升级、切回、revoke 或逻辑删除不改写在途 job。Host 与 v7 Worker 按 pin 物化只读目录并复核缓存、文件集合和目录树，pre-v7 Worker 对资源 code claim 在 enqueue/admission/descriptor 三层 fail-closed 且保持 queued；标准准备节点把同一视图交给下游 Agent，首版不含 alias、资源市场、自动升级订阅方或自动物理 GC。
+- Workspace 发布清单与不可变发布包（#120、#61，schema v108/v109）：发布范围由 workspace 追加式清单预声明，打包受理冻结 jobs、清单 revision、workflow revision 与逐产物精确版本/hash，同步和异步路径共用冻结选择；包记录逐 job 结果、内容与失败原因，ZIP 可按历史清单重建，源 job 重跑不改既有包，`source.mp4`、输入和未列入清单的中间产物不因打包删除。v108 对旧 workspace 一次性冻结当时范围，自动回填的旧通用文件逐 job 可选，active/用户显式声明仍必需；发布包、清单和 receipt 的对象 I/O 均在事务外完成并经状态 CAS 发布。
+- 不可变包完整生命周期 UI（#120）：列表与详情接入真实 lock/unlock/delete/retry API，viewer 只读、editor/admin 可写；locked 仅禁删，下载、Share 与 retry 不受影响，无失败 jobs 不显示 retry。删除有二次确认与影响说明，慢/错/成功、外部先锁 400、在途防重复和键盘焦点均有明确状态，retry 以当前源快照创建新包且不强迫已返回列表的用户跳详情，桌面与 390px 移动布局经真实环境验收。
+- 跨 workspace 发布包 Share（#1548，schema v110）：ready 不可变包经服务端条件复制成为目标普通 material/bundle，逐文件保留源 package/job/workflow revision/artifact version/hash 与双侧审计，重复分享幂等，源包或源 job 后续变化不改已分享字节；发布包 Share→目标 run→独立 Worker claim/执行→S3 回传的连贯测试核对逐字节/hash、lineage 和 provenance，冻结 manifest 字节被篡改时目标 run/job 为零。
+- 发布包到目标 workflow 的 run expansion（#1565，schema v111）：目标 workflow 以自有输入契约产生通用 item descriptors，平台提供通用 params、可读标题、内部 planning run、预览/确认/resume、分页与 source package/job/artifact→目标 material/bundle/run item/job lineage，不把视频、语言或课程概念写入平台模型；单一轻量 PostgreSQL 场景真实构造 1000 个独立源 jobs/产物并展开 3000 个目标 jobs，核对 500/chunk、完整身份/hash/params/title、六页预览、崩溃重放与去重，真执行规模语义仍由既有小场景承担，不宣称转码、大模型或生产性能认证。
+- Studio Agent 跨 workspace 受限读取与操作（#1569，schema v112）：按当前登录用户在 home/target workspace 的实时角色提供 allowlist 只读工具和持久化 action request，发布清单/包、Share、run planning 与最终 resume 分别经受权限、payload/hash、TTL、CAS 和 full-session 人工确认，request 本身不等于业务执行；viewer 不能投递写意图，editor scoped token 也只能创建 pending request，成员撤销/降级立即生效，non-member/unknown target 同形 404，目标响应不暴露本地 path、storage key、签名 URL、secret descriptor 或内部 planning spec。
+- Workflow 节点失败策略后端/API（Refs #9，不关闭 issue）：可执行节点可声明 `failure_default` 与 `on_failure`，随 revision 和 job snapshot 冻结；系统 declared facts 与已知分类规则优先，仅 unknown 使用节点 default，`strategy=auto` 对每个失败节点独立解析 self/直接上游目标，preview、同步 execute 与异步 feeder 共用同一规划器并返回 planned targets，旧 snapshot/hash 与显式覆盖语义不变。多上游 planned-target 的确认前 UI 与真实 UI 验收仍暂停。
+- Quality replay 精确 skill pin（#322）：采样 run 的 skill commit 随 replay 冻结并复用既有 checkout/物化边界，resolver 在读事务外解析，避免 replay 跟随仓库 HEAD 或把当前 skill 内容误作历史输入。
+- Studio 自含 agent 节点 `config_schema` 编辑（#1135）：Inspector 可直接维护执行参数结构并处理 secret 标记复核，配置继续经节点 defaults→config→workspace 覆盖链解析，不回读历史 Agent 定义。
+- 开发实例 `seed_from_prod` 材料与产物复制（#380）：在 DSN/bucket 护栏和原子 staging 下复制 materials/job_artifacts 行并执行桶间 server-side copy，CSV null 语义与既有 seed 顺序保持不变，使开发 workspace 可核对真实材料与对象产物。
 - 历史 Agent route 退役只读预检（Refs #936/#440 M27-E，不关闭 Epic）：新增 `scripts/agent_route_retirement_audit.py`，经 server-enforced read-only DSN 与 JobQueries 一致快照覆盖全部仍可读 job snapshot、active unresolved revision、`agent_versions` pin 和 queued Agent-definition request，区分 equivalent 与真正无 route 行的 route-less fallback；现存非 Agent/空 target/非法 kind route、drift、missing/unpublished/invalid target、pin mismatch、缺失/畸形 snapshot、空或歧义 capability 全部 fail-closed，stored/pin/request definition hash 须先通过 canonical SHA-256 校验，异常值即使相等也阻断且不泄露原值；有阻断项时 CLI 退出 1，不运行 `init_db`、不写 SQL、不删运行数据、不做 DDL，报告仅含本地标识/合法 hash/状态/分类码且不得提交。
 - Studio Agent 助手新增「对话 / 后台任务」页签（Refs #1152）：按当前会话与 `(acp_session_id, task_id)` 收纳 Agent/Bash 任务，legacy 缺省 ACP 身份使用独立域，同 id 跨 ACP 恢复不会串终态；展示状态、随当前时间推进的非终态耗时、终态摘要与完整事件历史，支持类型筛选、键盘页签、空态及任务页主动加载更早历史；对话 timeline 仅保留每个任务身份的首次观察与终态通知，终态后的迟到进展只追加任务历史，重复终态的空字段不会抹掉已确认摘要与耗时；其他消息语义、composer 草稿、发送队列、SSE 与后端事件契约不变。
 - Studio turn 时序新增 env-only 配置（Refs #1153 A2）：prompt 明确总时长、cancel grace、自发 turn gate 无进展释放与 close 清理宽限分别默认为 3600/30/900/5 秒，有限正数以外的配置在启动时 fail-fast；`StudioTimingConfig` 在每个 handle 创建时冻结注入，既有 handle 不 retroactively 改配置，无 env 时行为与旧常量一致，不新增配置 UI/routes/instance-settings schema。
-- 自含 agent 节点的 capability 第一阶段可选化（Refs #936，不关闭 #936/#440）：省略或清空后统一规范化为 `''`，仅作可选标签，不回填 node key、不参与路由或 Worker claim 匹配；Studio 新建/类型切换支持空标签且草稿不再回显 published capability，publish→dispatch→claim 真链路保持 node key/label 展示。code 节点与 legacy agent 仍要求非空 capability，旧 job/replay resolver、历史 `versioned_entities` 行、runtime/skill 等自含档案必填约束与 #805 顶层 execution 语义不变；code capability 退役留待独立切片。
+- 自含 agent 节点的 capability 第一阶段可选化（Refs #936，不关闭 #936/#440）：省略或清空后统一规范化为 `''`，仅作可选标签，不回填 node key、不参与路由或 Worker claim 匹配；Studio 新建/类型切换支持空标签且草稿不再回显 published capability，publish→dispatch→claim 真链路保持 node key/label 展示。legacy agent 仍要求非空 capability，code capability 的对应可选化由下一实施片完成；旧 job/replay resolver、历史 `versioned_entities` 行、runtime/skill 等自含档案必填约束与 #805 顶层 execution 语义不变；code capability 退役留待独立切片。
 - code 节点 capability 第一实施片（Refs #440/#936，不关闭 Epic）：缺省或显式 `''` 统一为 `''`，null/非字符串继续拒绝，旧非空值不回填 node key、不全局清洗；WorkflowNode/response/manifest/`runtime['capability']` 保留字符串兼容字段，published node_code 仍以 `(workspace_id, workflow_key, node_key)` 为身份、`code_hash` 为完整性，普通 job/rerun 取当前 published，quality replay 与 legacy global 的精确 pin 规则不变。远程 guard 改用 node key+hash，显式 `expected_capability: ''` 支持 capless 精确匹配与骨架草稿，`agent_id`/lease 字符串暂不迁移且无新增 DDL。**升级注意：旧 Host 不能读取新 capless revision，发布前必须先升级 Host，不伪造非空值维持假兼容。**
 - 存量悬挂 job 产物恢复计划（issue #1019，M4）：新增 `scripts/clean_dangling_job_artifacts.py` 默认 dry-run 扫描 CLI，以服务器只读事务和 keyset 分页钉住 latest 清单行、job 代次、完整定义/节点状态与 rerun/retire 范围，经双 HEAD、完整 LIST、流式 raw/gzip sha256、跨 job 正面对照及 unknown/空 LIST/候选阈值熔断生成带稳定 `plan_sha256` 的机器可读计划；dry-run 不删行或对象、不执行 rerun、不撤 hydration 公告、不恢复调度，未显式校准阈值的计划禁止 apply。
 - 存量悬挂 job 产物受控恢复（issue #1019，M5）：`--apply` 仅接受已审计划 `plan_sha256` 与 operator 期望 bucket/endpoint，首次写库前要求新鲜计划哈希完全相同，每批最多 20 job，逐 job 复用既有 lease-guarded rerun、按名 retire、staged rollback、代次 bump 与调度通知，锁内重验全部钉点，COMMIT 前再以 artifact-manifest 与 implementation-publication 最终锁及预期提交后重读封闭清单 phantom 和 legacy active definition 发布窗口，任何变化整 job 回滚；首个竞态/失败停止后续且如实报告独立提交，RMW/无生产者/闭包外/unknown 不自动处理，无 `--force` 或新增裸 DELETE/对象回传协议。
 
+### Changed
+
+- Host 业务校验复跑获得显式环境上下文（#1345）：`validate_output.py` 不再依赖未声明工作文件或启发式探测区分 agent 自查与 Host 复验，声明输出、业务校验与旧 snapshot 的兼容边界保持明确。
+- 流式批量操作增加「选择计算中」独立状态（#1501）：发现尚未完成时任务中心不再把动态增长的选择总数伪装成精确进度分母，既有 chunk 处理计数与终态结果不变。
+
 ### Fixed
 
+- HTTP MCP 成员鉴权移出 ASGI event loop（#1593）：非 admin `tools/call` 的 session/workspace role 同步数据库查询经 `anyio.to_thread.run_sync` 执行，授权仍在工具调用前，viewer/editor 错误映射不变；admin 与非 `tools/call` 在入线程前同步早退，独立异步任务不再被成员权限查询堵住。
+- Planning reset 绑定 claimed attempt CAS（#1598）：并发 reset 必须匹配调用方观察的 `planning_attempt`，过期请求零关联表/批次副作用并显式冲突，不能复用已失败的确定性 planning job 或覆盖更高 attempt；同 attempt 合法重试、取消恢复、非 planning、run acceptance 与 outcome identity 保持原语义。
+- 审批门容量预检与静态元数据（#402，schema v106）：job node 在受理时冻结 `needs_capacity` 并建立 approval-park 候选索引，饱和或零 Agent 容量下不再提前 pass，审批门继续不占 lease、不写执行 node_run。
+- Worker 结果上报与恢复族（#1170、#1350）：恢复租约标记校验可读性、所有权、代次和 lease TTL，上传/证据清理游标与保留名发布边界前移，transfer timeout 按 claim TTL 交叉钳制；空事件扫描和成功 run 的结果准备结论被保留，恢复事件隔离且旧执行日志先清理，不再因 `work-dir-missing` 把已满足 outputs validation 的 run 误判 failed，也不让悬挂恢复链接覆盖当前代次。
+- v108 旧通用产物可选性（#120）：自动回填且当时 active outputs 未声明的 `result.json` / `metadata.json` / `report.md` 以来源快照冻结为逐 job optional，源不存在才跳过；显式 output、显式通用文件和用户 PUT 全为必需，registered unreadable/hashless/OSError 仍失败，retry 以精确 revision/document/hash 复核 optional 来源，不再让旧 job 的有效自定义产物被整包 `artifact_missing` 清空。
+- Studio 压缩生命周期与 terminal 展示（#1025、#1073）：按 launch mode 识别 Kimi journal/wire compaction、串行化压缩副作用并修复重试，子 agent 与非流式参数场景的 terminal grant 继续显示实际绑定命令，迟到绑定和 turn 归属不变。
+- velites Linux 沙箱嵌套挂载顺序（0.5.12）：`/tmp` tmpfs 先建立后再应用其下 read-only/read-write nested roots，保留声明的 `/tmp` 读取与写入边界；这是 velites 自 0.5.11 以来的实际源码差异，对应非空 0.5.12 发布。
 - Studio Agent 节点运行配置保存按钮与现有操作按钮样式对齐：改为自动宽度、8px 圆角、右对齐的 small contained 按钮，说明文字与按钮在窄容器自然换行，rocket 图标、说明文字与按钮通过 flex 自然垂直居中，保存区上下各保留 12px 留白且 topNote 的文字间距不变；保存状态、运行配置 diff 门禁及只读行为不变。
 - Studio code 节点 capability 可选化 UI 对齐（Refs #440，不关闭 Epic）：画布新建 code 与 approval→code 默认写 `capability: ''`，不再回填 node key 或强制弹窗补值；基本设置清空合法且不回显 published 值，历史非空标签与 YAML round-trip 原样保留，agent/approval/start 的既有类型约束、发布权限与节点身份不变。本片仅改 Studio 草稿 UI，不变更 API、manifest、runtime、hash、DB 或 routes DDL，也不实现 #805。
 - Studio ACP direct child 或接收流意外结束时，运行时立即封闭本代准入并进入可恢复的 error，不再把连接 EOF 当普通 turn 错误回 idle 或让 between-turn 死亡长期停留 idle；挂起权限与未开始队列按既有 id 幂等结算，direct accept 或 `queued_delivered` 后未结束的输入均明确标记结果未知且禁止恢复时自动重放，startup reconcile 也会按持久证据补齐重启前终态且重复执行不重复追加，完整 seq 前向分页覆盖长会话早期消息，legacy delivered+dropped 按结果未知处理，fallback transcript 复用同一完成证据模型，turn_end/timeout/普通 failed 以 `turn_origin=human+message_id` 归属到具体人工输入，平台后台 turn 不再误完成旧 delivered，`session_resumed` append 故障后也不会自动重放；无 owner 的旧 turn_end/timeout 保守排除，带 message_id 的旧 failed 与正常已知历史保留，archive→hidden reap→unarchive 路径同样封闭；软删除/归档 row 由候选与 CAS 双重可见性守卫跳过；direct child 退出改由不依赖 pipe EOF 的 `returncode` 信号检测，descendant 继承 stdout 不再延迟 fatal 且不被强杀；delete/archive stamp 后 close 前崩溃的 hidden live row 单独按 hidden+archived 快照 CAS 回收并释放 create/resume 配额，不向隐藏 timeline 写事件；fatal `on_error` 不再提前清除 active delivered identity，普通 failed/turn_end 仅持久化成功后清理，failed append 保留至 unknown 结算；压缩超时清理遇 DB clear 异常保留窗口代次并有界重试，通知异常不再造成内存与持久行分裂或盲目重复通知；显式 close/resume/shutdown、普通 `RequestError`、direct ACP child 与已登记 terminal 的既有清理边界不变（Refs #1153）。
@@ -30,10 +54,18 @@ All notable changes to this project are documented here. The format follows [Kee
 - Studio 后台 agent 长任务时间线去噪（Refs #1152）：running agent 不再仅因 120 秒无输出产生 quiet 及后续重复 running 状态消息；Bash 的 quiet 预警保持不变，agent 创建、等待审批、心跳过期、状态不可读与 completed/failed/killed/lost/timed_out 终态回执照常记录，持久化成功后才 recorded 的去重/重试语义不变。
 - 悬挂产物 dry-run 的流式 hash 资源上限（issue #1507）：新增单对象累计 stored bytes、raw/gzip 解压后 content bytes 与协作式 deadline 限制及 CLI 配置，持续长流和 gzip 膨胀不再无限消耗 CPU/网络；任何超限均丢弃部分摘要、归类 `unknown` 并使健康门失败，apply 复用同一上限且不得覆盖计划值。
 - Provider 鉴权失败导致 velites 因声明产物缺失返回 exit 1 时，Worker 结果准备不再丢弃结构化事件中的真实错误并上报裸 `Agent process exited 1`（issue #1502）：对 HTTP 401、HTTP 200 错误体内的 `code=401`，以及 API key disabled / invalid / revoked 等明确签名保留 Provider 原始错误，Host 既有分类随之记录为 `technical/provider_request`，可通过现有技术错误筛选与 `rerun-by-failure` 在修复凭据后手动重跑；普通非鉴权模型错误与其他非零退出仍保持原归因，不新增自动重试。
-- 发布钉点漂移与 standalone 默认镜像过旧（issues #504/#1112）：新增离线、幂等、fail-closed 的 `scripts/check_release_pins.py` 并接入 backend 静态轮与 governance 兜底，以隔离、超时的真实只读 `--help` 与 first-mkdir 命令桩分别校验展示默认值和普通入口最终 effective/COMPOSE_REF，以 PyYAML 节点树校验 Compose 结构与重复键，强制 `install-worker.sh` 默认 Worker/velites 版本及两份 Compose 的 `image` 与 `AGENT_WORKER_IMAGE_VERSION` 跟随 `pyproject.toml` 和 `velites/Cargo.toml`；安装器 usage 从同一默认值派生，保留显式版本覆盖、Compose 插值和 Worker 镜像 `-rN` 重发兼容，当前四处 Compose 钉点同步至 0.8.6，standalone 不再回落到低于最低受支持版本的 0.6.0。
+- 发布钉点漂移与 standalone 默认镜像过旧（issues #504/#1112）：新增离线、幂等、fail-closed 的 `scripts/check_release_pins.py` 并接入 backend 静态轮与 governance 兜底，以隔离、超时的真实只读 `--help` 与 first-mkdir 命令桩分别校验展示默认值和普通入口最终 effective/COMPOSE_REF，以 PyYAML 节点树校验 Compose 结构与重复键，强制 `install-worker.sh` 默认 Worker/velites 版本及两份 Compose 的 `image` 与 `AGENT_WORKER_IMAGE_VERSION` 跟随 `pyproject.toml` 和 `velites/Cargo.toml`；安装器 usage 从同一默认值派生，保留显式版本覆盖、Compose 插值和 Worker 镜像 `-rN` 重发兼容，当前四处 Compose 钉点同步至 0.9.0，standalone 不再回落到低于最低受支持版本的 0.6.0。
+
+### Security
+
+- Studio 无状态只读豁免限定 POST（#1594）：workflow validate/compare/node-prompt 的实际注册方法逐一核对，node-prompt 的 POST preview 与 PUT save 不再共享宽豁免；scoped editor 的 PUT 返回 403 且 definition YAML、draft state/generation 逐字不变，合法 POST/admin 可用，PATCH/DELETE 未注册、viewer 403、non-member/unknown 同形 404，服务端而非按钮隐藏承担 fail-closed。
+- 成员 Studio 会话禁止 ACP 宿主机终端（#1600）：editor/viewer 即使处于自动批准工具和默认 `terminal_grant_required=false` 也在 grant 消费与 subprocess 创建前被拒绝，按 owner 当前实时角色解析，admin→member 降级、角色读取失败、已有 session resume、直接 ACP 与 MCP 旁路均 fail-closed，admin 既有行为、合法 MCP 与文件读取边界不变；日志不泄露 secret，mutation 验证恢复允许终端会立即被回归抓住。
+- 跨 workspace 授权与签名 URL 脱敏（#1569、#1553）：封闭 member-safe session、preview 与 stdio local staging 的越权读取/写入路径，普通 material、bundle 与共享资源三个 presigned 下载面只保留异常类型名并抑制原异常链，traceback、事件、rolling log 和结果错误不得携带签名 URL 或凭据，节点 runtime 只见声明资源的只读视图。
+- Host v2 result archive 读回扫描资源上限（#1163）：`result.json` 等归档成员的读取/解压扫描有界，避免畸形结果包让 threadpool 长占用，既有 v1/v2 结果形状与错误归因不变。
 
 ### Removed
 
+- **Breaking（#805，schema v105）**：workflow 顶层 `execution` 默认块退出新 authoring 与 stored active/draft 写面，迁移先把存量 defaults 物化到各 agent 节点并保留异常草稿备份，active revision 在迁移中变化则整事务回滚；新保存只接受节点级执行配置，旧 stored revision/job snapshot 和 queued manifest 仅经显式只读兼容层保留冻结语义，不新增全局或 workspace fallback。
 - **Breaking (UI)（Refs #936/#440，不关闭 Epic）**：移除 Workspace 设置页的「历史 Agent 定义」区块、导航入口及已无消费者的 list/provenance wrapper、query key 和引用计数 helper；设置页其他区域与 admin/member 角色权限不变，后端全部历史 Agent 行、list/detail/versions 三个人类 GET、scoped GET、MCP read、`/agent-provenance`、revision provenance、旧 job/replay 兼容读取及 Studio 只读 catalog 均保留。
 - **Breaking (behavior)（Refs #936/#440，不关闭 Epic）**：所有 workflow revision 发布（含绕过产品门禁的内部/test legacy publish）均停止新增或改写 `workspace_node_routes`；仍声明 agent 的节点保留冻结 target，只有已删除或改 code 的节点继续 prune，route-less legacy 节点沿用现有唯一 capability fallback，冻结 route 与当前候选不一致时仍按 route 或 fail-closed，历史只读 Agent、pin/replay、routes 表/索引/读取 API 与全部读者不变，无 DDL。
 - **Breaking（Refs #936，#440 P4 人类写面收尾，不关闭 #936/#440）**：删除 `POST /api/agent-definitions`、`PUT .../{agent_id}/draft`、`POST .../{agent_id}/publish|rollback|copy` 与 `DELETE .../{agent_id}` 六个人类写端点，连同 `AgentService` 写方法、创建/发布 prune 服务、deprecation marker 及写请求/响应模型；不保留内部写兼容层。`GET` list/detail/versions、历史 `versioned_entities` 行、旧 job/replay resolver、MCP/Studio 只读能力与通用 `VersionedEntityStore` / node_code / preview_panel 生命周期保持不变；旧写请求不可达且零写库，前端 `AgentRuntime` 改从保留的 `AgentDefinitionResponse.runtime` 生成读契约派生。capability、routes DDL 与历史目录视觉 UI 留待后续切片。
@@ -45,6 +77,30 @@ All notable changes to this project are documented here. The format follows [Kee
 - **Breaking（Refs #936，#440 P4 第二片，不关闭 #936/#440）**：停止新建 legacy Agent-version quality replay；`POST .../quality/sample-items/{item_id}/replays` 的请求字段 `agent_version` 已删除，旧客户端发送任意值（含 `null`）均收到带 `revision_id` / `use_draft` 迁移指引的 422，legacy 快照未选择自含 revision/draft 也在任何 replay/run/job/request 写入前返回 400。历史 replay 的 `agent_id` / `agent_version` 响应身份、请求行/hash 镜像和既有 run 的 `agent_versions` pin 不删除，仍按原不可变 version/hash 完成 enqueue、claim、stale/unclaimable sweep 与 Worker 失联重排；只读 reader/resolver 内迁 `node_profile_pins`，旧 `agent_version_pins` 模块及新写入口删除。新 `node_profiles` replay、pre-v93 rerun/upgrade、versioned_entities 归档行与只读 catalog 不变。
 
 - **Breaking（issue #936，#440 P4 首片，不关闭 Epic）**：删除 studio-agent MCP 的 `create_agent_definition` / `save_agent_definition_draft` no-op 工具，以及 scoped `POST /api/studio-agent/tools/workspaces/{workspace_id}/agent-definitions`、`PUT .../{agent_id}/draft` 和对应服务入口；执行配置改在 workflow 节点上维护并经 `save_workflow_draft` 保存。`get_agent_definitions`、runtime/model reads、历史定义、只读 API、旧 job/replay resolver 及本切片外的人类 Agent 写端点保持不动。
+
+### Maintenance
+
+- Artifacts Release 连贯验证（#120、#1548、#1565、#1569）：不可变包生命周期完成真实 API/浏览器桌面与移动验收；package Share 经独立 Worker 真执行核对 hash/provenance；1000→3000 轻量受理测试核对全部 lineage 与重放；Studio action request 覆盖权限撤销、双确认、恢复和并发 CAS。上述证据分别验证对应功能，不替代合并后 consolidated UI、真实 v0.8.6 备份升级/回滚演练或生产性能验收。
+- CI 与测试治理（#1511、#1512、#1516、#1230、#1233）：PostgreSQL CI 扩为五个分片、frontend component 测试拆分并行、本地 smoke 缩短反馈路径，Studio 时序测试改等可观察信号；不改变产品行为，也不以未登记 rerun 掩盖回归。
+- 里程碑与门禁历史对账（#502、#396、#255、#90）：aff committed-diff 路径误切已修正，避免空选择意外回落全量 unit；#396 随历史 Agent 草稿编辑面退役关闭，#255 的旧默认预览修复未进入 main 且由定制预览面板方向取代，#90 的剩余 token/register 项经产品裁决或路径退役关闭，均不冒充本区间新增产品功能。
+
+### 升级注意
+
+- **数据库与正式升级路径：** 本版从 v0.8.6/schema v104 直接升到 schema v112，0.8.7–0.8.9 milestone 的未发布变化全部并入，不补建历史 tag/Release。Host 启动依次执行 v105 `workflow_execution_defaults_retirement`、v106 `job_node_needs_capacity`、v107 `shared_resources`、v108 `release_manifest`、v109 `release_packages`、v110 `package_shares`、v111 `run_expansion`、v112 `studio_agent_action_requests`；迁移只向前、无 down，正式 v104 库会执行完整新链，内部 stacked/acceptance 库的同号历史高水位不是正式升级输入，须独立重建或纠正，不能据此跳过正式迁移核验。
+- **备份与回滚：** 升级前按 `docs/backup-restore-runbook.md` 在同一维护窗口备份 PostgreSQL、整个对象存储 bucket、vault key、部署配置、skill root，以及判定为唯一副本的本地 artifacts/jobs 和 Worker 状态；新增 `release-packages/`、`shared-resources/` 前缀随完整 bucket 备份覆盖。回滚须停 Host 与全部 Worker、停止写入并整体恢复与旧版本匹配的数据库/对象/vault/config/skill 集合，Host/Worker 一起回滚；不得把 v112 dump 交给旧代码，也不得只回滚数据库而保留备份点之后的本地优先缓存。
+- **Host / Worker / velites 三件套：** `v0.8.6..HEAD` 的 Host、`worker-v0.8.6..HEAD` 的 Worker/shared、`velites-v0.5.11..HEAD` 的 velites 均有实际产品差异，本次发布 `v0.9.0`、`worker-v0.9.0`、`velites-v0.5.12`，不创建空组件版本。先升 Host 并确认健康，再逐台升 Worker 与 velites；回滚同样配套，frontend 独立线不锁步。
+- **Worker 协议 v7 与混合车队：** v7 增加精确共享资源描述符、逐文件 hash/size 和 claim-time presigned GET；v7 Worker 对 v6 Host 因 `host_protocol_version` 过低注册失败并退出，pre-v7 Worker 对资源 code claim 被 enqueue/admission/descriptor 拒绝且保持 queued，无在线 v7 Worker 时可回退 Host、纯远程部署保持 pending，未声明资源的节点不受该门影响。一般最低 Worker 仍为 worker-v0.7.4，既有 v6 material ETag 门也继续有效，但共享资源远程执行明确要求 worker-v0.9.0/v7，不能靠提高 `min_protocol_version` 替代版本升级。
+- **对象存储后端：** 发布包 Share 与共享资源复用材料身份契约，要求 HEAD 非空 ETag、单 GET 原子快照、签名 `If-None-Match: *` 条件 PUT、`x-amz-copy-source-if-match` 条件 CopyObject，以及复制后 HEAD/GET 的 raw size/SHA256 核验；SeaweedFS 4.45 已实测，RustFS 的条件写/条件复制仍待实测，验证前不得将本版这些能力切换到该后端。共享资源首版只逻辑删除零引用版本，不自动物理删除已发布对象或失败残留，后续回收必须另做零引用复核。
+- **一键安装钉版：** `scripts/install-worker.sh`、`compose.worker.standalone.yaml` 与 `compose.worker.pull.example.yaml` 默认钉到 worker 0.9.0 / velites 0.5.12，安装器测试与离线 pin gate 同步覆盖默认值、effective/COMPOSE_REF 和 Compose 结构；须等 worker-v0.9.0 双架构镜像与 velites-v0.5.12 三平台产物可用后再按默认版本安装/升级，重复执行保留 `worker.yaml`、控制卷、模型配置、显式资源 limits 与 pending upload。
+- **frontend 独立版本线：** 本版包含大量 frontend 功能但不单独发布 npm 包，`frontend/package.json` 与 lockfile 保持 0.4.0-alpha，不为锁步而创建空组件版本。
+- **发布前置与 Nightly：** 候选 PR 合并后必须在合并后的 main 精确 SHA 上另跑 Nightly Gate 并全绿，再创建上述三个非空 tag 与 Releases；旧 main、integration/main 或候选分支的 Nightly 结果不能替代。默认 installer 开放也依赖三件套产物全部可用，本候选流程不执行生产部署。
+
+### 已知后续
+
+- **#440/#936 保持 open：** 本版交付 capless 节点、停止新 route 写入和历史 Agent 人类写面/设置目录退役，但字符串 capability 兼容字段、历史只读目录与 replay resolver、route-less legacy fallback、`agent_id`/lease 兼容身份及 routes 表/索引仍存在，完整实体与 routes 退役不在本版宣称完成。
+- **#9 保持 open：** 节点失败声明和 planned-target 后端/API 已合并，多上游 planned-target 的确认前 UI 与真实 UI 验收仍暂停，已交付后端不回撤，也不把 HTML 原型当作生产功能。
+- **Artifacts 后续边界：** 出站 connector、共享资源 alias/自动物理 GC/大对象零复制不在本版；#1553 现行实现以稳定 `resource_id` + 显式 selection 取代原 alias 设计。Artifacts issue 与 milestone 不在候选 PR 中提前关闭，合并后的升级恢复与 consolidated UI 另行验收。
+- **存储与原生 Linux：** RustFS 的条件 PUT/CopyObject 实测仍是使用本版相关能力的前置；#39/#1049 的原生非 root systemd、宿主长期安全策略与真实 Host/Worker 迁移回滚验收未完成，本版不宣称原生 Linux 生产支持。
 
 ## [0.8.6] - 2026-11-11
 

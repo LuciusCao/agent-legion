@@ -83,9 +83,12 @@ def _rebuild_v52_shape(conn) -> None:
     conn.execute("alter table jobs drop column if exists input_json")
     conn.execute("alter table jobs drop column if exists frozen_config_json")
     conn.execute("alter table jobs rename column run_id to batch_id")
-    # run_batches (v99, #1117) FK-references runs — drop it first like any
-    # other post-v52 artifact (its DDL replays on the init_db upgrade path).
+    # run_batches (v99, #1117), run_item_sources (v111, #1565), and the M61
+    # accepted-run association FK-reference runs — drop them first like any
+    # other post-v52 artifact (DDL replays).
+    conn.execute("drop table if exists studio_agent_action_run_acceptances")
     conn.execute("drop table if exists run_batches")
+    conn.execute("drop table if exists run_item_sources")
     conn.execute("drop table if exists runs")
     conn.execute(
         """

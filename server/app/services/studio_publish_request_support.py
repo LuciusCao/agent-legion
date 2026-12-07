@@ -6,6 +6,7 @@ import hashlib
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from server.app.auth.studio_agent_workspace_access import may_read_studio_agent_workspace
 from server.app.services.job_errors import ConflictError
 from server.app.services.studio_publish_request_heartbeat import CONFIRMING_STALE_SECONDS
 
@@ -104,15 +105,8 @@ def is_past_expiry(request: dict[str, Any]) -> bool:
 
 
 def may_read_request(job_db: JobQueries, request: dict[str, Any], user: dict[str, Any]) -> bool:
-    """Authorization for the agent's status tool, mirroring
-    build_session_context: a workspace-bound token reads its own workspace;
-    an unbound token needs workspace membership (admin passes)."""
-    bound = user.get("scoped_workspace_id")
-    if bound is not None:
-        return bool(request["workspace_id"] == bound)
-    if user.get("role") == "admin":
-        return True
-    return job_db.get_workspace_role(str(request["workspace_id"]), str(user["id"])) is not None
+    """Require home binding and current admin/membership for the status tool."""
+    return may_read_studio_agent_workspace(job_db, str(request["workspace_id"]), user)
 
 
 def active_revision_id(job_db: JobQueries, workspace_id: str) -> str | None:

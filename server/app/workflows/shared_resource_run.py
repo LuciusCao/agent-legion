@@ -30,7 +30,8 @@ def accept_resource_run(
     status: str,
     node_code_versions: dict[str, Any],
     declarations: Mapping[str, list[str]],
-) -> tuple[dict[str, Any], bool, dict[str, Any]] | None:
+    created_by: str = "",
+) -> tuple[dict[str, Any], bool, str] | None:
     if not declarations:
         return None
     try:
@@ -42,10 +43,11 @@ def accept_resource_run(
             status=status,
             frozen_pins={"node_code_versions": node_code_versions},
             declarations=declarations,
+            created_by=created_by,
         )
     except ValueError as exc:
         raise InvalidOperationError(str(exc)) from exc
-    return run, created, resource_freeze_from_run(run)
+    return run, created, resource_pins_hash(resource_freeze_from_run(run))
 
 
 def accept_items_run(
@@ -70,7 +72,7 @@ def accept_items_run(
         declarations=declarations_for(definition),
     )
     if accepted is not None:
-        return accepted[0], resource_pins_hash(accepted[2])
+        return accepted[0], accepted[2]
     run = job_db.create_run(
         workflow_key,
         source_kind,

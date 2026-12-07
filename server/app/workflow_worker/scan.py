@@ -69,7 +69,7 @@ def collect_ready_candidates(
         fat_rows = {
             str(job["id"]): job
             for job in worker.job_db.list_jobs_by_ids(
-                workspace_id, [mark["id"] for _, mark in changed]
+                workspace_id, [mark["id"] for _, mark in changed], include_internal=True
             )
         }
         nodes_by_job = worker.job_db.list_job_nodes_for_jobs([mark["id"] for _, mark in changed])
