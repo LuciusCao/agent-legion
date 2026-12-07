@@ -152,8 +152,12 @@ def require_studio_agent_workspace(
     if request.method in _SAFE_METHODS:
         return user
     path = request.url.path
-    stateless_read = path.endswith(("/workflow/validate", "/workflow/compare", "/node-prompt"))
-    skill_validation = path.endswith("/validate") and "/skills/" in path
+    stateless_read = request.method == "POST" and path.endswith(
+        ("/workflow/validate", "/workflow/compare", "/node-prompt")
+    )
+    skill_validation = (
+        request.method == "POST" and path.endswith("/validate") and "/skills/" in path
+    )
     if role == "editor" and (stateless_read or skill_validation):
         return user
     raise HTTPException(status_code=403, detail="Insufficient workspace role")

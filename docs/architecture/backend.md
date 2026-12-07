@@ -1029,7 +1029,7 @@ loader 校验、旧 snapshot、lease/no-lease PostgreSQL、declared/已知规则
   例外：`studio_agent_cross_workspace_tools` 不经过 home binding，每次按 target
   实时检查当前用户的 viewer membership；直接业务写仍不存在，editor/admin 只能经
   `studio_agent_action_requests` 落 pending intent，full-session confirm/cancel 才重查权限并复用业务
-  service（STUDIO-AGENT-003/004，详见 studio-agent-cross-workspace-access.md）。legacy home 工具绑定不变。
+  service（STUDIO-AGENT-003/004，详见 studio-agent-cross-workspace-access.md）。legacy home 工具绑定不变；非 admin member 的无状态工具豁免按 HTTP 方法与路径共同判定，editor 仅可 `POST` workflow validate/compare 与 node-prompt 预览，同路径 `PUT node-prompt` 及其他写方法 fail-closed，不得修改草稿。
 - `server.app.auth.workspace_access` 负责 generic/job 路由入口；两者在 API-scope
   与绑定裁决后共用 `dependencies.require_workspace_role`，但保留各自的 403/404
   防枚举形状。`server.app.auth.skill_access` 统一 skill key/绝对路径归属与 group
