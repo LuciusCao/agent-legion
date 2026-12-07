@@ -10,6 +10,7 @@ fake-agent scripts), matching the convention of the workers suite split.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 from pathlib import Path
@@ -20,6 +21,7 @@ from server.app.services.instance_settings_store import InstanceSettingsStore
 from server.app.studio_chat import permissions as permissions_module
 from server.app.studio_chat.registry import StudioAgentRegistryStore
 from server.app.studio_chat.service import StudioChatService
+from server.app.studio_chat.terminal_policy import terminal_grant_required
 from server.app.studio_chat.timing import StudioTimingConfig
 from tests.helpers import wait_for_predicate
 from tests.postgres_support import TEST_DATABASE_URL
@@ -164,6 +166,24 @@ def _read_sink(script_path: Path) -> list[dict]:
     if not sink.exists():
         return []
     return [json.loads(line) for line in sink.read_text(encoding="utf-8").splitlines()]
+
+
+def _count_terminal_processes(monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
+    calls: list[tuple] = []
+    real_create = asyncio.create_subprocess_exec
+
+    async def counted_create(*args, **kwargs):
+        calls.append((args, kwargs))
+        return await real_create(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "server.app.studio_chat.terminals.asyncio.create_subprocess_exec", counted_create
+    )
+    return calls
+
+
+def _terminal_outcomes(script_path: Path) -> list[dict]:
+    return [e["terminal_outcome"] for e in _read_sink(script_path) if "terminal_outcome" in e]
 
 
 def test_agent_legion_tool_permission_auto_approves(chat) -> None:
@@ -317,6 +337,123 @@ def test_terminal_runs_without_permission_request_when_fence_off(chat) -> None:
     outcomes = [e["terminal_outcome"] for e in _read_sink(script_path) if "terminal_outcome" in e]
     assert outcomes and outcomes[0]["exitCode"] == 0
     assert "terminal says hi" in outcomes[0]["output"]
+
+
+@pytest.mark.parametrize("workspace_role", ["editor", "viewer"])
+def test_member_terminal_is_refused_before_spawn_with_default_policy(
+    chat, job_db, monkeypatch, workspace_role
+) -> None:
+    """Engine-auto terminal + default grant policy still cannot cross the role fence."""
+    service, _bus, register, workspace_id, _admin_id = chat
+    member_id = str(
+        job_db.create_user(f"terminal-{workspace_role}", password_hash=None, role="member")["id"]
+    )
+    job_db.upsert_workspace_member(workspace_id, member_id, workspace_role)
+    script_path = register({"on_prompt": [MCP_PERMISSION_SCRIPT["on_prompt"][0], TERMINAL_STEP]})
+    session = service.create_session(workspace_id, member_id, "fake-agent")
+    process_calls = _count_terminal_processes(monkeypatch)
+    assert terminal_grant_required(job_db) is False
+
+    service.send_message(session["id"], workspace_id, "run a command", user_id=member_id)
+
+    _wait_for(lambda: service.get_session(session["id"])["status"] == "idle")
+    outcomes = _terminal_outcomes(script_path)
+    assert len(outcomes) == 1
+    assert "administrator-owned Studio session" in str(outcomes[0]["error"])
+    assert process_calls == []
+    permission_outcomes = [
+        e["permission_outcome"] for e in _read_sink(script_path) if "permission_outcome" in e
+    ]
+    assert permission_outcomes == [{"outcome": "selected", "optionId": "allow"}]
+    assert service.get_session(session["id"])["mcp_status"] == "verified"
+
+
+def test_admin_to_member_downgrade_revokes_terminal_before_spawn(chat, job_db, monkeypatch) -> None:
+    service, _bus, register, workspace_id, user_id = chat
+    script_path = register({"on_prompt": [TERMINAL_STEP]})
+    session = service.create_session(workspace_id, user_id, "fake-agent")
+    job_db.update_user(user_id, role="member")
+    job_db.upsert_workspace_member(workspace_id, user_id, "editor")
+    process_calls = _count_terminal_processes(monkeypatch)
+
+    service.send_message(session["id"], workspace_id, "run a command", user_id=user_id)
+
+    _wait_for(lambda: service.get_session(session["id"])["status"] == "idle")
+    outcomes = _terminal_outcomes(script_path)
+    assert len(outcomes) == 1
+    assert "administrator-owned Studio session" in str(outcomes[0]["error"])
+    assert process_calls == []
+
+
+def test_terminal_role_lookup_failure_is_fixed_refusal_without_spawn(
+    chat, job_db, monkeypatch, caplog
+) -> None:
+    service, _bus, register, workspace_id, user_id = chat
+    script_path = register({"on_prompt": [TERMINAL_STEP]})
+    session = service.create_session(workspace_id, user_id, "fake-agent")
+    process_calls = _count_terminal_processes(monkeypatch)
+
+    def fail_role_lookup(_user_id):
+        raise RuntimeError("secret-canary-role-store-detail")
+
+    monkeypatch.setattr(job_db, "get_user", fail_role_lookup)
+    caplog.set_level("WARNING")
+    service.send_message(session["id"], workspace_id, "run a command", user_id=user_id)
+
+    _wait_for(lambda: service.get_session(session["id"])["status"] == "idle")
+    outcomes = _terminal_outcomes(script_path)
+    assert len(outcomes) == 1
+    assert "administrator-owned Studio session" in str(outcomes[0]["error"])
+    assert "secret-canary-role-store-detail" not in json.dumps(outcomes)
+    assert "secret-canary-role-store-detail" not in caplog.text
+    assert process_calls == []
+
+
+def test_member_terminal_stays_refused_after_admin_resume(chat, job_db, monkeypatch) -> None:
+    service, _bus, register, workspace_id, admin_id = chat
+    member_id = str(job_db.create_user("terminal-resume", password_hash=None, role="member")["id"])
+    job_db.upsert_workspace_member(workspace_id, member_id, "editor")
+    script_path = register({"capabilities": {"loadSession": True}, "on_prompt": [TERMINAL_STEP]})
+    session = service.create_session(workspace_id, member_id, "fake-agent")
+    service.close_session(session["id"], workspace_id)
+    resumed = service.resume_session(session["id"], workspace_id, admin_id)
+    assert resumed["status"] == "idle"
+    process_calls = _count_terminal_processes(monkeypatch)
+
+    service.send_message(session["id"], workspace_id, "run a command", user_id=member_id)
+
+    _wait_for(lambda: service.get_session(session["id"])["status"] == "idle")
+    outcomes = _terminal_outcomes(script_path)
+    assert len(outcomes) == 1
+    assert "administrator-owned Studio session" in str(outcomes[0]["error"])
+    assert process_calls == []
+    assert any(
+        entry.get("received", {}).get("method") == "session/load"
+        for entry in _read_sink(script_path)
+    )
+
+
+def test_admin_terminal_still_runs_after_resume(chat, monkeypatch) -> None:
+    service, _bus, register, workspace_id, admin_id = chat
+    script_path = register({"capabilities": {"loadSession": True}, "on_prompt": [TERMINAL_STEP]})
+    session = service.create_session(workspace_id, admin_id, "fake-agent")
+    service.close_session(session["id"], workspace_id)
+    resumed = service.resume_session(session["id"], workspace_id, admin_id)
+    assert resumed["status"] == "idle"
+    process_calls = _count_terminal_processes(monkeypatch)
+
+    service.send_message(session["id"], workspace_id, "run a command", user_id=admin_id)
+
+    _wait_for(lambda: service.get_session(session["id"])["status"] == "idle")
+    outcomes = _terminal_outcomes(script_path)
+    assert len(outcomes) == 1
+    assert outcomes[0]["exitCode"] == 0
+    assert "terminal says hi" in outcomes[0]["output"]
+    assert len(process_calls) == 1
+    assert any(
+        entry.get("received", {}).get("method") == "session/load"
+        for entry in _read_sink(script_path)
+    )
 
 
 @pytest.mark.parametrize(
