@@ -1,15 +1,16 @@
 """ACP-thread side of the session config surface (#368).
 
 Split from acp_session.py (file budget): the initialize capability
-declaration and the cross-thread set_mode / set_config_option calls.
-``SessionConfigHandleMixin`` is mixed into ``AcpSessionHandle`` (duck-typed
-over its ``_state_lock`` / ``_conn`` / ``_loop`` internals, the
-TerminalClientMixin pattern).
+declaration, current owner-role probe for host terminals, and cross-thread
+set_mode / set_config_option calls. ``SessionConfigHandleMixin`` is mixed into
+``AcpSessionHandle`` (duck-typed over its ``_state_lock`` / ``_conn`` /
+``_loop`` internals, the TerminalClientMixin pattern).
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 from typing import Any
 
@@ -23,6 +24,30 @@ from acp.schema import (
 # round-trips; a healthy agent answers in milliseconds, so a short bound
 # keeps a wedged agent from parking the FastAPI worker thread.
 SET_CONFIG_TIMEOUT_SECONDS = 30
+
+logger = logging.getLogger(__name__)
+
+
+def studio_host_terminal_allowed(connect_source: Any, session_id: str) -> bool:
+    """Allow host terminals only for a currently admin-owned Studio session."""
+    try:
+        session = connect_source.get_studio_chat_session(str(session_id))
+        owner = (
+            connect_source.get_user(str(session.get("user_id") or ""))
+            if session is not None
+            else None
+        )
+        return owner is not None and owner.get("role") == "admin"
+    except Exception as exc:
+        # #204 broad-except audit: session/role resolution has one security-safe
+        # outcome for every database or programming failure. The ACP error stays
+        # fixed; only the exception class is logged, never connection details or
+        # other potentially secret-bearing exception text.
+        logger.warning(
+            "studio chat host terminal role lookup failed (%s); refusing",
+            type(exc).__name__,
+        )
+        return False
 
 
 def studio_client_capabilities() -> ClientCapabilities:

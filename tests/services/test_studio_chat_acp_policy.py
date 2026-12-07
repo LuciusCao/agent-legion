@@ -17,9 +17,11 @@ from typing import Any, cast
 
 import pytest
 from acp import RequestError
+from acp.client.router import build_client_router
 
 from server.app.studio_chat import permission_scope, terminal_grants, terminal_policy
 from server.app.studio_chat.acp_client import AcpClient
+from server.app.studio_chat.acp_session_config import studio_client_capabilities
 from server.app.studio_chat.permission_scope import (
     is_staging_read_only_tool_call,
     normalize_selected_option,
@@ -336,6 +338,7 @@ def test_grants_expire(monkeypatch) -> None:
 class _Handle:
     cwd = "."
     callbacks: Any = None
+    host_terminal_allowed = staticmethod(lambda: True)
 
     # #1136: instance-level fence switch; default on (fail-closed).
     def terminal_grant_required(self) -> bool:
@@ -346,6 +349,63 @@ def _client() -> AcpClient:
     client = AcpClient()
     client._handle, client.terminals = cast(Any, _Handle()), AcpTerminalStore()
     return client
+
+
+def test_direct_acp_role_refusal_precedes_grant_and_process(monkeypatch) -> None:
+    client = _client()
+    client._handle.host_terminal_allowed = lambda: False
+    calls: list[str] = []
+
+    def consume(command, args):
+        calls.append("grant")
+        return True
+
+    async def create(**kwargs):
+        calls.append("process")
+        raise AssertionError("terminal process must not be reached")
+
+    monkeypatch.setattr(client.terminals.grants, "consume", consume)
+    monkeypatch.setattr(client.terminals, "create", create)
+    router = build_client_router(cast(Any, client))
+
+    async def _go() -> None:
+        with pytest.raises(RequestError) as refused:
+            await router(
+                "terminal/create",
+                {
+                    "sessionId": "s",
+                    "command": "sh",
+                    "args": ["-c", "print secret-canary-command"],
+                },
+                False,
+            )
+        assert refused.value.code == -32600
+        assert "administrator-owned Studio session" in str(refused.value)
+        assert "secret-canary-command" not in str(refused.value)
+
+    asyncio.run(_go())
+    assert calls == []
+
+
+def test_acp_direct_file_channels_are_not_implemented(tmp_path) -> None:
+    client = _client()
+    router = build_client_router(cast(Any, client))
+    target = tmp_path / "canary.txt"
+    fs_capabilities = studio_client_capabilities().fs
+    assert fs_capabilities is None or fs_capabilities.read_text_file is not True
+    assert fs_capabilities is None or fs_capabilities.write_text_file is not True
+
+    async def _go() -> None:
+        for method, params in (
+            ("fs/read_text_file", {"path": str(target)}),
+            ("fs/write_text_file", {"path": str(target), "content": "canary"}),
+        ):
+            with pytest.raises(RequestError) as refused:
+                await router(method, {"sessionId": "s", **params}, False)
+            assert refused.value.code == -32601
+        assert not target.exists()
+
+    asyncio.run(_go())
 
 
 def test_create_terminal_without_an_approved_permission_is_refused() -> None:

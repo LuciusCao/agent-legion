@@ -1,7 +1,11 @@
 """Admission policy for ACP ``terminal/create`` in Studio chat (#921).
 
-Three fences, applied before any subprocess is spawned:
+Four fences, applied before any subprocess is spawned:
 
+* **Current administrator ownership** — the shared client entry re-reads the
+  session owner's global role before touching grants or process state. Every
+  non-admin owner and every lookup failure is refused (#1600;
+  acp_session_config.py).
 * **Environment allowlist** — a terminal child never inherits the server
   process environment (which carries deployment secrets loaded from
   ``.env``). It gets the same minimal base the ACP SDK uses for the agent
