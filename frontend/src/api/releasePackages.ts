@@ -1,15 +1,15 @@
 import type { components } from '../generated/api'
 import { api } from './core'
+import { BULK_REQUEST_TIMEOUT } from './requestTimeout'
 
 type ApiSchemas = components['schemas']
 
 export type ReleasePackage = ApiSchemas['ReleasePackageRecord']
 export type ReleasePackageJob = ApiSchemas['ReleasePackageJobResponse']
 export type ReleasePackageItem = ApiSchemas['ReleasePackageItemRecord']
-export type ReleasePackageJobsResponse =
-  ApiSchemas['ReleasePackageJobsResponse']
-export type ReleasePackageItemsResponse =
-  ApiSchemas['ReleasePackageItemsResponse']
+export type ReleasePackageRetryResponse =
+  | ApiSchemas['WorkspacePackageResponse']
+  | ApiSchemas['JobBatchOperationAcceptedResponse']
 
 const endpoint = (workspaceId: string, packageId: number) =>
   `/api/workspaces/${encodeURIComponent(workspaceId)}/packages/${packageId}`
@@ -27,10 +27,10 @@ export function fetchReleasePackageJobsPage(
   packageId: number,
   cursor: string | null,
   signal?: AbortSignal
-): Promise<ReleasePackageJobsResponse> {
+): Promise<ApiSchemas['ReleasePackageJobsResponse']> {
   const query = new URLSearchParams({ limit: '1000' })
   if (cursor) query.set('cursor', cursor)
-  return api<ReleasePackageJobsResponse>(
+  return api<ApiSchemas['ReleasePackageJobsResponse']>(
     `${endpoint(workspaceId, packageId)}/jobs?${query}`,
     { signal }
   )
@@ -41,53 +41,69 @@ export function fetchReleasePackageItemsPage(
   packageId: number,
   cursor: string | null,
   signal?: AbortSignal
-): Promise<ReleasePackageItemsResponse> {
+): Promise<ApiSchemas['ReleasePackageItemsResponse']> {
   const query = new URLSearchParams({ limit: '1000' })
   if (cursor) query.set('cursor', cursor)
-  return api<ReleasePackageItemsResponse>(
+  return api<ApiSchemas['ReleasePackageItemsResponse']>(
     `${endpoint(workspaceId, packageId)}/items?${query}`,
     { signal }
   )
 }
 
-export async function fetchAllReleasePackageJobs(
+async function collectPages<Page extends { next_cursor?: string | null }, Item>(
+  load: (cursor: string | null) => Promise<Page>,
+  items: (page: Page) => Item[]
+): Promise<Item[]> {
+  const collected: Item[] = []
+  let cursor: string | null = null
+  do {
+    const page = await load(cursor)
+    collected.push(...items(page))
+    cursor = page.next_cursor ?? null
+  } while (cursor)
+  return collected
+}
+
+export function fetchAllReleasePackageJobs(
   workspaceId: string,
   packageId: number,
   signal?: AbortSignal
 ): Promise<ReleasePackageJob[]> {
-  const jobs: ReleasePackageJob[] = []
-  let cursor: string | null = null
-  do {
-    const page = await fetchReleasePackageJobsPage(
-      workspaceId,
-      packageId,
-      cursor,
-      signal
-    )
-    jobs.push(...page.jobs)
-    cursor = page.next_cursor ?? null
-  } while (cursor)
-  return jobs
+  return collectPages(
+    (cursor) =>
+      fetchReleasePackageJobsPage(workspaceId, packageId, cursor, signal),
+    (page) => page.jobs
+  )
 }
 
-export async function fetchAllReleasePackageItems(
+export function fetchAllReleasePackageItems(
   workspaceId: string,
   packageId: number,
   signal?: AbortSignal
 ): Promise<ReleasePackageItem[]> {
-  const items: ReleasePackageItem[] = []
-  let cursor: string | null = null
-  do {
-    const page = await fetchReleasePackageItemsPage(
-      workspaceId,
-      packageId,
-      cursor,
-      signal
-    )
-    items.push(...page.items)
-    cursor = page.next_cursor ?? null
-  } while (cursor)
-  return items
+  return collectPages(
+    (cursor) =>
+      fetchReleasePackageItemsPage(workspaceId, packageId, cursor, signal),
+    (page) => page.items
+  )
+}
+
+export function retryReleasePackage(
+  workspaceId: string,
+  packageId: number,
+  idempotencyKey: string
+): Promise<ReleasePackageRetryResponse> {
+  const body: components['schemas']['WorkspacePackageRetryRequest'] = {
+    idempotency_key: idempotencyKey,
+  }
+  return api<ReleasePackageRetryResponse>(
+    `${endpoint(workspaceId, packageId)}/retry`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+      timeoutMs: BULK_REQUEST_TIMEOUT,
+    }
+  )
 }
 
 export function releasePackageDownloadUrl(

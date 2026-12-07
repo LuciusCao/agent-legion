@@ -10,6 +10,10 @@ const component = readFileSync(
   resolve(__dirname, 'PackageHistoryDialog.tsx'),
   'utf-8'
 )
+const lifecycleCss = readFileSync(
+  resolve(__dirname, 'packages/ReleasePackageLifecycle.module.css'),
+  'utf-8'
+)
 
 describe('PackageHistoryDialog mobile layout', () => {
   it('uses a full-screen dialog and stacked detail actions', () => {
@@ -18,6 +22,17 @@ describe('PackageHistoryDialog mobile layout', () => {
     const mobile = css.split('@media (max-width: 700px)')[1]
     expect(mobile).toContain('flex-direction: column')
     expect(mobile).toContain('min-height: 44px')
+    expect(mobile).toContain('flex: 1 0 100%')
+    expect(mobile).toContain('white-space: normal')
+  })
+
+  it('stacks list actions below the package with 44px touch targets', () => {
+    const mobile = lifecycleCss.split('@media (max-width: 700px)')[1]
+    expect(mobile).toContain('flex-direction: column')
+    expect(mobile).toContain('justify-content: flex-end')
+    expect(mobile).toContain('min-width: 44px')
+    expect(mobile).toContain('min-height: 44px')
+    expect(lifecycleCss).toContain('min-width: 0')
   })
 
   it('turns wide job and artifact tables into labelled narrow cards', () => {

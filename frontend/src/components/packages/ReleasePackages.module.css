@@ -39,6 +39,9 @@
 }
 
 .status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin: 8px 0 16px;
   color: #43474e;
   font-size: 13px;
@@ -48,27 +51,6 @@
   padding: 32px 16px;
   color: #43474e;
   text-align: center;
-}
-
-.releaseItem {
-  display: flex;
-  width: 100%;
-  padding: 14px 16px;
-  border: 0;
-  border-bottom: 1px solid #e0e0e0;
-  color: inherit;
-  background: #fff;
-  text-align: left;
-  cursor: pointer;
-}
-
-.releaseItem:last-child {
-  border-bottom: 0;
-}
-
-.releaseItem:hover,
-.releaseItem:focus-visible {
-  background: #f5f5f5;
 }
 
 .details {
@@ -87,8 +69,14 @@
 .detailActions {
   display: flex;
   flex-shrink: 0;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
+}
+
+.detailActions > button {
+  gap: 6px;
 }
 
 .freezeNote {
@@ -227,8 +215,9 @@
   }
 
   .detailActions > button {
-    flex: 1;
+    flex: 1 0 100%;
     min-height: 44px;
+    white-space: normal;
   }
 
   .summaryGrid {

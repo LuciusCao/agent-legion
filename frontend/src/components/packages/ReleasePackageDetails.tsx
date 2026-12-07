@@ -1,32 +1,44 @@
-import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Chip } from '@mui/material'
 import {
   fetchAllReleasePackageItems,
   fetchAllReleasePackageJobs,
-  releasePackageDownloadUrl,
   type ReleasePackage,
 } from '../../api/releasePackages'
-import { triggerDownload } from '../../lib/download'
 import { formatBytes, formatRelativeTime } from '../../lib/formatters'
 import { toErrorMessage } from '../../lib/queryError'
 import { packageStatusLabel, shortHash } from './packagePresentation'
-import { isReleasePackageTerminal } from './releasePackageState'
+import {
+  isReleasePackageJobFailed,
+  isReleasePackageTerminal,
+} from './releasePackageState'
 import { releasePackageJobCounts } from './releasePackageCounts'
+import type {
+  ReleasePackagePendingAction,
+  ReleasePackageRetryableAction,
+} from './releasePackageLifecycle'
+import { ReleasePackageDetailActions } from './ReleasePackageDetailActions'
 import { ReleasePackageContents } from './ReleasePackageContents'
 import styles from './ReleasePackages.module.css'
+import lifecycleStyles from './ReleasePackageLifecycle.module.css'
 
 export function ReleasePackageDetails({
   workspaceId,
   package: pkg,
+  canEdit,
+  pending,
   onShare,
+  onAction,
+  onDelete,
 }: {
   workspaceId: string
   package: ReleasePackage
+  canEdit: boolean
+  pending: ReleasePackagePendingAction | null
   onShare: () => void
+  onAction: (action: ReleasePackageRetryableAction) => void
+  onDelete: () => void
 }) {
-  const [downloading, setDownloading] = useState(false)
-  const [downloadError, setDownloadError] = useState<unknown>(null)
   const contentsQuery = useQuery({
     queryKey: [
       'release-package-contents',
@@ -45,7 +57,8 @@ export function ReleasePackageDetails({
       ])
       return { jobs, items }
     },
-    refetchInterval: isReleasePackageTerminal(pkg) ? false : 2000,
+    refetchInterval:
+      isReleasePackageTerminal(pkg) || pending !== null ? false : 2000,
   })
   const jobs = contentsQuery.data?.jobs ?? []
   const items = contentsQuery.data?.items ?? []
@@ -54,76 +67,53 @@ export function ReleasePackageDetails({
     jobs,
     Boolean(contentsQuery.data && !contentsQuery.error)
   )
-  const canDownload = Boolean(
-    pkg.download_url ||
-    pkg.package_status === 'ready' ||
-    pkg.package_status === 'ready_with_failures'
+  const hasFailedJobs = Boolean(
+    contentsQuery.data &&
+    !contentsQuery.error &&
+    jobs.some(isReleasePackageJobFailed)
   )
-
-  const download = async () => {
-    if (downloading || !canDownload) return
-    setDownloading(true)
-    setDownloadError(null)
-    try {
-      await triggerDownload(
-        pkg.download_url ?? releasePackageDownloadUrl(workspaceId, pkg.id),
-        { fallbackToWindow: false }
-      )
-    } catch (error) {
-      setDownloadError(error)
-    } finally {
-      setDownloading(false)
-    }
-  }
 
   return (
     <div className={styles.details}>
       <div className={styles.detailHeading}>
         <div>
           <div className={styles.titleLine}>
-            <h3>发布包 #{pkg.id}</h3>
+            <h3 id="release-package-detail-heading" tabIndex={-1}>
+              发布包 #{pkg.id}
+            </h3>
             <Chip size="small" label={packageStatusLabel(pkg.package_status)} />
             <Chip size="small" variant="outlined" label="不可变" />
+            {Boolean(pkg.locked) && <Chip size="small" label="已锁定" />}
           </div>
           <p className={styles.muted}>
             {pkg.name || '未命名'} · {formatRelativeTime(pkg.created_at)} ·{' '}
             {pkg.created_by || '未知创建者'}
+            {pkg.retry_of_package_id
+              ? ` · 重试自 #${pkg.retry_of_package_id}`
+              : ''}
           </p>
         </div>
-        <div className={styles.detailActions}>
-          <Button
-            variant="outlined"
-            onClick={() => void download()}
-            disabled={!canDownload || downloading}
-          >
-            {downloading ? '正在准备下载…' : '下载'}
-          </Button>
-          <Button
-            variant="contained"
-            onClick={onShare}
-            disabled={!pkg.shareable}
-          >
-            Share to Workspace
-          </Button>
-        </div>
+        <ReleasePackageDetailActions
+          package={pkg}
+          canEdit={canEdit}
+          hasFailedJobs={hasFailedJobs}
+          pending={pending}
+          onShare={onShare}
+          onAction={onAction}
+          onDelete={onDelete}
+        />
       </div>
 
-      {downloadError !== null && (
-        <Alert
-          severity="error"
-          action={
-            <Button color="inherit" onClick={() => void download()}>
-              重试
-            </Button>
-          }
-        >
-          下载失败：{toErrorMessage(downloadError)}
-        </Alert>
-      )}
       <p className={styles.freezeNote}>
         来源 Jobs、Workflow revision 与 artifact hash 已在创建时冻结；源 Job
         后续重跑不会改变此包。
       </p>
+      {Boolean(pkg.locked) && (
+        <p className={`${styles.freezeNote} ${lifecycleStyles.lockNote}`}>
+          此包已锁定。锁定只阻止删除；查看、下载、Share 与重试失败 Jobs
+          均不受影响。
+        </p>
+      )}
       {pkg.error_message && <Alert severity="error">{pkg.error_message}</Alert>}
 
       <dl className={styles.summaryGrid}>

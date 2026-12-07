@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Alert,
   Button,
@@ -8,24 +8,21 @@ import {
   DialogTitle,
   useMediaQuery,
 } from '@mui/material'
-import { fetchWorkspacePackages } from '../api'
-import {
-  fetchReleasePackage,
-  type ReleasePackage,
-} from '../api/releasePackages'
+import type { ReleasePackage } from '../api/releasePackages'
 import type { PackageShare } from '../api/packageShares'
 import { toErrorMessage } from '../lib/queryError'
 import { useWorkspaceAccess } from '../features/sharedResources/useWorkspaceAccess'
 import { ReleasePackageDetails } from './packages/ReleasePackageDetails'
-import {
-  PackageHistoryList,
-  type PackageHistoryEntry,
-} from './packages/PackageHistoryList'
+import { PackageHistoryList } from './packages/PackageHistoryList'
 import {
   SharePackageDialog,
   shareSessionKey,
 } from './packages/SharePackageDialog'
 import { isReleasePackageTerminal } from './packages/releasePackageState'
+import { useReleasePackageLifecycle } from './packages/useReleasePackageLifecycle'
+import { ReleasePackageLifecycleFeedback } from './packages/ReleasePackageLifecycleFeedback'
+import { DeleteReleasePackageDialog } from './packages/DeleteReleasePackageDialog'
+import { usePackageHistoryEntries } from './packages/usePackageHistoryEntries'
 import styles from './PackageHistoryDialog.module.css'
 import releaseStyles from './packages/ReleasePackages.module.css'
 
@@ -38,50 +35,32 @@ interface Props {
 export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
   const compact = useMediaQuery('(max-width:600px)')
   const access = useWorkspaceAccess(workspaceId, open)
-  const [entries, setEntries] = useState<PackageHistoryEntry[]>([])
-  const [refreshing, setRefreshing] = useState(false)
-  const [loadError, setLoadError] = useState<unknown>(null)
+  const { entries, setEntries, refreshing, loadError, load } =
+    usePackageHistoryEntries(workspaceId)
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [sharePackage, setSharePackage] = useState<ReleasePackage | null>(null)
   const [receipts, setReceipts] = useState<Record<string, PackageShare>>({})
-  const requestId = useRef(0)
-  const loadingRef = useRef(false)
 
-  const load = useCallback(async () => {
-    if (loadingRef.current) return
-    loadingRef.current = true
-    const request = ++requestId.current
-    setRefreshing(true)
-    setLoadError(null)
-    try {
-      const data = await fetchWorkspacePackages(workspaceId)
-      const details = await Promise.allSettled(
-        data.packages.map((pkg) => fetchReleasePackage(workspaceId, pkg.id))
-      )
-      if (request !== requestId.current) return
-      setEntries((current) => {
-        const previousById = new Map(
-          current.map((entry) => [entry.summary.id, entry.detail])
-        )
-        return data.packages.map((summary, index) => {
-          const detail = details[index]
-          return {
-            summary,
-            detail:
-              detail.status === 'fulfilled'
-                ? detail.value
-                : (previousById.get(summary.id) ?? null),
-            error: detail.status === 'rejected' ? detail.reason : null,
-          }
-        })
-      })
-    } catch (error) {
-      if (request === requestId.current) setLoadError(error)
-    } finally {
-      loadingRef.current = false
-      if (request === requestId.current) setRefreshing(false)
-    }
-  }, [workspaceId])
+  const {
+    pending,
+    notice,
+    deleteTarget,
+    deleteError,
+    runAction,
+    requestDelete,
+    confirmDelete,
+    closeDelete,
+    openPackage,
+    backToList,
+  } = useReleasePackageLifecycle({
+    workspaceId,
+    canEdit: access.canEdit,
+    entries,
+    setEntries,
+    selectedId,
+    setSelectedId,
+    reload: load,
+  })
 
   useEffect(() => {
     if (!open) return
@@ -95,10 +74,10 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
       !isReleasePackageTerminal(entry.detail)
   )
   useEffect(() => {
-    if (!open || !hasPendingPackage) return
+    if (!open || !hasPendingPackage || pending) return
     const timer = window.setInterval(() => void load(), 2000)
     return () => window.clearInterval(timer)
-  }, [hasPendingPackage, load, open])
+  }, [hasPendingPackage, load, open, pending])
 
   const selectedEntry = entries.find(
     (entry) =>
@@ -110,12 +89,13 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
     <>
       <Dialog
         open={open}
-        onClose={onClose}
+        aria-labelledby="package-history-title"
+        onClose={pending ? undefined : onClose}
         maxWidth={selected ? 'lg' : 'md'}
         fullWidth
         fullScreen={compact}
       >
-        <DialogTitle>
+        <DialogTitle id="package-history-title" tabIndex={-1}>
           {selected ? `发布包 #${selected.id}` : '包历史'}
         </DialogTitle>
         <DialogContent className={releaseStyles.dialogContent}>
@@ -138,12 +118,22 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
           )}
           {access.isViewer && (
             <Alert severity="info" sx={{ mb: 2 }}>
-              来源只读成员可下载和分享不可变包；Legacy 包的写操作不可用。
+              来源只读成员可下载和分享不可变包；锁定、解锁、删除与失败项重试不可用。
             </Alert>
           )}
+          <ReleasePackageLifecycleFeedback
+            pending={pending}
+            notice={notice}
+            onRetry={(action) => {
+              const pkg = entries.find(
+                (entry) => entry.detail?.id === action.packageId
+              )?.detail
+              if (pkg) void runAction(action.action, pkg)
+            }}
+          />
           {selected ? (
             <>
-              <Button onClick={() => setSelectedId(null)} sx={{ mb: 2 }}>
+              <Button onClick={backToList} sx={{ mb: 2 }}>
                 返回包历史
               </Button>
               {selectedEntry?.error && (
@@ -155,7 +145,11 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
               <ReleasePackageDetails
                 workspaceId={workspaceId}
                 package={selected}
+                canEdit={access.canEdit}
+                pending={pending}
                 onShare={() => setSharePackage(selected)}
+                onAction={(action) => void runAction(action, selected)}
+                onDelete={() => requestDelete(selected)}
               />
             </>
           ) : (
@@ -174,7 +168,10 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
                   canEdit={access.canEdit}
                   workspaceId={workspaceId}
                   onRetry={() => void load()}
-                  onOpen={setSelectedId}
+                  onOpen={openPackage}
+                  pending={pending}
+                  onReleaseAction={(pkg, action) => void runAction(action, pkg)}
+                  onReleaseDelete={requestDelete}
                   onDelete={(id) =>
                     setEntries((current) =>
                       current.filter((item) => item.summary.id !== id)
@@ -201,14 +198,26 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => void load()} disabled={refreshing}>
+          <Button
+            onClick={() => void load()}
+            disabled={refreshing || pending !== null}
+          >
             {refreshing ? '正在刷新…' : '刷新'}
           </Button>
-          <Button onClick={onClose} variant="text">
+          <Button onClick={onClose} variant="text" disabled={pending !== null}>
             关闭
           </Button>
         </DialogActions>
       </Dialog>
+      {deleteTarget && (
+        <DeleteReleasePackageDialog
+          package={deleteTarget}
+          busy={pending?.action === 'delete'}
+          error={deleteError}
+          onClose={closeDelete}
+          onConfirm={confirmDelete}
+        />
+      )}
       {sharePackage?.kind === 'immutable' && (
         <SharePackageDialog
           workspaceId={workspaceId}
