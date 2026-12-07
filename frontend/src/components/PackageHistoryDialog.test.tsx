@@ -196,7 +196,9 @@ describe('PackageHistoryDialog', () => {
     )
     vi.mocked(triggerDownload).mockRejectedValueOnce(new Error('HTTP 409'))
     fireEvent.click(screen.getByRole('button', { name: '下载' }))
-    expect(await screen.findByText('下载失败：HTTP 409')).toBeInTheDocument()
+    expect(
+      await screen.findByText(/下载发布包 #7 失败：HTTP 409/)
+    ).toBeInTheDocument()
   })
 
   it('keeps previous rows during a slow refresh', async () => {

@@ -233,6 +233,53 @@ test('不可变发布包与跨 Workspace 分享走真实 API，覆盖失败、�
   ).toBe(true)
   await shareDialog.getByRole('button', { name: '关闭' }).click()
 
+  await details.getByRole('button', { name: '锁定', exact: true }).click()
+  await expect(
+    details.getByRole('button', { name: '解锁', exact: true })
+  ).toBeVisible()
+  await expect(
+    details.getByRole('button', { name: '已锁定，无法删除' })
+  ).toBeDisabled()
+  await expect(
+    details.getByRole('button', { name: 'Share to Workspace' })
+  ).toBeEnabled()
+  await expect(
+    details.getByRole('button', { name: '重试失败 Jobs' })
+  ).toBeEnabled()
+  const [lockedDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    details.getByRole('button', { name: '下载', exact: true }).click(),
+  ])
+  expect(await lockedDownload.failure()).toBeNull()
+
+  const [retryResponse] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response
+          .url()
+          .includes(`/api/workspaces/${SOURCE}/packages/${packageId}/retry`) &&
+        response.request().method() === 'POST'
+    ),
+    details.getByRole('button', { name: '重试失败 Jobs' }).click(),
+  ])
+  expect(retryResponse.ok()).toBeTruthy()
+  const retryResult = (await retryResponse.json()) as WorkspacePackageResponse
+  const retryPackageId = retryResult.package_id
+  expect(retryPackageId).toBeTruthy()
+  expect(retryPackageId).not.toBe(packageId)
+  const retryDetails = page.getByRole('dialog', {
+    name: `发布包 #${retryPackageId}`,
+  })
+  await expect(retryDetails).toBeVisible()
+  await expect(
+    retryDetails.getByText(`重试自 #${packageId}`).first()
+  ).toBeVisible()
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth
+    )
+  ).toBe(true)
+
   const username = `e2e-package-viewer-${suffix}`
   const password = 'e2e-package-viewer-password-1'
   const userResponse = await page.request.post('/api/users', {
@@ -272,10 +319,7 @@ test('不可变发布包与跨 Workspace 分享走真实 API，覆盖失败、�
   expect(login.ok()).toBeTruthy()
   await viewerPage.goto(`/workspaces/${SOURCE}`)
   const viewerHistory = await openPackageHistory(viewerPage)
-  await viewerHistory
-    .getByRole('button', { name: /不可变发布包/ })
-    .first()
-    .click()
+  await viewerHistory.locator(`#release-package-list-open-${packageId}`).click()
   const viewerDetails = viewerPage.getByRole('dialog', {
     name: `发布包 #${packageId}`,
   })
@@ -311,4 +355,75 @@ test('不可变发布包与跨 Workspace 分享走真实 API，覆盖失败、�
     )
   ).toBe(true)
   await viewerContext.close()
+
+  await retryDetails.getByRole('button', { name: '返回包历史' }).click()
+  const adminHistory = page.getByRole('dialog', { name: '包历史' })
+  const originalUnlock = adminHistory.locator(
+    `#release-package-list-unlock-${packageId}`
+  )
+  await originalUnlock.click()
+  const originalDelete = adminHistory.locator(
+    `#release-package-list-delete-${packageId}`
+  )
+  await expect(originalDelete).toBeEnabled()
+  await originalDelete.click()
+  const deleteDialog = page.getByRole('dialog', { name: '确认删除发布包' })
+  const externalLock = await page.request.patch(
+    `/api/workspaces/${SOURCE}/packages/${packageId}`,
+    { headers: CSRF_HEADERS, data: { locked: true } }
+  )
+  expect(externalLock.ok()).toBeTruthy()
+  const [lockedDeleteResponse] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response
+          .url()
+          .endsWith(`/api/workspaces/${SOURCE}/packages/${packageId}`) &&
+        response.request().method() === 'DELETE'
+    ),
+    deleteDialog.getByRole('button', { name: '删除', exact: true }).click(),
+  ])
+  expect(lockedDeleteResponse.status()).toBe(400)
+  await expect(deleteDialog.getByText(/另一成员已先锁定此包/)).toBeVisible()
+  await expect(
+    deleteDialog.getByRole('button', { name: '已锁定，无法删除' })
+  ).toBeDisabled()
+  expect(
+    await deleteDialog.evaluate(
+      (element) => element.scrollWidth <= element.clientWidth + 1
+    )
+  ).toBe(true)
+  await deleteDialog.getByRole('button', { name: '关闭' }).click()
+  await expect(originalUnlock).toBeFocused()
+  await originalUnlock.click()
+  await expect(originalDelete).toBeEnabled()
+  await originalDelete.click()
+  const [deletedResponse] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response
+          .url()
+          .endsWith(`/api/workspaces/${SOURCE}/packages/${packageId}`) &&
+        response.request().method() === 'DELETE'
+    ),
+    deleteDialog.getByRole('button', { name: '删除', exact: true }).click(),
+  ])
+  expect(deletedResponse.ok()).toBeTruthy()
+  await expect(
+    adminHistory.locator(`#release-package-list-open-${packageId}`)
+  ).toHaveCount(0)
+  await expect(
+    adminHistory.locator(`#release-package-list-open-${retryPackageId}`)
+  ).toBeVisible()
+
+  for (const jobId of [readyJobId, queuedJobId]) {
+    const sourceJob = await page.request.get(`/api/jobs/${jobId}`)
+    expect(sourceJob.ok()).toBeTruthy()
+  }
+  for (const bundle of newShare.share.bundles ?? []) {
+    const received = await page.request.get(
+      `/api/workspaces/${targetId}/material-bundles/${bundle.id}`
+    )
+    expect(received.ok()).toBeTruthy()
+  }
 })

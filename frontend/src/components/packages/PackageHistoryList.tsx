@@ -4,6 +4,10 @@ import type { WorkspacePackageItem } from '../../types/packageTypes'
 import { toErrorMessage } from '../../lib/queryError'
 import { LegacyPackageRow } from './LegacyPackageRow'
 import { ReleasePackageRow } from './ReleasePackageRow'
+import type {
+  ReleasePackagePendingAction,
+  ReleasePackageRetryableAction as RetryAction,
+} from './releasePackageLifecycle'
 import styles from '../PackageHistoryDialog.module.css'
 
 export type PackageHistoryEntry = {
@@ -20,6 +24,9 @@ export function PackageHistoryList({
   onDelete,
   onUpdate,
   onOpen,
+  pending,
+  onReleaseAction,
+  onReleaseDelete,
 }: {
   entries: PackageHistoryEntry[]
   canEdit: boolean
@@ -28,6 +35,9 @@ export function PackageHistoryList({
   onDelete: (id: number) => void
   onUpdate: (id: number, patch: { name?: string; locked?: number }) => void
   onOpen: (id: number) => void
+  pending: ReleasePackagePendingAction | null
+  onReleaseAction: (pkg: ReleasePackage, action: RetryAction) => void
+  onReleaseDelete: (pkg: ReleasePackage) => void
 }) {
   return (
     <div className={styles.list}>
@@ -70,7 +80,11 @@ export function PackageHistoryList({
           <ReleasePackageRow
             key={pkg.id}
             package={pkg}
+            canEdit={canEdit}
+            pending={pending}
             onOpen={() => onOpen(pkg.id)}
+            onAction={(action) => onReleaseAction(pkg, action)}
+            onDelete={() => onReleaseDelete(pkg)}
           />
         )
       })}
