@@ -110,6 +110,43 @@ function requestCard(page: Page, key: string) {
   return page.locator(`[data-request-id="${runtime.studio.requests[key]}"]`)
 }
 
+async function dialogConfirmationKey(page: Page): Promise<string> {
+  const key = await page
+    .getByRole('dialog')
+    .getByText('确认幂等键', { exact: true })
+    .locator('..')
+    .locator('code')
+    .textContent()
+  expect(key).toBeTruthy()
+  return key!
+}
+
+async function submitConfirmation(
+  page: Page,
+  requestId: string,
+  confirmName: string,
+  confirmationKey: string
+) {
+  const dialog = page.getByRole('dialog')
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (candidate) =>
+        candidate
+          .url()
+          .endsWith(`/api/studio-agent/action-requests/${requestId}/confirm`) &&
+        candidate.request().method() === 'POST'
+    ),
+    dialog.getByRole('button', { name: confirmName, exact: true }).click(),
+  ])
+  expect(response.ok()).toBeTruthy()
+  expect(response.request().postDataJSON()).toMatchObject({
+    confirmation_key: confirmationKey,
+  })
+  const body = (await response.json()) as { request: ActionRequest }
+  expect(body.request.confirmation_key).toBe(confirmationKey)
+  return body.request
+}
+
 async function confirmCard(
   page: Page,
   key: string,
@@ -133,23 +170,41 @@ async function confirmCard(
     await dialog.evaluate((node) => node.contains(document.activeElement))
   ).toBe(true)
   if (screenshot) await capture(page, screenshot, '[role="dialog"]')
-  await dialog.getByRole('button', { name: confirmName, exact: true }).click()
+  const confirmationKey = await dialogConfirmationKey(page)
+  await submitConfirmation(
+    page,
+    (await card.getAttribute('data-request-id'))!,
+    confirmName,
+    confirmationKey
+  )
   await expect(dialog).toBeHidden()
   await expect(card).toHaveAttribute('data-request-status', 'confirmed')
   expect(
     await card.evaluate((node) => node.contains(document.activeElement))
   ).toBe(true)
+  return confirmationKey
 }
 
-async function repeatConfirmation(page: Page, key: string) {
+async function repeatConfirmation(
+  page: Page,
+  key: string,
+  acceptedKey: string,
+  screenshot?: string
+) {
   const card = requestCard(page, key)
   await card
     .getByRole('button', { name: '重复确认（幂等）', exact: true })
     .click()
   const dialog = page.getByRole('dialog')
-  await dialog
-    .getByRole('button', { name: '再次确认（幂等）', exact: true })
-    .click()
+  await expect(dialog).toBeVisible()
+  expect(await dialogConfirmationKey(page)).toBe(acceptedKey)
+  if (screenshot) await capture(page, screenshot, '[role="dialog"]')
+  await submitConfirmation(
+    page,
+    (await card.getAttribute('data-request-id'))!,
+    '再次确认（幂等）',
+    acceptedKey
+  )
   await expect(dialog).toBeHidden()
   await expect(card).toHaveAttribute('data-request-status', 'confirmed')
   await expect(card.getByText(/没有创建第二条分享、run 或 items/)).toBeVisible()
@@ -267,22 +322,28 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
   await expect(requestCard(page, 'share')).toBeVisible()
   await expect(requestCard(page, 'run_resume')).toBeVisible()
 
-  await confirmCard(
+  const shareConfirmationKey = await confirmCard(
     page,
     'share',
     '完整会话确认',
     '完整会话确认',
     '01-share-confirmation-dialog'
   )
-  await repeatConfirmation(page, 'share')
+  await repeatConfirmation(
+    page,
+    'share',
+    shareConfirmationKey,
+    '01b-share-repeat-confirmation-dialog'
+  )
   const shareAfterReplay = await page.request.get(
     `/api/workspaces/${runtime.studio.home_workspace_id}/studio-chat/action-requests/${runtime.studio.requests.share}`
   )
   expect(shareAfterReplay.ok()).toBeTruthy()
-  expect(
-    ((await shareAfterReplay.json()) as { request: ActionRequest }).request
-      .result?.share_id
-  ).toBeTruthy()
+  const shareRequestAfterReplay = (
+    (await shareAfterReplay.json()) as { request: ActionRequest }
+  ).request
+  expect(shareRequestAfterReplay.confirmation_key).toBe(shareConfirmationKey)
+  expect(shareRequestAfterReplay.result?.share_id).toBeTruthy()
 
   await requestCard(page, 'cancel')
     .getByRole('button', { name: '取消请求' })
@@ -313,7 +374,12 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
     resumeCard.getByText(runtime.studio.planning_content_hash).first()
   ).toBeVisible()
   await capture(page, '02-run-resume-preview-desktop')
-  await confirmCard(page, 'run_resume', '确认并继续运行', '确认并继续运行')
+  const resumeConfirmationKey = await confirmCard(
+    page,
+    'run_resume',
+    '确认并继续运行',
+    '确认并继续运行'
+  )
 
   const jobsPath = `/api/workspaces/${runtime.studio.home_workspace_id}/jobs?run_id=${encodeURIComponent(runtime.studio.run_id)}&limit=100`
   await expect
@@ -323,7 +389,7 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
       return ((await response.json()) as { jobs: unknown[] }).jobs.length
     })
     .toBe(runtime.studio.items_total)
-  await repeatConfirmation(page, 'run_resume')
+  await repeatConfirmation(page, 'run_resume', resumeConfirmationKey)
   const jobsAfterReplay = await page.request.get(jobsPath)
   expect(
     ((await jobsAfterReplay.json()) as { jobs: unknown[] }).jobs

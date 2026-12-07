@@ -144,6 +144,11 @@ describe('StudioAgentActionRequestCard', () => {
     )
     expect(await screen.findByText('completed')).toBeInTheDocument()
     expect(api.confirm).toHaveBeenCalledTimes(1)
+    const acceptedKey = api.confirm.mock.calls[0][1]
+    window.localStorage.setItem(
+      'studio-agent-confirmation:request-1',
+      'external-replacement'
+    )
     await waitFor(() =>
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     )
@@ -159,6 +164,37 @@ describe('StudioAgentActionRequestCard', () => {
     expect(await screen.findByText(/没有创建第二条分享/)).toBeInTheDocument()
     expect(api.confirm).toHaveBeenCalledTimes(2)
     expect(api.confirm.mock.calls[0][1]).toBe(api.confirm.mock.calls[1][1])
+    expect(api.confirm.mock.calls[1][1]).toBe(acceptedKey)
+    expect(api.confirm.mock.calls[1][1]).not.toBe('external-replacement')
+  })
+
+  it('keeps confirmed requests without an accepted key fail-closed', async () => {
+    const user = userEvent.setup()
+    const request = makeStudioActionRequest({
+      status: 'confirmed',
+      confirmation_key: null,
+      result: {},
+    })
+    window.localStorage.setItem(
+      'studio-agent-confirmation:request-1',
+      'local-key-must-not-be-reused'
+    )
+    renderCard(request)
+    const repeat = await screen.findByRole('button', {
+      name: '重复确认（幂等）',
+    })
+    await waitFor(() => expect(repeat).toBeEnabled())
+
+    await user.click(repeat)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '当前浏览器无法安全分配跨标签页确认身份；未执行确认。'
+    )
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(api.confirm).not.toHaveBeenCalled()
+    expect(
+      window.localStorage.getItem('studio-agent-confirmation:request-1')
+    ).toBe('local-key-must-not-be-reused')
   })
 
   it('pins the current tab key when another tab rewrites storage', async () => {

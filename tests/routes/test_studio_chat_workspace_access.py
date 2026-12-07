@@ -167,11 +167,27 @@ def test_action_request_read_exposes_accepted_key_only_to_full_session_owner(
     assert viewer_confirmed.status_code == 200, viewer_confirmed.text
     assert viewer_confirmed.json()["request"]["status"] == "confirmed"
     assert viewer_confirmed.json()["request"]["confirmation_key"] is None
+    confirmed_payload = viewer_confirmed.json()["request"]
+    replay_body = {
+        "expected_payload_hash": confirmed_payload["payload_hash"],
+        "expected_version": confirmed_payload["version"],
+        "confirmation_key": "accepted-confirmation-key",
+    }
+    confirm_path = f"/api/studio-agent/action-requests/{request['id']}/confirm"
+    viewer_replay = editor.post(confirm_path, json=replay_body)
+    assert viewer_replay.status_code == 403
+    assert "accepted-confirmation-key" not in viewer_replay.text
+    outsider_replay = outsider.post(confirm_path, json=replay_body)
+    assert outsider_replay.status_code == 404
+    assert "accepted-confirmation-key" not in outsider_replay.text
 
     job_db.upsert_workspace_member("studio_target", editor_id, "editor")
     editor_confirmed = editor.get(path)
     assert editor_confirmed.status_code == 200, editor_confirmed.text
     assert editor_confirmed.json()["request"]["confirmation_key"] == ("accepted-confirmation-key")
+    editor_replay = editor.post(confirm_path, json=replay_body)
+    assert editor_replay.status_code == 200, editor_replay.text
+    assert editor_replay.json()["request"]["confirmation_key"] == ("accepted-confirmation-key")
 
     admin_id = job_db.get_user_credentials("admin")["id"]
     admin_token = mint_scoped_token(job_db, admin_id, workspace_id="studio_home")

@@ -111,6 +111,7 @@ def test_share_pending_confirm_and_replay_preserve_target_effects(client, job_db
 
     assert confirmed.status_code == 200, confirmed.text
     assert confirmed.json()["request"]["confirmed_by"] == user_id
+    assert confirmed.json()["request"]["confirmation_key"] == "full-share-confirm"
     assert confirmed.json()["request"]["result"]["share_status"] == "ready"
     counts = _domain_counts(job_db)
     assert counts["package_shares"] == 1
@@ -118,6 +119,7 @@ def test_share_pending_confirm_and_replay_preserve_target_effects(client, job_db
     assert counts["material_bundles"] == 1
     replay = _confirm(session, request)
     assert replay.status_code == 200, replay.text
+    assert replay.json()["request"]["confirmation_key"] == "full-share-confirm"
     assert (
         replay.json()["request"]["result"]["share_id"]
         == (confirmed.json()["request"]["result"]["share_id"])
