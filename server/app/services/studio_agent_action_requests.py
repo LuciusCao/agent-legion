@@ -129,11 +129,10 @@ class StudioAgentActionRequestsService:
             raise ConflictError("Action request payload integrity check failed")
         return action
 
-    def _record(self, row: dict[str, Any]) -> dict[str, Any]:
+    def _record(self, row: dict[str, Any], key: str | None = None) -> dict[str, Any]:
         action = self._action(row)
-        result = (
-            json.loads(str(row["result_json"] or "{}")) if row["status"] == "confirmed" else None
-        )
+        raw_result = str(row["result_json"] or "{}")
+        result = json.loads(raw_result) if row["status"] == "confirmed" else None
         return {
             "id": str(row["id"]),
             "target_workspace_id": str(row["target_workspace_id"]),
@@ -143,6 +142,7 @@ class StudioAgentActionRequestsService:
             "requested_by": str(row["requested_by"]),
             "confirmed_by": str(row["confirmed_by"]) or None,
             "payload_hash": str(row["payload_hash"]),
+            "confirmation_key": key if row["confirmation_key"] == key else None,
             "result": result,
             "created_at": iso_optional(row["created_at"]),
             "expires_at": iso_optional(row["expires_at"]),
@@ -413,7 +413,7 @@ class StudioAgentActionRequestsService:
             claim_token=claim_token,
         )
         if outcome == "replayed" and claimed is not None:
-            return self._record(claimed)
+            return self._record(claimed, confirmation_key)
         if claimed is None or outcome == "conflict":
             raise ConflictError("Action request cannot be confirmed in its current state")
         effect_started = False
@@ -442,8 +442,8 @@ class StudioAgentActionRequestsService:
                     current = self._get(request_id)
                     if current["status"] != "confirmed":
                         raise ConflictError("Action request resolution was superseded")
-                    return self._record(current)
-                return self._record(resolved)
+                    return self._record(current, confirmation_key)
+                return self._record(resolved, confirmation_key)
         except Exception as exc:
             # #204 broad-except audit: domain pipelines span DB, filesystem and
             # S3 failures. Only the isolated preflight stage is safely retryable;

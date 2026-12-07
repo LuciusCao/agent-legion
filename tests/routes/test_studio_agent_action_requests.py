@@ -192,10 +192,12 @@ def test_manifest_confirm_rechecks_hash_and_is_double_confirm_idempotent(client,
     receipt = confirmed.json()["request"]
     assert receipt["status"] == "confirmed"
     assert receipt["confirmed_by"] == admin_id
+    assert receipt["confirmation_key"] == "confirm-1"
     assert receipt["result"]["manifest_revision"] == 1
     replay = _confirm(client, request)
     assert replay.status_code == 200
     assert replay.json()["request"]["version"] == receipt["version"]
+    assert replay.json()["request"]["confirmation_key"] == "confirm-1"
     assert _confirm(client, request, key="different-confirm").status_code == 409
     assert _counts(job_db)["workspace_release_manifests"] == 1
     assert _counts(job_db)["runs"] == _counts(job_db)["jobs"] == 0
@@ -358,6 +360,7 @@ def test_manifest_receipt_recovery_uses_history_after_later_revision(
     recovered = _confirm(client, request)
 
     assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["request"]["confirmation_key"] == "confirm-1"
     assert recovered.json()["request"]["result"]["manifest_revision"] == 1
     assert len(WorkspaceReleaseManifestsService(job_db).list_revisions(TARGET)) == 2
 
