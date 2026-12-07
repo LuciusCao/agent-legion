@@ -111,8 +111,11 @@ class RunExpansionBatchQueries:
         target_spec: dict[str, Any],
         items_total: int,
         restart_planning: bool,
+        observed_planning_attempt: int | None,
         created_by: str = "",  # fmt: skip
     ) -> dict[str, Any] | None:
+        if restart_planning and observed_planning_attempt is None:
+            raise ValueError("Planning reset requires the observed planning attempt")
         spec_json = json.dumps(target_spec, ensure_ascii=False, sort_keys=True)
         with self._job_db.write() as conn:
             row = conn.execute(
@@ -127,11 +130,13 @@ class RunExpansionBatchQueries:
                     chunk_errors_json='[]', error_message='', finished_at=null, archived_at=null,
                     planning_job_id=case when %s then '' else planning_job_id end,
                     planning_not_before=null, resume_status='', updated_at=current_timestamp
-                where run_id=%s and (
-                  status in ('failed', 'cancelled')
-                  or (status='completed'
-                      and (select count(*) from jobs where run_id=%s) < jobs_created)
-                )
+                where run_id=%s
+                  and (not %s or coalesce(target_spec_json::jsonb->>'planning_attempt', '1')=%s)
+                  and (
+                    status in ('failed', 'cancelled')
+                    or (status='completed'
+                        and (select count(*) from jobs where run_id=%s) < jobs_created)
+                  )
                 returning *
                 """,
                 (
@@ -141,10 +146,13 @@ class RunExpansionBatchQueries:
                     items_total,
                     restart_planning,
                     run_id,
+                    restart_planning,
+                    str(observed_planning_attempt),
                     run_id,
                 ),
             ).fetchone()
-            studio_agent_async_reset.record_studio_agent_async_acceptance_tx(conn, created_by, run_id, spec_json)  # fmt: skip
+            if row is not None or not restart_planning:
+                studio_agent_async_reset.record_studio_agent_async_acceptance_tx(conn, created_by, run_id, spec_json)  # fmt: skip
         return dict(row) if row else None
 
     def set_planning_job(

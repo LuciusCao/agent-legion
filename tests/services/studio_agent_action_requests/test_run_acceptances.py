@@ -16,6 +16,7 @@ from server.app.workflows.definition import workflow_definition_from_dict
 from tests.fakes.storage import FakeObjectStorage
 from tests.services.run_expansion.helpers import (
     complete_planning_with_items,
+    fail_expansion_node,
     manifest_item,
     publish_expansion_workflow,
     seed_share,
@@ -170,6 +171,68 @@ def test_expansion_existing_batch_recovers_original_and_new_requests(client, mon
     batch = job_db.get_run_batch(run_id)
     assert first["id"] in batch["created_by"]
     assert second["id"] not in batch["created_by"]
+
+
+def test_stale_planning_reset_does_not_record_action_acceptance(client, monkeypatch) -> None:
+    job_db, settings, _storage, receipt, jobs, scoped = _setup(client, monkeypatch)
+    action = {"kind": "run_create", "items": [manifest_item(receipt, jobs)]}
+    first = _create(scoped, action, "acceptance-planning-reset-first").json()["request"]
+    accepted = _confirm(client, first)
+    assert accepted.status_code == 200, accepted.text
+    run_id = accepted.json()["request"]["result"]["run_id"]
+    second = _create(scoped, action, "acceptance-planning-reset-stale").json()["request"]
+    service = RunService(job_db, settings, materials_service=client.app.state.materials_service)
+    feeder = RunBatchFeeder(job_db, settings, materials_service=client.app.state.materials_service)
+
+    def fail_current_planning() -> None:
+        batch = job_db.get_run_batch(run_id)
+        planning = job_db.get_job(str(batch["planning_job_id"]))
+        fail_expansion_node(job_db, planning, "prepare", "planning reset acceptance failure")
+        assert feeder.consume_once() is True
+        assert job_db.get_run_batch(run_id)["status"] == "failed"
+
+    fail_current_planning()
+    service.create_run_async(
+        TARGET,
+        workflow_key=TARGET,
+        items=action["items"],
+        created_by="user:test",
+    )
+    assert (
+        json.loads(str(job_db.get_run_batch(run_id)["target_spec_json"]))["planning_attempt"] == 2
+    )
+    fail_current_planning()
+    before_batch = job_db.get_run_batch(run_id)
+    before_run = job_db.get_run(run_id)
+    stale_spec = json.loads(str(before_batch["target_spec_json"]))
+    stale_spec["planning_attempt"] = 2
+    admin_id = str(job_db.get_user_credentials("admin")["id"])
+    stale_marker = f"user:{admin_id}:studio-agent-action:{second['id']}"
+
+    stale = RunExpansionBatchQueries(job_db).reset(
+        run_id,
+        target_spec=stale_spec,
+        items_total=0,
+        restart_planning=True,
+        observed_planning_attempt=1,
+        created_by=stale_marker,
+    )
+
+    assert stale is None
+    assert job_db.get_run_batch(run_id) == before_batch
+    assert job_db.get_run(run_id) == before_run
+    assert _acceptance_request_ids(job_db, run_id) == {first["id"]}
+
+    fresh = service.create_run_async(
+        TARGET,
+        workflow_key=TARGET,
+        items=action["items"],
+        created_by=stale_marker,
+    )
+    assert fresh["batch"]["status"] == "planning"
+    fresh_spec = json.loads(str(job_db.get_run_batch(run_id)["target_spec_json"]))
+    assert fresh_spec["planning_attempt"] == 3
+    assert _acceptance_request_ids(job_db, run_id) == {first["id"], second["id"]}
 
 
 def test_expansion_run_service_batch_recovers_action_after_receipt_crash(

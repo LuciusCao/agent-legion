@@ -224,8 +224,10 @@ class RunExpansionService:
         ):
             current = json.loads(str(batch["target_spec_json"]))
             restart = current.get("phase") == "planning"
+            observed_planning_attempt = None
             if restart:
-                current["planning_attempt"] = int(current.get("planning_attempt") or 1) + 1
+                observed_planning_attempt = int(current.get("planning_attempt") or 1)
+                current["planning_attempt"] = observed_planning_attempt + 1
                 current.pop("expanded_items", None)
                 current.pop("planning_artifact", None)
             reset = self.batch_queries.reset(
@@ -233,8 +235,11 @@ class RunExpansionService:
                 target_spec=current,
                 items_total=0 if restart else len(current.get("expanded_items") or []),
                 restart_planning=restart,
+                observed_planning_attempt=observed_planning_attempt,
                 created_by=created_by,
             )
+            if restart and reset is None:
+                raise ConflictError("Planning reset is stale; retry the submission")
             if reset is not None:
                 batch = reset
                 run = self.job_db.update_intake_run(
