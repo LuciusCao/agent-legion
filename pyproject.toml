@@ -13,7 +13,7 @@ dependencies = [
   "boto3>=1.35",
   "cryptography",
   "fastapi",
-  "filelock>=4.2.1",
+  "filelock>=4.3.0",
   # Pinned below 2.0: mcp 2.0 removed mcp.server.fastmcp (breaking change) and
   # the standalone fastmcp 3.x package is incompatible with mcp 2.x; the MCP
   # server (server/app/mcp_server) uses FastMCP from mcp.server.fastmcp.
