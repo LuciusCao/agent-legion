@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from server.app.workflows.capacity_metadata import node_capacity_requirements
@@ -12,9 +13,16 @@ from server.app.workflows.definition import (
 )
 from server.app.workflows.revision_format import definition_from_job_snapshot
 
+logger = logging.getLogger(__name__)
+
 _BATCH_JOBS = 500
+_LOG_BATCH_INTERVAL = 20
 _DDL = """
 alter table job_nodes add column if not exists needs_capacity boolean not null default true;
+"""
+_CURSOR_INDEX_DDL = """
+create index if not exists idx_jobs_needs_capacity_backfill
+  on jobs(workspace_id, workflow_definition_hash, id)
 """
 _INDEX_DDL = """
 create index if not exists idx_job_nodes_approval_park_candidates
@@ -26,11 +34,15 @@ _ACTIVE_REVISIONS = (
 )
 _JOB_BATCH = """
 select j.id, j.workspace_id, j.workflow_definition_hash,
-       j.workflow_definition_snapshot_json, array_agg(jn.node_key) as node_keys
+       j.workflow_definition_snapshot_json,
+       coalesce(
+         (select array_agg(jn.node_key)
+          from job_nodes jn
+          where jn.job_id = j.id),
+         '{}'::text[]
+       ) as node_keys
 from jobs j
-join job_nodes jn on jn.job_id = j.id
 where (j.workspace_id, j.workflow_definition_hash, j.id) > (%s, %s, %s)
-group by j.id, j.workspace_id, j.workflow_definition_hash, j.workflow_definition_snapshot_json
 order by j.workspace_id, j.workflow_definition_hash, j.id
 limit %s
 """
@@ -102,7 +114,7 @@ def _backfill_batch(
         requirements = node_capacity_requirements(definition)
         updates.extend(
             (str(job["id"]), str(node_key), requirements.get(str(node_key), True))
-            for node_key in job["node_keys"]
+            for node_key in job["node_keys"] or ()
         )
     if updates:
         conn.execute(_UPDATE, [list(column) for column in zip(*updates, strict=True)])
@@ -111,17 +123,35 @@ def _backfill_batch(
 def migrate_job_node_needs_capacity(conn: Any) -> None:
     """Add and backfill static metadata; legacy or unreadable rows stay true."""
     conn.execute(_DDL)
+    conn.execute(_CURSOR_INDEX_DDL)
     active = _active_definitions(conn)
     cursor = ("", "", "")
+    batch_count = 0
+    processed_jobs = 0
     while True:
         jobs = [dict(row) for row in conn.execute(_JOB_BATCH, (*cursor, _BATCH_JOBS)).fetchall()]
         if not jobs:
             break
         _backfill_batch(conn, jobs, active)
+        batch_count += 1
+        processed_jobs += len(jobs)
         last = jobs[-1]
         cursor = (
             str(last["workspace_id"]),
             str(last["workflow_definition_hash"]),
             str(last["id"]),
         )
+        if batch_count == 1 or batch_count % _LOG_BATCH_INTERVAL == 0:
+            logger.info(
+                "schema v106: backfill batch=%d size=%d processed=%d cursor=%s",
+                batch_count,
+                len(jobs),
+                processed_jobs,
+                cursor,
+            )
     conn.execute(_INDEX_DDL)
+    logger.info(
+        "schema v106: backfill completed batches=%d processed=%d",
+        batch_count,
+        processed_jobs,
+    )
