@@ -1,18 +1,16 @@
-//! SSE aggregation and wire serialization for the OpenAI-compatible
-//! provider: the chunk-stream accumulator (text/thinking/tool_calls/usage),
-//! the SSE line buffer, non-streaming body parsing, usage extraction, and
-//! message/tool wire shapes. Split from ``openai_compat.rs`` for the file
-//! size budget (#202); the provider struct, request building, and HTTP
-//! error classification stay there.
+//! SSE aggregation for the OpenAI-compatible provider: the chunk-stream
+//! accumulator (text/thinking/tool_calls/usage), SSE line buffer,
+//! non-streaming body parsing and usage extraction. Request message/tool wire
+//! shapes live in `wire.rs`; provider state and HTTP errors stay in `mod.rs`.
 
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
-use serde_json::{json, Map, Value};
+use serde_json::Value;
 
-use super::super::{ProviderError, ToolSpec};
+use super::super::ProviderError;
 use super::classify_transport_error;
-use crate::events::{ContentBlock, Message, Role, Usage};
+use crate::events::{ContentBlock, Usage};
 
 /// Aggregated state of one completion, built up from SSE chunks (or filled
 /// at once from a non-streaming response).
@@ -443,101 +441,6 @@ pub(super) fn apply_sse_line(
     })?;
     aggregated.apply_chunk(&chunk)?;
     Ok(true)
-}
-
-/// Convert a velites message into the OpenAI wire shape.
-pub(super) fn wire_message(message: &Message) -> Value {
-    match message.role {
-        Role::User => json!({
-            "role": "user",
-            "content": joined_text(message),
-        }),
-        Role::Assistant => {
-            let mut wire = Map::new();
-            wire.insert("role".into(), json!("assistant"));
-            let text = joined_text(message);
-            let tool_calls: Vec<Value> = message
-                .content
-                .iter()
-                .filter_map(|block| match block {
-                    ContentBlock::ToolCall {
-                        id,
-                        name,
-                        arguments,
-                    } => Some(json!({
-                        "id": id,
-                        "type": "function",
-                        "function": {
-                            "name": name,
-                            "arguments": arguments.to_string(),
-                        },
-                    })),
-                    _ => None,
-                })
-                .collect();
-            if text.is_empty() {
-                // `content: null` is only safe alongside tool_calls: the
-                // gateway instantly kills the SSE stream (HTTP 200, then a
-                // mid-chunk connection close) when a tool-call-less assistant
-                // message carries null content — verified 2026-08-01 against
-                // the production gateway. A thinking-only assistant message
-                // (thinking blocks are not sent back) must degrade to "".
-                if tool_calls.is_empty() {
-                    wire.insert("content".into(), json!(""));
-                } else {
-                    wire.insert("content".into(), Value::Null);
-                }
-            } else {
-                wire.insert("content".into(), json!(text));
-            }
-            // Thinking blocks are not sent back: OpenAI-compatible endpoints
-            // treat reasoning as ephemeral per-turn state.
-            if !tool_calls.is_empty() {
-                wire.insert("tool_calls".into(), Value::Array(tool_calls));
-            }
-            Value::Object(wire)
-        }
-        Role::ToolResult => {
-            let text = joined_text(message);
-            let content = if message.is_error == Some(true) {
-                if text.is_empty() {
-                    "[ERROR]".into()
-                } else {
-                    format!("[ERROR] {text}")
-                }
-            } else {
-                text
-            };
-            json!({
-                "role": "tool",
-                "tool_call_id": message.tool_call_id.as_deref().unwrap_or_default(),
-                "content": content,
-            })
-        }
-    }
-}
-
-fn joined_text(message: &Message) -> String {
-    message
-        .content
-        .iter()
-        .filter_map(|block| match block {
-            ContentBlock::Text { text } => Some(text.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-pub(super) fn wire_tool(spec: &ToolSpec) -> Value {
-    json!({
-        "type": "function",
-        "function": {
-            "name": spec.name,
-            "description": spec.description,
-            "parameters": spec.parameters,
-        },
-    })
 }
 
 /// Char-boundary-safe truncation for error snippets.

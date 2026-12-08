@@ -107,6 +107,42 @@ fn append_round_trips_tool_result_metadata() {
 }
 
 #[test]
+fn image_blocks_are_mirrored_as_bounded_metadata_without_payload_or_base64() {
+    let message = Message::tool_result(
+        "call-image".into(),
+        "read_media".into(),
+        vec![
+            ContentBlock::Text {
+                text: "contact sheet".into(),
+            },
+            ContentBlock::image(
+                "image/png".into(),
+                "evidence/contact.png".into(),
+                b"private-image-payload".to_vec(),
+            ),
+        ],
+        false,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let mut log = SessionLog::open(dir.path()).unwrap();
+    log.append(&message).unwrap();
+    drop(log);
+
+    let raw = std::fs::read_to_string(dir.path().join("session.jsonl")).unwrap();
+    assert!(!raw.contains("base64"));
+    assert!(!raw.contains("cHJpdmF0ZS1pbWFnZS1wYXlsb2Fk"));
+    assert!(!raw.contains("\"bytes\""));
+    let value: serde_json::Value = serde_json::from_str(raw.trim_end()).unwrap();
+    let image = &value["content"][1];
+    assert_eq!(image["type"], "image");
+    assert_eq!(image["mediaType"], "image/png");
+    assert_eq!(image["byteSize"], 21);
+    assert_eq!(image["path"], "evidence/contact.png");
+    assert_eq!(image["sha256"].as_str().unwrap().len(), 64);
+    assert!(image.get("data").is_none());
+}
+
+#[test]
 fn open_again_appends_instead_of_truncating() {
     // Append-only mirror: re-opening a session dir must keep earlier
     // records (material for a future resume feature, design §3).

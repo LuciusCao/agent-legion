@@ -60,6 +60,7 @@ def test_velites_static_catalog_shape() -> None:
         "bash": "default",
         "uuid": "opt-in",
         "json": "opt-in",
+        "read_media": "opt-in",
         "validate": "forced",
     }
     validate = next(e for e in VELITES_TOOL_CATALOG if e.name == "validate")
@@ -77,7 +78,7 @@ def test_pi_static_catalog_is_the_triple() -> None:
 def test_forced_tier_is_excluded_from_selectable_set() -> None:
     selectable = selectable_tool_names(VELITES_TOOL_CATALOG)
     assert "validate" not in selectable
-    assert selectable == {"read", "write", "bash", "uuid", "json"}
+    assert selectable == {"read", "write", "bash", "uuid", "json", "read_media"}
 
 
 @pytest.mark.skipif(
@@ -140,6 +141,17 @@ class TestValidateTools:
 
 
 class TestManifestTools:
+    def test_read_media_opt_in_survives_dispatch_and_manifest(self) -> None:
+        assert validate_tools(node_key="n1", runtime="velites", tools=["read_media"]) == [
+            "read_media"
+        ]
+        assert manifest_tools(
+            node_key="n1",
+            runtime="velites",
+            node_tools=("read_media",),
+            fallback=("read", "write", "bash"),
+        ) == ["read_media"]
+
     def test_node_declaration_wins_over_definition_fallback(self) -> None:
         assert manifest_tools(
             node_key="n1",
@@ -166,6 +178,7 @@ class TestCatalogService:
         out = AgentRuntimeCatalogService().tool_catalog()
         assert set(out["runtimes"]) == set(AGENT_RUNTIMES)
         velites = {tool["name"]: tool for tool in out["runtimes"]["velites"]["tools"]}
+        assert velites["read_media"]["tier"] == "opt-in"
         assert velites["validate"]["tier"] == "forced"
         assert velites["validate"]["activation"] == "--require-output"
         assert "activation" not in velites["read"]

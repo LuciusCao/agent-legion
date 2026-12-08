@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypedDict
 
+from server.app.services.job_log_media import image_log_metadata
 from shared.output_truncation import OUTPUT_LIMIT_STOP_REASON
 
 # #952：thinking 与正文共享同一单次输出预算，触顶后本条回复被截断（未完成的
@@ -43,6 +44,8 @@ def _extract_text(
         item_type = item.get("type")
         if item_type in ("text", "thinking"):
             parts.append(str(item.get(item_type) or ""))
+        elif item_type == "image":
+            parts.append(image_log_metadata(item))
     return "\n".join(parts)
 
 

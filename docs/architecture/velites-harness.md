@@ -24,8 +24,9 @@ Node Pi 冷启动与 delta 事件开销过大，PoC 证实 Rust 实现收益真�
 - 完整复刻 Host 侧消费的事件流契约（见 §4），Host 三处消费方（日志渲染、token 计量、
   失败判定）零改动切换；
 - skill 注入（显式 `--skill` 目录）+ `read`/`write`/`bash` 核心三工具，外加少量
-  opt-in 的通用工具原语（§8，`uuid` #442、`json` #518、`validate` #443，均不进默认
-  `--tools` 集合）——只收跨 skill 通用能力，不收业务逻辑，不演变为插件机制（非目标不变）；
+  opt-in 的通用工具原语（§8，`uuid` #442、`json` #518、`read_media` #1603，均不进默认
+  `--tools` 集合；`validate` #443 由输出契约条件强制激活）——只收跨 skill 通用能力，
+  不收业务逻辑，不演变为插件机制（非目标不变）；
 - OpenAI-compatible Chat Completions 与 Anthropic Messages streaming；
 - **可控性内建**（§5）：预算、优雅取消、输出自检、零自动发现；
 - 单进程单执行，进程模型与现状一致（worker 隔离语义不变）。
@@ -50,15 +51,19 @@ velites/                 # Cargo crate（本仓库根下新目录）
     cli.rs               # 参数定义
     agent.rs             # agent loop
     events.rs            # 事件 schema 定义（serde）+ EventSink 契约/测试 sink
+    events/image.rs      # 图片私有字节与 ContentBlock 构造（公开投影仍只有元数据）
     event_sink.rs        # stdout 事件落盘 sink（BufWriter 攒批，#577）
     models.rs            # ~/.velites/models.json provider/model registry（唯一凭据来源）
+    models/config.rs     # 模型条目与显式 capabilities（含 image-input）
     session.rs           # session.jsonl 镜像落盘（--session-dir）
-    tools/               # read/write/bash/uuid/json/validate 工具本体，加 specs/catalog
+    tools/               # read/read_media/write/bash/uuid/json/validate 工具本体，加 specs/catalog
                          # 工具目录、command_guard/command_paths 命令守卫、bash_env/bash_proc
                          # 子进程环境与生命周期、atomic_write、json_lenient/json_limits、truncate
     contract.rs          # 输出契约引擎（#443）
     contract_gate.rs     # 契约关卡/validate 子命令 glue（#443，自 contract.rs 预算拆分）
-    provider/            # mod/retry/stub + anthropic.rs + openai_compat/（mod、aggregate）
+    provider/            # mod/media/retry/stub + anthropic.rs、anthropic/wire.rs
+                         # + openai_compat/（mod、aggregate、wire、builders）
+                         # media 只在 provider 请求体内编码图片，不进入事件/session 序列化
     skill.rs             # SKILL.md 加载
     budget.rs            # 预算治理
     cancel.rs            # 取消/信号
@@ -73,7 +78,11 @@ velites/                 # Cargo crate（本仓库根下新目录）
 拆独立的触发条件：有外部用户，或 schema 连续半年无变更。
 
 依赖纪律：主流基础库（tokio、reqwest、serde/serde_json、clap、schemars），不引入
-agent 框架；依赖清单评审纳入 PR。
+agent 框架；依赖清单评审纳入 PR。#1603 新增并锁定三项直接依赖：`image =0.25.8`
+（`default-features=false`，只启用 `png`/`jpeg`，负责 magic、尺寸与真实解码；decoder
+width/height/allocation limits 见 §8）、`base64 =0.22.1`（仅 provider data URI 编码）、
+`sha2 =0.10.9`（公开元数据 SHA-256）。Cargo.lock 固定完整传递依赖图；未引入图片缩图、
+GIF/WebP 或网络 fetch 库。
 
 ### 运行形态
 
@@ -113,10 +122,20 @@ wire 上事件顺序不被交错。
 | `agent_start` / `agent_end` | 日志渲染 | `error`；M3 起 `agent_end` 增加可选 `reason`（`budget_exceeded` / `cancelled`，正常结束与模型错误时缺省）。schema v2 起 `agent_end` 不再携带 `messages` 全量历史（无 Host 消费方，消息内容已由各 `message_end` / `tool_execution_end` 承载） |
 | `turn_start` / `turn_end` | 日志渲染 | `turnIndex`。schema v2 起 `turn_end` 不再携带 `message` / `toolResults` 冗余拷贝（同回合 `message_end` 与 `tool_execution_end.result.content` 已是唯一内容载体） |
 | `message_start` | 日志渲染 | `message` |
-| `message_end` | **token 计量 + 失败判定** | `message.usage.{input,output,cacheRead}`、`provider`、`model`、`stopReason`、`content[]`（`text`/`thinking`/`toolCall`）、`errorMessage`、可选 `timing`（见下） |
+| `message_end` | **token 计量 + 失败判定** | `message.usage.{input,output,cacheRead}`、`provider`、`model`、`stopReason`、`content[]`（`text`/`thinking`/`toolCall`；工具结果还可含 `image` 元数据）、`errorMessage`、可选 `timing`（见下） |
 | `auto_retry_start` | 重试可观测性（pi 兼容，无渲染） | `attempt`（1 起）、`maxAttempts`、`delayMs`、`error` |
 | `tool_execution_start` / `tool_execution_end` | 日志渲染 | `toolCallId`、`toolName`、`args`、`result.content`、`isError` |
 | `outputs_validation` | 输出自检结果（velites 扩展，无渲染） | `missing`（字符串数组）；#443 起增加 `mode`（`contract` = skill 契约段驱动内容校验 / `existence` = 无可解析契约段的 legacy 存在性语义）与 `violations`（契约违约清单，无契约或全过时为空数组；两字段 wire 上总是出现以保持形状稳定）；只要给了 `--require-output` 且运行正常结束/预算耗尽结束就**总是**发出（含 `missing: []`），便于 Host 明确判定；取消或未恢复的模型错误路径不发；收尾仍缺失或仍有违约的非取消运行 exit 1（输出契约违约，EXEC-HARNESS-OUTPUTS-001） |
+
+### 图片内容的公开投影（#1603）
+
+`ContentBlock` 新增 `image` variant，但事件流与 `session.jsonl` 只序列化
+`{type, mediaType, byteSize, sha256, path}`：`path` 是 cwd 或命中的只读根下的安全相对路径，
+`byteSize` 是原始文件字节数，`sha256` 是原始字节 hash。原始图片字节由 `Arc` 留在 provider
+进程内历史，serde 与 `Debug` 均不投影；Base64 只在实际 provider 请求体中短时生成，绝不进入
+`tool_execution_end`、session、stderr、Host 渲染日志/UI 或上传归档。Host 日志渲染只白名单
+投影上述元数据，不新增图片查看器。反序列化得到的纯元数据图片没有私有字节，若被直接
+交给 provider 会 fail-fast，不会静默丢图；resume 仍不属于本特性。
 
 ### 请求级计时（velites 扩展，Pi 无对应能力）
 
@@ -350,6 +369,17 @@ fail-closed 报错，内置节点不受影响。
   cache 420k = velites 修复前 input 447k），`saturating_sub` 兜底异常网关；
 - `thinking` 按 driver 映射：OpenAI 使用 `reasoning_effort`；Anthropic 使用模型配置的
   `thinkingBudgets` 生成 `thinking.budget_tokens`；
+- 图片输入按 provider 方言做真正多模态序列化：OpenAI-compatible 保留每个 `role=tool`
+  的纯文本结果，在该 assistant 对应的完整工具结果组之后追加一个合成 `role=user`，按
+  tool_call/图片原顺序用关联文本 + `image_url`（`data:<media>;base64,...`）携带图片；
+  Anthropic 把 `image.source{type: base64, media_type, data}` 嵌入对应 `tool_result.content`。
+  多 tool_call 与连续多轮各自保持关联；纯文本 tool_result 的旧 wire shape 不变；
+- 视觉能力由 models.json 模型条目显式声明：`{"id":"vision-model","capabilities":["image-input"]}`。
+  字符串简写与未列该能力的条目都不是视觉模型；选择 `read_media` 时 CLI 在启动阶段拒绝，
+  provider 在首次网络调用前再次检查（库调用也不能绕过）。`models list --json` 的既有
+  provider/model 发现形状不变，不新增实时能力发现或 claim 字段；
+- 含图片的 provider 请求体上限为 32 MiB，超限在任何 HTTP 发送前报错；纯文本请求的既有
+  行为不受该图片专项上限影响；
 - 响应按 Content-Type 分流：SSE 流式与 `application/json` 非流式响应都支持
   （`openai_compat` 按响应头选择 `parse_non_streaming`，gateway 上只回 JSON 的
   模型可用）；模型接入约束由实例级外部服务连接与 gateway 运维策略控制，
@@ -383,6 +413,15 @@ fail-closed 报错，内置节点不受影响。
 
 - **read**：路径必须解析在 cwd 或任一 `--skill` 目录 / session dir 内（后两者为只读
   根，与 §5 OS 沙箱的读放行口径一致；`..`/symlink 逃逸一律拒绝），支持行区间读取；
+- **read_media（#1603，opt-in，仅 velites runtime）**：一次只读一个本地普通文件，复用
+  `resolve_readable` 的 cwd/skill/session 只读边界；canonicalize 后的 symlink 仍须落在允许根内，
+  逃逸拒绝。目录、FIFO、设备、socket、URL、data URI、批量路径一律报错，不跟随 URL、不自动
+  下载或缩图。扩展名不作为格式依据：magic 只接受 PNG/JPEG，随后必须真实解码成功，GIF/WebP
+  与损坏图片 fail-fast；单张原始字节 ≤5 MiB，标准 Base64 ≤6,990,508 字节，宽/高各 ≤8192，
+  总像素 ≤16,777,216，decoder `max_alloc` ≤128 MiB。每个 run 对每次成功读取（包括重复读同一
+  文件）累计原始字节 ≤20 MiB、逐张 Base64 长度合计 ≤27,962,032 字节；超限图片在进入事件
+  或下一轮 provider 历史之前替换为可理解的工具错误。含图请求体另有 §7 的 32 MiB 上限。
+  成功结果是文本摘要 + 一个真实 image block，公开投影遵守 §4 的无 Base64 约束；
 - **write**：tmp + rename 原子写，仅限 cwd 沙箱（skill/session 目录绝不可写）；
   临时文件在进程内创建、不受 OS 沙箱约束，故用随机名 + `O_CREAT|O_EXCL` +
   `O_NOFOLLOW` 独占创建，已存在的任何条目（含 symlink）都不会被跟随
@@ -540,6 +579,17 @@ pi                      # 交互式完成认证
 
 之后把 workflow 中每个目标 agent 节点的 `execution.runtime` 设为 `pi` 并发布即可。
 
+### `read_media` 的 Host/Worker 版本偏斜（#1603）
+
+Host `server/app/agent_runtime/tool_catalog.py` 是 `velites tools list --json` 的静态镜像，
+跨二进制契约测试要求 `read_media` 位于 `opt-in` 且默认三件套不变；Studio 现有工具选择器
+直接消费该目录，保存/重载与 frozen manifest 仍只携带既有 `tools` 字符串数组，协议形状不变。
+新 Host + 旧 Worker：旧二进制不认识 `read_media`，启动参数校验 fail-fast，应先升级 Worker
+的 velites 再选择该工具，不能静默删除后继续跑。旧 Host + 新 Worker：目录/API 不提供新选项，
+手工伪造的新 tools 在 Host dispatch 校验处拒绝。新二进制 + 未声明 `image-input` 的旧
+models.json：仍在首次 provider 调用前失败。上述矩阵不依赖实时目录、模型能力广播、新
+discovery 或 claim 协议；Worker 按既有二进制探测启用 runtime 即可。
+
 ### 新增 agent runtime 接入指南
 
 新 runtime（如某个新的 coding-agent CLI）按 adapter 机制接入，改动面：
@@ -598,7 +648,11 @@ pi                      # 交互式完成认证
 - **安全**：secret 不上命令行（`ps` 可见）这一条保留；凭据走 0600 配置文件 +
   env 覆盖（已实现，§7），vault 打通为后续扩展；VAULT-SECRET-001 边界不变化——harness 不接触 vault；
   文件系统沙箱默认开启（§5 沙箱小节，EXEC-HARNESS-SANDBOX-001），回应 2026-07-31
-  pi 扫全仓库事故；
+  pi 扫全仓库事故；#1603 图片面以 Rust 攻击面测试覆盖逃逸/symlink/目录/FIFO、magic 与真实
+  解码、超限/像素炸弹、run 累计预算、非视觉模型零 HTTP、多 tool_call/多轮、请求体上限和
+  session/event 无 Base64；Python Host/Worker parity 与真二进制 + stub SSE 垂直 E2E 覆盖
+  固定联系表第二请求、映射/证据/不确定性的脚本化数据流和归档。该 E2E 不冒充真实模型视觉
+  语义验收；真实视觉 smoke 只有在运维者显式配置能力且凭据可用时才执行，否则交付中标记未执行；
 - **文档**：README 增 velites 章节；本文件进 `docs/architecture/`；
   AGENTS.md 第 6 节 executor 扩展链补 velites 边界说明。
 

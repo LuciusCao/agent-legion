@@ -1,5 +1,5 @@
-//! The velites tools: `read`, `write`, `bash` by default, plus the opt-in
-//! utility tools `uuid` (#442) and `validate` (#443) (design §8).
+//! The velites tools: `read`, `write`, `bash` by default, plus opt-in
+//! utility tools including `uuid`, `json` and `read_media` (design §8).
 //!
 //! Sandbox invariant: every path a tool touches must canonicalize to a
 //! location inside the process working directory (the job dir the worker
@@ -21,6 +21,7 @@ mod json_lenient;
 /// contract engine (`pub(crate)` for the latter).
 pub(crate) mod json_limits;
 pub mod read;
+pub mod read_media;
 mod specs;
 pub mod truncate;
 pub mod uuid;
@@ -118,6 +119,8 @@ pub enum ToolError {
     SandboxEscape(String),
     #[error("invalid tool arguments: {0}")]
     InvalidArgs(String),
+    #[error("invalid media: {0}")]
+    InvalidMedia(String),
     #[error("command blocked by velites guard: {0}")]
     CommandBlocked(String),
     /// 读入内容超过内存上限（#637）——文件大小 / 捕获量在读前检查，
@@ -128,8 +131,8 @@ pub enum ToolError {
     Io(#[from] std::io::Error),
 }
 
-/// The tool kinds, keyed by their wire name. `Uuid`, `Json` and `Validate`
-/// are opt-in only (never in the default `--tools` set).
+/// The tool kinds, keyed by their wire name. `Uuid`, `Json`, `ReadMedia` and
+/// `Validate` are never in the default `--tools` set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolKind {
     Read,
@@ -137,6 +140,7 @@ pub enum ToolKind {
     Bash,
     Uuid,
     Json,
+    ReadMedia,
     Validate,
 }
 
@@ -154,6 +158,7 @@ impl ToolKind {
             Self::Bash => "bash",
             Self::Uuid => "uuid",
             Self::Json => "json",
+            Self::ReadMedia => "read_media",
             Self::Validate => "validate",
         }
     }
@@ -187,6 +192,7 @@ impl ToolKind {
             Self::Bash => bash::run(args, ctx).await,
             Self::Uuid => uuid::run(args, ctx).await,
             Self::Json => json::run(args, ctx).await,
+            Self::ReadMedia => read_media::run(args, ctx).await,
             Self::Validate => validate::run(args, ctx).await,
         };
         // Unmeasured failures (error + no phases recorded) stay timing-free;

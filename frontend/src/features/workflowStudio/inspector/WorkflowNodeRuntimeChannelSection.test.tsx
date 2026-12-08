@@ -16,6 +16,7 @@ vi.mock('./useAgentRuntimes', () => ({
   useRuntimeToolEntries: () => [
     { name: 'web_search', tier: 'default' },
     { name: 'file_read', tier: 'opt-in' },
+    { name: 'read_media', tier: 'opt-in' },
   ],
 }))
 
@@ -357,6 +358,21 @@ describe('WorkflowNodeRuntimeChannelSection（M48 运行通道专区）', () => 
     })
     fireEvent.click(screen.getByRole('button', { name: '移除 web_search' }))
     expect(nextYaml).not.toContain('web_search')
+  })
+
+  it('offers read_media as an opt-in without changing runtime defaults', () => {
+    let nextYaml = ''
+    renderSection({
+      setDefinitionYaml: (value: string) => {
+        nextYaml = value
+      },
+    })
+
+    expect(screen.getByText(/当前生效：web_search/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /添加工具/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'read_media' }))
+    expect(nextYaml).toContain('- read_media')
+    expect(nextYaml).not.toContain('- web_search')
   })
 
   it('adds requires labels as key=value chips', () => {

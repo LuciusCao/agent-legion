@@ -47,7 +47,7 @@ pub async fn run(cli: Cli) -> anyhow::Result<u8> {
             Some(_) => {}
             None => {
                 return Err(anyhow!(
-                "unknown tool `{name}` in --tools (available: read,write,bash,uuid,json,validate)"
+                "unknown tool `{name}` in --tools (available: read,write,bash,uuid,json,read_media,validate)"
             ))
             }
         }
@@ -179,6 +179,13 @@ pub async fn run(cli: Cli) -> anyhow::Result<u8> {
             if path.exists() {
                 let registry = models::load(&path)?;
                 let resolved = models::resolve(&registry, provider_name, &config.model)?;
+                let image_input = resolved.model.supports_image_input();
+                if config.tools.contains(&ToolKind::ReadMedia) && !image_input {
+                    return Err(anyhow!(
+                        "model {provider_name}/{} does not declare the `image-input` capability required by `read_media`; remove `read_media` from --tools, or add `capabilities: [\"image-input\"]` to this models.json entry only after verifying real multimodal support",
+                        config.model
+                    ));
+                }
                 match resolved.api {
                     models::ApiKind::OpenAiCompletions => {
                         let provider = provider::openai_compat::OpenAiCompatProvider::new(
@@ -187,7 +194,8 @@ pub async fn run(cli: Cli) -> anyhow::Result<u8> {
                             resolved.api_key,
                         )?
                         .with_max_output_tokens(cli.max_output_tokens)
-                        .with_output_tokens_param(resolved.model.output_tokens_param);
+                        .with_output_tokens_param(resolved.model.output_tokens_param)
+                        .with_image_input(image_input);
                         run_real_provider(config, provider, cli.max_retries, &mut sink).await
                     }
                     models::ApiKind::AnthropicMessages => {
@@ -200,7 +208,8 @@ pub async fn run(cli: Cli) -> anyhow::Result<u8> {
                             // registry's model default.
                             cli.max_output_tokens.or(resolved.model.max_output_tokens),
                             resolved.model.thinking_budgets,
-                        )?;
+                        )?
+                        .with_image_input(image_input);
                         run_real_provider(config, provider, cli.max_retries, &mut sink).await
                     }
                 }
