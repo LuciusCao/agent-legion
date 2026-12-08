@@ -53,9 +53,9 @@ impl ToolTier {
 impl super::ToolKind {
     /// All tool kinds, in catalog order (default, opt-in, forced —
     /// `tools list` emits this order).
-    pub fn all() -> [Self; 6] {
+    pub fn all() -> [Self; 7] {
         use super::ToolKind::*;
-        [Read, Write, Bash, Uuid, Json, Validate]
+        [Read, Write, Bash, Uuid, Json, ReadMedia, Validate]
     }
 
     /// Selection tier (#476): how the tool enters the advertised set.
@@ -63,7 +63,7 @@ impl super::ToolKind {
         use super::ToolKind::*;
         match self {
             Read | Write | Bash => ToolTier::Default,
-            Uuid | Json => ToolTier::OptIn,
+            Uuid | Json | ReadMedia => ToolTier::OptIn,
             Validate => ToolTier::Forced,
         }
     }

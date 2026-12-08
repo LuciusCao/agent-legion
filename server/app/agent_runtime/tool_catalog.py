@@ -14,6 +14,14 @@ parameters 必须随 runtime 走，不得借交集建立跨 runtime 统一语义
 from __future__ import annotations
 
 from server.app.agent_runtime.adapter import ToolCatalogEntry
+from server.app.agent_runtime.tool_catalog_pi import PI_TOOL_CATALOG as PI_TOOL_CATALOG
+from server.app.agent_runtime.tool_catalog_read_media import READ_MEDIA_TOOL_CATALOG_ENTRY
+from server.app.agent_runtime.tool_catalog_selection import (
+    default_tool_names as default_tool_names,
+)
+from server.app.agent_runtime.tool_catalog_selection import (
+    selectable_tool_names as selectable_tool_names,
+)
 
 # velites 工具目录：与 `velites tools list --json` 全等（tier/activation 语义
 # 见 adapter.ToolCatalogEntry docstring）。validate 是 forced 档——退出契约门
@@ -208,6 +216,7 @@ VELITES_TOOL_CATALOG: tuple[ToolCatalogEntry, ...] = (
             "required": ["op", "path", "query"],
         },
     ),
+    READ_MEDIA_TOOL_CATALOG_ENTRY,
     ToolCatalogEntry(
         name="validate",
         tier="forced",
@@ -222,22 +231,3 @@ VELITES_TOOL_CATALOG: tuple[ToolCatalogEntry, ...] = (
         parameters={"type": "object", "properties": {}},
     ),
 )
-
-# pi 工具目录：外部 runtime 静态登记（#476 设计讨论——pi 无自描述通道）。
-# 平台侧只对经实测确认的工具面负责：pi 的 `--tools` 透传同名三件套，
-# 行为语义由 pi 自身决定，参数 schema 不在此声明（未知键不为契约）。
-PI_TOOL_CATALOG: tuple[ToolCatalogEntry, ...] = (
-    ToolCatalogEntry(name="read", tier="default"),
-    ToolCatalogEntry(name="write", tier="default"),
-    ToolCatalogEntry(name="bash", tier="default"),
-)
-
-
-def selectable_tool_names(entries: tuple[ToolCatalogEntry, ...]) -> frozenset[str]:
-    """用户可选集：forced 档排除（#449 dispatch 校验与 Studio 勾选面共用）。"""
-    return frozenset(entry.name for entry in entries if entry.selectable)
-
-
-def default_tool_names(entries: tuple[ToolCatalogEntry, ...]) -> tuple[str, ...]:
-    """默认集（tier=default，声明顺序）：Agent 定义缺省 tools 的预选来源。"""
-    return tuple(entry.name for entry in entries if entry.tier == "default")

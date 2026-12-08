@@ -4,6 +4,7 @@
 //! sandbox rules) lives in the per-tool modules.
 
 mod json;
+mod read_media;
 
 use super::ToolKind;
 use crate::provider::ToolSpec;
@@ -82,6 +83,7 @@ pub fn spec(kind: ToolKind) -> ToolSpec {
             }),
         ),
         ToolKind::Json => json::spec(),
+        ToolKind::ReadMedia => read_media::spec(),
         ToolKind::Validate => (
             "Check working-directory outputs against the skill's output contract \
              (root contract.yaml; the deprecated ```yaml contract block still \

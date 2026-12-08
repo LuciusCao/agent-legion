@@ -10,7 +10,8 @@
 //!   failure semantics;
 //! - `server/app/services/job_log_renderer.py` — UI preview over
 //!   `agent_start` / `turn_start` / `message_end` (roles `assistant` and
-//!   `toolResult`, content blocks `text` / `thinking` / `toolCall`).
+//!   `toolResult`, content blocks `text` / `thinking` / `toolCall` plus
+//!   payload-free `image` metadata).
 //!
 //! Delta events (`message_update`, `tool_execution_update`) intentionally do
 //! NOT exist here — removing them is the core motivation of velites (they are
@@ -24,6 +25,9 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+mod image;
+pub use image::ImageBytes;
 
 /// Stop reason of an assistant message. Wire names are camelCase to match Pi
 /// (`stop` / `length` / `toolUse` / `error` / `aborted`).
@@ -166,7 +170,8 @@ pub struct ToolTiming {
     pub requested_timeout_ms: Option<u64>,
 }
 
-/// Content block of a message (pi-compatible shapes).
+/// Content block of a message. Image blocks expose bounded metadata only;
+/// their private bytes remain available to the in-process provider adapters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type")]
 pub enum ContentBlock {
@@ -181,6 +186,18 @@ pub enum ContentBlock {
         id: String,
         name: String,
         arguments: serde_json::Value,
+    },
+    #[serde(rename = "image")]
+    #[serde(rename_all = "camelCase")]
+    Image {
+        media_type: String,
+        byte_size: u64,
+        sha256: String,
+        /// Relative to the working directory or the matched read-only root.
+        path: String,
+        #[serde(skip)]
+        #[schemars(skip)]
+        bytes: Option<ImageBytes>,
     },
 }
 

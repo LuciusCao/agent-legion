@@ -1281,6 +1281,7 @@ Agent 定义不再经 yaml 配置（`agents:` 段与 `workflows.pi` 块已在 sc
 ## Security Considerations
 
 - 节点代码执行统一在 `velites sandbox wrap` OS 沙箱（seatbelt / bubblewrap）内进行，网络默认拒绝，文件系统默认只放行 job_dir、`/tmp` 与显式 allow-list；沙箱后端不可用时执行 fail-closed（EXEC-CODE-003）。
+- velites `read_media`（#1603）是 opt-in 的本地单张 PNG/JPEG 输入：复用只读路径沙箱并限制真实解码、像素、原始/Base64、run 累计与含图请求体；模型必须在 Worker 本机 models.json 显式声明 `image-input`。图片字节只留在 provider 内存与实际请求体，事件、session、Host 日志/UI 与归档只含 media type、原始字节数、SHA-256 和安全相对路径，不含 Base64；Host/Worker 版本偏斜 fail-fast，详见 [velites-harness.md](velites-harness.md#read_media-的-hostworker-版本偏斜1603)。
 - OpenClaw runtime 已退役（#75）：曾短暂经 runtime catalog adapter 接入（`openclaw agent --local --json`），因其 stdout 无流式事件与 token 计量整体移除；新 runtime 按同一 adapter 机制接入（见 [velites-harness.md 的接入指南](velites-harness.md#新增-agent-runtime-接入指南)）。
 - PostgreSQL 与文件存储部署在受信网络内；业务 API 均需登录（cookie session 或 Bearer token，见 README 的「快速开始 / 登录」章节），uvicorn 默认绑定 127.0.0.1，启动脚本与 Makefile 均显式固定 `--host 127.0.0.1`。不要用 `--host 0.0.0.0` 把开发服务器暴露到局域网或任何不可信网络——暴露后任何通过鉴权的用户都可删除 job、下载产物、触发执行。
 - Workspace 凭证经 vault 加密落库（`workspace_secrets`，Fernet），API 永不返回明文，配置与 intake 快照只存 `secret_ref`；实例级外部服务连接凭据与鉴权 token 同样 Fernet 加密落 `instance_secrets` / `connection_tokens`（实例 vault），只在 dispatch 注入与连接探测时于内存解析；master key 走 env / 文件注入，不进 DB、不进日志（VAULT-SECRET-001）。

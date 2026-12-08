@@ -151,6 +151,7 @@ pub async fn run<P: Provider>(
         read_roots: config.read_roots.clone(),
         skill_dirs: config.skill_dirs.clone(),
     };
+    let mut media_run_budget = crate::tools::read_media::MediaRunBudget::default();
 
     let mut messages = vec![Message::user(config.instruction.clone())];
     append_session(&mut config.session, messages.last().expect("just pushed"))?;
@@ -266,7 +267,7 @@ pub async fn run<P: Provider>(
                     args: arguments.clone(),
                 }));
 
-                let output: ToolOutput = match config
+                let mut output: ToolOutput = match config
                     .tools
                     .iter()
                     .copied()
@@ -278,6 +279,16 @@ pub async fn run<P: Provider>(
                         enabled_tool_names(&config.tools)
                     )),
                 };
+                if !output.is_error {
+                    if let Err(error) = media_run_budget.record(&output.content) {
+                        // Drop the image before either the event stream or the
+                        // provider history can retain it. The successful tool
+                        // timing remains a measurement of the attempted read.
+                        output.content = vec![crate::events::ContentBlock::Text { text: error }];
+                        output.is_error = true;
+                        output.output_bytes = 0;
+                    }
+                }
 
                 sink.emit(&Event::ToolExecutionEnd(ToolExecutionEndEvent {
                     tool_call_id: id.clone(),

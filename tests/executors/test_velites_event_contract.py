@@ -243,7 +243,7 @@ def test_renderer_consumed_message_fields(schema: dict[str, Any]) -> None:
 
     content = _deref(schema, message["properties"]["content"]["items"])
     block_types = {variant["properties"]["type"]["const"] for variant in content["oneOf"]}
-    assert {"text", "thinking", "toolCall"} <= block_types
+    assert {"text", "thinking", "toolCall", "image"} <= block_types
     for variant in content["oneOf"]:
         const = variant["properties"]["type"]["const"]
         if const == "toolCall":
@@ -252,3 +252,6 @@ def test_renderer_consumed_message_fields(schema: dict[str, Any]) -> None:
             assert "text" in variant["required"]
         elif const == "thinking":
             assert "thinking" in variant["required"]
+        elif const == "image":
+            assert {"mediaType", "byteSize", "sha256", "path"} <= set(variant["required"])
+            assert {"data", "base64", "bytes"}.isdisjoint(variant["properties"])

@@ -59,6 +59,38 @@ fn models_list_fails_closed_when_credential_reference_is_missing() {
 }
 
 #[test]
+fn read_media_requires_an_explicit_model_image_input_capability_at_startup() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("models.json");
+    std::fs::write(
+        &path,
+        r#"{"providers":{"p":{"api":"openai-completions","baseUrl":"http://127.0.0.1:9/v1","apiKey":"test-only","models":["text-only"]}}}"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_velites"))
+        .args([
+            "--provider",
+            "p",
+            "--model",
+            "text-only",
+            "--tools",
+            "read,read_media",
+            "--no-sandbox",
+            "inspect the image",
+        ])
+        .current_dir(dir.path())
+        .env("VELITES_MODELS_PATH", &path)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("image-input"), "{stderr}");
+    assert!(stderr.contains("read_media"), "{stderr}");
+    assert!(stderr.contains("capabilities"), "{stderr}");
+}
+
+#[test]
 fn gateway_without_registry_ignores_legacy_env_bridge() {
     // #1102: the config.json / VELITES_BASE_URL bridge is removed. Even with
     // both legacy variables set, a direct gateway/openai_compat run without a

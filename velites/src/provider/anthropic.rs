@@ -24,6 +24,11 @@ use serde_json::{json, Map, Value};
 use super::{CompletionRequest, Provider, ProviderError};
 use crate::events::{ContentBlock, Message, RequestTiming, Role, StopReason, Usage};
 
+mod wire;
+#[cfg(test)]
+use wire::wire_message;
+use wire::wire_messages;
+
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const READ_IDLE_TIMEOUT: Duration = Duration::from_secs(180);
 const DEFAULT_MAX_OUTPUT_TOKENS: u64 = 8192;
@@ -54,6 +59,8 @@ pub struct AnthropicProvider {
     thinking_budgets: BTreeMap<String, u64>,
     client: reqwest::Client,
     read_idle_timeout: Duration,
+    /// Explicit models.json `image-input` capability (fail-closed default).
+    image_input: bool,
 }
 
 impl AnthropicProvider {
@@ -84,13 +91,22 @@ impl AnthropicProvider {
                 .connect_timeout(CONNECT_TIMEOUT)
                 .build()?,
             read_idle_timeout: READ_IDLE_TIMEOUT,
+            image_input: false,
         })
+    }
+
+    pub fn with_image_input(mut self, supported: bool) -> Self {
+        self.image_input = supported;
+        self
     }
 
     fn build_body(&self, req: &CompletionRequest<'_>) -> Result<Value, ProviderError> {
         let mut body = Map::new();
         body.insert("model".into(), json!(req.model));
-        body.insert("messages".into(), Value::Array(wire_messages(req.messages)));
+        body.insert(
+            "messages".into(),
+            Value::Array(wire_messages(req.messages)?),
+        );
         body.insert("max_tokens".into(), json!(self.max_output_tokens));
         body.insert("stream".into(), json!(true));
         if !req.system.is_empty() {
@@ -137,8 +153,11 @@ impl AnthropicProvider {
 
 impl Provider for AnthropicProvider {
     async fn complete(&self, req: &CompletionRequest<'_>) -> Result<Message, ProviderError> {
-        let body = serde_json::to_vec(&self.build_body(req)?)
-            .expect("Anthropic request body serialization cannot fail");
+        super::media::ensure_image_capability(req, &self.name, self.image_input)?;
+        let body = super::media::serialize_request_body(
+            &self.build_body(req)?,
+            super::media::contains_image(req.messages),
+        )?;
         let started = Instant::now();
         let response = self
             .client
@@ -194,84 +213,6 @@ impl Provider for AnthropicProvider {
         });
         Ok(message)
     }
-}
-
-fn wire_messages(messages: &[Message]) -> Vec<Value> {
-    let mut wire = Vec::new();
-    let mut index = 0;
-    while index < messages.len() {
-        if messages[index].role == Role::ToolResult {
-            let mut content = Vec::new();
-            while index < messages.len() && messages[index].role == Role::ToolResult {
-                content.push(tool_result_block(&messages[index]));
-                index += 1;
-            }
-            wire.push(json!({"role": "user", "content": content}));
-            continue;
-        }
-        wire.push(wire_message(&messages[index]));
-        index += 1;
-    }
-    wire
-}
-
-fn tool_result_block(message: &Message) -> Value {
-    json!({
-        "type": "tool_result",
-        "tool_use_id": message.tool_call_id.as_deref().unwrap_or(""),
-        "content": joined_text(message),
-        "is_error": message.is_error.unwrap_or(false),
-    })
-}
-
-fn wire_message(message: &Message) -> Value {
-    match message.role {
-        Role::User => json!({"role": "user", "content": joined_text(message)}),
-        Role::ToolResult => json!({"role": "user", "content": [tool_result_block(message)]}),
-        Role::Assistant => {
-            let mut content = Vec::new();
-            if let Some(blocks) = message
-                .provider_data
-                .as_ref()
-                .and_then(|data| data.get("anthropicThinkingBlocks"))
-                .and_then(Value::as_array)
-            {
-                content.extend(blocks.iter().cloned());
-            }
-            let text = joined_text(message);
-            if !text.is_empty() {
-                content.push(json!({"type": "text", "text": text}));
-            }
-            for block in &message.content {
-                if let ContentBlock::ToolCall {
-                    id,
-                    name,
-                    arguments,
-                } = block
-                {
-                    content.push(json!({
-                        "type": "tool_use",
-                        "id": id,
-                        "name": name,
-                        "input": arguments,
-                    }));
-                }
-            }
-            json!({"role": "assistant", "content": content})
-        }
-    }
-}
-
-fn joined_text(message: &Message) -> String {
-    message
-        .content
-        .iter()
-        .filter_map(|block| match block {
-            ContentBlock::Text { text } => Some(text.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 #[derive(Default)]
@@ -657,14 +598,20 @@ mod tests {
                 arguments: json!({"path":"a.txt"}),
             }],
         );
-        assert_eq!(wire_message(&assistant)["content"][0]["type"], "tool_use");
+        assert_eq!(
+            wire_message(&assistant).unwrap()["content"][0]["type"],
+            "tool_use"
+        );
         let result = Message::tool_result(
             "tool-1".into(),
             "read".into(),
             vec![ContentBlock::Text { text: "ok".into() }],
             false,
         );
-        assert_eq!(wire_message(&result)["content"][0]["type"], "tool_result");
+        assert_eq!(
+            wire_message(&result).unwrap()["content"][0]["type"],
+            "tool_result"
+        );
     }
 
     #[test]
@@ -683,7 +630,7 @@ mod tests {
                 true,
             ),
         ];
-        let wire = wire_messages(&results);
+        let wire = wire_messages(&results).unwrap();
         assert_eq!(wire.len(), 1);
         assert_eq!(wire[0]["role"], "user");
         assert_eq!(wire[0]["content"].as_array().unwrap().len(), 2);

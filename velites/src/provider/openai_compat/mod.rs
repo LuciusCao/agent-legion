@@ -43,10 +43,15 @@ use serde_json::{json, Map, Value};
 use super::{CompletionRequest, Provider, ProviderError};
 
 mod aggregate;
+mod builders;
+mod wire;
 
 use crate::events::{Message, RequestTiming, Role, StopReason};
 use crate::models::OutputTokensParam;
-use aggregate::{parse_non_streaming, read_sse_stream, wire_message, wire_tool};
+use aggregate::{parse_non_streaming, read_sse_stream};
+#[cfg(test)]
+use wire::wire_message;
+use wire::{wire_messages, wire_tool};
 
 /// Bounds connection setup; streaming itself has no total deadline.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -61,13 +66,16 @@ pub struct OpenAiCompatProvider {
     endpoint: String,
     api_key: String,
     client: reqwest::Client,
-    read_idle_timeout: Duration,
+    pub(crate) read_idle_timeout: Duration,
     /// Per-call output cap (#952); `None` keeps the historical wire shape
     /// (no cap field, server default applies).
     max_output_tokens: Option<u64>,
     /// Which body field carries the cap (#1093): `max_tokens` unless the
     /// registry declares `max_completion_tokens` (OpenAI reasoning models).
     output_tokens_param: OutputTokensParam,
+    /// Explicit models.json `image-input` capability. Default false is
+    /// fail-closed for direct library users as well as the CLI.
+    pub(crate) image_input: bool,
 }
 
 impl OpenAiCompatProvider {
@@ -89,6 +97,7 @@ impl OpenAiCompatProvider {
             read_idle_timeout: DEFAULT_READ_IDLE_TIMEOUT,
             max_output_tokens: None,
             output_tokens_param: OutputTokensParam::default(),
+            image_input: false,
         })
     }
 
@@ -105,20 +114,12 @@ impl OpenAiCompatProvider {
         self
     }
 
-    /// Override the per-read idle timeout (tests).
-    pub fn with_read_idle_timeout(mut self, timeout: Duration) -> Self {
-        self.read_idle_timeout = timeout;
-        self
-    }
-
-    fn build_body(&self, req: &CompletionRequest<'_>) -> Value {
+    fn build_body(&self, req: &CompletionRequest<'_>) -> Result<Value, ProviderError> {
         let mut messages = Vec::new();
         if !req.system.is_empty() {
             messages.push(json!({"role": "system", "content": req.system}));
         }
-        for message in req.messages {
-            messages.push(wire_message(message));
-        }
+        messages.extend(wire_messages(req.messages)?);
 
         let mut body = Map::new();
         body.insert("model".into(), json!(req.model));
@@ -140,16 +141,18 @@ impl OpenAiCompatProvider {
             // `reasoning_effort`, value passed through (`low`/`medium`/...).
             body.insert("reasoning_effort".into(), json!(thinking));
         }
-        Value::Object(body)
+        Ok(Value::Object(body))
     }
 }
 
 impl Provider for OpenAiCompatProvider {
     async fn complete(&self, req: &CompletionRequest<'_>) -> Result<Message, ProviderError> {
-        // Serialized manually so the reqwest `json` feature stays off
-        // (dependency set unchanged since M1).
-        let body = serde_json::to_vec(&self.build_body(req))
-            .expect("request body serialization cannot fail");
+        super::media::ensure_image_capability(req, &self.name, self.image_input)?;
+        // Serialized manually so the reqwest `json` feature stays off.
+        let body = super::media::serialize_request_body(
+            &self.build_body(req)?,
+            super::media::contains_image(req.messages),
+        )?;
         // Request-level timing starts at the POST, before connect+TLS.
         let started = Instant::now();
         let response = self

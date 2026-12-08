@@ -153,20 +153,6 @@ exemptions:
   ceiling: 353
   expires: 2026-12-31
 - check: architecture.file_budget
-  path: velites/src/provider/openai_compat/aggregate.rs
-  reason: 'Issue #637 closes the compound-storm surface the per-field cap missed: MAX_AGGREGATE_CHARS
-    adds a whole-completion aggregate cap over text/thinking/tool-call id/name/arguments (check_total
-    at the single growth chokepoint), and MAX_SSE_LINE_BYTES bounds an unterminated SSE line
-    in SseLineBuffer (push returns Result, callers propagate). The checks live with the structs
-    they guard. Ceiling at actual + 10 per the dated-exemption convention. Remove when the bounded-buffer
-    helpers move into a shared provider module or the file shrinks below the old floor. Re-anchored
-    by #926 from #637 (closed) to #727: the overage above is the shipped feature itself and
-    the removal condition above stands; #727 tracks at most five entries (#917 A-2).'
-  owner: workspace-executor
-  remove_when: issues/open/github.com/LuciusCao/agent-legion/issues/727
-  ceiling: 400
-  expires: 2027-03-31
-- check: architecture.file_budget
   path: velites/src/provider/openai_compat/mod.rs
   reason: 'Issue #637 threads the SSE-line cap through read_sse_stream: the two push call sites
     propagate ProviderError instead of unwrapping, and the non-streaming JSON dialect notes
@@ -192,4 +178,4 @@ exemptions:
     tracks at most five entries (#917 A-2).'
   owner: workspace-executor
   remove_when: issues/open/github.com/LuciusCao/agent-legion/issues/727
-  ceiling: 679
+  ceiling: 634
