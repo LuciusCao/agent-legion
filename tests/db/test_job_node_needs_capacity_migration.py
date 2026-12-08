@@ -295,6 +295,7 @@ def test_keyset_batches_include_zero_node_jobs_and_missing_definitions(
     assert _counter_rows(job_db) == before_counts
 
 
+@pytest.mark.fresh_schema
 def test_empty_migration_recreates_indexes_and_logs_completion(
     job_db: JobQueries, caplog: pytest.LogCaptureFixture
 ) -> None:
