@@ -2,7 +2,10 @@ import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { fetchSharedResourceRunConfirmation } from '../../api/sharedResources'
 import { sharedResourceKeys } from './sharedResourceQueryKeys'
-import { parseWorkflowYaml } from '../workflowStudio/shared/workflowStudioYamlDraft.parse'
+import {
+  parseWorkflowYaml,
+  sharedResourceId,
+} from '../workflowStudio/shared/workflowStudioYamlDraft.parse'
 
 export function workflowSharedResourceIds(definitionYaml: string): string[] {
   try {
@@ -11,9 +14,10 @@ export function workflowSharedResourceIds(definitionYaml: string): string[] {
       const nodeType = node.type ?? 'code'
       return (nodeType === 'code' || nodeType === 'node') &&
         Array.isArray(node.shared_resources)
-        ? node.shared_resources.filter(
-            (id): id is string => typeof id === 'string'
-          )
+        ? node.shared_resources.flatMap((item) => {
+            const id = sharedResourceId(item)
+            return id ? [id] : []
+          })
         : []
     })
     return Array.from(new Set(ids))

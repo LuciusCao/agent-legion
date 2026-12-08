@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from server.app.workflows.schema import WorkflowDefinitionError
-
-_RESOURCE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
+from server.app.workflows.python_resource_declarations import (
+    declarations_for as declarations_for,
+)
+from server.app.workflows.python_resource_declarations import (
+    load_shared_resources as load_shared_resources,
+)
+from server.app.workflows.python_resource_declarations import (
+    validate_definition_shared_resources as validate_definition_shared_resources,
+)
+from shared.python_dependencies import validate_python_dependency_files
 
 
 def _parse_object(value: Any) -> dict[str, Any]:
@@ -23,57 +29,31 @@ def _parse_object(value: Any) -> dict[str, Any]:
     return loaded if isinstance(loaded, dict) else {}
 
 
-def load_shared_resources(
-    raw_node: Mapping[str, Any], node_key: str, node_type: str
-) -> tuple[str, ...]:
-    value = raw_node.get("shared_resources")
-    if value is None:
-        return ()
-    if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
-        raise WorkflowDefinitionError(
-            f"Node {node_key}.shared_resources must be a list of stable resource ids;"
-            " version, manifest_hash, binding_revision and latest are not allowed"
-        )
-    resources: list[str] = []
-    for resource_id in value:
-        if not _RESOURCE_ID.fullmatch(resource_id) or resource_id.lower() == "latest":
-            raise WorkflowDefinitionError(
-                f"Node {node_key}.shared_resources contains an invalid stable resource id;"
-                " select versions through the shared-resource library, never workflow YAML"
-            )
-        if resource_id in resources:
-            raise WorkflowDefinitionError(
-                f"Node {node_key}.shared_resources contains duplicate id {resource_id!r}"
-            )
-        resources.append(resource_id)
-    if resources and node_type != "code":
-        raise WorkflowDefinitionError(
-            f"Node {node_key}.shared_resources is supported only on Host code nodes"
-        )
-    return tuple(resources)
-
-
-def validate_definition_shared_resources(definition: Any) -> None:
-    for node in definition.nodes.values():
-        load_shared_resources(
-            {"shared_resources": list(node.shared_resources)}, node.key, node.node_type
-        )
-
-
-def declarations_for(definition: Any) -> dict[str, list[str]]:
-    return {
-        node.key: list(node.shared_resources)
-        for node in definition.executable_nodes.values()
-        if node.shared_resources
-    }
-
-
 def make_resource_freeze(
-    nodes: Mapping[str, list[str]], pins: list[dict[str, Any]]
+    nodes: Mapping[str, list[str]],
+    pins: list[dict[str, Any]],
+    *,
+    python_dependencies: Mapping[str, Mapping[str, Mapping[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     by_id = {str(pin["resource_id"]): pin for pin in pins}
     if set(by_id) != {resource_id for ids in nodes.values() for resource_id in ids}:
         raise ValueError("shared resource freeze does not cover the workflow declarations")
+    frozen_dependencies: dict[str, dict[str, Any]] = {}
+    for node_key, declarations in (python_dependencies or {}).items():
+        node_ids = nodes.get(node_key)
+        if not isinstance(node_ids, list):
+            raise ValueError("python dependency declaration has no shared resource node")
+        validated = {
+            resource_id: validate_python_dependency_files(
+                dependency, by_id[resource_id]["files"], f"Node {node_key}"
+            )
+            for resource_id, dependency in declarations.items()
+            if resource_id in by_id
+        }
+        if set(validated) != set(declarations) or not set(validated).issubset(node_ids):
+            raise ValueError("python dependency declaration does not match shared resource pins")
+        if validated:
+            frozen_dependencies[node_key] = validated
     bindings = {
         resource_id: {
             "version_id": str(by_id[resource_id]["version_id"]),
@@ -82,8 +62,11 @@ def make_resource_freeze(
         }
         for resource_id in sorted(by_id)
     }
+    digest_document: dict[str, Any] = {"nodes": nodes, "bindings": bindings}
+    if frozen_dependencies:
+        digest_document["python_dependencies"] = frozen_dependencies
     digest = json.dumps(
-        {"nodes": nodes, "bindings": bindings},
+        digest_document,
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
@@ -91,6 +74,7 @@ def make_resource_freeze(
     return {
         "pins_hash": hashlib.sha256(digest).hexdigest(),
         "nodes": {key: list(ids) for key, ids in nodes.items()},
+        **({"python_dependencies": frozen_dependencies} if frozen_dependencies else {}),
         "pins": sorted(pins, key=lambda pin: str(pin["resource_id"])),
     }
 

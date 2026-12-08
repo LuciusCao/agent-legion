@@ -6,6 +6,7 @@ from typing import Any, cast
 import yaml
 
 from server.app.workflows.definition import WorkflowDefinition
+from server.app.workflows.python_resource_declarations import shared_resource_items
 from server.app.workflows.schema import WorkflowNode
 from server.app.workflows.start_text_input import text_input_payload
 from server.app.workflows.workflow_node_skill import apply_skill_echo
@@ -89,7 +90,7 @@ def definition_to_yaml(definition: WorkflowDefinition) -> str:
         if node.tools:
             raw_node["tools"] = list(node.tools)
         if node.shared_resources:
-            raw_node["shared_resources"] = list(node.shared_resources)
+            raw_node["shared_resources"] = shared_resource_items(node)
         # #933: self-contained agent profile labels (runtime echoes with
         # the execution block above).
         if node.requires_labels:

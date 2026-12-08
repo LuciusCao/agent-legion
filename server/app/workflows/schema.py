@@ -146,6 +146,7 @@ class WorkflowNode:
     tools: tuple[str, ...] = ()
     # Stable shared-resource ids; exact versions freeze when a run is accepted.
     shared_resources: tuple[str, ...] = ()
+    python_dependencies: tuple[Any, ...] = ()
     # Worker label requirements of a self-contained agent node (#933): claim
     # requires Worker labels ⊇ these. Only ``agent`` nodes that also declare
     # ``execution.runtime`` may declare them (a half-filled profile is a

@@ -12,7 +12,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from server.app.agent_broker.code_eligibility import is_worker_eligible
+from server.app.agent_broker.code_claim_preparation import resolve_eligible_code_text
 from server.app.agent_broker.code_manifest_config import (
     PlaintextSecretError,
     split_manifest_config,
@@ -22,8 +22,6 @@ from server.app.services.connection_tokens import (
     inject_connection_config,
 )
 from server.app.services.job_errors import JobServiceError
-from server.app.services.node_code_pins import frozen_dispatch_pin
-from server.app.services.node_code_resolution import resolve_dispatch_node_code
 from server.app.services.node_config import dispatch_config_resolution
 from server.app.services.node_execution_config import (
     merge_reserved_execution_schema,
@@ -34,7 +32,7 @@ from server.app.services.vault import VaultError, VaultService
 from server.app.workflow_worker.agent_claim import cached_run_payload, fail_node_config
 from server.app.workflow_worker.code_dispatch import etag_gate_blocks_remote_enqueue
 from server.app.workflows.definition import WorkflowNode
-from shared.protocol import SHARED_RESOURCE_PROTOCOL_VERSION
+from shared.protocol import PYTHON_DEPENDENCY_PROTOCOL_VERSION, SHARED_RESOURCE_PROTOCOL_VERSION
 
 if TYPE_CHECKING:
     from server.app.workflow_worker.thread import WorkflowWorkerThread
@@ -99,6 +97,10 @@ def try_claim_code_worker_node(
         workspace_id, SHARED_RESOURCE_PROTOCOL_VERSION
     ):
         return False
+    if node.python_dependencies and not dispatch.online_etag_capable_code_worker_available(
+        workspace_id, PYTHON_DEPENDENCY_PROTOCOL_VERSION
+    ):
+        return False
     # #1320 (A4): a job whose material inputs hit the v6 ETag gate predicate is
     # unclaimable by a pre-v6 fleet — hold it off the broker queue when no
     # online >= v6 code Worker exists (semantics in code_dispatch.etag_gate_blocks_remote_enqueue).
@@ -116,21 +118,12 @@ def try_claim_code_worker_node(
     # node_code_versions) apply only to quality-replay runs
     # (resolve_dispatch_node_code, EXEC-CODE-002).
     try:
-        code_text = resolve_dispatch_node_code(
-            worker.job_db,
-            worker.settings.executor_runtime.workflows.custom_nodes_enabled,
-            workspace_id,
-            workflow_key,
-            node.key,
-            frozen_dispatch_pin(job.get("node_code_pins"), run_payload, node.key),
+        code_text = resolve_eligible_code_text(
+            worker, workspace_id, workflow_key, job, node, run_payload
         )
-        if code_text is None:
-            # No published workspace code: nothing to ship to a Worker;
-            # the local executor reports the missing code (EXEC-CODE-002).
-            return False
     except (ValueError, OSError) as exc:
         return fail_config(str(exc))
-    if not is_worker_eligible(code_text, Path(worker.settings.root_dir)):
+    if code_text is None:
         return False
 
     # P-0.5 step 2: the schema comes from the node-declared config_schema

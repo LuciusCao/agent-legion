@@ -40,6 +40,7 @@ from shared.code_sandbox import (
     resolve_sandbox_binary,
 )
 from shared.material_cache import MaterializeError
+from shared.python_dependencies import python_dependency_roots
 
 if TYPE_CHECKING:
     from server.app.executors.code import CodeExecutor
@@ -166,6 +167,10 @@ def execute_custom_sandboxed(
     # node-facing error, not a crashed dispatch.
     try:
         runtime = build_runtime(executor, context, CancellationToken(threading.Event()))
+        resources = runtime.get("shared_resources")
+        dependency_roots = python_dependency_roots(
+            resources if isinstance(resources, Mapping) else None
+        )
     except MaterializeError as exc:
         return ExecutionResult(
             status="failed",
@@ -192,6 +197,7 @@ def execute_custom_sandboxed(
         result_path,
         sandbox_network=context.node_config.get("sandbox_network"),
         materials_cache_root=executor._materials_cache_root,
+        python_dependency_roots=dependency_roots,
     )
     # Network opt-in travels the node config chain (P-0.5): the resolved
     # node config wins; anything else denies (the sandbox default).
@@ -204,7 +210,7 @@ def execute_custom_sandboxed(
             stdout=log_fd,
             stderr=subprocess.STDOUT,
             cwd=str(context.job_dir),
-            env=child_env(_SERVER_REPO_ROOT),
+            env=child_env(_SERVER_REPO_ROOT, python_dependency_roots=dependency_roots),
             # velites does not forward signals: terminate the whole group so
             # sandbox-exec grandchildren are not orphaned.
             start_new_session=True,

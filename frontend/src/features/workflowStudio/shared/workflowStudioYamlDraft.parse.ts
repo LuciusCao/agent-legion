@@ -9,6 +9,13 @@ export type WorkflowYamlObject = {
   edges?: WorkflowYamlEdge[]
 }
 
+export type WorkflowYamlSharedResource =
+  | string
+  | {
+      resource_id?: string
+      python_dependency?: { root?: string; imports?: string[] }
+    }
+
 export type WorkflowYamlNode = {
   // 显式类型：'start' 为入口契约节点，'approval' 为人工决策门
   // （EXEC-APPROVAL-001），'code' | 'agent' 为显式执行类型（#284）；
@@ -24,7 +31,7 @@ export type WorkflowYamlNode = {
   skill?: string | { key?: string; ref?: string }
   // #443：节点级工具声明（仅 agent 节点）；空/缺省 = 跟随 runtime 默认档。
   tools?: string[]
-  shared_resources?: string[]
+  shared_resources?: WorkflowYamlSharedResource[]
   after?: string[]
   inputs?: string[]
   outputs?: string[]
@@ -108,4 +115,21 @@ export function parseWorkflowNode(
 export function normalizeStringList(value: unknown): string[] {
   if (!Array.isArray(value)) return []
   return value.filter((item): item is string => typeof item === 'string')
+}
+
+export function sharedResourceId(
+  value: WorkflowYamlSharedResource
+): string | undefined {
+  return typeof value === 'string' ? value : value.resource_id
+}
+
+export function normalizeSharedResourceList(
+  value: unknown
+): WorkflowYamlSharedResource[] {
+  if (!Array.isArray(value)) return []
+  return value.filter(
+    (item): item is WorkflowYamlSharedResource =>
+      typeof item === 'string' ||
+      (isMapping(item) && typeof item.resource_id === 'string')
+  )
 }

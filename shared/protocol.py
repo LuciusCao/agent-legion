@@ -59,6 +59,12 @@ Version history:
   job pin. Pre-v7 Workers would ignore that block and run with empty resources,
   so both enqueue admission and the descriptor's own snapshot reject them;
   requests stay queued until a capable Worker (or the Host) executes them.
+- 8 (PYTHON_DEPENDENCY_PROTOCOL_VERSION, #1615): explicitly declared pure-Python
+  dependency roots and allowed top-level imports. v8 Workers add only the exact
+  pinned dependency roots to the sandbox PYTHONPATH and include the declaration
+  plus manifest hash in the cache identity. Pre-v8 Workers would ignore that
+  semantic and run with missing imports, so dependency-bearing claims stay
+  queued for them; ordinary data resources and legacy manifests are unchanged.
 
 Field-level deprecations ride without a version bump while the wire shape is
 unchanged; a deprecated field's removal rides without one too once no
@@ -100,7 +106,8 @@ ARTIFACT_GZIP_PROTOCOL_VERSION = 4
 HEARTBEAT_BATCH_PROTOCOL_VERSION = 5
 MATERIAL_ETAG_PROTOCOL_VERSION = 6
 SHARED_RESOURCE_PROTOCOL_VERSION = 7
+PYTHON_DEPENDENCY_PROTOCOL_VERSION = 8
 
 # The protocol version this software declares at registration. Equals the
 # latest feature version above.
-PROTOCOL_VERSION = SHARED_RESOURCE_PROTOCOL_VERSION
+PROTOCOL_VERSION = PYTHON_DEPENDENCY_PROTOCOL_VERSION

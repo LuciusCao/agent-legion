@@ -105,7 +105,9 @@ def resolve_sandbox_binary() -> str | None:
     return None
 
 
-def child_env(import_root: Path) -> dict[str, str]:
+def child_env(
+    import_root: Path, *, python_dependency_roots: list[Path] | tuple[Path, ...] = ()
+) -> dict[str, str]:
     """Minimal environment for the sandboxed child.
 
     Everything else — database DSNs, vault master key, provider tokens
@@ -124,10 +126,16 @@ def child_env(import_root: Path) -> dict[str, str]:
     for key, value in os.environ.items():
         if key == "LANG" or key.startswith("LC_"):
             env[key] = value
-    python_paths = [str(import_root), *(str(Path(p).resolve()) for p in site.getsitepackages())]
+    python_paths = [
+        str(import_root),
+        *(str(root) for root in python_dependency_roots),
+        *(str(Path(p).resolve()) for p in site.getsitepackages()),
+    ]
     if python_path := os.environ.get("PYTHONPATH"):
         python_paths.append(python_path)
     env["PYTHONPATH"] = os.pathsep.join(python_paths)
+    if python_dependency_roots:
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
     return env
 
 
@@ -158,6 +166,7 @@ def build_sandbox_argv(
     sandbox_network: object,
     materials_cache_root: Path | None = None,
     marker: str | None = None,
+    python_dependency_roots: list[Path] | tuple[Path, ...] = (),
 ) -> list[str]:
     """``velites sandbox wrap`` argv for one code node (EXEC-CODE-003).
 
@@ -170,7 +179,7 @@ def build_sandbox_argv(
     and never consumes it (#186).
     """
     command = [velites, "sandbox", "wrap", "--cwd", str(job_dir)]
-    for root in read_roots(import_roots, materials_cache_root):
+    for root in read_roots([*import_roots, *python_dependency_roots], materials_cache_root):
         command += ["--allow-read", root]
     if sandbox_network is True:
         command.append("--allow-network")

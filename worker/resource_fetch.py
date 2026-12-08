@@ -16,13 +16,16 @@ from shared.material_cache import (
     cache_file_path,
     material_cache_address,
 )
+from shared.python_dependencies import PYTHON_DEPENDENCY_FIELD
 from shared.resource_manifest import (
     SHARED_RESOURCE_CLAIM_FORMAT,
+    claim_python_dependencies,
     claim_resource_ids,
     validated_pin_files,
 )
 from worker.material_fetch import _open_download
 from worker.presigned_download import materialize_presigned_stream
+from worker.python_dependency_fetch import dependency_address, validated_dependency
 
 
 def _job_snapshot(manifest: Mapping[str, Any]) -> Any:
@@ -104,7 +107,9 @@ def _ordinary_material_pins(
 
 
 def _parse_descriptors(
-    manifest: Mapping[str, Any], resource_ids: tuple[str, ...]
+    manifest: Mapping[str, Any],
+    resource_ids: tuple[str, ...],
+    python_dependencies: dict[str, dict[str, Any]],
 ) -> list[tuple[Mapping[str, Any], list[dict[str, Any]], str]]:
     context = manifest.get("runtime_context")
     descriptor = context.get("shared_resources") if isinstance(context, Mapping) else None
@@ -132,6 +137,11 @@ def _parse_descriptors(
         pin = by_id[resource_id]
         try:
             public_files = validated_pin_files(pin)
+            normalized = validated_dependency(
+                pin, public_files, python_dependencies.get(resource_id), resource_id
+            )
+            if normalized is not None:
+                python_dependencies[resource_id] = normalized
             version = pin["version"]
             if not isinstance(version, int) or isinstance(version, bool) or version <= 0:
                 raise ValueError("invalid version")
@@ -147,7 +157,8 @@ def _parse_descriptors(
             raise MaterializeError(
                 f"shared resource descriptor failed verification: {resource_id}"
             ) from exc
-        address = bundle_address((file["sha256"], file["path"]) for file in files)
+        files_address = bundle_address((file["sha256"], file["path"]) for file in files)
+        address = dependency_address(pin, files_address, python_dependencies.get(resource_id))
         parsed.append((pin, files, address))
     return parsed
 
@@ -158,14 +169,16 @@ def materialize_claim_shared_resources(
     *,
     materials: Mapping[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    resource_ids = claim_resource_ids(manifest, _job_snapshot(manifest))
+    snapshot = _job_snapshot(manifest)
+    resource_ids = claim_resource_ids(manifest, snapshot)
+    python_dependencies = claim_python_dependencies(manifest, snapshot)
     context = manifest.get("runtime_context")
     descriptor = context.get("shared_resources") if isinstance(context, Mapping) else None
     if not resource_ids:
         if descriptor:
             raise MaterializeError("shared resource descriptor has no node declaration")
         return {}
-    parsed = _parse_descriptors(manifest, resource_ids)
+    parsed = _parse_descriptors(manifest, resource_ids, python_dependencies)
     cache_root = Path(execution_dir).parent / MATERIALS_CACHE_DIRNAME
     pinned = _ordinary_material_pins(manifest, materials, cache_root)
     for _pin, files, address in parsed:
@@ -213,5 +226,10 @@ def materialize_claim_shared_resources(
                 }
                 for file in files
             ],
+            **(
+                {PYTHON_DEPENDENCY_FIELD: dict(python_dependencies[resource_id])}
+                if resource_id in python_dependencies
+                else {}
+            ),
         }
     return result
