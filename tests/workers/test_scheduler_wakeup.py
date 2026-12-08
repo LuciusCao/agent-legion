@@ -92,6 +92,7 @@ def test_job_intake_create_batch_notifies(job_db, settings, monkeypatch) -> None
         "default",
         {
             "workflow_key": "education_video_problems_generation",
+            "entity": "question",
             "source_kind": "direct_ids",
             "knowledge_point_ids": ["Q1"],
         },
@@ -112,6 +113,7 @@ def test_intake_queue_chunk_jobs_notify(job_db, settings, monkeypatch) -> None:
         "default",
         {
             "workflow_key": "education_video_problems_generation",
+            "entity": "question",
             "source_kind": "direct_ids",
             "knowledge_point_ids": ["Q1"],
             "async_processing": True,

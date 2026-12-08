@@ -126,7 +126,7 @@ describe('StudioChatBackgroundTasks', () => {
     vi.clearAllMocks()
     useSettingStore.setState({
       workspaceId: 'ws1',
-      settings: { entityType: 'question' },
+      settings: {},
     })
     mockApi.fetchStudioChatAgents.mockResolvedValue([
       { id: 'kimi', label: 'Kimi Code' },

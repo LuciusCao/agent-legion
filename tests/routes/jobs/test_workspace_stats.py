@@ -22,6 +22,7 @@ def test_workspace_stats_returns_counts_and_executor_status(client_factory):
         c.post(
             f"/api/workspaces/{ws_id}/job-batches",
             json={
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q301", "Q302"],
             },
@@ -52,6 +53,7 @@ def test_workspace_stats_code_pool_reflects_leases(client_factory):
         c.post(
             f"/api/workspaces/{ws_id}/job-batches",
             json={
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q301"],
             },
@@ -90,6 +92,7 @@ def test_workspace_stats_latest_run_reflects_node_runs(client_factory):
         created = c.post(
             f"/api/workspaces/{ws_id}/job-batches",
             json={
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q401"],
             },

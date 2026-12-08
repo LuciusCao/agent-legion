@@ -6,6 +6,8 @@ create table if not exists workspaces (
   cms_config_json text not null default '{}',
   resource_config_json text not null default '{}',
   node_config_json text not null default '{}',
+  -- Retired at schema v113 (workspace_default_entity_retirement): retained
+  -- only so the v62 data migration can copy it on older databases.
   default_entity text not null default 'question',
   -- Retired at schema v64 (workspace_settings_retirement): still created here
   -- so the v62 data migration can replay its insert on older databases; the

@@ -5,7 +5,6 @@ import { queryKeys } from '../lib/queryKeys'
 type UpdateWorkspaceFields = {
   name?: string
   description?: string
-  default_entity?: string
   resource_config?: Record<string, unknown>
 }
 

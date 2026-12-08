@@ -24,7 +24,6 @@ function makeSnapshot(previewHidden: string[]): WorkspaceSettingsSnapshot {
     workspaceName: 'WS',
     workspaceDescription: '',
     settings: {
-      entityType: 'question',
       previewHidden,
     },
     executionConfiguration: {

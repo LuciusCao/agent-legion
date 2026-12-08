@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from tests.helpers import publish_legacy_intake_revision
 from tests.helpers.auth import authenticate_client
 
@@ -26,6 +28,7 @@ def test_workspace_batch_delete_removes_jobs(tmp_path):
             f"/api/workspaces/{ws_id}/job-batches",
             json={
                 "workflow_key": "test",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q604"],
             },
@@ -47,9 +50,8 @@ def test_workspace_batch_delete_removes_jobs(tmp_path):
     assert detail.status_code == 404
 
 
-def test_workspace_default_entity_is_used_when_batch_omits_entity(tmp_path):
-    import json
-
+@pytest.mark.parametrize("entity", ["omitted", None, "", " \t"])
+def test_workspace_batch_requires_explicit_entity_without_side_effects(tmp_path, entity):
     from fastapi.testclient import TestClient
 
     from server.app.main import create_app
@@ -60,28 +62,27 @@ def test_workspace_default_entity_is_used_when_batch_omits_entity(tmp_path):
             "/api/workspaces",
             json={
                 "id": "education_video_problems_generation",
-                "name": "question-default",
-                "default_entity": "question",
+                "name": "explicit-entity",
             },
         )
         workspace_id = workspace_response.json()["workspace"]["id"]
         publish_legacy_intake_revision(c.app.state.job_db, workspace_id)
+        payload = {
+            "workflow_key": workspace_id,
+            "source_kind": "direct_ids",
+            "knowledge_point_ids": ["Q001"],
+        }
+        if entity != "omitted":
+            payload["entity"] = entity
 
-        response = c.post(
-            f"/api/workspaces/{workspace_id}/job-batches",
-            json={
-                "workflow_key": workspace_id,
-                "source_kind": "direct_ids",
-                "knowledge_point_ids": ["Q001"],
-            },
-        )
-        body = response.json()
+        response = c.post(f"/api/workspaces/{workspace_id}/job-batches", json=payload)
 
-    assert response.status_code == 200
-    assert body["jobs"][0]["source_type"] == "question"
-    # The entity lands on the job's input document (RUN-FREEZE-001).
-    input_doc = json.loads(body["jobs"][0]["input_json"])
-    assert input_doc["entity_type"] == "question"
+        assert response.status_code == 422, response.text
+        assert "entity is required" in response.text
+        assert "Set entity explicitly to 'question', 'knowledge', or 'video'" in response.text
+        assert "#1613" in response.text
+        assert c.app.state.job_db.list_runs(workspace_id) == []
+        assert c.app.state.job_db.list_jobs(workspace_id=workspace_id) == []
 
 
 def test_batch_with_entity_question(tmp_path):
@@ -250,6 +251,7 @@ def test_batch_delete_skips_not_found_and_running_jobs(tmp_path):
             "/api/workspaces/test/job-batches",
             json={
                 "workflow_key": "test",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q1"],
             },
@@ -283,6 +285,7 @@ def test_batch_delete_skips_running_job(tmp_path):
             "/api/workspaces/test/job-batches",
             json={
                 "workflow_key": "test",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q1"],
             },
@@ -320,6 +323,7 @@ def test_batch_run_to_returns_results_in_order(tmp_path):
             f"/api/workspaces/{ws_id}/job-batches",
             json={
                 "workflow_key": "test",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q805"],
             },

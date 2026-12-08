@@ -32,6 +32,7 @@ def _create_completed_job(client: TestClient, workspace_id: str, question_id: st
         f"/api/workspaces/{workspace_id}/job-batches",
         json={
             "workflow_key": workspace_id,
+            "entity": "question",
             "source_kind": "direct_ids",
             "knowledge_point_ids": [question_id],
         },
@@ -121,6 +122,7 @@ def test_create_workspace_package_job_rejects_incomplete_jobs(workspace_client):
         f"/api/workspaces/{ws_id}/job-batches",
         json={
             "workflow_key": ws_id,
+            "entity": "question",
             "source_kind": "direct_ids",
             "knowledge_point_ids": ["Q201"],
         },

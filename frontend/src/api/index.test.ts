@@ -86,7 +86,6 @@ describe('workspace api', () => {
           workspace: {
             id: 'math',
             name: 'Math',
-            default_entity: 'question',
             resource_config: {
               resources: { question_detail: { enabled: true, config: {} } },
             },
@@ -117,7 +116,7 @@ describe('workspace api', () => {
     )
   })
 
-  it('patches workspace default_entity', async () => {
+  it('patches workspace description', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       json: () =>
@@ -125,23 +124,23 @@ describe('workspace api', () => {
           workspace: {
             id: 'math',
             name: 'Math',
-            default_entity: 'knowledge',
+            description: 'Updated description',
           },
         }),
     } as Response)
     global.fetch = fetchMock
 
     const workspace = await updateWorkspace('math', {
-      default_entity: 'knowledge',
+      description: 'Updated description',
     })
 
-    expect(workspace.default_entity).toBe('knowledge')
+    expect(workspace.description).toBe('Updated description')
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/workspaces/math',
       expect.objectContaining({
         method: 'PATCH',
         body: JSON.stringify({
-          default_entity: 'knowledge',
+          description: 'Updated description',
         }),
       })
     )
@@ -155,7 +154,6 @@ describe('workspace api', () => {
           workspace: {
             id: 'physics',
             name: 'Physics',
-            default_entity: 'knowledge',
             resource_config: { storage: 's3' },
           },
         }),
@@ -164,7 +162,7 @@ describe('workspace api', () => {
 
     const workspace = await createWorkspace('physics', 'Physics')
 
-    expect(workspace.default_entity).toBe('knowledge')
+    expect(workspace.resource_config).toEqual({ storage: 's3' })
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/workspaces',
       expect.objectContaining({
@@ -218,6 +216,7 @@ describe('createJobBatch', () => {
 
     await createJobBatch('math', {
       async_processing: false,
+      entity: 'question',
       source_kind: 'question_ids',
       question_ids: ['q1', 'q2'],
       knowledge_codes: [],
@@ -229,6 +228,7 @@ describe('createJobBatch', () => {
         method: 'POST',
         body: JSON.stringify({
           async_processing: false,
+          entity: 'question',
           source_kind: 'question_ids',
           question_ids: ['q1', 'q2'],
           knowledge_codes: [],
@@ -251,6 +251,7 @@ describe('createJobBatch', () => {
 
     await createJobBatch('math', {
       async_processing: true,
+      entity: 'knowledge',
       source_kind: 'knowledge_codes',
       knowledge_codes: ['k1'],
       question_ids: [],
@@ -262,6 +263,7 @@ describe('createJobBatch', () => {
         method: 'POST',
         body: JSON.stringify({
           async_processing: true,
+          entity: 'knowledge',
           source_kind: 'knowledge_codes',
           knowledge_codes: ['k1'],
           question_ids: [],

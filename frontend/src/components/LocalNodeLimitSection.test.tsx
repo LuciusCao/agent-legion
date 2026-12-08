@@ -62,9 +62,7 @@ describe('LocalNodeLimitSection', () => {
   beforeEach(() => {
     useSettingStore.setState({
       workspaceId: 'ws1',
-      settings: {
-        entityType: 'question',
-      },
+      settings: {},
       executionConfiguration: {
         node_limits: [
           {

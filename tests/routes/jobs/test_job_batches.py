@@ -26,6 +26,7 @@ def test_create_question_jobs_when_enabled(tmp_path):
         response = c.post(
             f"/api/workspaces/{ws_id}/job-batches",
             json={
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q001", "Q002"],
             },
@@ -58,6 +59,7 @@ def test_async_batch_returns_queued_and_consumes_in_chunks(tmp_path, monkeypatch
         response = c.post(
             f"/api/workspaces/{ws_id}/job-batches",
             json={
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q001", "Q002", "Q003"],
                 "async_processing": True,
@@ -106,6 +108,7 @@ def test_async_batch_claim_is_atomic_across_consumers(tmp_path, monkeypatch):
         response = c.post(
             f"/api/workspaces/{ws_id}/job-batches",
             json={
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q001"],
                 "async_processing": True,
@@ -130,6 +133,7 @@ def test_workspace_job_batch_stores_normalized_source_payload(tmp_path):
         response = c.post(
             f"/api/workspaces/{ws_id}/job-batches",
             json={
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q001", " Q002 ", "Q001", ""],
             },
@@ -161,6 +165,7 @@ def test_create_workspace_job_batch_from_direct_ids_uses_opaque_title(tmp_path):
         response = c.post(
             f"/api/workspaces/{workspace['id']}/job-batches",
             json={
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q001", "Q002"],
             },
@@ -191,6 +196,7 @@ def test_create_workspace_job_batch_rejects_empty_ids(tmp_path):
         response = c.post(
             f"/api/workspaces/{ws_id}/job-batches",
             json={
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": [" ", ""],
             },
@@ -205,6 +211,7 @@ def test_direct_ids_batch_creates_one_job_per_value(client):
     response = client.post(
         f"/api/workspaces/{ws_id}/job-batches",
         json={
+            "entity": "question",
             "source_kind": "direct_ids",
             "knowledge_point_ids": ["Q1", "Q2", "Q1"],
         },
@@ -229,6 +236,7 @@ def test_workspace_job_batch_needs_no_workflow_key(client):
     absent = client.post(
         f"/api/workspaces/{ws_id}/job-batches",
         json={
+            "entity": "question",
             "source_kind": "direct_ids",
             "knowledge_point_ids": ["Q1"],
         },
@@ -250,6 +258,7 @@ def test_workspace_job_batch_stray_workflow_key_cannot_steer_rows(client):
         f"/api/workspaces/{ws_id}/job-batches",
         json={
             "workflow_key": "other_flow",
+            "entity": "question",
             "source_kind": "direct_ids",
             "knowledge_point_ids": ["Q1"],
         },
@@ -276,6 +285,7 @@ def test_async_batch_resubmit_after_job_deletion_requeues_and_rebuilds(tmp_path,
         lambda self: False,
     )
     payload = {
+        "entity": "question",
         "source_kind": "direct_ids",
         "knowledge_point_ids": ["Q001", "Q002"],
         "knowledge_codes": [],
@@ -342,6 +352,7 @@ def test_async_batch_resubmit_without_deletion_keeps_idempotency(tmp_path, monke
         lambda self: False,
     )
     payload = {
+        "entity": "question",
         "source_kind": "direct_ids",
         "knowledge_point_ids": ["Q001", "Q002"],
         "knowledge_codes": [],
@@ -404,6 +415,7 @@ def test_async_batch_chunk_failure_is_recorded_and_remaining_chunks_continue(tmp
         response = c.post(
             f"/api/workspaces/{ws_id}/job-batches",
             json={
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q001", "Q002", "Q003"],
                 "async_processing": True,

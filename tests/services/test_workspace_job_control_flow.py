@@ -211,6 +211,7 @@ def test_workspace_job_control_flow(tmp_path, monkeypatch):
             f"/api/workspaces/{workspace_id}/job-batches",
             json={
                 "workflow_key": WORKFLOW_KEY,
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "question_ids": ["C1"],
                 "knowledge_codes": [],
@@ -386,6 +387,7 @@ def test_continue_job_rejects_terminal_states(tmp_path, monkeypatch):
             f"/api/workspaces/{workspace_id}/job-batches",
             json={
                 "workflow_key": WORKFLOW_KEY,
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "question_ids": ["T1"],
                 "knowledge_codes": [],
@@ -444,6 +446,7 @@ def test_continue_job_resumes_paused_state(tmp_path, monkeypatch):
             f"/api/workspaces/{workspace_id}/job-batches",
             json={
                 "workflow_key": WORKFLOW_KEY,
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "question_ids": ["P1"],
                 "knowledge_codes": [],

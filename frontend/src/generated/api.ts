@@ -5812,7 +5812,7 @@ export interface components {
        */
       async_processing: boolean
       /** Entity */
-      entity?: string | null
+      entity: string
       /** Knowledge Codes */
       knowledge_codes?: string[]
       /** Question Ids */
@@ -10763,18 +10763,11 @@ export interface components {
     }
     /** WorkspaceConfigurationSettingsRequest */
     WorkspaceConfigurationSettingsRequest: {
-      /** Entitytype */
-      entityType?: string | null
       /** Previewhidden */
       previewHidden?: string[] | null
     }
     /** WorkspaceCreateRequest */
     WorkspaceCreateRequest: {
-      /**
-       * Default Entity
-       * @default question
-       */
-      default_entity: string
       /** Id */
       id: string
       /** Name */
@@ -10928,8 +10921,6 @@ export interface components {
       created_at: string
       /** Current User Role */
       current_user_role?: ('admin' | 'editor' | 'viewer') | null
-      /** Default Entity */
-      default_entity: string
       /** Description */
       description: string
       /** Id */
@@ -11038,8 +11029,6 @@ export interface components {
     }
     /** WorkspaceSettingsPayload */
     WorkspaceSettingsPayload: {
-      /** Entitytype */
-      entityType: string
       /** Previewhidden */
       previewHidden?: string[]
     }
@@ -11052,8 +11041,6 @@ export interface components {
     }
     /** WorkspaceSettingsSectionRequest */
     WorkspaceSettingsSectionRequest: {
-      /** Entitytype */
-      entityType?: string | null
       /** Nodeconfig */
       nodeConfig?: {
         [key: string]: {
@@ -11098,8 +11085,6 @@ export interface components {
     }
     /** WorkspaceUpdateRequest */
     WorkspaceUpdateRequest: {
-      /** Default Entity */
-      default_entity?: string | null
       /** Description */
       description?: string | null
       /** Name */

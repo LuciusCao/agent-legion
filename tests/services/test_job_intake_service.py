@@ -90,11 +90,31 @@ def test_job_intake_rejects_missing_workspace(intake_service):
             "missing",
             {
                 "workflow_key": "education_video_problems_generation",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q1"],
                 "knowledge_codes": [],
             },
         )
+
+
+@pytest.mark.parametrize("entity", ["omitted", None, "", " \t"])
+def test_job_intake_defensively_requires_explicit_entity_without_side_effects(
+    intake_service, job_db, entity
+):
+    payload = {
+        "workflow_key": "education_video_problems_generation",
+        "source_kind": "direct_ids",
+        "knowledge_point_ids": ["Q1"],
+    }
+    if entity != "omitted":
+        payload["entity"] = entity
+
+    with pytest.raises(InvalidOperationError, match="entity is required"):
+        intake_service.create_batch("default", payload)
+
+    assert job_db.list_runs("default") == []
+    assert job_db.list_jobs(workspace_id="default") == []
 
 
 def test_job_intake_rejects_unsupported_entity_mode(intake_service):
@@ -117,6 +137,7 @@ def test_job_intake_requires_at_least_one_value(intake_service):
             "default",
             {
                 "workflow_key": "education_video_problems_generation",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": [],
                 "knowledge_codes": [],

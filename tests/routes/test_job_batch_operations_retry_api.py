@@ -105,6 +105,7 @@ def test_retry_failed_returns_202_handle_and_executes(client: TestClient) -> Non
         f"/api/workspaces/{ws}/job-batches",
         json={
             "workflow_key": ws,
+            "entity": "question",
             "source_kind": "direct_ids",
             "knowledge_point_ids": ["RT-1"],
         },

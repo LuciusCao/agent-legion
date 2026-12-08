@@ -16,6 +16,7 @@ def _create_job(client, workspace_id: str, question_id: str) -> str:
     created = client.post(
         f"/api/workspaces/{workspace_id}/job-batches",
         json={
+            "entity": "question",
             "source_kind": "direct_ids",
             "knowledge_point_ids": [question_id],
         },

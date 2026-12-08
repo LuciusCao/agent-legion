@@ -118,7 +118,6 @@ def seed_demo(
         if workspaces
         else job_db.create_workspace(
             workspace_name,
-            default_entity="question",
             workspace_id=DEMO_WORKFLOW_KEY,
         )
     )

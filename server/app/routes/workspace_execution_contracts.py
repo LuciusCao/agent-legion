@@ -53,14 +53,12 @@ class WorkspaceAgentProvenanceResponse(BaseModel):
 
 
 class WorkspaceSettingsPayload(BaseModel):
-    entityType: str
     previewHidden: list[str] = Field(default_factory=list)
 
 
 class WorkspaceConfigurationSettingsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    entityType: str | None = None
     # Workspace 级产物预览隐藏列表（job 详情左栏）。PUT 全量保存时缺省
     # 表示「未改」——沿用已存配置，避免旧客户端 PUT 抹掉勾选。
     previewHidden: list[str] | None = None
