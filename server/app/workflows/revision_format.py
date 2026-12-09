@@ -6,11 +6,8 @@ import logging
 from dataclasses import asdict
 from typing import Any
 
+from server.app.workflows import agent_material, python_resource_declarations
 from server.app.workflows.definition import WorkflowDefinition, workflow_definition_from_dict
-from server.app.workflows.python_resource_declarations import (
-    shared_resource_items,
-    shared_resource_response,
-)
 from server.app.workflows.revision_echo import definition_to_yaml as definition_to_yaml
 from server.app.workflows.shared_resources import validate_definition_shared_resources
 from server.app.workflows.start_text_input import text_input_payload
@@ -24,13 +21,16 @@ def serialize_definition(definition: WorkflowDefinition) -> str:
     payload = asdict(definition)
     for node_key, node in payload["nodes"].items():
         node.pop("python_dependencies")
-        node["shared_resources"] = shared_resource_items(definition.nodes[node_key])
+        node["shared_resources"] = python_resource_declarations.shared_resource_items(
+            definition.nodes[node_key]
+        )
         if not node["shared_resources"]:
             node.pop("shared_resources")
         if not node["on_failure"]:
             node.pop("on_failure")
         if not node["failure_default"]:
             node.pop("failure_default")
+        agent_material.strip_material_snapshot(node)
     return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
@@ -105,7 +105,7 @@ def workflow_definition_to_response_payload(definition: WorkflowDefinition) -> d
                 "skill": asdict(node.skill) if node.skill is not None else None,
                 # Omitted when undeclared (empty) so payload/yaml stay clean.
                 **({"tools": list(node.tools)} if node.tools else {}),
-                **shared_resource_response(node),
+                **python_resource_declarations.shared_resource_response(node),
                 # #933: self-contained profile labels, omitted when undeclared.
                 **({"requires_labels": dict(node.requires_labels)} if node.requires_labels else {}),
                 "config": node.config,

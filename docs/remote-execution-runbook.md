@@ -176,7 +176,7 @@ mixed-fleet compatibility and upgrade order.
   `/api/agent-executions/{id}/heartbeat` and `/api/agent-executions/{id}/result`.
   Registration carries `protocol_version` and `image_version`; the Host rejects
   workers below `agent_workers.min_protocol_version` (DB instance settings,
-  `/api/admin/instance-settings`). Current source protocol is **v8**: v2 added
+  `/api/admin/instance-settings`). Current source protocol is **v9**: v2 added
   `kind: "code"` claims and heartbeat cancellation bodies; v3 adds
   runtime-scoped model declarations plus a `host_protocol_version`
   registration handshake (the Host reads an old Worker's bare provider/model
@@ -210,15 +210,22 @@ mixed-fleet compatibility and upgrade order.
   Workers add only the verified read-only root to the code sandbox PYTHONPATH.
   Pre-v8 Workers would ignore that semantic, so dependency-bearing claims skip
   them with `python_dependency_protocol_too_old` and stay queued; ordinary data
-  resources keep the v7 gate and dependency-free manifests are unchanged. The
+  resources keep the v7 gate and dependency-free manifests are unchanged. v9 adds
+  the explicit single-material velites Agent input (#1614): dispatch freezes the
+  ordinary material identity and actual SHA-256, claim attaches a memory-only
+  ETag/presigned descriptor, and the Worker verifies/materializes exactly that
+  file into its read-only cache view. Pre-v9 Workers would ignore the declaration,
+  so `material_input` claims skip them with `agent_material_protocol_too_old` and
+  stay queued; legacy manifests and downstream `input_artifacts` are unchanged. The
   single execution endpoint is unchanged and still serves older Workers. Code
   capacity only requires protocol ≥ v2. Rolling-upgrade note:
   after the Host upgrade, pre-v6 Workers keep claiming everything EXCEPT
   etag-gated material jobs — those queue until the fleet upgrades; pre-v7
   Workers likewise keep claiming non-resource jobs while resource-bearing code
   claims queue for a v7 Worker; pre-v8 Workers can still run ordinary data
-  resources, but Python-dependency claims queue for a v8 Worker. None of these
-  gates needs a manual drain.
+  resources, but Python-dependency claims queue for a v8 Worker. Pre-v9 Workers
+  retain all other Agent claims, while declared Agent-material claims queue for a
+  v9 Worker. None of these gates needs a manual drain.
 
   **v5-only fleets and the material ETag gate (#1320).** A gate-hit job is
   unclaimable by pre-v6 Workers, so the Host's enqueue path checks the fleet
@@ -291,7 +298,10 @@ mixed-fleet compatibility and upgrade order.
   `python_dependency_protocol_too_old` only for nodes that declare
   `shared_resources[].python_dependency`: pre-v8 Workers keep serving every
   other node, including ordinary shared-resource nodes, while those dependency
-  claims wait for a v8 Worker (or Host local capacity).
+  claims wait for a v8 Worker (or Host local capacity). A v9 Host adds
+  `agent_material_protocol_too_old` only for direct-start velites Agent nodes that
+  declare `material: true`: pre-v9 Workers keep every undeclared Agent claim, and
+  the material request drains automatically when a v9 Worker appears.
 
   **Minimum supported Worker for a current Host (v0.7.12 and later):
   worker-v0.7.4.** The recommended pairing is the Worker release of the
@@ -317,7 +327,9 @@ mixed-fleet compatibility and upgrade order.
   resource request drains automatically once a v7 Worker appears. The v8
   pure-Python dependency gate is a third feature-specific floor: only declared
   dependency nodes wait for v8; ordinary data-resource nodes still need only
-  v7. Do not raise `min_protocol_version` to emulate any feature gate. The v5 Worker's
+  v7. The v9 Agent-material gate is another declaration-scoped floor: only
+  `material: true` velites claims wait for v9; undeclared legacy claims are not
+  affected. Do not raise `min_protocol_version` to emulate any feature gate. The v5 Worker's
   per-execution heartbeat fallback (it degrades for good when the batch route
   answers 404/405, with a 5s per-beat timeout; transient errors do not trigger
   it) is not a
@@ -333,7 +345,8 @@ mixed-fleet compatibility and upgrade order.
   error and exits 2, so it cannot let an old Host erase model runtimes and
   misroute claims. For the Artifacts Release, pair Host v0.9.0 with
   worker-v0.9.0 and velites-v0.5.12; the v7 Worker cannot register against a v6
-  Host. A v8 source Worker likewise requires a v8 Host. For pure-Python shared
+  Host. A v8 source Worker likewise requires a v8 Host; a v9 source Worker requires
+  a v9 Host and a material-capable velites binary. For pure-Python shared
   dependencies, keep the Host and every eligible Worker on the same Python minor
   version and use source unpacked for that version; there is no ABI, OS/arch or
   Python-version scheduler. Roll back Host and Workers together from a matching full backup rather
@@ -629,7 +642,7 @@ Batch claim (#546) note: a batch's skip reasons surface only on the zero-claim v
 | `model_mismatch` | model 未声明 — the required provider/model is not in this worker's model declarations |
 | `workspace_not_allowed` | scope 拒绝 — the request's workspace is outside this worker's admission scope |
 
-Skip（留队列、非拒绝）侧的码不进上表，只出现在 `claim.empty` 的 `reasons` 里：`node_limit_full` / `node_limit_appeared`（#1149 workspace 全局节点限额）与 `worker_node_limit_full`（#1158 本机节点级限额——某台机器突然不领某个节点的首要排查信号），请求一律留队列等下一轮。
+Skip（留队列、非拒绝）侧的码不进上表，只出现在 `claim.empty` 的 `reasons` 里：`node_limit_full` / `node_limit_appeared`（#1149 workspace 全局节点限额）、`worker_node_limit_full`（#1158 本机节点级限额——某台机器突然不领某个节点的首要排查信号）与 `agent_material_protocol_too_old`（#1614 声明材料的 velites Agent 需要 v9 Worker），请求一律留队列等下一轮。
 
 Direct mappings for the common complaints: 「并发下来了」→ check the
 `claim.rejected` reason distribution; 「本机拿不到任务」→ `claim.empty`

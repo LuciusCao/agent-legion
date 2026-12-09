@@ -61,6 +61,7 @@ export function ensureAgentNodeRuntime(
 export function stripAgentProfileFields(node: WorkflowYamlNode): void {
   delete node.requires_labels
   delete node.tools
+  delete node.material
   if (!node.execution || !('runtime' in node.execution)) return
   const execution = { ...node.execution }
   delete execution.runtime

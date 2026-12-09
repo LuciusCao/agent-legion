@@ -89,6 +89,8 @@ def definition_to_yaml(definition: WorkflowDefinition) -> str:
             raw_node["config_schema"] = node.config_schema
         if node.tools:
             raw_node["tools"] = list(node.tools)
+        if node.material:
+            raw_node["material"] = True
         if node.shared_resources:
             raw_node["shared_resources"] = shared_resource_items(node)
         # #933: self-contained agent profile labels (runtime echoes with

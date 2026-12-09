@@ -147,6 +147,8 @@ class WorkflowNode:
     # Stable shared-resource ids; exact versions freeze when a run is accepted.
     shared_resources: tuple[str, ...] = ()
     python_dependencies: tuple[Any, ...] = ()
+    # Opt in to the job's single ordinary material input; direct-start velites only.
+    material: bool = False
     # Worker label requirements of a self-contained agent node (#933): claim
     # requires Worker labels ⊇ these. Only ``agent`` nodes that also declare
     # ``execution.runtime`` may declare them (a half-filled profile is a
@@ -155,9 +157,7 @@ class WorkflowNode:
     on_failure: dict[str, str] = field(default_factory=dict)
     failure_default: str = ""
 
-    @property
-    def run_expansion(self) -> WorkflowRunExpansion | None:
-        return getattr(self.text_input, "run_expansion", None)
+    run_expansion = property(lambda self: getattr(self.text_input, "run_expansion", None))
 
 
 @dataclass(frozen=True)

@@ -102,9 +102,24 @@ impl Sandbox {
         skill_dirs: &[PathBuf],
         allow_network: bool,
     ) -> anyhow::Result<Self> {
-        let read_write = collect_read_write(cwd, session_dir)?;
+        Self::new_with_material(cwd, session_dir, skill_dirs, None, allow_network)
+    }
+
+    /// Add exactly one material file to the read-only roots, never its cache parent.
+    pub fn new_with_material(
+        cwd: &Path,
+        session_dir: Option<&Path>,
+        skill_dirs: &[PathBuf],
+        material: Option<&Path>,
+        allow_network: bool,
+    ) -> anyhow::Result<Self> {
+        let mut read_write = collect_read_write(cwd, session_dir)?;
+        let mut read_only = skill_dirs.to_vec();
+        if let Some(path) = material {
+            read_only.push(crate::material::read_only_root(path, &mut read_write)?);
+        }
         let options = WrapOptions {
-            read_only: skill_dirs.to_vec(),
+            read_only,
             allow_network,
             ..WrapOptions::default()
         };

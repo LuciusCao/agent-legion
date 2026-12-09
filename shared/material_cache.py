@@ -11,7 +11,8 @@ same cache rules via this module:
   itself is the file name, so content addressing dedups naturally and
   the original filename never shapes the cache (it stays available in
   the runtime material block for display/identity use);
-- a hit is returned as-is (mtime refreshed for the LRU);
+- a hit is returned as-is (mtime refreshed for the LRU), unless an optional
+  caller-specific ``hit_predicate`` requires fresh origin revalidation;
 - a miss streams the bytes into a unique sibling temp file and atomically
   renames it into place, so concurrent materializers (processes or threads)
   never observe a partial file;
@@ -41,6 +42,9 @@ from pathlib import Path
 from typing import BinaryIO
 
 MATERIALS_CACHE_DIRNAME = "materials_cache"
+MATERIAL_PATH_PLACEHOLDER = "{material_path}"
+MATERIAL_MANIFEST_KEY = "material_input"
+MATERIAL_DOWNLOAD_KEY = "material_download"
 
 # v1 capacity discipline: one byte budget per cache root, evicted oldest
 # first; the env override keeps it deploy-time tunable on both sides.
@@ -106,6 +110,8 @@ def materialize_stream(
     expected_size: int | None = None,
     max_bytes: int | None = None,
     pin: Iterable[Path] | None = None,
+    hit_predicate: Callable[[Path], bool] | None = None,
+    on_download: Callable[[str], None] | None = None,
     log: Callable[[str], None] = print,
 ) -> Path:
     """Return the local cache path for *address*, downloading on a miss.
@@ -115,7 +121,9 @@ def materialize_stream(
     into place, so concurrent materializers never see partial content (the
     last rename wins; all winners hold identical bytes under content
     addressing). A declared sha256/size is verified before the rename — a
-    mismatch raises ``MaterializeError`` and nothing is cached.
+    mismatch raises ``MaterializeError`` and nothing is cached. ``on_download``,
+    when supplied, observes that verified origin digest before the rename;
+    legacy callers keep the default hit/download behavior.
 
     The post-write eviction pass pins the returned path plus anything in
     *pin*, so the file handed back to the caller always exists — even when
@@ -125,7 +133,7 @@ def materialize_stream(
     never deletes an earlier member out from under the assembly (#156).
     """
     final = cache_file_path(cache_root, address)
-    if final.is_file():
+    if final.is_file() and (hit_predicate is None or hit_predicate(final)):
         # Refresh the LRU clock; a vanished file between the check and the
         # touch just skips the refresh.
         with contextlib.suppress(OSError):
@@ -154,6 +162,8 @@ def materialize_stream(
                 "material download sha256 does not match the recorded "
                 f"content hash {expected_sha256}"
             )
+        if on_download is not None:
+            on_download(digest.hexdigest())
         # Another materializer may have won the race while we downloaded:
         # re-check, then rename (atomic, last writer wins with same bytes).
         if not final.is_file():
