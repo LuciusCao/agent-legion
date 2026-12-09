@@ -56,7 +56,7 @@ export function JobActionBarActions(props: JobActionBarActionsProps) {
   const allMatchingJobsLoaded = props.allMatchingJobsLoaded === true
   const approvalDisabledReason = loading
     ? '批量操作进行中，请等待完成后再试。'
-    : selectedCount === 0
+    : (!allMatching || allMatchingJobsLoaded) && selectedCount === 0
       ? '尚未选择任务，请先选择要审批的任务。'
       : (!allMatching || allMatchingJobsLoaded) && approvalEligible === 0
         ? '所选任务中没有待审批门，请调整筛选或重新选择。'
@@ -152,7 +152,7 @@ export function JobActionBarActions(props: JobActionBarActionsProps) {
         >
           <p>
             {allMatching
-              ? `将对符合筛选条件的 ${selectedCount} 项请求批量${approval === 'approve' ? '通过' : '终止'}。`
+              ? `${selectedCount === 0 ? '将按本次筛选条件' : `将对符合筛选条件的 ${selectedCount} 项`}请求批量${approval === 'approve' ? '通过' : '终止'}。`
               : `已选择 ${selectedCount} 项，预计执行 ${approvalEligible} 项、跳过 ${Math.max(0, selectedCount - approvalEligible)} 项。`}
             <br />
             {allMatching
