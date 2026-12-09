@@ -13,6 +13,7 @@ from shared.python_dependencies import (
     python_dependency_cache_address,
     python_dependency_roots,
 )
+from shared.resource_manifest import resource_manifest_hash
 from tests.fakes.storage import FakeObjectStorage
 from tests.helpers.shared_resource_manifest import (
     attach_manifest_payloads as _with_payloads,
@@ -157,3 +158,32 @@ def test_sandbox_environment_and_read_roots_include_only_explicit_dependency(
     )
     index = argv.index(str(dependency))
     assert argv[index - 1] == "--allow-read"
+
+
+def test_worker_entry_module_collision_fails_before_any_download(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    manifest = _python_manifest()
+    dependency = {"root": "python", "imports": ["node_code", "tiny_dep"]}
+    pin = manifest["runtime_context"]["shared_resources"]["pins"][0]
+    pin["python_dependency"] = dependency
+    pin["files"][0]["path"] = "python/node_code.py"
+    pin["files"][0]["download_url"] = "https://objects.test/rules/python/node_code.py"
+    pin["manifest_hash"] = resource_manifest_hash(pin["files"])
+    manifest["runtime_context"]["job"]["workflow_definition_snapshot_json"] = json.dumps(
+        {
+            "nodes": {
+                "prepare": {
+                    "shared_resources": [{"resource_id": "rules", "python_dependency": dependency}]
+                }
+            }
+        }
+    )
+    execution_dir = tmp_path / "work" / "exec"
+    (execution_dir / "bundle").mkdir(parents=True)
+    (execution_dir / "bundle" / "node_code.py").write_text("PINNED = False\n", encoding="utf-8")
+    opened = _install_downloads(monkeypatch, _objects(manifest))
+
+    with pytest.raises((MaterializeError, ValueError), match="shadows reserved"):
+        materialize_claim_shared_resources(manifest, execution_dir)
+    assert opened == []

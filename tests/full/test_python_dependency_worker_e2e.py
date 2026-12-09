@@ -23,10 +23,12 @@ from server.app.services.artifact_store import ArtifactStore
 from server.app.services.job_artifact_objects import JobArtifactObjectStore
 from server.app.services.run_service import RunService
 from shared import code_sandbox
+from shared.material_bundle import bundle_address
 from shared.protocol import (
     PYTHON_DEPENDENCY_PROTOCOL_VERSION,
     SHARED_RESOURCE_PROTOCOL_VERSION,
 )
+from shared.python_dependencies import python_dependency_cache_address
 from tests.services.shared_resources.conftest import SOURCE_WS, TARGET_WS
 from tests.services.shared_resources.python_dependency_helpers import (
     CODE_TEXT,
@@ -83,10 +85,36 @@ def _context(job, job_dir: Path, log_path: Path) -> ExecutionContext:
     )
 
 
-def _run_host(executor: CodeExecutor, job, job_dir: Path, log_path: Path) -> str:
+def _dependency_root(job_db, job, cache_root: Path) -> Path:
+    pin = job_db.get_job_shared_resource_pins(str(job["id"]))[0]
+    files_address = bundle_address(
+        (str(file["sha256"]), str(file["path"])) for file in pin["files"]
+    )
+    address = python_dependency_cache_address(
+        str(pin["manifest_hash"]),
+        files_address,
+        {"root": "python", "imports": ["tiny_dep", "tiny_lib"]},
+    )
+    return cache_root / address[:2] / address / "python"
+
+
+def _assert_result(job_dir: Path, expected_answer: str, dependency_root: Path) -> None:
+    answer, module_path = (job_dir / "result.txt").read_text(encoding="utf-8").splitlines()
+    assert answer == expected_answer
+    assert Path(module_path) == dependency_root / "tiny_lib" / "__init__.py"
+
+
+def _run_host(
+    executor: CodeExecutor,
+    job,
+    job_dir: Path,
+    log_path: Path,
+    expected_answer: str,
+    dependency_root: Path,
+) -> None:
     result = executor.execute(_context(job, job_dir, log_path))
     assert result.status == "completed", result.error_message
-    return (job_dir / "result.txt").read_text(encoding="utf-8")
+    _assert_result(job_dir, expected_answer, dependency_root)
 
 
 def test_host_and_worker_execute_real_transitive_imports_with_exact_versions_and_cache(
@@ -112,7 +140,15 @@ def test_host_and_worker_execute_real_transitive_imports_with_exact_versions_and
     executor._storage_probed = True
     monkeypatch.setattr(executor, "_upload_artifacts", lambda context, produced: None)
 
-    assert _run_host(executor, original, tmp_path / "host-v1", tmp_path / "host-v1.log") == "42"
+    host_v1_root = _dependency_root(job_db, original, tmp_path / "host-cache")
+    _run_host(
+        executor,
+        original,
+        tmp_path / "host-v1",
+        tmp_path / "host-v1.log",
+        "42",
+        host_v1_root,
+    )
     shared_service.select_version(
         TARGET_WS, resource_id, version=2, expected_revision=1, actor_id="editor"
     )
@@ -122,16 +158,22 @@ def test_host_and_worker_execute_real_transitive_imports_with_exact_versions_and
         items=[json.loads(original["input_json"])],
     )
     current = job_db.get_job(second["job_ids"][0])
-    assert _run_host(executor, current, tmp_path / "host-v2", tmp_path / "host-v2.log") == "43"
+    _run_host(
+        executor,
+        current,
+        tmp_path / "host-v2",
+        tmp_path / "host-v2.log",
+        "43",
+        _dependency_root(job_db, current, tmp_path / "host-cache"),
+    )
     shared_service.revoke(SOURCE_WS, resource_id, target_workspace_id=TARGET_WS, actor_id="owner")
-    assert (
-        _run_host(
-            executor,
-            original,
-            tmp_path / "host-revoked-old-pin",
-            tmp_path / "host-revoked-old-pin.log",
-        )
-        == "42"
+    _run_host(
+        executor,
+        original,
+        tmp_path / "host-revoked-old-pin",
+        tmp_path / "host-revoked-old-pin.log",
+        "42",
+        host_v1_root,
     )
 
     broker = AgentExecutionBroker(
@@ -212,19 +254,18 @@ def test_host_and_worker_execute_real_transitive_imports_with_exact_versions_and
             ExecutionStatusReporter(None),
         )
 
+    worker_v1_root = _dependency_root(
+        job_db, original, tmp_path / "worker-root" / "materials_cache"
+    )
     first = run_worker("first")
     assert first is not None and first.code_result is not None
     assert first.code_result["status"] == "completed", first.code_result["error_message"]
-    assert (tmp_path / "worker-root" / "first" / "job" / "result.txt").read_text(
-        encoding="utf-8"
-    ) == "42"
+    _assert_result(tmp_path / "worker-root" / "first" / "job", "42", worker_v1_root)
     downloads_after_first = len(opened)
     assert downloads_after_first >= 3
 
     second = run_worker("cached")
     assert second is not None and second.code_result is not None
     assert second.code_result["status"] == "completed", second.code_result["error_message"]
-    assert (tmp_path / "worker-root" / "cached" / "job" / "result.txt").read_text(
-        encoding="utf-8"
-    ) == "42"
+    _assert_result(tmp_path / "worker-root" / "cached" / "job", "42", worker_v1_root)
     assert len(opened) == downloads_after_first

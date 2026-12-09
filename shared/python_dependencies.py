@@ -7,10 +7,12 @@ import json
 import keyword
 import re
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from shared.code_contract import CODE_BUNDLE_LIBS_DIR, CODE_BUNDLE_NODE_FILE
+from shared.import_roots import import_root_module_names
 from shared.material_cache import MaterializeError
 
 PYTHON_DEPENDENCY_FIELD = "python_dependency"
@@ -21,13 +23,30 @@ _PLATFORM_IMPORT_ROOTS = frozenset(
 _NATIVE_SUFFIXES = frozenset(
     {".a", ".dll", ".dylib", ".exe", ".lib", ".o", ".obj", ".pyc", ".pyd", ".so", ".whl"}
 )
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_WORKER_BUNDLE_MODULES = frozenset(
+    {
+        PurePosixPath(CODE_BUNDLE_LIBS_DIR).parts[0],
+        PurePosixPath(CODE_BUNDLE_NODE_FILE).stem,
+    }
+)
 
 
-def reserved_top_level_imports() -> frozenset[str]:
-    return frozenset(sys.stdlib_module_names) | _PLATFORM_IMPORT_ROOTS
+def reserved_top_level_imports(import_roots: Iterable[Path] = ()) -> frozenset[str]:
+    reserved = (
+        frozenset(sys.stdlib_module_names)
+        | _PLATFORM_IMPORT_ROOTS
+        | _WORKER_BUNDLE_MODULES
+        | import_root_module_names(_REPO_ROOT)
+    )
+    for import_root in import_roots:
+        reserved |= import_root_module_names(import_root)
+    return reserved
 
 
-def normalize_python_dependency(value: Any, source: str) -> dict[str, Any]:
+def normalize_python_dependency(
+    value: Any, source: str, *, import_roots: Iterable[Path] = ()
+) -> dict[str, Any]:
     if not isinstance(value, Mapping) or set(value) != {"root", "imports"}:
         raise ValueError(f"{source} python_dependency must declare exactly root and imports")
     root = value.get("root")
@@ -47,7 +66,7 @@ def normalize_python_dependency(value: Any, source: str) -> dict[str, Any]:
     if not isinstance(raw_imports, list | tuple) or not raw_imports:
         raise ValueError(f"{source} python_dependency imports must be a non-empty list")
     imports: set[str] = set()
-    reserved = reserved_top_level_imports()
+    reserved = reserved_top_level_imports(import_roots)
     for name in raw_imports:
         if (
             not isinstance(name, str)
@@ -65,7 +84,7 @@ def normalize_python_dependency(value: Any, source: str) -> dict[str, Any]:
 
 
 def normalize_shared_resource_entries(
-    value: Any, source: str
+    value: Any, source: str, *, import_roots: Iterable[Path] = ()
 ) -> tuple[list[str], dict[str, dict[str, Any]]]:
     if value is None:
         return [], {}
@@ -81,7 +100,9 @@ def normalize_shared_resource_entries(
             dependency = None
         elif isinstance(item, Mapping) and set(item) == {"resource_id", PYTHON_DEPENDENCY_FIELD}:
             resource_id = item.get("resource_id")
-            dependency = normalize_python_dependency(item.get(PYTHON_DEPENDENCY_FIELD), source)
+            dependency = normalize_python_dependency(
+                item.get(PYTHON_DEPENDENCY_FIELD), source, import_roots=import_roots
+            )
         else:
             raise ValueError(
                 f"{source} shared resource entries must be stable ids or python dependency objects"
@@ -108,9 +129,13 @@ def normalize_shared_resource_entries(
 
 
 def validate_python_dependency_files(
-    dependency: Mapping[str, Any], files: Sequence[Mapping[str, Any]], source: str
+    dependency: Mapping[str, Any],
+    files: Sequence[Mapping[str, Any]],
+    source: str,
+    *,
+    import_roots: Iterable[Path] = (),
 ) -> dict[str, Any]:
-    normalized = normalize_python_dependency(dependency, source)
+    normalized = normalize_python_dependency(dependency, source, import_roots=import_roots)
     root = normalized["root"]
     prefix = "" if root == "." else f"{root}/"
     paths = {str(file["path"]) for file in files}

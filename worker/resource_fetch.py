@@ -110,6 +110,7 @@ def _parse_descriptors(
     manifest: Mapping[str, Any],
     resource_ids: tuple[str, ...],
     python_dependencies: dict[str, dict[str, Any]],
+    import_root: Path,
 ) -> list[tuple[Mapping[str, Any], list[dict[str, Any]], str]]:
     context = manifest.get("runtime_context")
     descriptor = context.get("shared_resources") if isinstance(context, Mapping) else None
@@ -138,7 +139,11 @@ def _parse_descriptors(
         try:
             public_files = validated_pin_files(pin)
             normalized = validated_dependency(
-                pin, public_files, python_dependencies.get(resource_id), resource_id
+                pin,
+                public_files,
+                python_dependencies.get(resource_id),
+                resource_id,
+                import_roots=(import_root,),
             )
             if normalized is not None:
                 python_dependencies[resource_id] = normalized
@@ -178,7 +183,9 @@ def materialize_claim_shared_resources(
         if descriptor:
             raise MaterializeError("shared resource descriptor has no node declaration")
         return {}
-    parsed = _parse_descriptors(manifest, resource_ids, python_dependencies)
+    parsed = _parse_descriptors(
+        manifest, resource_ids, python_dependencies, Path(execution_dir) / "bundle"
+    )
     cache_root = Path(execution_dir).parent / MATERIALS_CACHE_DIRNAME
     pinned = _ordinary_material_pins(manifest, materials, cache_root)
     for _pin, files, address in parsed:

@@ -8,10 +8,10 @@ from tests.services.shared_resources.conftest import SOURCE_WS, TARGET_WS
 from tests.services.shared_resources.helpers import create_bundle, create_resource, ready_material
 
 CODE_TEXT = """from pathlib import Path
-from tiny_lib import answer
+from tiny_lib import answer, module_path
 
 def run(job, job_dir, runtime):
-    Path(job_dir, 'result.txt').write_text(str(answer()), encoding='utf-8')
+    Path(job_dir, 'result.txt').write_text(f'{answer()}\\n{module_path()}\\n', encoding='utf-8')
 """
 
 
@@ -28,7 +28,7 @@ def dependency_declaration(resource_id: str, *, root: str = "python") -> dict:
 def python_members(value: int) -> list[tuple[bytes, str]]:
     return [
         (
-            b"from tiny_dep import VALUE\n\n\ndef answer():\n    return VALUE\n",
+            b"from tiny_dep import VALUE\n\n\ndef answer():\n    return VALUE\n\n\ndef module_path():\n    return __file__\n",
             "python/tiny_lib/__init__.py",
         ),
         (f"VALUE = {value}\n".encode(), "python/tiny_dep.py"),

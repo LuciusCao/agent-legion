@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from shared.python_dependencies import (
@@ -17,6 +18,8 @@ def validated_dependency(
     files: Sequence[Mapping[str, Any]],
     expected: Mapping[str, Any] | None,
     resource_id: str,
+    *,
+    import_roots: Iterable[Path] = (),
 ) -> dict[str, Any] | None:
     claimed = pin.get(PYTHON_DEPENDENCY_FIELD)
     if expected is None:
@@ -25,7 +28,9 @@ def validated_dependency(
         return None
     if claimed is None:
         raise ValueError("python dependency descriptor is missing")
-    normalized = validate_python_dependency_files(claimed, files, f"shared resource {resource_id}")
+    normalized = validate_python_dependency_files(
+        claimed, files, f"shared resource {resource_id}", import_roots=import_roots
+    )
     if normalized != expected:
         raise ValueError("python dependency descriptor differs from the snapshot")
     return normalized

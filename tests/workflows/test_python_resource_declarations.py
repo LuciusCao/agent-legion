@@ -24,7 +24,12 @@ from server.app.workflows.python_resource_declarations import (
 )
 from server.app.workflows.shared_resource_upgrade import declarations_from_snapshot
 from server.app.workflows.shared_resources import make_resource_freeze
-from shared.python_dependencies import validate_python_dependency_files
+from shared.import_roots import import_root_module_names
+from shared.python_dependencies import (
+    normalize_python_dependency,
+    reserved_top_level_imports,
+    validate_python_dependency_files,
+)
 from shared.resource_manifest import (
     claim_python_dependencies,
     claim_resource_ids,
@@ -243,3 +248,52 @@ def test_eligibility_cache_key_includes_declaration_and_manifest_hash(
     assert code_eligibility.is_worker_eligible(code, tmp_path, python_dependencies=changed)
     assert calls == 2
     assert not code_eligibility.is_worker_eligible(code, tmp_path)
+
+
+def test_every_module_and_namespace_directory_in_import_root_is_reserved(tmp_path) -> None:
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "node_code.py").write_text("", encoding="utf-8")
+    (tmp_path / "namespace_pkg").mkdir()
+    (tmp_path / "notes.txt").write_text("not a module", encoding="utf-8")
+
+    names = import_root_module_names(tmp_path)
+    assert names == {"scripts", "node_code", "namespace_pkg"}
+    for name in names:
+        with pytest.raises(ValueError, match="shadows reserved"):
+            normalize_python_dependency(
+                {"root": "python", "imports": [name]},
+                "collision",
+                import_roots=(tmp_path,),
+            )
+
+
+def test_host_scripts_collision_is_rejected_during_run_freeze() -> None:
+    assert {"scripts", "node_code"}.issubset(reserved_top_level_imports())
+    pin = _pin()
+    pin["files"][0]["path"] = "python/scripts/__init__.py"
+    with pytest.raises(ValueError, match="shadows reserved name 'scripts'"):
+        make_resource_freeze(
+            {"draft": ["resource-1"]},
+            [pin],
+            python_dependencies={"draft": {"resource-1": _dependency(imports=["scripts"])}},
+        )
+
+
+def test_import_root_collision_guard_mutation_check(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "node_code.py").write_text("PINNED = False\n", encoding="utf-8")
+    dependency = _dependency(imports=["node_code"])
+    files = [{"path": "python/node_code.py"}]
+    with pytest.raises(ValueError, match="shadows reserved name 'node_code'"):
+        validate_python_dependency_files(dependency, files, "collision", import_roots=(tmp_path,))
+
+    import shared.python_dependencies as dependency_module
+
+    monkeypatch.setattr(dependency_module, "import_root_module_names", lambda _root: frozenset())
+    monkeypatch.setattr(dependency_module, "_WORKER_BUNDLE_MODULES", frozenset())
+    normalized = validate_python_dependency_files(
+        dependency, files, "collision", import_roots=(tmp_path,)
+    )
+    assert normalized["imports"] == ["node_code"]
