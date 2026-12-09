@@ -348,3 +348,47 @@ def test_two_dependency_roots_keep_transitive_version_exact(tmp_path: Path) -> N
         str(root_a / "tiny_lib" / "__init__.py"),
         str(root_b / "tiny_dep.py"),
     ]
+
+
+@pytest.mark.parametrize("module_name", ["shared-mod", "shared-pkg"])
+def test_nonidentifier_entries_fail_before_code_child_and_mutation(
+    module_name: str, tmp_path: Path
+) -> None:
+    root_a = tmp_path / "resource-a"
+    root_b = tmp_path / "resource-b"
+    relative = f"{module_name}.py" if module_name == "shared-mod" else f"{module_name}/__init__.py"
+    for root, value in ((root_a, 0), (root_b, 43)):
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f"VALUE = {value}\n", encoding="utf-8")
+    dependency = {"root": ".", "imports": ["tiny_lib"]}
+    for resource in ("resource-a", "resource-b"):
+        with pytest.raises(ValueError, match="exposes undeclared top-level modules"):
+            validate_python_dependency_files(
+                dependency,
+                [{"path": "tiny_lib/__init__.py"}, {"path": relative}],
+                resource,
+            )
+
+    result_path = tmp_path / "result.json"
+    assert not result_path.exists()
+    job_dir = tmp_path / "job"
+    job_dir.mkdir()
+    result_path = job_dir / "result.json"
+    payload = _payload(
+        f"""
+        import importlib
+
+        def run(job, job_dir, runtime):
+            module = importlib.import_module({module_name!r})
+            (job_dir / "out.txt").write_text(f"{{module.VALUE}}|{{module.__file__}}")
+        """,
+        job_dir,
+        shared_resources=_dependency_view("tiny_lib"),
+    )
+    completed = _run_child(result_path, payload, dependency_roots=[root_a, root_b])
+    assert completed.returncode == 0, completed.stdout
+    assert (job_dir / "out.txt").read_text(encoding="utf-8").split("|") == [
+        "0",
+        str(root_a / relative),
+    ]

@@ -1,8 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import styles from './WorkflowNodeSharedResourceSection.module.css'
 
 function parseImports(value: string): string[] {
   return value.split(/[\s,]+/).filter(Boolean)
+}
+
+function importSetKey(value: string): string {
+  return parseImports(value).sort().join(',')
 }
 
 export function WorkflowNodePythonDependencyEditor(props: {
@@ -17,6 +21,17 @@ export function WorkflowNodePythonDependencyEditor(props: {
   const { dependency, resourceId } = props
   const serializedImports = (dependency?.imports ?? []).join(', ')
   const [importsText, setImportsText] = useState(serializedImports)
+  const submittedTextRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (
+      submittedTextRef.current !== null &&
+      importSetKey(submittedTextRef.current) === importSetKey(serializedImports)
+    ) {
+      return
+    }
+    submittedTextRef.current = null
+    setImportsText(serializedImports)
+  }, [resourceId, serializedImports])
   return (
     <div className={styles.dependency}>
       <label className={styles.choice}>
@@ -54,13 +69,17 @@ export function WorkflowNodePythonDependencyEditor(props: {
               value={importsText}
               disabled={props.readOnly}
               placeholder="tiny_lib, tiny_dep"
-              onChange={(event) => setImportsText(event.target.value)}
-              onBlur={() =>
+              onChange={(event) => {
+                submittedTextRef.current = null
+                setImportsText(event.target.value)
+              }}
+              onBlur={() => {
+                submittedTextRef.current = importsText
                 props.onChange(resourceId, {
                   root: dependency.root ?? '',
                   imports: parseImports(importsText),
                 })
-              }
+              }}
             />
           </label>
         </div>

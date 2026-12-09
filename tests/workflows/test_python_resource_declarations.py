@@ -320,3 +320,13 @@ def test_dependency_root_allows_declared_packages_and_non_module_data() -> None:
     ]
     normalized = validate_python_dependency_files(_dependency(), files, "resource-1")
     assert normalized["imports"] == ["tiny_dep", "tiny_lib"]
+
+
+@pytest.mark.parametrize("path", ["shared-mod.py", "shared-pkg/__init__.py"])
+def test_nonidentifier_top_level_entries_fail_closed(path: str) -> None:
+    pin = _pin()
+    pin["files"].append({**pin["files"][0], "path": f"python/{path}"})
+    with pytest.raises(ValueError, match="exposes undeclared top-level modules"):
+        validate_python_dependency_files(
+            _dependency(imports=["tiny_lib"]), pin["files"], "resource-1"
+        )

@@ -241,3 +241,37 @@ def test_undeclared_dependency_root_module_fails_before_any_download(
     ):
         materialize_claim_shared_resources(manifest, tmp_path / "work" / "exec")
     assert opened == []
+
+
+@pytest.mark.parametrize("path", ["shared-mod.py", "shared-pkg/__init__.py"])
+def test_nonidentifier_dependency_entry_fails_before_any_download(
+    path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    manifest = _python_manifest()
+    dependency = {"root": "python", "imports": ["tiny_lib"]}
+    pin = manifest["runtime_context"]["shared_resources"]["pins"][0]
+    pin["python_dependency"] = dependency
+    pin["files"].append(
+        {
+            **pin["files"][0],
+            "path": f"python/{path}",
+            "download_url": f"https://objects.test/rules/python/{path}",
+        }
+    )
+    pin["manifest_hash"] = resource_manifest_hash(pin["files"])
+    manifest["runtime_context"]["job"]["workflow_definition_snapshot_json"] = json.dumps(
+        {
+            "nodes": {
+                "prepare": {
+                    "shared_resources": [{"resource_id": "rules", "python_dependency": dependency}]
+                }
+            }
+        }
+    )
+    opened = _install_downloads(monkeypatch, _objects(manifest))
+
+    with pytest.raises(
+        (MaterializeError, ValueError), match="failed verification|exposes undeclared"
+    ):
+        materialize_claim_shared_resources(manifest, tmp_path / "work" / "exec")
+    assert opened == []

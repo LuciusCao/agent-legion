@@ -4,6 +4,7 @@ import yaml from 'js-yaml'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { WorkflowNodeSharedResourceSection } from './WorkflowNodeSharedResourceSection'
+import { WorkflowNodePythonDependencyEditor } from './WorkflowNodePythonDependencyEditor'
 import { listSharedResources } from '../../../api/sharedResources'
 import { TestQueryProvider } from '../../../testing/testQueryClient'
 import { useSettingStore } from '../../../stores/settingStore'
@@ -239,5 +240,48 @@ describe('WorkflowNodeSharedResourceSection raw imports editing', () => {
     expect(
       document.nodes.prepare.shared_resources[0].python_dependency.imports
     ).toEqual(['tiny_lib', 'tiny_dep', 'tiny_extra'])
+  })
+})
+
+describe('WorkflowNodePythonDependencyEditor controlled updates', () => {
+  it('preserves its own blur echo but synchronizes external YAML edits', async () => {
+    const onChange = vi.fn()
+    const { rerender } = render(
+      <WorkflowNodePythonDependencyEditor
+        resourceId="resource-a"
+        dependency={{ root: 'python', imports: ['tiny_lib'] }}
+        onChange={onChange}
+      />
+    )
+    const input = screen.getByDisplayValue('tiny_lib')
+    await userEvent.type(input, ', tiny_dep,  ')
+    fireEvent.blur(input)
+    expect(onChange).toHaveBeenLastCalledWith('resource-a', {
+      root: 'python',
+      imports: ['tiny_lib', 'tiny_dep'],
+    })
+
+    rerender(
+      <WorkflowNodePythonDependencyEditor
+        resourceId="resource-a"
+        dependency={{ root: 'python', imports: ['tiny_lib', 'tiny_dep'] }}
+        onChange={onChange}
+      />
+    )
+    expect(input).toHaveValue('tiny_lib, tiny_dep,  ')
+
+    rerender(
+      <WorkflowNodePythonDependencyEditor
+        resourceId="resource-a"
+        dependency={{ root: 'python', imports: ['tiny_dep', 'tiny_extra'] }}
+        onChange={onChange}
+      />
+    )
+    expect(input).toHaveValue('tiny_dep, tiny_extra')
+    fireEvent.blur(input)
+    expect(onChange).toHaveBeenLastCalledWith('resource-a', {
+      root: 'python',
+      imports: ['tiny_dep', 'tiny_extra'],
+    })
   })
 })

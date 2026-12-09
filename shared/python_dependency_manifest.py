@@ -18,8 +18,7 @@ def manifest_top_level_modules(root: str, files: Sequence[Mapping[str, Any]]) ->
             continue
         first, separator, _remainder = relative.partition("/")
         if separator:
-            if first.isidentifier():
-                names.add(first)
-        elif first.endswith(".py") and first[:-3].isidentifier():
+            names.add(first)
+        elif first.endswith(".py"):
             names.add(first[:-3])
     return frozenset(names)
