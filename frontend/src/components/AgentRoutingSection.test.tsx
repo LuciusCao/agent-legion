@@ -12,8 +12,7 @@ const executionConfiguration = {
 }
 
 const settings = {
-  entityType: 'video',
-  resources: {},
+  previewHidden: [],
 }
 
 describe('AgentRoutingSection', () => {

@@ -139,6 +139,7 @@ def _create_test_job(client):
         f"/api/workspaces/{workspace_id}/job-batches",
         json={
             "workflow_key": "education_video_problems_generation",
+            "entity": "question",
             "source_kind": "direct_ids",
             "knowledge_point_ids": ["Q001"],
         },

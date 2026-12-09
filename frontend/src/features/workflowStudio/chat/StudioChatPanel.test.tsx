@@ -30,9 +30,7 @@ vi.mock('../../../api/workflowDraftCompare', () => ({
 const mockApi = vi.mocked(chatApi)
 const mockCompare = vi.mocked(compareWorkflowDraft)
 
-const baseSettings: WorkspaceSettings = {
-  entityType: 'question',
-}
+const baseSettings: WorkspaceSettings = {}
 
 function sessionRecord(
   overrides?: Partial<StudioChatSessionRecord>

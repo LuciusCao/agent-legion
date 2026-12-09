@@ -311,6 +311,7 @@ def make_workspace_job(client: Any, workspace_id: str, item_id: str | None = Non
         f"/api/workspaces/{workspace_id}/job-batches",
         json={
             "workflow_key": workspace_id,
+            "entity": "question",
             "source_kind": "direct_ids",
             "knowledge_point_ids": [source],
         },

@@ -23,6 +23,7 @@ def _create_jobs(client, workspace_id: str, question_ids: list[str]) -> list[str
         f"/api/workspaces/{workspace_id}/job-batches",
         json={
             "workflow_key": WORKFLOW_KEY,
+            "entity": "question",
             "source_kind": "direct_ids",
             "knowledge_point_ids": question_ids,
         },

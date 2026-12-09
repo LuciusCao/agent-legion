@@ -9,7 +9,7 @@ writing anything.
 
 Steps:
 
-  1. workspace binding (--workspace "Name=workflow_key[:entity]", repeatable;
+  1. workspace binding (--workspace "Name=workflow_key", repeatable;
      workspaces already bound to a seed workflow are picked up automatically;
      new workspaces are created blank — schema v50 retired workflow
      registration: a workflow is just the DAG published into a workspace)
@@ -37,7 +37,7 @@ Usage (repo root):
 
     uv run python -m scripts.seed.import_seed \
         --base-url http://127.0.0.1:8011 --username admin --password '***' \
-        --seed seed.json [--workspace "My Team=my_pipeline:entity"] [--dry-run]
+        --seed seed.json [--workspace "My Team=my_pipeline"] [--dry-run]
 """
 
 from __future__ import annotations
@@ -182,12 +182,14 @@ def _agent_profile_signatures(definition: Any) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def parse_workspace_spec(spec: str) -> tuple[str, str, str | None]:
-    name, sep, rest = spec.partition("=")
-    if not sep or not name.strip() or not rest.strip():
-        raise SystemExit(f"--workspace spec must be 'name=workflow_key[:entity]': {spec!r}")
-    workflow_key, _, entity = rest.partition(":")
-    return name.strip(), workflow_key.strip(), entity.strip() or None
+def parse_workspace_spec(spec: str) -> tuple[str, str]:
+    name, sep, workflow_key = spec.partition("=")
+    if not sep or not name.strip() or not workflow_key.strip() or ":" in workflow_key:
+        raise SystemExit(
+            f"--workspace spec must be 'name=workflow_key' without the retired "
+            f"default-entity suffix (#1613): {spec!r}"
+        )
+    return name.strip(), workflow_key.strip()
 
 
 def step1_workspaces(
@@ -205,7 +207,7 @@ def step1_workspaces(
             bound[key].append(str(workspace["id"]))
 
     for spec in specs:
-        name, workflow_key, entity = parse_workspace_spec(spec)
+        name, workflow_key = parse_workspace_spec(spec)
         if workflow_key not in bound:
             failures.append(f"workspace spec {spec!r}: workflow not in seed")
             continue
@@ -216,8 +218,6 @@ def step1_workspaces(
         # Blank creation: nothing seeds — the seed's own definition, with any
         # legacy Agent profiles inlined, is published as revision v1 in step 2.
         body: dict[str, Any] = {"id": workflow_key, "name": name}
-        if entity is not None:
-            body["default_entity"] = entity
         created = client.mutate(
             "POST",
             "/api/workspaces",
@@ -468,7 +468,7 @@ def main() -> int:
         "--workspace",
         action="append",
         default=[],
-        help="workspace to create and bind: 'name=workflow_key[:entity]'; repeatable; "
+        help="workspace to create and bind: 'name=workflow_key'; repeatable; "
         "default: none (only already-bound workspaces are targeted)",
     )
     parser.add_argument("--dry-run", action="store_true", help="read-only comparison + plan")

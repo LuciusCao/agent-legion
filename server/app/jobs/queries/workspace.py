@@ -56,7 +56,6 @@ class WorkspaceQueriesMixin(ConnectionQueriesMixin):
         self,
         name: str,
         resource_config: dict[str, Any] | None = None,
-        default_entity: str = "question",
         description: str = "",
         workspace_id: str | None = None,
     ) -> dict[str, Any]:
@@ -75,7 +74,6 @@ class WorkspaceQueriesMixin(ConnectionQueriesMixin):
             if not _ID_PATTERN.match(workspace_id):
                 raise ValueError("Workspace id must match ^[a-z0-9][a-z0-9_-]{0,63}$ (schema v62)")
         resource_config_json = _json_column(resource_config or {})
-        clean_entity = (default_entity or "question").strip() or "question"
         clean_description = (description or "").strip()
 
         with self.connect() as conn:
@@ -96,16 +94,15 @@ class WorkspaceQueriesMixin(ConnectionQueriesMixin):
             conn.execute(
                 """
                 insert into workspaces(
-                  id, name, description, resource_config_json, default_entity
+                  id, name, description, resource_config_json
                 )
-                values (%s, %s, %s, %s, %s)
+                values (%s, %s, %s, %s)
                 """,
                 (
                     workspace_id,
                     clean_name,
                     clean_description,
                     resource_config_json,
-                    clean_entity,
                 ),
             )
             row = conn.execute("select * from workspaces where id=%s", (workspace_id,)).fetchone()
@@ -130,7 +127,6 @@ class WorkspaceQueriesMixin(ConnectionQueriesMixin):
         name: str | None = None,
         description: str | None = None,
         resource_config: dict[str, Any] | None = None,
-        default_entity: str | None = None,
         node_config: dict[str, Any] | None = None,
         preview_config: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
@@ -144,9 +140,6 @@ class WorkspaceQueriesMixin(ConnectionQueriesMixin):
             fields["description"] = description.strip()
         if resource_config is not None:
             fields["resource_config_json"] = _json_column(resource_config)
-        if default_entity is not None:
-            clean_entity = (default_entity or "question").strip() or "question"
-            fields["default_entity"] = clean_entity
         if node_config is not None:
             fields["node_config_json"] = _json_column(node_config)
         if preview_config is not None:
@@ -181,7 +174,6 @@ class WorkspaceQueriesMixin(ConnectionQueriesMixin):
         *,
         name: str,
         description: str,
-        default_entity: str,
         resource_config: dict[str, Any],
         node_limits: Sequence[Mapping[str, Any]] | None = None,
         preview_config: dict[str, Any] | None = None,
@@ -200,7 +192,7 @@ class WorkspaceQueriesMixin(ConnectionQueriesMixin):
             conn.execute(
                 """
                 update workspaces
-                set name=%s, description=%s, default_entity=%s,
+                set name=%s, description=%s,
                     resource_config_json=%s,
                     preview_config_json=coalesce(%s, preview_config_json),
                     updated_at=current_timestamp
@@ -209,7 +201,6 @@ class WorkspaceQueriesMixin(ConnectionQueriesMixin):
                 (
                     clean_name,
                     description.strip(),
-                    default_entity,
                     _json_column(resource_config),
                     _json_column(preview_config) if preview_config is not None else None,
                     workspace_id,

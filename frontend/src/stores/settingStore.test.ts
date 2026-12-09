@@ -23,7 +23,6 @@ const mockShowToast = vi.fn()
 const mockGetState = vi.mocked(useUiStore.getState)
 
 const defaultSettings: WorkspaceSettings = {
-  entityType: 'question',
   previewHidden: [],
 }
 
@@ -71,33 +70,30 @@ describe('settingStore', () => {
   })
 
   it('updates settings via setSettings', () => {
-    useSettingStore.getState().setSettings({ entityType: 'knowledge' })
-    expect(useSettingStore.getState().settings.entityType).toBe('knowledge')
+    useSettingStore.getState().setSettings({ previewHidden: ['result.json'] })
+    expect(useSettingStore.getState().settings.previewHidden).toEqual([
+      'result.json',
+    ])
   })
 
   it('setSettings no longer carries the workflowKey round-trip', () => {
     // #211 Phase 2 第二批：workflowKey 已从 PUT 载荷停发（key 与
-    // workspace id 恒等且不可变）；setSettings 只承载 entityType/
-    // previewHidden，节点限制的清空分支随死代码一并退役。
+    // workspace id 恒等且不可变）；setSettings 只承载 previewHidden，
+    // 节点限制的清空分支随死代码一并退役。
     useSettingStore.setState({
       executionConfiguration: initialExecutionConfiguration,
       originalSettings: defaultSettings,
       originalExecutionConfiguration: initialExecutionConfiguration,
     })
 
-    useSettingStore.getState().setSettings({ entityType: 'knowledge' })
+    useSettingStore.getState().setSettings({ previewHidden: ['result.json'] })
 
     const state = useSettingStore.getState()
-    expect(state.settings.entityType).toBe('knowledge')
-    // 编辑 entityType 不清空节点限制（旧 workflow-change 分支已删除）。
+    expect(state.settings.previewHidden).toEqual(['result.json'])
+    // 编辑 previewHidden 不清空节点限制（旧 workflow-change 分支已删除）。
     expect(state.executionConfiguration.node_limits).toEqual(
       initialExecutionConfiguration.node_limits
     )
-  })
-
-  it('updates entityType via setSettings', () => {
-    useSettingStore.getState().setSettings({ entityType: 'knowledge' })
-    expect(useSettingStore.getState().settings.entityType).toBe('knowledge')
   })
 
   it('updates workspaceName and workspaceDescription', () => {
@@ -122,7 +118,7 @@ describe('settingStore', () => {
       originalSettings: defaultSettings,
       originalExecutionConfiguration: initialExecutionConfiguration,
     })
-    useSettingStore.getState().setSettings({ entityType: 'knowledge' })
+    useSettingStore.getState().setSettings({ previewHidden: ['result.json'] })
     expect(useSettingStore.getState().isDirty).toBe(true)
   })
 
@@ -158,7 +154,7 @@ describe('settingStore', () => {
       workspaceName: 'Test Workspace',
       workspaceDescription: 'A workspace',
       settings: {
-        entityType: 'knowledge' as const,
+        previewHidden: ['result.json'],
       },
       executionConfiguration: {
         node_limits: [],
@@ -173,7 +169,7 @@ describe('settingStore', () => {
     expect(state.workspaceId).toBe('ws2')
     expect(state.workspaceName).toBe('Test Workspace')
     expect(state.originalWorkspaceName).toBe('Test Workspace')
-    expect(state.settings.entityType).toBe('knowledge')
+    expect(state.settings.previewHidden).toEqual(['result.json'])
     expect(state.originalSettings).toEqual(state.settings)
     expect(state.executionConfiguration.agent_capacity).toBe(7)
     expect(state.originalExecutionConfiguration).toEqual(
@@ -327,7 +323,6 @@ describe('settingStore', () => {
     const body = JSON.parse(mockApi.mock.calls[0][1]?.body as string)
     expect('workflowKey' in body.settings).toBe(false)
     expect(body.settings).toEqual({
-      entityType: 'question',
       previewHidden: [],
     })
   })

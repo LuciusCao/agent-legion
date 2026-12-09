@@ -26,10 +26,10 @@ def test_workspace_settings_round_trip(tmp_path):
                 "nodeConfig": {"intake_knowledge_points": {"timeout_seconds": 120}},
             },
         )
-        intake = c.patch(
-            f"/api/workspaces/{workspace_id}/settings/intake",
+        preview = c.patch(
+            f"/api/workspaces/{workspace_id}/settings/preview",
             json={
-                "entityType": "video",
+                "previewHidden": ["questions.json"],
             },
         )
         workflow = c.patch(
@@ -39,14 +39,15 @@ def test_workspace_settings_round_trip(tmp_path):
         fetched = c.get(f"/api/workspaces/{workspace_id}/settings")
 
     assert connection.status_code == 200
-    assert intake.status_code == 200
+    assert preview.status_code == 200
     assert workflow.status_code == 200
     settings = fetched.json()["settings"]
     assert "cmsUrl" not in settings
     assert "cmsToken" not in settings
     assert "resources" not in settings
     assert settings["nodeConfig"]["intake_knowledge_points"]["timeout_seconds"] == 120
-    assert settings["entityType"] == "video"
+    assert settings["previewHidden"] == ["questions.json"]
+    assert "entityType" not in settings
     # intakeModes/labelOverrides/agentDefaults retired at schema v64.
     assert "intakeModes" not in settings
     assert "labelOverrides" not in settings
@@ -111,6 +112,27 @@ def test_lists_workspace_workflow_revisions(client):
     assert revisions.status_code == 200
     payload = revisions.json()
     assert "revisions" in payload
+
+
+def test_workspace_settings_reject_retired_default_entity_fields(client):
+    response = client.post(
+        "/api/workspaces",
+        json={"id": "education_video_problems_generation", "name": "retired_entity_ws"},
+    )
+    workspace_id = response.json()["workspace"]["id"]
+    before = client.get(f"/api/workspaces/{workspace_id}/settings").json()["settings"]
+
+    for legacy_field in ("entityType", "default_entity"):
+        saved = client.patch(
+            f"/api/workspaces/{workspace_id}/settings/intake",
+            json={legacy_field: "video"},
+        )
+        assert saved.status_code == 422, saved.text
+        assert saved.json()["detail"][0]["type"] == "extra_forbidden"
+
+    after = client.get(f"/api/workspaces/{workspace_id}/settings").json()["settings"]
+    assert after == before
+    assert "entityType" not in after
 
 
 def test_workspace_settings_agent_defaults_section_retired(client):
@@ -421,6 +443,7 @@ def test_blank_workspace_first_publish_adopts_key_and_runs_job(tmp_path):
         batch = c.post(
             f"/api/workspaces/{workspace_id}/job-batches",
             json={
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "question_ids": ["Q1"],
             },

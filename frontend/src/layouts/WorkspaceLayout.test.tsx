@@ -29,7 +29,6 @@ vi.mock('../api', () => ({
       {
         id: 'ws1',
         name: '测试空间',
-        default_entity: 'question',
       },
     ],
   }),

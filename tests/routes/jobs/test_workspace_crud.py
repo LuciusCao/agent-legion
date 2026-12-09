@@ -75,6 +75,7 @@ def test_create_workspace_and_scoped_jobs_when_enabled(tmp_path):
         created = c.post(
             f"/api/workspaces/{workspace_id}/job-batches",
             json={
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q001"],
             },
@@ -116,6 +117,7 @@ def test_legacy_workspace_jobs_endpoint_caps_results(tmp_path):
             f"/api/workspaces/{ws_id}/job-batches",
             json={
                 "workflow_key": "legacy_cap",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q001", "Q002", "Q003"],
             },
@@ -163,6 +165,7 @@ def test_delete_workspace_rejects_when_jobs_running(tmp_path):
             f"/api/workspaces/{ws_id}/job-batches",
             json={
                 "workflow_key": "running_ws",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q501"],
             },
@@ -193,6 +196,7 @@ def test_delete_workspace_cascades_and_returns_deleted_id(tmp_path):
             f"/api/workspaces/{ws_id}/job-batches",
             json={
                 "workflow_key": "delete_me",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q601"],
             },
@@ -317,7 +321,7 @@ def test_create_workspace_rejects_bad_and_duplicate_ids(tmp_path):
 
 
 def test_create_workspace_rejects_retired_fields(tmp_path):
-    """workflow_mode / default_workflow_key are retired (extra=forbid)."""
+    """Retired create fields are rejected by the extra=forbid contract."""
     from fastapi.testclient import TestClient
 
     from server.app.main import create_app
@@ -331,44 +335,41 @@ def test_create_workspace_rejects_retired_fields(tmp_path):
     assert response.status_code == 422
 
 
-def test_create_workspace_stores_default_entity(tmp_path):
+def test_workspace_records_omit_retired_default_entity(tmp_path):
     from server.app.jobs import JobQueries
 
-    db_path = TEST_DATABASE_URL
-    queries = JobQueries(db_path, tmp_path / "jobs")
-    workspace = queries.create_workspace(
-        "Intake WS",
-        default_entity="knowledge",
-    )
+    queries = JobQueries(TEST_DATABASE_URL, tmp_path / "jobs")
+    workspace = queries.create_workspace("Intake WS")
 
-    assert workspace["default_entity"] == "knowledge"
+    assert "default_entity" not in workspace
+    assert "default_entity" not in queries.get_workspace(workspace["id"])
 
 
-def test_create_workspace_uses_default_entity_defaults(tmp_path):
-    from server.app.jobs import JobQueries
+def test_create_and_update_workspace_reject_retired_default_entity(tmp_path):
+    from fastapi.testclient import TestClient
 
-    db_path = TEST_DATABASE_URL
-    queries = JobQueries(db_path, tmp_path / "jobs")
-    workspace = queries.create_workspace("Default WS")
+    from server.app.main import create_app
 
-    assert workspace["default_entity"] == "question"
+    app = create_app(data_dir=tmp_path, start_worker=False)
+    with authenticate_client(TestClient(app)) as c:
+        created = c.post(
+            "/api/workspaces",
+            json={"id": "legacy_entity", "name": "Legacy", "default_entity": "knowledge"},
+        )
+        assert created.status_code == 422
+        assert created.json()["detail"][0]["type"] == "extra_forbidden"
 
+        created = c.post("/api/workspaces", json={"id": "legacy_entity", "name": "Legacy"})
+        assert created.status_code == 200
+        updated = c.patch(
+            "/api/workspaces/legacy_entity",
+            json={"default_entity": "knowledge"},
+        )
+        fetched = c.get("/api/workspaces/legacy_entity")
 
-def test_update_workspace_persists_default_entity(tmp_path):
-    from server.app.jobs import JobQueries
-
-    db_path = TEST_DATABASE_URL
-    queries = JobQueries(db_path, tmp_path / "jobs")
-    created = queries.create_workspace("Update WS")
-    workspace_id = created["id"]
-    workspace = queries.update_workspace(
-        workspace_id,
-        default_entity="knowledge",
-    )
-    fetched = queries.get_workspace(workspace_id)
-
-    assert workspace["default_entity"] == "knowledge"
-    assert fetched["default_entity"] == "knowledge"
+    assert updated.status_code == 422
+    assert updated.json()["detail"][0]["type"] == "extra_forbidden"
+    assert "default_entity" not in fetched.json()["workspace"]
 
 
 def test_create_workspace_rejects_retired_intake_config(tmp_path):

@@ -16,6 +16,7 @@ def test_create_batch_requires_existing_active_revision(job_db, settings, agent_
             workspace["id"],
             {
                 "workflow_key": "education_video_problems_generation",
+                "entity": "question",
                 "source_kind": "batch_by_ids",
                 "question_ids": ["Q1"],
             },

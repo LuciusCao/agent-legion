@@ -29,6 +29,7 @@ def test_get_job_detail_and_artifact_when_enabled(tmp_path):
             f"/api/workspaces/{ws_id}/job-batches",
             json={
                 "workflow_key": "test",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q003"],
             },
@@ -60,6 +61,7 @@ def test_job_detail_includes_pi_run_trace(tmp_path):
             f"/api/workspaces/{ws_id}/job-batches",
             json={
                 "workflow_key": "test",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q100"],
             },
@@ -98,6 +100,7 @@ def test_job_detail_includes_node_dependencies(tmp_path):
             f"/api/workspaces/{ws_id}/job-batches",
             json={
                 "workflow_key": "test",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q202"],
             },
@@ -126,6 +129,7 @@ def test_job_detail_includes_executor_binding_and_kind(tmp_path):
             f"/api/workspaces/{ws_id}/job-batches",
             json={
                 "workflow_key": "test",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q203"],
             },
@@ -170,6 +174,7 @@ def test_delete_job_rejects_running_job(tmp_path):
             f"/api/workspaces/{ws_id}/job-batches",
             json={
                 "workflow_key": "test",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q601"],
             },
@@ -210,6 +215,7 @@ def test_delete_job_cascades_and_returns_deleted_id(tmp_path):
             f"/api/workspaces/{ws_id}/job-batches",
             json={
                 "workflow_key": "test",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q602"],
             },
@@ -248,6 +254,7 @@ def test_list_workspace_runs_returns_job_scoped_run_records(tmp_path):
             f"/api/workspaces/{ws_id}/job-batches",
             json={
                 "workflow_key": "test",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q001"],
             },
@@ -290,6 +297,7 @@ def test_list_workspace_runs_filters_by_status_and_node(tmp_path):
             f"/api/workspaces/{ws_id}/job-batches",
             json={
                 "workflow_key": "test",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q001"],
             },
@@ -330,6 +338,7 @@ def test_get_workspace_dag_returns_node_status_counts(tmp_path):
             f"/api/workspaces/{ws_id}/job-batches",
             json={
                 "workflow_key": ws_id,
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q001", "Q002"],
             },
@@ -379,6 +388,7 @@ def test_get_job_run_log_returns_redacted_tail(tmp_path):
             "/api/workspaces/test/job-batches",
             json={
                 "workflow_key": "test",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q1"],
             },
@@ -420,6 +430,7 @@ def test_get_job_run_log_returns_404_for_missing_run(tmp_path):
             "/api/workspaces/test/job-batches",
             json={
                 "workflow_key": "test",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q1"],
             },
@@ -445,6 +456,7 @@ def test_get_job_run_log_rejects_escape(tmp_path):
             "/api/workspaces/test/job-batches",
             json={
                 "workflow_key": "test",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q1"],
             },
@@ -487,6 +499,7 @@ def test_job_detail_includes_node_inputs_outputs(tmp_path):
             "/api/workspaces/ws/job-batches",
             json={
                 "workflow_key": "ws",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q1"],
             },

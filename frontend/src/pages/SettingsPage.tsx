@@ -133,11 +133,9 @@ export function SettingsPage() {
           <BasicInfoSection
             workspaceName={workspaceName}
             workspaceDescription={workspaceDescription}
-            entityType={settings.entityType}
             saveError={saveError}
             onNameChange={setWorkspaceName}
             onDescriptionChange={setWorkspaceDescription}
-            onEntityTypeChange={(entityType) => setSettings({ entityType })}
           />
 
           <PreviewConfigSection

@@ -95,7 +95,7 @@ function setSnapshot(partial: Partial<WorkspaceSettingsSnapshot>) {
     workspaceName: '',
     workspaceDescription: '',
     settings: {
-      entityType: 'question',
+      previewHidden: [],
     },
     executionConfiguration: {
       node_limits: [],
@@ -119,7 +119,7 @@ const defaultState: SettingState = {
   workspaceName: '测试空间',
   workspaceDescription: '测试描述',
   settings: {
-    entityType: 'question',
+    previewHidden: [],
   },
   originalWorkspaceName: '测试空间',
   originalWorkspaceDescription: '测试描述',
@@ -405,7 +405,7 @@ describe('SettingsPage', () => {
 
   it('saves node limits in one PUT request', async () => {
     const settings: WorkspaceSettings = {
-      entityType: 'question',
+      previewHidden: [],
     }
     setSnapshot({ agentRoutes: [] })
     setWorkflowDefinition({

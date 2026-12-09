@@ -45,6 +45,7 @@ def _make_job(client, workspace_id: str) -> str:
         f"/api/workspaces/{workspace_id}/job-batches",
         json={
             "workflow_key": workspace_id,
+            "entity": "question",
             "source_kind": "direct_ids",
             "knowledge_point_ids": ["Q001"],
         },

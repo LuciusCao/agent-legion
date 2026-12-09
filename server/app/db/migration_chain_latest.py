@@ -3,10 +3,9 @@
 the recent file's allowance band is full). Append new versions here;
 migration_chain asserts the combined registry stays sorted."""
 
-from __future__ import annotations
-
 from server.app.db.migration_entry import SchemaMigration
 from server.app.db.migrations import studio_agent_action_requests as ar
+from server.app.db.migrations import workspace_default_entity_retirement as wde
 from server.app.db.migrations.approval_batch import migrate_approval_batch
 from server.app.db.migrations.job_batch_operations import (
     migrate_job_batch_operations_archive,
@@ -64,4 +63,7 @@ LATEST_MIGRATIONS: list[SchemaMigration] = [
     SchemaMigration(111, "run_expansion", migrate_run_expansion),
     # v112 (#1569): scoped intents plus full-session confirmation leases.
     SchemaMigration(112, "studio_agent_action_requests", ar.migrate_studio_agent_action_requests),
+    # v113 (#1613): drop the workspace default intake entity after the v62
+    # legacy chain has copied it; frozen queue/replay payloads stay untouched.
+    SchemaMigration(113, "workspace_default_entity_retirement", wde.migrate_113),
 ]

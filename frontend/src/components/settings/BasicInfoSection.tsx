@@ -1,26 +1,21 @@
 import { TextField } from '@mui/material'
 import styles from '../../pages/SettingsPage.module.css'
-import type { WorkspaceSettings } from '../../types'
-import { EntityTypeSelect, SaveErrorAlert } from './BasicInfoFields'
+import { SaveErrorAlert } from './BasicInfoFields'
 
 interface Props {
   workspaceName: string
   workspaceDescription: string
-  entityType: WorkspaceSettings['entityType']
   saveError: string | null
   onNameChange: (name: string) => void
   onDescriptionChange: (description: string) => void
-  onEntityTypeChange: (entityType: WorkspaceSettings['entityType']) => void
 }
 
 export function BasicInfoSection({
   workspaceName,
   workspaceDescription,
-  entityType,
   saveError,
   onNameChange,
   onDescriptionChange,
-  onEntityTypeChange,
 }: Props) {
   return (
     <section id="basic-info" className={styles.section}>
@@ -46,7 +41,6 @@ export function BasicInfoSection({
           fullWidth
         />
       </div>
-      <EntityTypeSelect value={entityType} onChange={onEntityTypeChange} />
       <SaveErrorAlert message={saveError} />
     </section>
   )

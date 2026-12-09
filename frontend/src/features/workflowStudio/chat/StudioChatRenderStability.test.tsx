@@ -113,7 +113,7 @@ describe('StudioChat 渲染稳定性（#1120）', () => {
     vi.clearAllMocks()
     useSettingStore.setState({
       workspaceId: 'ws1',
-      settings: { entityType: 'question' },
+      settings: {},
     })
     mockApi.fetchStudioChatAgents.mockResolvedValue([
       { id: 'kimi', label: 'Kimi Code' },

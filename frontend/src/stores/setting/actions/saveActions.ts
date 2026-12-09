@@ -38,7 +38,6 @@ export function saveActions(set: SettingStoreSet, get: () => SettingState) {
               // workflowKey 已随 #211 M3 从契约退役（key 即 workspace
               // id），回传会被 extra=forbid 拒绝。
               settings: {
-                entityType: settings.entityType,
                 previewHidden: settings.previewHidden,
               },
               node_limits: executionConfiguration.node_limits,

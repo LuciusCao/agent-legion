@@ -803,6 +803,9 @@ invariants:
       - kind: integration
         target: tests/routes/jobs/test_job_rerun.py
         gate: quick
+      - kind: integration
+        target: tests/routes/jobs/test_batch_rerun_preview.py
+        gate: quick
 
   - id: DB-FAILURE-002
     statement: "Transient failures (failure_detail in TRANSIENT_RETRY_DETAILS, currently only db_pool_timeout) return the job_node to 'pending' at the lease finish path for up to 3 total attempts instead of failing the job; every attempt stays recorded as its own failed node_run, and the final attempt fails node and job permanently."
@@ -1802,6 +1805,9 @@ invariants:
         gate: quick
       - kind: integration
         target: tests/db/test_db.py::test_database_initialization_records_postgres_schema
+        gate: quick
+      - kind: integration
+        target: tests/db/test_workspace_default_entity_retirement.py
         gate: quick
 
   - id: EXEC-APPROVAL-001

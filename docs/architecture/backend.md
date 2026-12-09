@@ -491,12 +491,12 @@ server/app/
 | JobBatchOperationListResponse | BaseModel | operations: list[JobBatchOperationListItem], next_cursor: str | None, active_... | app/routes/job_batch_operations_listing.py |
 | JobBatchOperationArchiveResponse | BaseModel | operation: JobBatchOperationListItem | app/routes/job_batch_operations_listing.py |
 | JobClientTokenFields | BaseModel | client_token: str | None, source_base_id: str | None | app/routes/job_client_token_contracts.py |
-| JobBatchRequest | BaseModel | entity: str | None, source_kind: str, question_ids: list[str], knowledge_code... | app/routes/job_contracts.py |
+| JobBatchRequest | BaseModel | entity: str, source_kind: str, question_ids: list[str], knowledge_codes: list... | app/routes/job_contracts.py |
 | JobBatchResponse | BaseModel | batch: dict[str, Any], created_count: int, jobs: list[dict[str, Any]] | app/routes/job_contracts.py |
-| WorkspaceCreateRequest | BaseModel | id: str, name: str, default_entity: str, resource_config: dict[str, Any] | app/routes/job_contracts.py |
-| WorkspaceUpdateRequest | BaseModel | name: str | None, description: str | None, default_entity: str | None, resour... | app/routes/job_contracts.py |
+| WorkspaceCreateRequest | BaseModel | id: str, name: str, resource_config: dict[str, Any] | app/routes/job_contracts.py |
+| WorkspaceUpdateRequest | BaseModel | name: str | None, description: str | None, resource_config: dict[str, Any] | ... | app/routes/job_contracts.py |
 | WorkspaceSettingsResponse | BaseModel | settings: dict[str, Any] | app/routes/job_contracts.py |
-| WorkspaceSettingsSectionRequest | BaseModel | entityType: str | None, workflowKey: str | None, nodeConfig: dict[str, dict[s... | app/routes/job_contracts.py |
+| WorkspaceSettingsSectionRequest | BaseModel | workflowKey: str | None, nodeConfig: dict[str, dict[str, Any]] | None, previe... | app/routes/job_contracts.py |
 | WorkspaceResponse | BaseModel | workspace: WorkspaceRecord | app/routes/job_contracts.py |
 | WorkspacesResponse | BaseModel | workspaces: list[WorkspaceRecord] | app/routes/job_contracts.py |
 | DeleteJobResponse | BaseModel | deleted: str | app/routes/job_contracts.py |
@@ -793,15 +793,15 @@ server/app/
 | ApiTokenRateLimit | BaseModel | requests_per_minute: int, burst: int | app/routes/workspace_api_token_contracts.py |
 | WorkspaceApiTokensResponse | BaseModel | tokens: list[WorkspaceApiTokenSummary], rate_limit: ApiTokenRateLimit | app/routes/workspace_api_token_contracts.py |
 | WorkspaceApiTokenRevokeResponse | BaseModel | token_id: str, revoked: bool | app/routes/workspace_api_token_contracts.py |
-| WorkspaceRecord | BaseModel | id: str, name: str, description: str, default_entity: str, resource_config_js... | app/routes/workspace_contracts.py |
+| WorkspaceRecord | BaseModel | id: str, name: str, description: str, resource_config_json: str, node_config_... | app/routes/workspace_contracts.py |
 | NodeLimitRequest | BaseModel | node_key: str, concurrency_limit: int | app/routes/workspace_execution_contracts.py |
 | WorkspaceExecutionConfigurationResponse | BaseModel | node_limits: list[NodeLimitEntry], migration_warnings: list[str], agent_capac... | app/routes/workspace_execution_contracts.py |
 | WorkspaceAgentRouteEntry | BaseModel | node_key: str, node_label: str, capability: str, agent_id: str, agent_skill: ... | app/routes/workspace_execution_contracts.py |
 | WorkspaceAgentRoutesResponse | BaseModel | routes: list[WorkspaceAgentRouteEntry] | app/routes/workspace_execution_contracts.py |
 | WorkspaceAgentProvenanceEntry | BaseModel | node_key: str, node_label: str, agent_id: str, agent_version: int | None | app/routes/workspace_execution_contracts.py |
 | WorkspaceAgentProvenanceResponse | BaseModel | nodes: list[WorkspaceAgentProvenanceEntry] | app/routes/workspace_execution_contracts.py |
-| WorkspaceSettingsPayload | BaseModel | entityType: str, previewHidden: list[str] | app/routes/workspace_execution_contracts.py |
-| WorkspaceConfigurationSettingsRequest | BaseModel | entityType: str | None, previewHidden: list[str] | None | app/routes/workspace_execution_contracts.py |
+| WorkspaceSettingsPayload | BaseModel | previewHidden: list[str] | app/routes/workspace_execution_contracts.py |
+| WorkspaceConfigurationSettingsRequest | BaseModel | previewHidden: list[str] | None | app/routes/workspace_execution_contracts.py |
 | WorkspaceConfigurationRequest | BaseModel | name: str | None, description: str | None, settings: WorkspaceConfigurationSe... | app/routes/workspace_execution_contracts.py |
 | WorkspaceConfigurationResponse | BaseModel | workspace: WorkspaceRecord, settings: WorkspaceSettingsPayload, execution_con... | app/routes/workspace_execution_contracts.py |
 | WorkspaceReleaseManifestUpdateRequest | BaseModel | artifact_names: list[str], expected_revision: int | app/routes/workspace_release_manifest_contracts.py |
@@ -1149,7 +1149,7 @@ start entry 的 `run_expansion {node, artifact}` 将一份 package-share manifes
 ## Database
 
 - PostgreSQL 服务 Agent Legion workflow 与平台状态（当前版本见 `server/app/db/schema.py` 的 `SCHEMA_VERSION`）：
-  - `workspaces` — Agent Legion workspace 定义（含 `node_config_json`（按 workflow 标识即 workspace id 分区；独立的 key 列已随 schema v91 退役，见 DB-WORKSPACE-KEY-BINDING-001）, `default_entity`, `preview_config_json`（v63，产物预览隐藏列表 `{"hidden": [...]}`，见 Job Detail 预览段）；`intake_config_json` 与 `default_agent_*` 三列已随 schema v64 退役 drop）。`node_config_json` 里 schema 标记 `secret: true` 的字段只存 `{"secret_ref": "<name>"}` 引用，明文不落库（见下文 Secrets Vault）；旧 `resource_config_json`（resource binding）已在 v24 迁移为节点覆盖并清空
+  - `workspaces` — Agent Legion workspace 定义（含 `node_config_json`（按 workflow 标识即 workspace id 分区；独立的 key 列已随 schema v91 退役，见 DB-WORKSPACE-KEY-BINDING-001）与 `preview_config_json`（v63，产物预览隐藏列表 `{"hidden": [...]}`，见 Job Detail 预览段）；`intake_config_json` 与 `default_agent_*` 三列已随 schema v64 退役 drop）。`default_entity` 已随 schema v113 退役：新 `/job-batches` 请求必须显式携带 `entity`（`question` / `knowledge` / `video`），省略、null 或空白返回带迁移指引的 422 且不创建 run/job；`postgres_schema.sql` 仅为 v62 历史升级链重放保留旧列，v113 独立 drop。已 queued payload 的冻结 entity 继续消费，历史 run/job input snapshots 不改写。`node_config_json` 里 schema 标记 `secret: true` 的字段只存 `{"secret_ref": "<name>"}` 引用，明文不落库（见下文 Secrets Vault）；旧 `resource_config_json`（resource binding）已在 v24 迁移为节点覆盖并清空
   - `workspace_secrets` — vault 加密存储的 workspace 密钥（Fernet 密文，`(workspace_id, name)` 唯一，v16 新增）
   - `external_connections` / `instance_secrets` / `connection_tokens` — 实例级外部服务连接：连接只存非敏感配置，敏感字段 Fernet 加密入 `instance_secrets`（`conn:<key>:<field>` 引用），鉴权 token 加密缓存在 `connection_tokens`（v34 新增，见下文外部服务连接段）
   - `runs`, `jobs`, `job_nodes`, `node_runs` — DAG job 相关表（`job_batches` 已随 schema v53 drop，由 `runs` 取代）

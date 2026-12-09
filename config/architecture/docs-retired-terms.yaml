@@ -210,5 +210,16 @@ terms:
     retired_in: 'schema v105 (#805)'
     note: English equivalent of the retired workflow-root execution default;
       node-level execution.runtime / provider / model / thinking remains active
+  - pattern: '\bdefault_entity\b'
+    retired_in: 'schema v113 (#1613)'
+    note: workspace 默认 intake entity 已退役；/job-batches 必须显式 entity。
+      不匹配历史 entity_type、versioned_entities.entity_type 或 run item/candidate entity_type
+  - pattern: '\bentityType\b'
+    retired_in: '#1613'
+    note: settings API 的 workspace 默认实体字段已删除；旧写请求由 extra=forbid 拒绝。
+      不匹配其他 entity_type 历史快照字段
+  - pattern: '默认实体类型'
+    retired_in: '#1613'
+    note: 设置页 workspace 默认实体选择器已删除；intake 在请求中显式声明 entity
 
 exemptions: []

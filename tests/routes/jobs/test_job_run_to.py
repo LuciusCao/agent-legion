@@ -24,6 +24,7 @@ def test_run_to_target_sets_execution_control(tmp_path):
             f"/api/workspaces/{ws_id}/job-batches",
             json={
                 "workflow_key": "education_video_problems_generation",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q801"],
             },
@@ -54,6 +55,7 @@ def test_run_to_rejects_unknown_target(tmp_path):
             f"/api/workspaces/{ws_id}/job-batches",
             json={
                 "workflow_key": "education_video_problems_generation",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q802"],
             },
@@ -77,6 +79,7 @@ def test_run_to_rejects_start_outside_target_closure(tmp_path):
             f"/api/workspaces/{ws_id}/job-batches",
             json={
                 "workflow_key": "education_video_problems_generation",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q803"],
             },
@@ -106,6 +109,7 @@ def test_continue_job_resumes_after_target_reached(tmp_path):
             f"/api/workspaces/{ws_id}/job-batches",
             json={
                 "workflow_key": "education_video_problems_generation",
+                "entity": "question",
                 "source_kind": "direct_ids",
                 "knowledge_point_ids": ["Q804"],
             },

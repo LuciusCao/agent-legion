@@ -163,9 +163,7 @@ const executorCatalog = [
   },
 ]
 
-const baseSettings: WorkspaceSettings = {
-  entityType: 'question',
-}
+const baseSettings: WorkspaceSettings = {}
 
 function renderWorkspace(
   overrides?: Record<string, unknown>,

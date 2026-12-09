@@ -219,14 +219,10 @@ describe('WorkspaceMainPage onboarding guide', () => {
       workspaceId: 'ws1',
       workspaceName: 'WS One',
       workspaceDescription: '',
-      settings: {
-        entityType: 'question',
-      },
+      settings: {},
       originalWorkspaceName: 'WS One',
       originalWorkspaceDescription: '',
-      originalSettings: {
-        entityType: 'question',
-      },
+      originalSettings: {},
       isDirty: false,
       isSaving: false,
       saveError: null,

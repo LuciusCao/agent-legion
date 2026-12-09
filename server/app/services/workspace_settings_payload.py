@@ -25,7 +25,6 @@ def workspace_settings_payload(workspace: dict[str, Any]) -> dict[str, Any]:
         preview_config = {}
     hidden = preview_config.get("hidden")
     return {
-        "entityType": str(workspace.get("default_entity") or "question"),
         "nodeConfig": node_overrides,
         "previewHidden": hidden if isinstance(hidden, list) else [],
     }

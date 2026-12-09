@@ -1,6 +1,6 @@
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from server.app.routes.job_view_contracts import NodeRunResponse
 from server.app.routes.workspace_contracts import WorkspaceRecord
@@ -11,7 +11,20 @@ class JobBatchRequest(BaseModel):
     # so extra fields pass through to the intake service verbatim.
     model_config = ConfigDict(extra="allow")
 
-    entity: str | None = None
+    @model_validator(mode="before")
+    @classmethod
+    def require_explicit_entity(cls, value: Any) -> Any:
+        if isinstance(value, dict):
+            entity = value.get("entity")
+            if not isinstance(entity, str) or not entity.strip():
+                raise ValueError(
+                    "entity is required: workspace default entity fallback was retired in #1613. "
+                    "Set entity explicitly to 'question', 'knowledge', or 'video' in every "
+                    "/job-batches request; queued and historical replay payloads are unaffected."
+                )
+        return value
+
+    entity: str
     source_kind: str
     question_ids: list[str] = Field(default_factory=list)
     knowledge_codes: list[str] = Field(default_factory=list)
@@ -33,7 +46,6 @@ class WorkspaceCreateRequest(BaseModel):
     # `make import-demo` (scripts/seed_demo.py).
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
     name: str
-    default_entity: str = "question"
     resource_config: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -42,7 +54,6 @@ class WorkspaceUpdateRequest(BaseModel):
 
     name: str | None = None
     description: str | None = None
-    default_entity: str | None = None
     resource_config: dict[str, Any] | None = None
 
 
@@ -53,7 +64,6 @@ class WorkspaceSettingsResponse(BaseModel):
 class WorkspaceSettingsSectionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    entityType: str | None = None
     workflowKey: str | None = None
     nodeConfig: dict[str, dict[str, Any]] | None = None
     previewHidden: list[str] | None = None
