@@ -10,9 +10,18 @@ from server.app.db.transaction import read_connection
 from server.app.jobs.queries.shared_resources.job_pins import job_resource_pins_tx
 from server.app.storage import ObjectStorage, build_s3_storage
 from shared.material_cache import MaterializeError
-from shared.protocol import PROTOCOL_VERSION, SHARED_RESOURCE_PROTOCOL_VERSION
+from shared.protocol import (
+    PROTOCOL_VERSION,
+    PYTHON_DEPENDENCY_PROTOCOL_VERSION,
+    SHARED_RESOURCE_PROTOCOL_VERSION,
+)
+from shared.python_dependencies import (
+    PYTHON_DEPENDENCY_FIELD,
+    validate_python_dependency_files,
+)
 from shared.resource_manifest import (
     SHARED_RESOURCE_CLAIM_FORMAT,
+    claim_python_dependencies,
     claim_resource_ids,
     validated_pin_files,
 )
@@ -35,12 +44,19 @@ def shared_resource_claim_block(
     download_expires_seconds: int = 3600,
     worker_protocol_version: int = PROTOCOL_VERSION,
 ) -> dict[str, Any] | None:
-    resource_ids = claim_resource_ids(manifest, job.get("workflow_definition_snapshot_json"))
+    snapshot = job.get("workflow_definition_snapshot_json")
+    resource_ids = claim_resource_ids(manifest, snapshot)
+    dependencies = claim_python_dependencies(manifest, snapshot)
     if not resource_ids:
         return None
     if worker_protocol_version < SHARED_RESOURCE_PROTOCOL_VERSION:
         raise MaterializeError(
             f"shared resources require Worker protocol v{SHARED_RESOURCE_PROTOCOL_VERSION}+;"
+            f" this Worker speaks v{worker_protocol_version}"
+        )
+    if dependencies and worker_protocol_version < PYTHON_DEPENDENCY_PROTOCOL_VERSION:
+        raise MaterializeError(
+            f"python dependencies require Worker protocol v{PYTHON_DEPENDENCY_PROTOCOL_VERSION}+;"
             f" this Worker speaks v{worker_protocol_version}"
         )
     job_workspace = str(job.get("workspace_id") or workspace_id)
@@ -59,6 +75,10 @@ def shared_resource_claim_block(
         pin = by_id[resource_id]
         try:
             files = validated_pin_files(pin)
+            if resource_id in dependencies:
+                dependencies[resource_id] = validate_python_dependency_files(
+                    dependencies[resource_id], files, f"shared resource {resource_id}"
+                )
             version = pin["version"]
             if not isinstance(version, int) or isinstance(version, bool) or version <= 0:
                 raise ValueError("shared resource descriptor has an invalid version")
@@ -84,6 +104,11 @@ def shared_resource_claim_block(
                 "resource_id": resource_id,
                 "version": int(prepared_pin["version"]),
                 "manifest_hash": str(prepared_pin["manifest_hash"]),
+                **(
+                    {PYTHON_DEPENDENCY_FIELD: dict(dependencies[resource_id])}
+                    if resource_id in dependencies
+                    else {}
+                ),
                 "files": [
                     {
                         **file,

@@ -15,7 +15,10 @@ import {
   parseWorkflowNode,
   patchWorkflowNodeSharedResources,
 } from './workflowStudioYamlDraft'
-import { normalizeStringList } from './workflowStudioYamlDraft.parse'
+import {
+  normalizeSharedResourceList,
+  sharedResourceId,
+} from './workflowStudioYamlDraft.parse'
 import { useStudioState } from './studioStateContext'
 import styles from '../../sharedResources/SharedResources.module.css'
 
@@ -52,8 +55,8 @@ export function WorkflowStudioResourceDialog() {
     if (!resource || !nodeKey || studio.readOnly) return
     try {
       const node = parseWorkflowNode(studio.definitionYaml, nodeKey)
-      const selected = normalizeStringList(node?.shared_resources)
-      if (!selected.includes(resource.id)) {
+      const selected = normalizeSharedResourceList(node?.shared_resources)
+      if (!selected.some((item) => sharedResourceId(item) === resource.id)) {
         studio.setDefinitionYaml(
           patchWorkflowNodeSharedResources(studio.definitionYaml, nodeKey, [
             ...selected,

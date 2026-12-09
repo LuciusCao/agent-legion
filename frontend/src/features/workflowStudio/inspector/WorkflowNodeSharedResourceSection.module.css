@@ -5,7 +5,8 @@
 
 .option {
   display: flex;
-  align-items: flex-start;
+  flex-direction: column;
+  align-items: stretch;
   gap: 8px;
   padding: 8px;
   border: 1px solid #e4e7ec;
@@ -16,6 +17,28 @@
 
 .option input {
   margin-top: 2px;
+}
+
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.dependency,
+.dependencyFields {
+  display: grid;
+  gap: 6px;
+}
+
+.dependency {
+  margin-left: 24px;
+}
+
+.dependencyFields label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
 }
 
 .hint,

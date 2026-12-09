@@ -176,7 +176,7 @@ mixed-fleet compatibility and upgrade order.
   `/api/agent-executions/{id}/heartbeat` and `/api/agent-executions/{id}/result`.
   Registration carries `protocol_version` and `image_version`; the Host rejects
   workers below `agent_workers.min_protocol_version` (DB instance settings,
-  `/api/admin/instance-settings`). Current protocol is **v7**: v2 added
+  `/api/admin/instance-settings`). Current source protocol is **v8**: v2 added
   `kind: "code"` claims and heartbeat cancellation bodies; v3 adds
   runtime-scoped model declarations plus a `host_protocol_version`
   registration handshake (the Host reads an old Worker's bare provider/model
@@ -205,12 +205,20 @@ mixed-fleet compatibility and upgrade order.
   enqueue admission and descriptor assembly reject them with
   `shared_resource_protocol_too_old` and leave the request queued until a v7
   Worker (or the Host) can execute it; nodes without resource declarations are
-  unaffected. The single execution endpoint is unchanged and still serves older
-  Workers. Code capacity only requires protocol ≥ v2. Rolling-upgrade note:
+  unaffected. v8 adds explicitly declared pure-Python dependency roots/imports
+  (#1615): dependency pins carry the declaration plus exact manifest hash, and
+  Workers add only the verified read-only root to the code sandbox PYTHONPATH.
+  Pre-v8 Workers would ignore that semantic, so dependency-bearing claims skip
+  them with `python_dependency_protocol_too_old` and stay queued; ordinary data
+  resources keep the v7 gate and dependency-free manifests are unchanged. The
+  single execution endpoint is unchanged and still serves older Workers. Code
+  capacity only requires protocol ≥ v2. Rolling-upgrade note:
   after the Host upgrade, pre-v6 Workers keep claiming everything EXCEPT
   etag-gated material jobs — those queue until the fleet upgrades; pre-v7
   Workers likewise keep claiming non-resource jobs while resource-bearing code
-  claims queue for a v7 Worker. Neither gate needs a manual drain.
+  claims queue for a v7 Worker; pre-v8 Workers can still run ordinary data
+  resources, but Python-dependency claims queue for a v8 Worker. None of these
+  gates needs a manual drain.
 
   **v5-only fleets and the material ETag gate (#1320).** A gate-hit job is
   unclaimable by pre-v6 Workers, so the Host's enqueue path checks the fleet
@@ -274,12 +282,16 @@ mixed-fleet compatibility and upgrade order.
   | **v0.7.14 – v0.7.18** (v5) | **broken** (#547) | **broken** (#547) | works | works | **broken** (#843 row above: 400 → drop → re-run) | registration refused, exit 2 (host_protocol_version v5 < v6) | registration refused, exit 2 (host_protocol_version v5 < v7) |
   | **v0.7.19** (v5) | **broken** (#547) | **broken** (#547) | works | works (v1 header shape; the #843 dual-shape read) | works (result metadata v2) | registration refused, exit 2 (host_protocol_version v5 < v6) | registration refused, exit 2 (host_protocol_version v5 < v7) |
   | **v0.8.0 – v0.8.6** (v6) | **broken** (#547) | **broken** (#547) | works; material-etag-gated jobs stay queued for pre-v6 Workers | works (v1 header shape; the #843 dual-shape read); material-etag-gated jobs stay queued for pre-v6 Workers | works (result metadata v2); material-etag-gated jobs stay queued for pre-v6 Workers | works (material ETag consumption-side verification) | registration refused, exit 2 (host_protocol_version v6 < v7) |
-  | **v0.9.0** (v7, current) | **broken** (#547) | **broken** (#547) | works; material-etag-gated jobs stay queued for pre-v6 Workers | works (v1 header shape; the #843 dual-shape read); material-etag-gated jobs stay queued for pre-v6 Workers | works (result metadata v2); material-etag-gated jobs stay queued for pre-v6 Workers | works (material ETag consumption-side verification); shared-resource code claims stay queued | works (material ETag verification plus exact-pinned shared resources) |
+  | **v0.9.0** (v7) | **broken** (#547) | **broken** (#547) | works; material-etag-gated jobs stay queued for pre-v6 Workers | works (v1 header shape; the #843 dual-shape read); material-etag-gated jobs stay queued for pre-v6 Workers | works (result metadata v2); material-etag-gated jobs stay queued for pre-v6 Workers | works (material ETag consumption-side verification); shared-resource code claims stay queued | works (material ETag verification plus exact-pinned shared resources) |
 
   On a v0.9.0 Host, **every** pre-v7 Worker column also has
   `shared_resource_protocol_too_old` for resource-bearing code claims: those
   requests stay queued rather than executing with empty resources, while
-  non-resource nodes retain the behavior shown in the matrix.
+  non-resource nodes retain the behavior shown in the matrix. A v8 Host adds
+  `python_dependency_protocol_too_old` only for nodes that declare
+  `shared_resources[].python_dependency`: pre-v8 Workers keep serving every
+  other node, including ordinary shared-resource nodes, while those dependency
+  claims wait for a v8 Worker (or Host local capacity).
 
   **Minimum supported Worker for a current Host (v0.7.12 and later):
   worker-v0.7.4.** The recommended pairing is the Worker release of the
@@ -302,8 +314,10 @@ mixed-fleet compatibility and upgrade order.
   gate is a second feature-specific floor above the general floor:** on a v0.9.0
   Host, a resource-bearing code node needs worker-v0.9.0 (or Host local code
   capacity); pre-v7 Workers continue to serve non-resource nodes and the queued
-  resource request drains automatically once a v7 Worker appears. Do not raise
-  `min_protocol_version` to emulate either feature gate. The v5 Worker's
+  resource request drains automatically once a v7 Worker appears. The v8
+  pure-Python dependency gate is a third feature-specific floor: only declared
+  dependency nodes wait for v8; ordinary data-resource nodes still need only
+  v7. Do not raise `min_protocol_version` to emulate any feature gate. The v5 Worker's
   per-execution heartbeat fallback (it degrades for good when the batch route
   answers 404/405, with a 5s per-beat timeout; transient errors do not trigger
   it) is not a
@@ -319,7 +333,10 @@ mixed-fleet compatibility and upgrade order.
   error and exits 2, so it cannot let an old Host erase model runtimes and
   misroute claims. For the Artifacts Release, pair Host v0.9.0 with
   worker-v0.9.0 and velites-v0.5.12; the v7 Worker cannot register against a v6
-  Host. Roll back Host and Workers together from a matching full backup rather
+  Host. A v8 source Worker likewise requires a v8 Host. For pure-Python shared
+  dependencies, keep the Host and every eligible Worker on the same Python minor
+  version and use source unpacked for that version; there is no ABI, OS/arch or
+  Python-version scheduler. Roll back Host and Workers together from a matching full backup rather
   than pointing old binaries at schema v112.
 - **Result header (#748, v1 legacy shape — workers before worker-v0.7.19).**
   `X-Agent-Result` carries raw UTF-8 bytes (CJK error summaries are

@@ -37,7 +37,11 @@ function Navigation() {
   )
 }
 
-function renderSection(setDefinitionYaml = vi.fn()) {
+function renderSection(
+  setDefinitionYaml = vi.fn(),
+  yaml = definitionYaml,
+  readOnly = false
+) {
   return render(
     <TestQueryProvider>
       <MemoryRouter initialEntries={['/workspaces/a/workflow-studio']}>
@@ -48,8 +52,9 @@ function renderSection(setDefinitionYaml = vi.fn()) {
             element={
               <WorkflowNodeSharedResourceSection
                 node={node}
-                definitionYaml={definitionYaml}
+                definitionYaml={yaml}
                 setDefinitionYaml={setDefinitionYaml}
+                readOnly={readOnly}
               />
             }
           />
@@ -109,6 +114,66 @@ describe('WorkflowNodeSharedResourceSection route scoping', () => {
       '资源列表加载失败，请稍后重试。'
     )
     expect(screen.queryByText('资源 A')).not.toBeInTheDocument()
+    expect(setDefinitionYaml).not.toHaveBeenCalled()
+  })
+})
+
+describe('WorkflowNodeSharedResourceSection python dependencies', () => {
+  beforeEach(() => {
+    api.mockReset()
+    api.mockResolvedValue(resourceResponse('resource-a', '资源 A'))
+  })
+
+  it('reloads dependency fields and saves edits without adding version pins', async () => {
+    const yaml = [
+      'key: demo',
+      'nodes:',
+      '  prepare:',
+      '    type: code',
+      '    shared_resources:',
+      '      - resource_id: resource-a',
+      '        python_dependency:',
+      '          root: python',
+      '          imports: [tiny_lib, tiny_dep]',
+      '',
+    ].join('\n')
+    const setDefinitionYaml = vi.fn()
+    renderSection(setDefinitionYaml, yaml)
+
+    const root = await screen.findByDisplayValue('python')
+    expect(screen.getByDisplayValue('tiny_lib, tiny_dep')).toBeVisible()
+    fireEvent.change(root, { target: { value: 'vendor' } })
+    const nextYaml = setDefinitionYaml.mock.calls[
+      setDefinitionYaml.mock.calls.length - 1
+    ]?.[0] as string
+    expect(nextYaml).toContain('root: vendor')
+    expect(nextYaml).toContain('- tiny_lib')
+    expect(nextYaml).not.toContain('manifest_hash')
+    expect(nextYaml).not.toContain('version:')
+  })
+
+  it('keeps dependency configuration read-only for historical revisions', async () => {
+    const yaml = [
+      'key: demo',
+      'nodes:',
+      '  prepare:',
+      '    type: code',
+      '    shared_resources:',
+      '      - resource_id: resource-a',
+      '        python_dependency:',
+      '          root: python',
+      '          imports: [tiny_lib]',
+      '',
+    ].join('\n')
+    const setDefinitionYaml = vi.fn()
+    renderSection(setDefinitionYaml, yaml, true)
+
+    expect(await screen.findByDisplayValue('python')).toBeDisabled()
+    expect(screen.getByDisplayValue('tiny_lib')).toBeDisabled()
+    expect(
+      screen.getByRole('checkbox', { name: '作为纯 Python 依赖导入' })
+    ).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: '资源 A' })).toBeDisabled()
     expect(setDefinitionYaml).not.toHaveBeenCalled()
   })
 })

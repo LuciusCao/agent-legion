@@ -9,6 +9,8 @@ from collections.abc import Iterable, Mapping
 from pathlib import PurePosixPath
 from typing import Any
 
+from shared.python_dependencies import normalize_shared_resource_entries
+
 SHARED_RESOURCE_CLAIM_FORMAT = "shared-resource-claim-v1"
 _SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
 
@@ -32,9 +34,9 @@ def resource_manifest_hash(files: Iterable[Mapping[str, Any]]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def snapshot_resource_ids(snapshot: Any, node_key: str) -> tuple[str, ...]:
+def _snapshot_declaration(snapshot: Any, node_key: str) -> Any:
     if not snapshot:
-        return ()
+        return []
     if isinstance(snapshot, str):
         try:
             snapshot = json.loads(snapshot)
@@ -45,22 +47,29 @@ def snapshot_resource_ids(snapshot: Any, node_key: str) -> tuple[str, ...]:
     nodes = snapshot.get("nodes")
     node = nodes.get(node_key) if isinstance(nodes, Mapping) else None
     if node is None:
-        return ()
+        return []
     if not isinstance(node, Mapping):
         raise ValueError("shared resource declaration node is invalid")
-    return normalize_resource_ids(node.get("shared_resources"), "workflow snapshot")
+    return node.get("shared_resources")
+
+
+def snapshot_resource_ids(snapshot: Any, node_key: str) -> tuple[str, ...]:
+    ids, _ = normalize_shared_resource_entries(
+        _snapshot_declaration(snapshot, node_key), "workflow snapshot"
+    )
+    return tuple(ids)
+
+
+def snapshot_python_dependencies(snapshot: Any, node_key: str) -> dict[str, dict[str, Any]]:
+    _, dependencies = normalize_shared_resource_entries(
+        _snapshot_declaration(snapshot, node_key), "workflow snapshot"
+    )
+    return dependencies
 
 
 def normalize_resource_ids(value: Any, source: str) -> tuple[str, ...]:
-    if value is None:
-        return ()
-    if not isinstance(value, list | tuple) or any(
-        not isinstance(resource_id, str) or not resource_id for resource_id in value
-    ):
-        raise ValueError(f"{source} shared resource declaration must be a list of stable ids")
-    if len(set(value)) != len(value):
-        raise ValueError(f"{source} shared resource declaration contains duplicate ids")
-    return tuple(value)
+    ids, _ = normalize_shared_resource_entries(value, source)
+    return tuple(ids)
 
 
 def claim_resource_ids(manifest: Mapping[str, Any], job_snapshot: Any) -> tuple[str, ...]:
@@ -75,6 +84,20 @@ def claim_resource_ids(manifest: Mapping[str, Any], job_snapshot: Any) -> tuple[
     if descriptor and not ids:
         raise ValueError("shared resource descriptor has no node declaration")
     return ids
+
+
+def claim_python_dependencies(
+    manifest: Mapping[str, Any], job_snapshot: Any
+) -> dict[str, dict[str, Any]]:
+    node_key = str(manifest.get("node_key") or "")
+    snapshot_dependencies = snapshot_python_dependencies(job_snapshot, node_key)
+    _, manifest_dependencies = normalize_shared_resource_entries(
+        manifest.get("shared_resources"), "code manifest"
+    )
+    if manifest_dependencies and manifest_dependencies != snapshot_dependencies:
+        raise ValueError("python dependency declaration differs from the job snapshot")
+    claim_resource_ids(manifest, job_snapshot)
+    return snapshot_dependencies
 
 
 def validate_resource_path(value: Any) -> str:

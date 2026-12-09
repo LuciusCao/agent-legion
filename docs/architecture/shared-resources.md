@@ -52,7 +52,7 @@ Share 在授权时把当时最高 ready 版本写成目标的初始显式 select
 
 ## Run 版本冻结与 Host 执行（M43）
 
-Host code 节点以 `shared_resources: [<resource_id>, ...]` 声明资源；列表元素只能是稳定 ID，mapping、`version` / `manifest_hash` / `binding_revision`、`latest`、`id@version` 与重复 ID 均在 definition load/publish 前拒绝。非 code 节点不能声明；带资源声明的 workflow 走旧 `/job-batches` 时 fail-closed，必须使用 `/runs`。
+Host code 节点以 `shared_resources: [<resource_id>, ...]` 声明资源。字符串元素是普通数据资源；纯 Python 依赖使用下文的显式 mapping。其他 mapping、`version` / `manifest_hash` / `binding_revision`、`latest`、`id@version` 与重复 ID 均在 definition load/publish 前拒绝。非 code 节点不能声明；带资源声明的 workflow 走旧 `/job-batches` 时 fail-closed，必须使用 `/runs`。
 
 同步与异步 accept 都在同一事务内对 grant 和选中版本取 `FOR KEY SHARE`，读取当时显式 selection 并写入 run 的 `frozen_pins_json.shared_resources`。内部 spec 包含 `node_key → resource_id`、精确 `version_id + manifest_hash + grant_id`、来源与逐文件公开元数据、`binding_revision` 和 canonical `pins_hash`。grant 锁与 selection CAS/revoke 串行，版本锁与逻辑删除串行；异步 feeder 只消费 accept 时写入 `target_spec` 的 pins hash，不重新读取 selection。
 
@@ -62,11 +62,32 @@ Host dispatch 只按 job pin 读取精确版本，revoked grant 或已逻辑删�
 
 run/job 详情的 `shared_resources` 只投影资源名、来源、版本、manifest hash 与文件 path/SHA256/size/content_type；`binding_revision`、pins hash、grant/version 内部行身份与 storage key 不进入 API，主 UI 不暴露去重 revision。
 
+## 纯 Python 依赖资源（#1615）
+
+依赖目录由调用方离线预解包为普通 Shared Resource bundle，资源版本仍由既有逐文件 SHA256/size 与 canonical manifest hash 锁定；平台不解析 requirements、不下载 wheel、不在沙箱执行 pip，也不新增依赖 bundle 或逐 claim 字节通道。code 节点必须在既有声明中显式标记依赖根与允许的顶层 import：
+
+```yaml
+shared_resources:
+  - resource_id: tiny-python-libs
+    python_dependency:
+      root: python
+      imports: [tiny_lib, tiny_dep]  # 直接依赖与受控传递依赖都列出
+  - ordinary-data-resource          # 只读数据，不进入 PYTHONPATH
+```
+
+`root` 是资源内的安全相对目录，`.` 表示资源根；`imports` 只接受去重后的合法顶层 Python 名，同一节点不同资源不能重复声明同一个名字。stdlib、`workspace_libs`、`requests` 以及平台包名（`server` / `shared` / `worker` / `workflow_nodes` / `config`）禁止遮蔽；Host/Worker 实际 import root 中的全部顶层 `.py` 模块、普通包与可作为 namespace package 的目录也逐一纳入保留名，避免入口或平台代码抢占精确 pin。节点加载器与 entrypoint 的运行时保留名（含 `__main__` 与自定义节点注册名）同样禁止声明，child 在执行前复核 `sys.modules`，避免预加载模块命中替代 pin 文件。run accept 会按选中版本的精确文件清单检查每个声明模块存在（`<root>/<name>.py` 或 `<root>/<name>/__init__.py`），并拒绝依赖根下的原生扩展、动态库、可执行文件、wheel 与 `.pyc`；缺文件、后续 descriptor 漂移或缓存毒化都 fail-closed。文件数仍受单版本 1000 个的既有上限约束，不支持大型依赖树、namespace-only 包、原生扩展/wheel ABI、OS/arch 调度、Agent 节点依赖或 `latest`。
+
+声明随 run freeze 的 `python_dependencies` 与精确 manifest hash 一起进入 `pins_hash`，无依赖声明的旧 freeze 保持原形状与 hash。selection 升级/切回只影响新 run；普通 rerun、quality replay 和已撤权的历史 job 继续使用原声明及精确版本。workflow upgrade 对 root/imports 的任何变化同样按 `shared_resource_declaration_changed` 拒绝。
+
+Host/Worker 以「文件集合地址 + 声明 + manifest hash」派生依赖目录缓存地址，普通数据资源沿用原地址。下载、缓存命中和最终目录树都复核逐文件 hash/size 及额外/缺失文件；只有显式依赖根才追加到沙箱只读列表与 PYTHONPATH，顺序在平台 import root 之后、第三方 site-packages 之前，并禁用依赖目录字节码写入。依赖执行另启用 Python safe-path 隔离 job cwd 的导入语义，无依赖节点的既有 cwd/import 行为不变。未声明第三方 import 的本地执行与 Worker eligibility 规则不变；dependency-aware Worker eligibility 的缓存键包含声明和精确 manifest hash。
+
+fleet 的 Host 与所有执行该资源的 Worker 必须使用相同 Python minor 版本及兼容的标准库；部署者需保证预解包源码与该版本兼容。本切片不做 Python 版本、ABI 或 OS/arch 自动调度。
+
 ## Worker 远程执行与 Agent 资源准备（M44）
 
-带资源声明的普通/shard code 节点可远程执行，协议下限为 v7。队列 manifest 只持久化当前节点的稳定资源 ID；没有在线 v7 Worker 时仍回退 Host，纯远程部署保持 pending。claim admission 同时核对 manifest 与 job 冻结快照中的当前节点声明，旧 Worker 得到 `shared_resource_protocol_too_old` 并保持 queued，而不是失败后重试或忽略资源执行；描述符组装在同一声明快照上再次拒绝旧 Worker。混合 workflow 中未声明资源的节点不受该协议门影响。
+带资源声明的普通/shard code 节点可远程执行，普通资源协议下限为 v7，含 `python_dependency` 的节点为 v8。队列 manifest 只持久化当前节点的稳定资源 ID；没有相应在线 Worker 时仍回退 Host，纯远程部署保持 pending。claim admission 同时核对 manifest 与 job 冻结快照中的当前节点声明，旧 Worker 分别得到 `shared_resource_protocol_too_old` / `python_dependency_protocol_too_old` 并保持 queued，而不是失败后重试或忽略资源/PYTHONPATH 语义；描述符组装在同一声明快照上再次拒绝旧 Worker。混合 workflow 中未声明资源或仅声明普通数据资源的节点不受更高协议门影响。
 
-claim 响应只从 `shared_resource_job_pins` 重建当前节点的精确版本，绝不回读 current selection/latest。非空 manifest 声明必须与有效冻结快照中当前节点的资源集合完全相等；快照缺失、空 mapping 或类型无效时不能用 manifest 自称的 ID 降级执行，只有快照自身有声明时才允许 manifest 字段被删除后以快照为准，普通无资源 legacy manifest 不受影响。每个描述符携带 `resource_id / version / manifest_hash` 与逐文件 `path / sha256 / size_bytes / content_type / download_url`；临时 GET 按目标 storage key 现场签发，但 key、grant、selection revision 和内部 version id 不上线，描述符与 URL 只存在于 claim 响应内存。revoke 或逻辑删除版本后，历史 job 仍按原 pin 生成相同描述符。文件集合与 canonical manifest hash 在签发前全部复核，pin 缺失、声明不符、描述符删除或格式降级均 fail-closed。
+claim 响应只从 `shared_resource_job_pins` 重建当前节点的精确版本，绝不回读 current selection/latest。非空 manifest 声明必须与有效冻结快照中当前节点的资源集合完全相等；快照缺失、空 mapping 或类型无效时不能用 manifest 自称的 ID 降级执行，只有快照自身有声明时才允许 manifest 字段被删除后以快照为准，普通无资源 legacy manifest 不受影响。每个描述符携带 `resource_id / version / manifest_hash` 与逐文件 `path / sha256 / size_bytes / content_type / download_url`；依赖 pin 另携带与快照完全一致的 `python_dependency` 声明，但不携带额外依赖字节副本。临时 GET 按目标 storage key 现场签发，但 key、grant、selection revision 和内部 version id 不上线，描述符与 URL 只存在于 claim 响应内存。revoke 或逻辑删除版本后，历史 job 仍按原 pin 生成相同描述符。文件集合、canonical manifest hash 与依赖声明在签发前全部复核，pin 缺失、声明不符、描述符删除或格式降级均 fail-closed。
 
 Worker 在开始下载前验证全部描述符、URL、路径和 manifest hash，再按文件流式物化到与 Host 相同的内容寻址缓存。下载、缓存命中与最终目录树中的每个文件都重新计算 SHA256/size；目录只接受 manifest 精确列出的常规文件，拒绝 symlink、额外/缺失文件和不安全路径。普通 material、bundle 成员及全部资源文件和目录树联合 pin，避免后续文件的 LRU 淘汰破坏本次执行。三个 presigned 下载面共用异常边界，连接打开和流式读取中的 requests/urllib3/OSError 只保留异常类型名并抑制原异常链，traceback、`execution.failed`、rolling log 与结果 `error_message` 均不得携带签名 URL 或凭据。节点 runtime 只得到与 Host 相同的只读资源视图，临时 URL 和描述符不会进入沙箱。
 
@@ -92,3 +113,4 @@ revoke 不修改 selection、版本、对象或既有 job pin，只停止新任�
 - 重复 Share 零复制、目标独立选择、并发 CAS 单一赢家、升级/切回、revoke 新旧 pin 分界、来源删除、selection/job pin 零引用保护与 GC 前缀排除。
 - 对象 I/O 不持数据库事务；发布、选择与删除的状态判定和写操作在同一短事务内完成。M43 的 sync/async accept、升级/切回去重、revoke 后旧 pin、replay、缺失/hash/缓存毒化与 pin 故障回滚由 `tests/services/shared_resources/test_run_freeze.py` 覆盖；声明、脱敏与 SDK 只读视图由 `tests/workflows/test_shared_resource_declarations.py` 覆盖。
 - M44 的真实 pin/selection/revoke claim、同快照旧 Worker 准入由 `tests/services/shared_resources/test_worker_claim.py` 覆盖；描述符删除/降级、对象缺失/hash 错误、文件与目录缓存毒化、Host/Worker 字节一致性由 `tests/workers/test_shared_resource_materialize.py` 覆盖；UTF-8/base64 与三类上限由 `tests/workers/test_shared_resource_prepare.py` 覆盖。`tests/full/test_shared_resource_worker_e2e.py` 走真实 Host dispatch → 旧/新 Worker claim → Worker 子进程 → Agent input artifact 全链路；另以准入、空快照注入、缓存复核和读取前总量预检 mutation 验证测试有效性。R1 增加 `tests/workers/test_download_url_scrubbing.py`，用真实 requests/urllib3 异常验证单 material、bundle、共享资源三条路径及 run/event/rolling-log 边界的签名脱敏，并以 None/空字符串/空 mapping/多节点注入和异常链、ProtocolError、缺失快照 mutation 复验。
+- #1615 的声明 round-trip、保留名/缺文件/原生文件、dependency-aware eligibility 缓存身份由 `tests/workflows/test_python_resource_declarations.py` 覆盖；selection 升级/切回、并发 run、replay、撤权、v7/v8 admission 由 `tests/services/shared_resources/test_python_dependencies.py` 覆盖；普通资源隔离、缓存命中与目录毒化由 `tests/workers/test_python_dependency_materialize.py` 覆盖。`tests/full/test_python_dependency_worker_e2e.py` 以 `tiny_lib → tiny_dep` 的真实 Host/Worker 子进程导入验证 v1/v2、撤权后旧 pin、旧 Worker queued 与缓存命中零重下。

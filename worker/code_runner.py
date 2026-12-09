@@ -43,6 +43,7 @@ from shared.code_sandbox import (
     resolve_sandbox_binary,
 )
 from shared.material_cache import MATERIALS_CACHE_DIRNAME
+from shared.python_dependencies import python_dependency_roots
 from worker._atomic import atomic_write
 from worker.bundle_io import download_input_artifacts, safe_extract_tree
 from worker.execution.exit_watch import wait_for_exit
@@ -340,6 +341,7 @@ def execute_code(
         shared_resources = materialize_claim_shared_resources(
             manifest, execution_dir, materials=materials
         )
+        dependency_roots = python_dependency_roots(shared_resources)
         command = build_sandbox_argv(
             velites,
             job_dir,
@@ -348,6 +350,7 @@ def execute_code(
             sandbox_network=manifest.get("sandbox_network"),
             materials_cache_root=execution_dir.parent / MATERIALS_CACHE_DIRNAME,
             marker=f"agent-legion-{execution_id}",
+            python_dependency_roots=dependency_roots,
         )
         payload = pickle.dumps(
             build_child_payload(
@@ -371,7 +374,7 @@ def execute_code(
                 stdout=log_fd,
                 stderr=subprocess.STDOUT,
                 cwd=str(job_dir),
-                env=child_env(prepared.libs_root),
+                env=child_env(prepared.libs_root, python_dependency_roots=dependency_roots),
                 # velites does not forward signals: the process group is the
                 # kill unit so sandbox-exec grandchildren are not orphaned.
                 start_new_session=True,

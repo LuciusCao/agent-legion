@@ -6,7 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from server.app.agent_broker import code_claim_preparation
 from server.app.workflow_worker import code_claim
+from server.app.workflows.python_dependency_schema import WorkflowPythonDependency
 from server.app.workflows.schema import WorkflowNode
 from worker.code_runner import build_child_payload
 
@@ -28,10 +30,31 @@ class _Vault:
 
 
 def _route(
-    monkeypatch, tmp_path: Path, node: WorkflowNode, shard_runtime, *, shared_capable: bool = True
+    monkeypatch,
+    tmp_path: Path,
+    node: WorkflowNode,
+    shard_runtime,
+    *,
+    shared_capable: bool = True,
+    python_capable: bool = True,
+    eligible: bool = True,
 ):
     enqueued = []
     online_calls = []
+    freeze = {
+        "nodes": {node.key: list(node.shared_resources)},
+        "python_dependencies": {
+            node.key: {
+                item.resource_id: {"root": item.root, "imports": list(item.imports)}
+                for item in node.python_dependencies
+            }
+        },
+        "pins": [
+            {"resource_id": item.resource_id, "manifest_hash": "a" * 64}
+            for item in node.python_dependencies
+        ],
+    }
+    run_row = {"frozen_pins_json": json.dumps({"shared_resources": freeze})}
     dispatch = SimpleNamespace(
         broker=SimpleNamespace(has_active_request=lambda *args, **kwargs: False),
         is_in_flight=lambda job_id, key: False,
@@ -39,7 +62,7 @@ def _route(
             online_calls.append((capability, workspace_id)) or True
         ),
         online_etag_capable_code_worker_available=lambda workspace_id, minimum_protocol: (
-            shared_capable
+            shared_capable if minimum_protocol == 7 else python_capable
         ),
         try_mark_in_flight=lambda job_id, key: True,
         discard_in_flight=lambda job_id, key: None,
@@ -55,12 +78,18 @@ def _route(
             executor_runtime=SimpleNamespace(workflows=SimpleNamespace(custom_nodes_enabled=True)),
         ),
         state=SimpleNamespace(pass_claim_counts={}),
-        job_db=object(),
+        job_db=SimpleNamespace(get_run=lambda run_id: run_row),
     )
     monkeypatch.setattr(code_claim, "etag_gate_blocks_remote_enqueue", lambda *args: False)
     monkeypatch.setattr(code_claim, "cached_run_payload", lambda *args: {})
-    monkeypatch.setattr(code_claim, "resolve_dispatch_node_code", lambda *args: "def run(): pass")
-    monkeypatch.setattr(code_claim, "is_worker_eligible", lambda *args: True)
+    monkeypatch.setattr(
+        code_claim_preparation, "resolve_dispatch_node_code", lambda *args: "def run(): pass"
+    )
+    monkeypatch.setattr(
+        code_claim_preparation,
+        "is_node_worker_eligible",
+        lambda *args, **kwargs: eligible,
+    )
     monkeypatch.setattr(code_claim, "VaultService", _Vault)
     monkeypatch.setattr(code_claim, "inject_connection_config", lambda *args: None)
     handled = code_claim.try_claim_code_worker_node(
@@ -77,12 +106,13 @@ def _route(
     return handled, enqueued, online_calls
 
 
-def _node(*, shared_resources=()) -> WorkflowNode:
+def _node(*, shared_resources=(), python_dependencies=()) -> WorkflowNode:
     return WorkflowNode(
         key="draft",
         label="Draft",
         capability="",
         shared_resources=shared_resources,
+        python_dependencies=python_dependencies,
     )
 
 
@@ -227,3 +257,44 @@ def test_worker_allows_empty_shared_resource_declaration(tmp_path: Path) -> None
     )
     payload = build_child_payload(manifest, "def run(): pass", tmp_path)
     assert "shared_resources" not in payload["runtime"]
+
+
+def _python_node() -> WorkflowNode:
+    dependency = WorkflowPythonDependency(
+        resource_id="resource-1",
+        root="python",
+        imports=("tiny_dep", "tiny_lib"),
+    )
+    return _node(
+        shared_resources=("resource-1",),
+        python_dependencies=(dependency,),
+    )
+
+
+def test_python_dependency_waits_for_a_v8_capable_online_worker(
+    monkeypatch, tmp_path: Path
+) -> None:
+    handled, enqueued, _ = _route(
+        monkeypatch,
+        tmp_path,
+        _python_node(),
+        None,
+        python_capable=False,
+    )
+    assert handled is False and enqueued == []
+
+
+def test_python_dependency_uses_frozen_identity_for_worker_eligibility(
+    monkeypatch, tmp_path: Path
+) -> None:
+    handled, enqueued, _ = _route(monkeypatch, tmp_path, _python_node(), None)
+    assert handled is True and len(enqueued) == 1
+
+    handled, enqueued, _ = _route(
+        monkeypatch,
+        tmp_path,
+        _python_node(),
+        None,
+        eligible=False,
+    )
+    assert handled is False and enqueued == []

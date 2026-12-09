@@ -9,7 +9,7 @@ describe('shared resource workflow and sources', () => {
       'nodes:',
       '  one:',
       '    type: code',
-      '    shared_resources: [resource-1, resource-2]',
+      '    shared_resources: [resource-1, {resource_id: resource-2, python_dependency: {root: python, imports: [tiny_lib]}}]',
       '  two:',
       '    type: code',
       '    shared_resources: [resource-1]',

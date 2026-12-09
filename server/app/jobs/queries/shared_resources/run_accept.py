@@ -12,6 +12,7 @@ from server.app.jobs.queries.run_healing import deterministic_run_id
 from server.app.jobs.queries.studio_agent_run_acceptances import (
     record_studio_agent_run_acceptance_tx,
 )
+from server.app.workflows.python_resource_declarations import declared_python_dependencies
 from server.app.workflows.shared_resources import (
     make_resource_freeze,
     resource_freeze_from_run,
@@ -88,7 +89,11 @@ def resolve_current_resource_pins_tx(
                 ],
             }
         )
-    return make_resource_freeze(declarations, pins)
+    return make_resource_freeze(
+        declarations,
+        pins,
+        python_dependencies=declared_python_dependencies(declarations),
+    )
 
 
 def run_pin_reference_count_tx(conn: Any, version_id: str) -> int:

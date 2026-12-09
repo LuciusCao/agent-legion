@@ -8,6 +8,7 @@ export type {
   WorkflowYamlEdge,
   WorkflowYamlNode,
   WorkflowYamlObject,
+  WorkflowYamlSharedResource,
 } from './workflowStudioYamlDraft.parse'
 export {
   patchWorkflowNodeAcceptedItemTypes,
@@ -16,10 +17,13 @@ export {
   patchWorkflowNodeLabel,
   patchWorkflowNodeOutputs,
   patchWorkflowNodeRequiresLabels,
-  patchWorkflowNodeSharedResources,
   patchWorkflowNodeTerminalOutcome,
   patchWorkflowNodeTools,
 } from './workflowStudioYamlDraft.node'
+export {
+  patchWorkflowNodePythonDependency,
+  patchWorkflowNodeSharedResources,
+} from './workflowStudioYamlDraft.python'
 
 export function patchWorkflowLabel(rawYaml: string, label: string): string {
   const draft = parseWorkflowYaml(rawYaml)

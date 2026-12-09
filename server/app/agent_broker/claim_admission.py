@@ -27,12 +27,12 @@ from typing import TYPE_CHECKING, Any
 from server.app.agent_broker import agent_claim_compatibility
 from server.app.agent_broker.claim_scan import ScanState, WorkerView, labels_satisfy
 from server.app.agent_broker.claim_timeout import decide_claim_timeout
+from server.app.agent_broker.shared_resource_admission import shared_resource_admission_reason
 from server.app.agent_control.registry import CODE_PROTOCOL_VERSION
 from server.app.jobs.queries.material_claim_gate import (
     material_inputs_require_etag_protocol,
 )
-from shared.protocol import MATERIAL_ETAG_PROTOCOL_VERSION, SHARED_RESOURCE_PROTOCOL_VERSION
-from shared.resource_manifest import claim_resource_ids
+from shared.protocol import MATERIAL_ETAG_PROTOCOL_VERSION
 
 if TYPE_CHECKING:
     from server.app.agent_broker.broker import AgentExecutionBroker
@@ -90,15 +90,13 @@ def admit_candidate(
         if view.protocol_version < CODE_PROTOCOL_VERSION:
             state.skip_reasons["protocol_version_too_old"] += 1
             return None
-        try:
-            resource_ids = claim_resource_ids(
-                manifest, selected.get("job_definition_snapshot_json")
-            )
-        except ValueError:
-            state.skip_reasons["shared_resource_declaration_invalid"] += 1
-            return None
-        if resource_ids and view.protocol_version < SHARED_RESOURCE_PROTOCOL_VERSION:
-            state.skip_reasons["shared_resource_protocol_too_old"] += 1
+        resource_reason = shared_resource_admission_reason(
+            manifest,
+            selected.get("job_definition_snapshot_json"),
+            view.protocol_version,
+        )
+        if resource_reason is not None:
+            state.skip_reasons[resource_reason] += 1
             return None
         # #1279 材料 ETag 门禁（协议 v6）：旧 Worker 忽略 claim 描述符的
         # object_etag、对 presigned GET 无条件下载——complete 后同尺寸覆盖
