@@ -61,9 +61,7 @@ export function JobActionBarActions(props: JobActionBarActionsProps) {
       : (!allMatching || allMatchingJobsLoaded) && approvalEligible === 0
         ? '所选任务中没有待审批门，请调整筛选或重新选择。'
         : ''
-  const approvalLabel = approval === 'approve' ? '通过' : '终止'
-  const handleRunTo = (targetKey: string, startKey?: string) =>
-    onRunTo?.(targetKey, startKey)
+  const handleRunTo = onRunTo ?? (() => {})
 
   return (
     <>
@@ -141,8 +139,8 @@ export function JobActionBarActions(props: JobActionBarActionsProps) {
       {onApproval && (
         <ConfirmDialog
           open={approval !== null}
-          title={`确认批量${approvalLabel}`}
-          confirmLabel={`确认${approvalLabel}`}
+          title={approval === 'approve' ? '确认批量通过' : '确认批量终止'}
+          confirmLabel={approval === 'approve' ? '确认通过' : '确认终止'}
           confirmColor={approval === 'reject' ? 'error' : 'primary'}
           busyLabel="提交中..."
           onClose={() => setApproval(null)}
@@ -154,15 +152,17 @@ export function JobActionBarActions(props: JobActionBarActionsProps) {
         >
           <p>
             {allMatching
-              ? `将对符合筛选条件的 ${selectedCount} 项请求批量${approvalLabel}。`
+              ? `将对符合筛选条件的 ${selectedCount} 项请求批量${approval === 'approve' ? '通过' : '终止'}。`
               : `已选择 ${selectedCount} 项，预计执行 ${approvalEligible} 项、跳过 ${Math.max(0, selectedCount - approvalEligible)} 项。`}
             <br />
             {allMatching
               ? allMatchingJobsLoaded
                 ? '筛选命中的任务已全部加载。'
                 : '包含尚未加载的任务，将由服务端按本次选择的筛选条件处理。'
-              : `${approvalLabel}当前待审批门；`}
-            实际执行和跳过数量以提交结果或任务中心为准；需要人工补充输入的审批门会跳过。
+              : `${approval === 'approve' ? '通过' : '终止'}当前待审批门；`}
+            {approval === 'approve'
+              ? '实际执行和跳过数量以提交结果或任务中心为准；需要人工补充输入的审批门会跳过。'
+              : '实际执行和跳过数量以提交结果或任务中心为准；需要人工补充输入的审批门仍可终止，非待审批或状态冲突的任务会逐项跳过。'}
           </p>
         </ConfirmDialog>
       )}
