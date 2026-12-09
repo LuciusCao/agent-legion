@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 from server.app.jobs.job_state_mutations import prepare_replay_copy
 from server.app.services.artifact_store import ArtifactStore
 from server.app.services.job_errors import InvalidOperationError, JobServiceError
+from server.app.services.material_cache import input_document
 from server.app.services.node_config_batch import frozen_node_config, run_frozen_payload
 from server.app.services.node_profile_pins import PIN_KEY as NODE_PROFILES_PIN_KEY
 from server.app.services.quality_replay_profiles import ReplayProfile
@@ -113,11 +114,13 @@ class QualityReplaySetup:
                 **({SKILL_COMMITS_PIN_KEY: skill_commits} if skill_commits else {}),
             },
         )
+        original_input = input_document(job)
         candidate = {
             "entity_id": f"replay-{replay_id}",
             "entity_type": str(job["source_type"] or "question"),
             "title": f"Quality replay of {job['title'] or job['id']}",
             "stem": str(job["stem"] or ""),
+            **({"input": original_input} if original_input else {}),
         }
         try:
             # create_jobs_bulk returns job ids (#467 A3); the copy job's row

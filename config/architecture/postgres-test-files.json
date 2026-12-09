@@ -105,6 +105,7 @@
     "tests/executors/test_executor_recovery.py",
     "tests/executors/test_leases.py",
     "tests/full/test_agent_material_input_e2e.py",
+    "tests/full/test_agent_material_replay_e2e.py",
     "tests/full/test_agent_node_self_contained_e2e.py",
     "tests/full/test_agent_worker_control_plane.py",
     "tests/full/test_executor_cancellation_recovery.py",

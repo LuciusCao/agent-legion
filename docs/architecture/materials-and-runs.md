@@ -160,6 +160,8 @@ edges: [{from: _start, to: review}]
 
 该声明必须位于直接连接 start 的 `type: agent` 节点，start 必须接受 `material`；Pi、下游 Agent、ref/bundle、
 多 material 和 Shared Resource 直读均不在本特性内。`inputs` 与后续 Agent 的 `input_artifacts` 语义不变。
+quality replay 的 copy job 原样携带完整 input document，不退化为 legacy ref。生产 sharded/flat job_dir 均不改变
+Host 缓存根：恒为 `settings.data_dir/materials_cache`，Agent 与 code 物化共用命中。
 revision/job snapshot 冻结声明；dispatch 在 Host 物化并复核字节，把 `material_id`、filename、content type、
 size、上传代次和实际 SHA-256 冻结为 `material_input`。无历史 `content_hash` 的行由首次已验证下载写入
 SHA-256 marker，后续 Host 命中必须按 marker 复核；marker 缺失时重新经 ETag/尺寸验证源对象，已有 marker
