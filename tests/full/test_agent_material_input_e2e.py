@@ -19,10 +19,14 @@ from server.app.agent_broker import AgentExecutionBroker
 from server.app.agent_broker.artifact_object_block import inject_artifact_object_block
 from server.app.agent_broker.dispatch import AgentDispatchService
 from server.app.agent_control.registry import AgentWorkerRegistry
+from server.app.executors.leases import ExecutorLeaseRepository
+from server.app.executors.models import ExecutionResult
 from server.app.jobs.storage_layout import job_storage_dir
 from server.app.services.agent_node_profile_types import PROFILE_SOURCE_NODE
 from server.app.services.artifact_store import ArtifactStore
+from server.app.services.job_artifact_mutation import JobArtifactMutationService
 from server.app.services.job_artifact_objects import JobArtifactObjectStore
+from server.app.services.job_rerun import JobRerunService
 from server.app.services.job_workflow_upgrade_diff import compute_inherit_reset_nodes
 from server.app.services.material_cache import material_runtime_block
 from server.app.settings import Settings
@@ -158,7 +162,13 @@ def _insert(job_db, job_id: str) -> None:
         )
 
 
-def _enqueue(service: AgentDispatchService, job_db, job_id: str, settings: Settings) -> None:
+def _enqueue(
+    service: AgentDispatchService,
+    job_db,
+    job_id: str,
+    settings: Settings,
+    execution_generation: int = 0,
+) -> None:
     with job_db.connect() as conn:
         row = conn.execute("select * from jobs where id=%s", (job_id,)).fetchone()
     job_dir = job_storage_dir(settings.jobs_dir, WORKSPACE_ID, job_id)
@@ -182,9 +192,45 @@ def _enqueue(service: AgentDispatchService, job_db, job_id: str, settings: Setti
         (),
         "material-reviewer",
         WORKSPACE_ID,
+        execution_generation=execution_generation,
         profile_source=PROFILE_SOURCE_NODE,
     )
     assert claimed is True and failures == []
+
+
+def _complete_and_rerun(
+    rerun_service: JobRerunService,
+    broker: AgentExecutionBroker,
+    job_db,
+    claim: Any,
+    original_row: dict[str, Any],
+    expected_generation: int,
+) -> None:
+    job_id = str(original_row["id"])
+    assert broker.release_slot(claim.execution_id, "worker-v9", claim.lease_id)
+    assert rerun_service.lease_repo.finish(
+        claim.lease_id, ExecutionResult(status="completed", exit_code=0)
+    )
+    assert (
+        broker.mark_done(
+            claim.execution_id,
+            "worker-v9",
+            claim.lease_id,
+            {"status": "completed"},
+        )
+        == claim.lease_id
+    )
+
+    result = rerun_service.rerun(WORKSPACE_ID, job_id, "review")
+    assert result["status"] == "succeeded"
+    with job_db.connect() as conn:
+        row = dict(conn.execute("select * from jobs where id=%s", (job_id,)).fetchone())
+    assert row["execution_generation"] == expected_generation
+    assert row["input_json"] == original_row["input_json"]
+    assert (
+        row["workflow_definition_snapshot_json"]
+        == original_row["workflow_definition_snapshot_json"]
+    )
 
 
 def _claim_and_prepare(
@@ -264,7 +310,7 @@ def _run_velites(binary: Path, prepared: Any, execution_dir: Path, tmp_path: Pat
     return proc, material_path
 
 
-def test_host_worker_cache_identity_mixed_version_and_poison_e2e(
+def test_host_worker_rerun_cache_identity_mixed_version_and_poison_e2e(
     tmp_path: Path, job_db, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     binary = _velites_binary()
@@ -299,6 +345,12 @@ def test_host_worker_cache_identity_mixed_version_and_poison_e2e(
     service.artifact_store.material_storage = storage
     service.enqueue_pool = SimpleNamespace(submit=lambda fn: (fn(), True)[1])
     objects = JobArtifactObjectStore(TEST_DATABASE_URL, storage)
+    rerun_service = JobRerunService(
+        job_db,
+        ExecutorLeaseRepository(job_db, data_dir=settings.data_dir),
+        settings,
+        JobArtifactMutationService(settings.jobs_dir),
+    )
 
     downloads: list[dict[str, str]] = []
 
@@ -336,6 +388,11 @@ def test_host_worker_cache_identity_mixed_version_and_poison_e2e(
     assert host_cache.is_file(), "Host must use the instance cache even for sharded job dirs"
     with job_db.connect() as conn:
         original_row = dict(conn.execute("select * from jobs where id='job-e2e-1'").fetchone())
+    original_definition = definition_from_job_snapshot(original_row)
+    assert original_definition is not None
+    assert (
+        compute_inherit_reset_nodes(original_definition, None, original_definition, None) == set()
+    ), "unchanged material declarations must be inherited, not reset"
     code_block = material_runtime_block(
         job_db.dsn_identity,
         settings.data_dir / MATERIALS_CACHE_DIRNAME,
@@ -364,31 +421,36 @@ def test_host_worker_cache_identity_mixed_version_and_poison_e2e(
     assert downloads[0]["if_match"] == etag_of(PAYLOAD)
     assert claim1.manifest["material_input"] == frozen["material_input"]
 
-    _insert(job_db, "job-e2e-2")
+    _complete_and_rerun(rerun_service, broker, job_db, claim1, original_row, 1)
+    _enqueue(service, job_db, "job-e2e-1", settings, execution_generation=1)
     with job_db.connect() as conn:
-        old_definition = definition_from_job_snapshot(
-            dict(conn.execute("select * from jobs where id='job-e2e-1'").fetchone())
+        rerun_frozen = json.loads(
+            conn.execute(
+                "select manifest_json from agent_execution_requests"
+                " where job_id='job-e2e-1' and execution_generation=1"
+            ).fetchone()["manifest_json"]
         )
-        new_definition = definition_from_job_snapshot(
-            dict(conn.execute("select * from jobs where id='job-e2e-2'").fetchone())
-        )
-    assert old_definition is not None and new_definition is not None
-    assert compute_inherit_reset_nodes(old_definition, None, new_definition, None) == set(), (
-        "unchanged material declarations must be inherited, not reset"
-    )
-    _enqueue(service, job_db, "job-e2e-2", settings)
-    assert storage.opened == 1, "the second Host dispatch must reuse its cache"
-    _, prepared2, exec2 = _claim_and_prepare(broker, objects, tmp_path, "exec-e2e-2")
+    assert rerun_frozen["material_input"] == frozen["material_input"]
+    assert rerun_frozen["material_input"]["material_id"] == "mat-e2e"
+    assert rerun_frozen["material_input"]["sha256"] == HASH
+    assert rerun_frozen["material_input"]["size_bytes"] == len(PAYLOAD)
+    assert storage.opened == 1, "the rerun Host dispatch must reuse its cache"
+    claim2, prepared2, exec2 = _claim_and_prepare(broker, objects, tmp_path, "exec-e2e-2")
+    assert claim2.manifest["material_input"] == frozen["material_input"]
     proc2, worker_path2 = _run_velites(binary, prepared2, exec2, tmp_path)
     assert proc2.returncode == 0, proc2.stderr[-1000:] + proc2.stdout[-1000:]
+    assert PAYLOAD.decode() in proc2.stdout, "the rerun must really read the material"
+    assert (exec2 / "job" / "answer.json").read_text() == '{"ok":true}'
     assert worker_path2 == worker_path1
-    assert len(downloads) == 1, "the second Worker execution must reuse its cache"
+    assert len(downloads) == 1, "the rerun Worker execution must reuse its cache"
 
-    _insert(job_db, "job-e2e-3")
-    _enqueue(service, job_db, "job-e2e-3", settings)
-    _, prepared3, exec3 = _claim_and_prepare(broker, objects, tmp_path, "exec-e2e-3")
+    _complete_and_rerun(rerun_service, broker, job_db, claim2, original_row, 2)
+    _enqueue(service, job_db, "job-e2e-1", settings, execution_generation=2)
+    claim3, prepared3, exec3 = _claim_and_prepare(broker, objects, tmp_path, "exec-e2e-3")
+    assert claim3.manifest["material_input"] == frozen["material_input"]
     worker_path1.write_bytes(b"x" * len(PAYLOAD))
     proc3, _ = _run_velites(binary, prepared3, exec3, tmp_path)
     assert proc3.returncode != 0, "a poisoned cache hit must fail before the Agent loop"
     assert "SHA-256" in proc3.stderr
+    assert "agent_start" not in proc3.stdout
     assert len(downloads) == 1, "fail-closed verification must not hide poison by redownloading"

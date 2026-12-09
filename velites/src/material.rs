@@ -12,9 +12,9 @@ pub struct MaterialInput {
     pub path: PathBuf,
 }
 
-/// Keep the declared file out of every writable root. A material below the
-/// system temp dir drops that broad scratch grant for this run; job/session
-/// roots may not contain the cache file at all.
+/// A material below the system temp dir drops that broad scratch grant for
+/// this run. Job/session overlap is rejected for every tool combination by
+/// [`MaterialInput::from_cli`], independently of Bash sandbox construction.
 pub fn read_only_root(path: &Path, read_write: &mut Vec<PathBuf>) -> anyhow::Result<PathBuf> {
     let canonical = path
         .canonicalize()
@@ -25,17 +25,33 @@ pub fn read_only_root(path: &Path, read_write: &mut Vec<PathBuf>) -> anyhow::Res
             read_write.retain(|root| root != &temporary);
         }
     }
-    if read_write.iter().any(|root| canonical.starts_with(root)) {
-        return Err(anyhow!(
-            "declared material `{}` is inside a read-write job/session root",
-            canonical.display()
-        ));
-    }
     Ok(canonical)
 }
 
+fn reject_job_session_overlap(
+    path: &Path,
+    cwd: &Path,
+    session_dir: Option<&Path>,
+) -> anyhow::Result<()> {
+    for root in [Some(cwd), session_dir].into_iter().flatten() {
+        let root = root.canonicalize().with_context(|| {
+            format!(
+                "failed to canonicalize job/session root `{}`",
+                root.display()
+            )
+        })?;
+        if path.starts_with(&root) {
+            return Err(anyhow!(
+                "declared material `{}` is inside a read-write job/session root",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl MaterialInput {
-    pub fn from_cli(cli: &Cli) -> anyhow::Result<Option<Self>> {
+    pub fn from_cli(cli: &Cli, cwd: &Path) -> anyhow::Result<Option<Self>> {
         let any = cli.material.is_some()
             || cli.material_id.is_some()
             || cli.material_sha256.is_some()
@@ -63,7 +79,9 @@ impl MaterialInput {
         let expected_size = cli
             .material_size_bytes
             .ok_or_else(|| anyhow!("--material requires --material-size-bytes"))?;
-        Self::load(path, id, expected_hash, expected_size).map(Some)
+        let material = Self::load(path, id, expected_hash, expected_size)?;
+        reject_job_session_overlap(&material.path, cwd, cli.session_dir.as_deref())?;
+        Ok(Some(material))
     }
 
     pub fn load(

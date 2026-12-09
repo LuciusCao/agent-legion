@@ -54,8 +54,6 @@ pub async fn run(cli: Cli) -> anyhow::Result<u8> {
         }
     }
 
-    let material_input = material::MaterialInput::from_cli(&cli)?;
-
     // Explicit context assembly: --system-prompt + --skill SKILL.md files.
     // Nothing else is ever read into the context (zero auto-discovery).
     let mut system_parts = Vec::new();
@@ -73,6 +71,7 @@ pub async fn run(cli: Cli) -> anyhow::Result<u8> {
         Some(dir) => Some(session::SessionLog::open(dir)?),
         None => None,
     };
+    let material_input = material::MaterialInput::from_cli(&cli, &cwd)?;
 
     // Extra read-only roots for the read tool (design §5): the --skill dirs
     // and the session dir — the same locations the OS sandbox allows reads
