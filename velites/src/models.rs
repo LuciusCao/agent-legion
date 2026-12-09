@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, Context};
 use serde::{Deserialize, Serialize};
 
+mod config;
 mod output_tokens;
+pub use config::{ModelCapability, ModelConfig, ModelEntry};
 pub use output_tokens::OutputTokensParam;
 
 pub const ENV_MODELS_PATH: &str = "VELITES_MODELS_PATH";
@@ -37,38 +39,6 @@ pub struct ProviderConfig {
     #[serde(default = "default_anthropic_version")]
     pub anthropic_version: String,
     pub models: Vec<ModelEntry>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-pub enum ModelEntry {
-    Id(String),
-    Config(ModelConfig),
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ModelConfig {
-    pub id: String,
-    pub max_output_tokens: Option<u64>,
-    #[serde(default)]
-    pub thinking_budgets: BTreeMap<String, u64>,
-    /// Request-body field carrying the per-call output cap on the
-    /// `openai-completions` dialect (#1093). Absent → `max_tokens`.
-    #[serde(default)]
-    pub output_tokens_param: OutputTokensParam,
-}
-
-impl ModelEntry {
-    fn config(&self) -> ModelConfig {
-        match self {
-            Self::Id(id) => ModelConfig {
-                id: id.clone(),
-                ..ModelConfig::default()
-            },
-            Self::Config(config) => config.clone(),
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -269,7 +239,7 @@ mod tests {
                   "apiKey": "literal-test-key",
                   "models": [
                     "claude-haiku",
-                    {"id":"claude-sonnet","maxOutputTokens":8192,"thinkingBudgets":{"high":4096}}
+                    {"id":"claude-sonnet","maxOutputTokens":8192,"thinkingBudgets":{"high":4096},"capabilities":["image-input"]}
                   ]
                 }
               }
@@ -297,6 +267,11 @@ mod tests {
         let resolved = resolve(&file, "anthropic", "claude-sonnet").unwrap();
         assert_eq!(resolved.api, ApiKind::AnthropicMessages);
         assert_eq!(resolved.model.max_output_tokens, Some(8192));
+        assert!(resolved.model.supports_image_input());
+        assert!(!resolve(&file, "anthropic", "claude-haiku")
+            .unwrap()
+            .model
+            .supports_image_input());
     }
 
     #[test]

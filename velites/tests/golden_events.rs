@@ -209,6 +209,69 @@ fn golden_event_sequence_with_tool_round() {
 }
 
 #[test]
+fn golden_image_tool_result_projects_metadata_without_delta_or_base64() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    write(&cwd.join("prompt.md"), "Inspect the contact sheet.");
+    let image = image::RgbImage::from_pixel(2, 2, image::Rgb([200, 20, 30]));
+    let mut encoded = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(image)
+        .write_to(&mut encoded, image::ImageFormat::Png)
+        .unwrap();
+    std::fs::write(cwd.join("contact.png"), encoded.into_inner()).unwrap();
+    write(
+        &cwd.join("fixture.json"),
+        r#"{"responses":[
+          {"content":[{"type":"toolCall","name":"read_media","arguments":{"path":"contact.png"}}]},
+          {"content":[{"type":"text","text":"insufficient evidence"}],"stopReason":"stop"}
+        ]}"#,
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_velites"))
+        .args([
+            "--mode",
+            "json",
+            "--provider",
+            "stub",
+            "--stub-fixture",
+            "fixture.json",
+            "--session-dir",
+            "session",
+            "--tools",
+            "read_media",
+            "--no-sandbox",
+            "@prompt.md",
+        ])
+        .current_dir(cwd)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let events = parse_events(&output.stdout);
+    let tool_end = events
+        .iter()
+        .find(|event| event["type"] == "tool_execution_end")
+        .unwrap();
+    let image = &tool_end["result"]["content"][1];
+    assert_eq!(image["type"], "image");
+    assert_eq!(image["mediaType"], "image/png");
+    assert_eq!(image["path"], "contact.png");
+    assert!(image["byteSize"].as_u64().unwrap() > 0);
+    assert_eq!(image["sha256"].as_str().unwrap().len(), 64);
+    assert!(image.get("data").is_none());
+    assert!(image.get("bytes").is_none());
+    let raw = String::from_utf8_lossy(&output.stdout);
+    assert!(!raw.contains("base64"));
+    assert!(!raw.contains("message_update"));
+    assert!(!raw.contains("tool_execution_update"));
+    let session = std::fs::read_to_string(cwd.join("session/session.jsonl")).unwrap();
+    assert!(session.contains("\"type\":\"image\""));
+    assert!(!session.contains("base64"));
+}
+
+#[test]
 fn model_error_still_exits_zero() {
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path();

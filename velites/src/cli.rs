@@ -35,9 +35,10 @@ pub struct Cli {
     #[arg(long)]
     pub skill: Vec<PathBuf>,
 
-    /// Enabled tools: comma-separated subset of read,write,bash,uuid,json,validate.
-    /// The default stays the core triple; `uuid` (#442) and `validate` (#443)
-    /// are opt-in via the workflow's tool selection.
+    /// Enabled tools: comma-separated subset of read,write,bash,uuid,json,read_media,validate.
+    /// The default stays the core triple; utility and media tools are opt-in
+    /// via the workflow's tool selection (`validate` remains forced when its
+    /// output-contract activation condition holds).
     #[arg(long, value_delimiter = ',', default_value = "read,write,bash")]
     pub tools: Vec<String>,
 

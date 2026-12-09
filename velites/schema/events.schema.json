@@ -209,7 +209,7 @@
       ]
     },
     "ContentBlock": {
-      "description": "Content block of a message (pi-compatible shapes).",
+      "description": "Content block of a message. Image blocks expose bounded metadata only;\ntheir private bytes remain available to the in-process provider adapters.",
       "oneOf": [
         {
           "type": "object",
@@ -264,6 +264,37 @@
             "type",
             "name",
             "arguments"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "byteSize": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "mediaType": {
+              "type": "string"
+            },
+            "path": {
+              "description": "Relative to the working directory or the matched read-only root.",
+              "type": "string"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "image"
+            }
+          },
+          "required": [
+            "type",
+            "mediaType",
+            "byteSize",
+            "sha256",
+            "path"
           ]
         }
       ]

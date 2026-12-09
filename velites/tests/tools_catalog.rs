@@ -51,7 +51,18 @@ fn tools_list_json_emits_the_catalog() {
     assert!(value["version"].is_string());
     let tools = value["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["read", "write", "bash", "uuid", "json", "validate"]);
+    assert_eq!(
+        names,
+        [
+            "read",
+            "write",
+            "bash",
+            "uuid",
+            "json",
+            "read_media",
+            "validate"
+        ]
+    );
     for tool in tools {
         assert!(tool["description"].is_string());
         assert!(tool["parameters"].is_object());
