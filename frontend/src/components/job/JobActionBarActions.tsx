@@ -4,7 +4,6 @@ import type { JobActionBarProps } from './JobActionBar'
 import { JobRerunDialog } from '../JobRerunDialog'
 import { JobRunToDialog } from './JobRunToDialog'
 import { JobAllMatchingRerunDialog } from './JobAllMatchingRerunDialog'
-import { JobAllMatchingUpgradeDialog } from './JobAllMatchingUpgradeDialog'
 import {
   JobActionBarBatchButtons,
   JobRunToAction,
@@ -47,7 +46,6 @@ export function JobActionBarActions(props: JobActionBarActionsProps) {
   } = props
   const [rerunOpen, setRerunOpen] = useState(false)
   const [runToOpen, setRunToOpen] = useState(false)
-  const [upgradeOpen, setUpgradeOpen] = useState(false)
   const [approval, setApproval] = useState<ApprovalBatchKind | null>(null)
   const allMatching = allMatchingCount != null
   const disabled = allMatching
@@ -55,6 +53,15 @@ export function JobActionBarActions(props: JobActionBarActionsProps) {
     : computeActionDisabled(jobs, loading)
   const approvalEligible = jobs.filter(canApproveJob).length
   const selectedCount = props.selectedCount ?? jobs.length
+  const allMatchingJobsLoaded = allMatching && jobs.length === selectedCount
+  const approvalDisabledReason = loading
+    ? '批量操作进行中，请等待完成后再试。'
+    : selectedCount === 0
+      ? '尚未选择任务，请先选择要审批的任务。'
+      : (!allMatching || allMatchingJobsLoaded) && approvalEligible === 0
+        ? '所选任务中没有待审批门，请调整筛选或重新选择。'
+        : ''
+  const approvalLabel = approval === 'approve' ? '通过' : '终止'
   const handleRunTo = (targetKey: string, startKey?: string) =>
     onRunTo?.(targetKey, startKey)
 
@@ -63,7 +70,7 @@ export function JobActionBarActions(props: JobActionBarActionsProps) {
       <div className={styles.actions}>
         {isBatch && onApproval && (
           <JobBatchApprovalButtons
-            disabled={loading || allMatching || approvalEligible === 0}
+            reason={approvalDisabledReason}
             onOpenApproval={setApproval}
           />
         )}
@@ -74,7 +81,6 @@ export function JobActionBarActions(props: JobActionBarActionsProps) {
             jobs={jobs}
             itemLabel={itemLabel}
             loading={loading}
-            onOpenUpgrade={() => setUpgradeOpen(true)}
             onUpgradeWorkflow={onUpgradeWorkflow}
             onPause={onPause}
             onResume={onResume}
@@ -135,8 +141,8 @@ export function JobActionBarActions(props: JobActionBarActionsProps) {
       {onApproval && (
         <ConfirmDialog
           open={approval !== null}
-          title={approval === 'approve' ? '确认批量通过' : '确认批量终止'}
-          confirmLabel={approval === 'approve' ? '确认通过' : '确认终止'}
+          title={`确认批量${approvalLabel}`}
+          confirmLabel={`确认${approvalLabel}`}
           confirmColor={approval === 'reject' ? 'error' : 'primary'}
           busyLabel="提交中..."
           onClose={() => setApproval(null)}
@@ -147,11 +153,16 @@ export function JobActionBarActions(props: JobActionBarActionsProps) {
           }}
         >
           <p>
-            已选择 {selectedCount} 项，预计执行 {approvalEligible} 项、跳过{' '}
-            {Math.max(0, selectedCount - approvalEligible)} 项。
+            {allMatching
+              ? `将对符合筛选条件的 ${selectedCount} 项请求批量${approvalLabel}。`
+              : `已选择 ${selectedCount} 项，预计执行 ${approvalEligible} 项、跳过 ${Math.max(0, selectedCount - approvalEligible)} 项。`}
             <br />
-            {approval === 'approve' ? '通过' : '终止'}
-            当前待审批门；实际结果以提交结果或任务中心为准。
+            {allMatching
+              ? allMatchingJobsLoaded
+                ? '筛选命中的任务已全部加载。'
+                : '包含尚未加载的任务，将由服务端按本次选择的筛选条件处理。'
+              : `${approvalLabel}当前待审批门；`}
+            实际执行和跳过数量以提交结果或任务中心为准；需要人工补充输入的审批门会跳过。
           </p>
         </ConfirmDialog>
       )}
@@ -189,14 +200,6 @@ export function JobActionBarActions(props: JobActionBarActionsProps) {
         onClose={() => setRunToOpen(false)}
         onConfirm={handleRunTo}
       />
-      {allMatching && (
-        <JobAllMatchingUpgradeDialog
-          open={upgradeOpen}
-          count={allMatchingCount ?? 0}
-          onClose={() => setUpgradeOpen(false)}
-          onConfirm={(mode) => onUpgradeWorkflow?.(undefined, mode)}
-        />
-      )}
     </>
   )
 }
