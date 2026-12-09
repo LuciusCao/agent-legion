@@ -117,7 +117,10 @@ def test_python_declaration_round_trip_preserves_data_entries_and_has_no_version
     assert "version" not in response and "manifest_hash" not in response
 
 
-@pytest.mark.parametrize("name", ["json", "workspace_libs", "requests", "server", "shared"])
+@pytest.mark.parametrize(
+    "name",
+    ["json", "workspace_libs", "requests", "server", "shared", "__main__", "_code_node_custom"],
+)
 def test_reserved_top_level_imports_are_rejected(name: str) -> None:
     with pytest.raises(WorkflowDefinitionError, match="shadows reserved"):
         _definition(
@@ -292,7 +295,7 @@ def test_import_root_collision_guard_mutation_check(
     import shared.python_dependencies as dependency_module
 
     monkeypatch.setattr(dependency_module, "import_root_module_names", lambda _root: frozenset())
-    monkeypatch.setattr(dependency_module, "_WORKER_BUNDLE_MODULES", frozenset())
+    monkeypatch.setattr(dependency_module, "execution_entrypoint_module_names", lambda: frozenset())
     normalized = validate_python_dependency_files(
         dependency, files, "collision", import_roots=(tmp_path,)
     )

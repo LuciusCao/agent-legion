@@ -12,10 +12,14 @@ from __future__ import annotations
 import importlib.util
 import sys
 
+CUSTOM_NODE_MODULE_NAME = "_code_node_custom"
 
-def _load_run_from_source(source: str):
+
+def _load_run_from_source(source: str, *, reserved_imports=()):
     """Build a module from node code text and return its ``run`` callable."""
-    spec = importlib.util.spec_from_loader("_code_node_custom", loader=None)
+    if CUSTOM_NODE_MODULE_NAME in reserved_imports:
+        raise ValueError("python dependency import collides with the code node loader")
+    spec = importlib.util.spec_from_loader(CUSTOM_NODE_MODULE_NAME, loader=None)
     if spec is None:
         raise ValueError("Cannot build module spec for custom node code")
     module = importlib.util.module_from_spec(spec)

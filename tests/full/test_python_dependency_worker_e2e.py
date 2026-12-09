@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import shutil
@@ -43,12 +44,32 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 class _WorkerClient:
-    def __init__(self, bundle: Path):
+    def __init__(self, bundle: Path, artifacts: dict[str, bytes] | None = None):
         self.bundle = bundle
+        self.artifacts = artifacts or {}
 
     def download(self, url: str, destination: Path) -> None:
         destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(self.bundle.read_bytes())
+        if url.startswith("/api/artifacts/"):
+            destination.write_bytes(self.artifacts[url.rsplit("/", 1)[-1]])
+        else:
+            destination.write_bytes(self.bundle.read_bytes())
+
+
+def _collision_artifacts() -> dict[str, bytes]:
+    return {
+        "tiny_lib.py": (
+            b"def answer():\n    return 0\n\n\ndef module_path():\n    return __file__\n"
+        ),
+        "tiny_dep/__init__.py": b"VALUE = 0\n",
+    }
+
+
+def _write_job_collisions(job_dir: Path) -> None:
+    for name, payload in _collision_artifacts().items():
+        target = job_dir / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(payload)
 
 
 def _fake_velites(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -99,9 +120,12 @@ def _dependency_root(job_db, job, cache_root: Path) -> Path:
 
 
 def _assert_result(job_dir: Path, expected_answer: str, dependency_root: Path) -> None:
-    answer, module_path = (job_dir / "result.txt").read_text(encoding="utf-8").splitlines()
+    answer, module_path, transitive_path = (
+        (job_dir / "result.txt").read_text(encoding="utf-8").splitlines()
+    )
     assert answer == expected_answer
     assert Path(module_path) == dependency_root / "tiny_lib" / "__init__.py"
+    assert Path(transitive_path) == dependency_root / "tiny_dep.py"
 
 
 def _run_host(
@@ -112,6 +136,7 @@ def _run_host(
     expected_answer: str,
     dependency_root: Path,
 ) -> None:
+    _write_job_collisions(job_dir)
     result = executor.execute(_context(job, job_dir, log_path))
     assert result.status == "completed", result.error_message
     _assert_result(job_dir, expected_answer, dependency_root)
@@ -239,10 +264,18 @@ def test_host_and_worker_execute_real_transitive_imports_with_exact_versions_and
     monkeypatch.setattr("worker.material_fetch._open_download", open_download)
     monkeypatch.setattr("worker.resource_fetch._open_download", open_download)
     bundle = tmp_path / "bundles" / claim["manifest"]["bundle_name"]
+    collision_payloads = _collision_artifacts()
+    artifacts = {
+        hashlib.sha256(payload).hexdigest(): payload for payload in collision_payloads.values()
+    }
+    claim["manifest"]["input_artifacts"] = {
+        name: f"sha256:{hashlib.sha256(payload).hexdigest()}"
+        for name, payload in collision_payloads.items()
+    }
 
     def run_worker(dirname: str):
         return execute_code(
-            _WorkerClient(bundle),
+            _WorkerClient(bundle, artifacts),
             claim,
             tmp_path / "worker-root" / dirname,
             {"node_key": "prepare"},

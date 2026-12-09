@@ -2,7 +2,20 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+from shared.code_contract import CODE_BUNDLE_LIBS_DIR, CODE_BUNDLE_NODE_FILE
+
+
+def execution_entrypoint_module_names() -> frozenset[str]:
+    return frozenset(
+        {
+            PurePosixPath(CODE_BUNDLE_LIBS_DIR).parts[0],
+            PurePosixPath(CODE_BUNDLE_NODE_FILE).stem,
+            "__main__",
+            "_code_node_custom",
+        }
+    )
 
 
 def import_root_module_names(import_root: Path) -> frozenset[str]:

@@ -39,6 +39,25 @@ from workspace_libs.code_loader import _load_run_from_source
 logger = logging.getLogger(__name__)
 
 
+def _dependency_imports(resources) -> frozenset[str]:
+    if not isinstance(resources, dict):
+        return frozenset()
+    names: set[str] = set()
+    for resource in resources.values():
+        if not isinstance(resource, dict):
+            continue
+        dependency = resource.get("python_dependency")
+        if isinstance(dependency, dict):
+            names.update(name for name in dependency.get("imports", []) if isinstance(name, str))
+    return frozenset(names)
+
+
+def _assert_dependencies_not_preloaded(names: frozenset[str]) -> None:
+    for name in names:
+        if name in sys.modules:
+            raise ValueError(f"python dependency import is already loaded: {name}")
+
+
 def main() -> int:
     # argv[2]（存在时）是 build_sandbox_argv 注入的 reaper 身份标记
     # （agent-legion-<execution_id>）：挂在命令行上是为了 ps 能看到它、
@@ -59,7 +78,9 @@ def main() -> int:
     runtime["cancellation"] = token
     prefix = f"[code:{runtime.get('node_key', '')}]"
     try:
-        run = _load_run_from_source(payload["code"])
+        dependency_imports = _dependency_imports(runtime.get("shared_resources"))
+        _assert_dependencies_not_preloaded(dependency_imports)
+        run = _load_run_from_source(payload["code"], reserved_imports=dependency_imports)
         logger.info(
             "%s start capability=%s custom (sandboxed)", prefix, runtime.get("capability", "")
         )

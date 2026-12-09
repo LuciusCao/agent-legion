@@ -136,6 +136,7 @@ def child_env(
     env["PYTHONPATH"] = os.pathsep.join(python_paths)
     if python_dependency_roots:
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONSAFEPATH"] = "1"
     return env
 
 

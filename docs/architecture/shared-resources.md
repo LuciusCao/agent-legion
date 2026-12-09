@@ -75,11 +75,11 @@ shared_resources:
   - ordinary-data-resource          # 只读数据，不进入 PYTHONPATH
 ```
 
-`root` 是资源内的安全相对目录，`.` 表示资源根；`imports` 只接受去重后的合法顶层 Python 名，同一节点不同资源不能重复声明同一个名字。stdlib、`workspace_libs`、`requests` 以及平台包名（`server` / `shared` / `worker` / `workflow_nodes` / `config`）禁止遮蔽；Host/Worker 实际 import root 中的全部顶层 `.py` 模块、普通包与可作为 namespace package 的目录也逐一纳入保留名，避免入口或平台代码抢占精确 pin。run accept 会按选中版本的精确文件清单检查每个声明模块存在（`<root>/<name>.py` 或 `<root>/<name>/__init__.py`），并拒绝依赖根下的原生扩展、动态库、可执行文件、wheel 与 `.pyc`；缺文件、后续 descriptor 漂移或缓存毒化都 fail-closed。文件数仍受单版本 1000 个的既有上限约束，不支持大型依赖树、namespace-only 包、原生扩展/wheel ABI、OS/arch 调度、Agent 节点依赖或 `latest`。
+`root` 是资源内的安全相对目录，`.` 表示资源根；`imports` 只接受去重后的合法顶层 Python 名，同一节点不同资源不能重复声明同一个名字。stdlib、`workspace_libs`、`requests` 以及平台包名（`server` / `shared` / `worker` / `workflow_nodes` / `config`）禁止遮蔽；Host/Worker 实际 import root 中的全部顶层 `.py` 模块、普通包与可作为 namespace package 的目录也逐一纳入保留名，避免入口或平台代码抢占精确 pin。节点加载器与 entrypoint 的运行时保留名（含 `__main__` 与自定义节点注册名）同样禁止声明，child 在执行前复核 `sys.modules`，避免预加载模块命中替代 pin 文件。run accept 会按选中版本的精确文件清单检查每个声明模块存在（`<root>/<name>.py` 或 `<root>/<name>/__init__.py`），并拒绝依赖根下的原生扩展、动态库、可执行文件、wheel 与 `.pyc`；缺文件、后续 descriptor 漂移或缓存毒化都 fail-closed。文件数仍受单版本 1000 个的既有上限约束，不支持大型依赖树、namespace-only 包、原生扩展/wheel ABI、OS/arch 调度、Agent 节点依赖或 `latest`。
 
 声明随 run freeze 的 `python_dependencies` 与精确 manifest hash 一起进入 `pins_hash`，无依赖声明的旧 freeze 保持原形状与 hash。selection 升级/切回只影响新 run；普通 rerun、quality replay 和已撤权的历史 job 继续使用原声明及精确版本。workflow upgrade 对 root/imports 的任何变化同样按 `shared_resource_declaration_changed` 拒绝。
 
-Host/Worker 以「文件集合地址 + 声明 + manifest hash」派生依赖目录缓存地址，普通数据资源沿用原地址。下载、缓存命中和最终目录树都复核逐文件 hash/size 及额外/缺失文件；只有显式依赖根才追加到沙箱只读列表与 PYTHONPATH，顺序在平台 import root 之后、第三方 site-packages 之前，并禁用依赖目录字节码写入。未声明第三方 import 的本地执行与 Worker eligibility 规则不变；dependency-aware Worker eligibility 的缓存键包含声明和精确 manifest hash。
+Host/Worker 以「文件集合地址 + 声明 + manifest hash」派生依赖目录缓存地址，普通数据资源沿用原地址。下载、缓存命中和最终目录树都复核逐文件 hash/size 及额外/缺失文件；只有显式依赖根才追加到沙箱只读列表与 PYTHONPATH，顺序在平台 import root 之后、第三方 site-packages 之前，并禁用依赖目录字节码写入。依赖执行另启用 Python safe-path 隔离 job cwd 的导入语义，无依赖节点的既有 cwd/import 行为不变。未声明第三方 import 的本地执行与 Worker eligibility 规则不变；dependency-aware Worker eligibility 的缓存键包含声明和精确 manifest hash。
 
 fleet 的 Host 与所有执行该资源的 Worker 必须使用相同 Python minor 版本及兼容的标准库；部署者需保证预解包源码与该版本兼容。本切片不做 Python 版本、ABI 或 OS/arch 自动调度。
 

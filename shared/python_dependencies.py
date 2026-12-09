@@ -11,8 +11,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from shared.code_contract import CODE_BUNDLE_LIBS_DIR, CODE_BUNDLE_NODE_FILE
-from shared.import_roots import import_root_module_names
+from shared.import_roots import execution_entrypoint_module_names, import_root_module_names
 from shared.material_cache import MaterializeError
 
 PYTHON_DEPENDENCY_FIELD = "python_dependency"
@@ -24,19 +23,13 @@ _NATIVE_SUFFIXES = frozenset(
     {".a", ".dll", ".dylib", ".exe", ".lib", ".o", ".obj", ".pyc", ".pyd", ".so", ".whl"}
 )
 _REPO_ROOT = Path(__file__).resolve().parents[1]
-_WORKER_BUNDLE_MODULES = frozenset(
-    {
-        PurePosixPath(CODE_BUNDLE_LIBS_DIR).parts[0],
-        PurePosixPath(CODE_BUNDLE_NODE_FILE).stem,
-    }
-)
 
 
 def reserved_top_level_imports(import_roots: Iterable[Path] = ()) -> frozenset[str]:
     reserved = (
         frozenset(sys.stdlib_module_names)
         | _PLATFORM_IMPORT_ROOTS
-        | _WORKER_BUNDLE_MODULES
+        | execution_entrypoint_module_names()
         | import_root_module_names(_REPO_ROOT)
     )
     for import_root in import_roots:

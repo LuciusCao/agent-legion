@@ -148,6 +148,8 @@ def test_sandbox_environment_and_read_roots_include_only_explicit_dependency(
     env = child_env(import_root, python_dependency_roots=[dependency])
     python_path = env["PYTHONPATH"].split(":")
     assert python_path[:2] == [str(import_root), str(dependency)]
+    assert env["PYTHONSAFEPATH"] == "1"
+    assert "PYTHONSAFEPATH" not in child_env(import_root)
     argv = build_sandbox_argv(
         "velites",
         tmp_path / "job",
@@ -186,4 +188,31 @@ def test_worker_entry_module_collision_fails_before_any_download(
 
     with pytest.raises((MaterializeError, ValueError), match="shadows reserved"):
         materialize_claim_shared_resources(manifest, execution_dir)
+    assert opened == []
+
+
+@pytest.mark.parametrize("module_name", ["__main__", "_code_node_custom"])
+def test_entrypoint_module_collision_fails_before_any_download(
+    module_name, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    manifest = _python_manifest()
+    dependency = {"root": "python", "imports": [module_name]}
+    pin = manifest["runtime_context"]["shared_resources"]["pins"][0]
+    pin["python_dependency"] = dependency
+    pin["files"][0]["path"] = f"python/{module_name}.py"
+    pin["files"][0]["download_url"] = f"https://objects.test/rules/python/{module_name}.py"
+    pin["manifest_hash"] = resource_manifest_hash(pin["files"])
+    manifest["runtime_context"]["job"]["workflow_definition_snapshot_json"] = json.dumps(
+        {
+            "nodes": {
+                "prepare": {
+                    "shared_resources": [{"resource_id": "rules", "python_dependency": dependency}]
+                }
+            }
+        }
+    )
+    opened = _install_downloads(monkeypatch, _objects(manifest))
+
+    with pytest.raises(ValueError, match="shadows reserved"):
+        materialize_claim_shared_resources(manifest, tmp_path / "work" / "exec")
     assert opened == []

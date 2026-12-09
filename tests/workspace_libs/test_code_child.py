@@ -23,6 +23,8 @@ from pathlib import Path
 
 import pytest
 
+from shared.code_sandbox import child_env
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 pytestmark = pytest.mark.no_db
@@ -34,10 +36,23 @@ _EXECUTION_PLANE_MODULES = (
 )
 
 
-def _spawn_child(result_path: Path, payload: dict) -> subprocess.Popen[bytes]:
-    env = dict(os.environ)
-    python_path = env.get("PYTHONPATH")
-    env["PYTHONPATH"] = f"{REPO_ROOT}{os.pathsep}{python_path}" if python_path else str(REPO_ROOT)
+def _spawn_child(
+    result_path: Path,
+    payload: dict,
+    *,
+    dependency_roots=(),
+    safe_path: bool = True,
+) -> subprocess.Popen[bytes]:
+    if dependency_roots:
+        env = child_env(REPO_ROOT, python_dependency_roots=list(dependency_roots))
+        if not safe_path:
+            env.pop("PYTHONSAFEPATH", None)
+    else:
+        env = dict(os.environ)
+        python_path = env.get("PYTHONPATH")
+        env["PYTHONPATH"] = (
+            f"{REPO_ROOT}{os.pathsep}{python_path}" if python_path else str(REPO_ROOT)
+        )
     return subprocess.Popen(
         [sys.executable, "-m", "workspace_libs.code_child", str(result_path)],
         stdin=subprocess.PIPE,
@@ -48,18 +63,25 @@ def _spawn_child(result_path: Path, payload: dict) -> subprocess.Popen[bytes]:
     )
 
 
-def _run_child(result_path: Path, payload: dict) -> subprocess.CompletedProcess[bytes]:
-    proc = _spawn_child(result_path, payload)
+def _run_child(
+    result_path: Path, payload: dict, *, dependency_roots=(), safe_path: bool = True
+) -> subprocess.CompletedProcess[bytes]:
+    proc = _spawn_child(
+        result_path, payload, dependency_roots=dependency_roots, safe_path=safe_path
+    )
     stdout, _ = proc.communicate(pickle.dumps(payload), timeout=30)
     return subprocess.CompletedProcess(proc.args, proc.returncode, stdout)
 
 
-def _payload(code: str, job_dir: Path) -> dict:
+def _payload(code: str, job_dir: Path, *, shared_resources=None) -> dict:
+    runtime = {"node_key": "node_a", "capability": "cap_a"}
+    if shared_resources is not None:
+        runtime["shared_resources"] = shared_resources
     return {
         "code": textwrap.dedent(code),
         "job": {"id": "job-1"},
         "job_dir": str(job_dir),
-        "runtime": {"node_key": "node_a", "capability": "cap_a"},
+        "runtime": runtime,
     }
 
 
@@ -196,3 +218,89 @@ def test_execution_plane_modules_never_import_server(module_path: str) -> None:
     stdlib only, zero server.app imports in the whole local closure."""
     roots = _workspace_libs_closure(REPO_ROOT / module_path)
     assert "server" not in roots, f"{module_path} pulls server.* into its closure"
+
+
+def _dependency_view(*names: str) -> dict:
+    return {
+        "rules": {
+            "python_dependency": {
+                "root": "python",
+                "imports": list(names),
+            }
+        }
+    }
+
+
+def test_safe_path_job_root_collision_and_mutation(tmp_path: Path) -> None:
+    pinned = tmp_path / "pinned"
+    (pinned / "tiny_lib").mkdir(parents=True)
+    (pinned / "tiny_lib" / "__init__.py").write_text("VALUE = 42\n", encoding="utf-8")
+    (pinned / "tiny_dep.py").write_text("VALUE = 43\n", encoding="utf-8")
+    job_dir = tmp_path / "job"
+    (job_dir / "tiny_dep").mkdir(parents=True)
+    (job_dir / "tiny_lib.py").write_text("VALUE = 0\n", encoding="utf-8")
+    (job_dir / "tiny_dep" / "__init__.py").write_text("VALUE = 0\n", encoding="utf-8")
+    result_path = job_dir / "result.json"
+    payload = _payload(
+        """
+        import tiny_lib
+        import tiny_dep
+
+        def run(job, job_dir, runtime):
+            (job_dir / "out.txt").write_text(
+                f"{tiny_lib.VALUE}|{tiny_dep.VALUE}|{tiny_lib.__file__}|{tiny_dep.__file__}"
+            )
+        """,
+        job_dir,
+        shared_resources=_dependency_view("tiny_lib", "tiny_dep"),
+    )
+
+    completed = _run_child(result_path, payload, dependency_roots=[pinned])
+    assert completed.returncode == 0, completed.stdout
+    assert _read_result(result_path) == {"status": "ok", "message": None}
+    assert (job_dir / "out.txt").read_text(encoding="utf-8").split("|") == [
+        "42",
+        "43",
+        str(pinned / "tiny_lib" / "__init__.py"),
+        str(pinned / "tiny_dep.py"),
+    ]
+
+    result_path.unlink()
+    (job_dir / "out.txt").unlink()
+    mutated = _run_child(
+        result_path,
+        payload,
+        dependency_roots=[pinned],
+        safe_path=False,
+    )
+    assert mutated.returncode == 0, mutated.stdout
+    assert (job_dir / "out.txt").read_text(encoding="utf-8").split("|") == [
+        "0",
+        "0",
+        str(job_dir / "tiny_lib.py"),
+        str(job_dir / "tiny_dep" / "__init__.py"),
+    ]
+
+
+@pytest.mark.parametrize("module_name", ["__main__", "_code_node_custom"])
+def test_preloaded_dependency_is_rejected_before_node_execution(
+    module_name: str, tmp_path: Path
+) -> None:
+    result_path = tmp_path / "result.json"
+    payload = _payload(
+        """
+        def run(job, job_dir, runtime):
+            (job_dir / "executed").write_text("not pinned")
+        """,
+        tmp_path,
+        shared_resources=_dependency_view(module_name),
+    )
+    completed = _run_child(result_path, payload)
+    assert completed.returncode == 1
+    result = _read_result(result_path)
+    assert result["status"] == "error"
+    assert (
+        "already loaded" in result["message"]
+        or "collides with the code node loader" in result["message"]
+    )
+    assert not (tmp_path / "executed").exists()

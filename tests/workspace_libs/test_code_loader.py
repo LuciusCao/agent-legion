@@ -11,7 +11,7 @@ import textwrap
 
 import pytest
 
-from workspace_libs.code_loader import _load_run_from_source
+from workspace_libs.code_loader import CUSTOM_NODE_MODULE_NAME, _load_run_from_source
 
 pytestmark = pytest.mark.no_db
 
@@ -93,3 +93,23 @@ def test_load_run_from_source_cleans_sys_modules_on_failure() -> None:
     with pytest.raises(ValueError, match="does not expose a callable 'run'"):
         _load_run_from_source("x = 1\n")
     assert "_code_node_custom" not in sys.modules
+
+
+def test_loader_reserved_import_mutation_check() -> None:
+    source = textwrap.dedent(
+        """
+        VALUE = 0
+
+        def run(job, job_dir, runtime):
+            return VALUE
+        """
+    )
+    with pytest.raises(ValueError, match="collides with the code node loader"):
+        _load_run_from_source(source, reserved_imports={CUSTOM_NODE_MODULE_NAME})
+
+    try:
+        run = _load_run_from_source(source)
+        assert run({}, "", {}) == 0
+        assert sys.modules[CUSTOM_NODE_MODULE_NAME].VALUE == 0
+    finally:
+        sys.modules.pop(CUSTOM_NODE_MODULE_NAME, None)

@@ -8,10 +8,13 @@ from tests.services.shared_resources.conftest import SOURCE_WS, TARGET_WS
 from tests.services.shared_resources.helpers import create_bundle, create_resource, ready_material
 
 CODE_TEXT = """from pathlib import Path
+import tiny_dep
 from tiny_lib import answer, module_path
 
 def run(job, job_dir, runtime):
-    Path(job_dir, 'result.txt').write_text(f'{answer()}\\n{module_path()}\\n', encoding='utf-8')
+    Path(job_dir, 'result.txt').write_text(
+        f'{answer()}\\n{module_path()}\\n{tiny_dep.__file__}\\n', encoding='utf-8'
+    )
 """
 
 
