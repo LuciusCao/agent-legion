@@ -91,6 +91,9 @@ describe('JobActionBar batch approvals', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent(
       '已选择 3 项，预计执行 2 项、跳过 1 项'
     )
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      '需要人工补充输入的审批门会跳过'
+    )
 
     await user.click(screen.getByRole('button', { name: '确认通过' }))
     await waitFor(() => expect(onApproval).toHaveBeenCalledWith('approve'))
@@ -103,6 +106,15 @@ describe('JobActionBar batch approvals', () => {
 
     await user.click(screen.getByRole('button', { name: '终止' }))
     expect(screen.getByText('确认批量终止')).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      '需要人工补充输入的审批门仍可终止'
+    )
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      '非待审批或状态冲突的任务会逐项跳过'
+    )
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(
+      '需要人工补充输入的审批门会跳过'
+    )
     await user.click(screen.getByRole('button', { name: '确认终止' }))
 
     await waitFor(() => expect(onApproval).toHaveBeenCalledWith('reject'))
@@ -159,9 +171,32 @@ describe('JobActionBar batch approvals', () => {
       '筛选命中的任务已全部加载'
     )
     expect(screen.getByRole('dialog')).not.toHaveTextContent('预计执行')
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      '需要人工补充输入的审批门会跳过'
+    )
 
     await user.click(screen.getByRole('button', { name: '确认通过' }))
     await waitFor(() => expect(onApproval).toHaveBeenCalledWith('approve'))
+  })
+
+  it('describes manual-input gates as terminable for all-matching rejection', async () => {
+    const user = userEvent.setup()
+    renderApprovalBar({
+      allMatchingCount: 3,
+      allMatchingJobsLoaded: true,
+      selectedCount: 3,
+    })
+
+    await user.click(screen.getByRole('button', { name: '终止' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      '需要人工补充输入的审批门仍可终止'
+    )
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      '非待审批或状态冲突的任务会逐项跳过'
+    )
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(
+      '需要人工补充输入的审批门会跳过'
+    )
   })
 
   it('submits a cross-page frozen filter and reports authoritative result counts', async () => {
@@ -209,6 +244,9 @@ describe('JobActionBar batch approvals', () => {
       '实际执行和跳过数量以提交结果或任务中心为准'
     )
     expect(screen.getByRole('dialog')).not.toHaveTextContent('预计执行')
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      '需要人工补充输入的审批门会跳过'
+    )
 
     await user.click(screen.getByRole('button', { name: '确认通过' }))
     await waitFor(() =>
