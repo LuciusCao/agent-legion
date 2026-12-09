@@ -82,8 +82,7 @@ export default function WorkspaceMainPage() {
     (workspaceStats?.job_stats?.pending ?? 0)
   const totalJobs = useJobStore((state) => state.totalJobs) ?? jobIds.length
   const filtersActive = anyFilterActive(filterConfig)
-  const { selectedJobs, selectedCount, allMatchingCount } =
-    useWorkspaceSelection()
+  const selection = useWorkspaceSelection()
 
   const workflowNodesByKey = useMemo(() => {
     if (!workflowDefinition) return {}
@@ -149,9 +148,10 @@ export default function WorkspaceMainPage() {
       {selectMode && (
         <>
           <JobActionBar
-            jobs={selectedJobs}
-            selectedCount={selectedCount}
-            allMatchingCount={allMatchingCount}
+            jobs={selection.selectedJobs}
+            selectedCount={selection.selectedCount}
+            allMatchingCount={selection.allMatchingCount}
+            allMatchingJobsLoaded={selection.allMatchingJobsLoaded}
             workspaceId={workspaceId}
             workflowDefinition={workflowDefinition}
             workflowNodesByKey={workflowNodesByKey}
@@ -179,8 +179,8 @@ export default function WorkspaceMainPage() {
           />
           <BatchDeleteDialog
             open={deleteDialogOpen}
-            count={selectedCount}
-            allMatching={allMatchingCount != null}
+            count={selection.selectedCount}
+            allMatching={selection.allMatchingCount != null}
             onClose={() => setDeleteDialogOpen(false)}
             onConfirm={handleDeleteConfirm}
           />
