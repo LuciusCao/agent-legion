@@ -1,7 +1,13 @@
 import type { JobSummary } from '../../types'
-import { Button } from '@mui/material'
+import { Button, Tooltip } from '@mui/material'
 import { canApproveJob } from '../jobActionEligibility'
 import { LabeledIconButton } from '../LabeledIconButton'
+import type { ApprovalBatchKind } from '../../api/jobApprovalApi'
+
+type Props = {
+  reason: string
+  onOpenApproval: (kind: ApprovalBatchKind) => void
+}
 
 export function JobApprovalActionButton({
   jobs,
@@ -24,26 +30,22 @@ export function JobApprovalActionButton({
   )
 }
 
-export function JobBatchApprovalButtons({
-  disabled,
-  onOpenApproval,
-}: {
-  disabled: boolean
-  onOpenApproval: (kind: 'approve' | 'reject') => void
-}) {
+export function JobBatchApprovalButtons({ reason, onOpenApproval }: Props) {
   return (
-    <span style={{ display: 'flex', gap: 8 }}>
-      {(['approve', 'reject'] as const).map((kind) => (
-        <Button
-          key={kind}
-          variant="outlined"
-          color={kind === 'reject' ? 'error' : 'primary'}
-          disabled={disabled}
-          onClick={() => onOpenApproval(kind)}
-        >
-          {kind === 'approve' ? '通过' : '终止'}
-        </Button>
-      ))}
-    </span>
+    <Tooltip title={reason}>
+      <span style={{ display: 'flex', gap: 8 }}>
+        {(['approve', 'reject'] as const).map((kind) => (
+          <Button
+            key={kind}
+            variant="outlined"
+            color={kind === 'reject' ? 'error' : 'primary'}
+            disabled={reason !== ''}
+            onClick={() => onOpenApproval(kind)}
+          >
+            {kind === 'approve' ? '通过' : '终止'}
+          </Button>
+        ))}
+      </span>
+    </Tooltip>
   )
 }
