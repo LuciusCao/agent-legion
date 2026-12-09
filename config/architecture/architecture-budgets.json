@@ -2482,6 +2482,7 @@
     "shared/pi_model_error.py": 56,
     "shared/protocol.py": 15,
     "shared/python_dependencies.py": 168,
+    "shared/python_dependency_manifest.py": 30,
     "shared/redaction.py": 35,
     "shared/resource_manifest.py": 123,
     "shared/stderr_tail.py": 77,

@@ -35,6 +35,7 @@ export function WorkflowNodeSharedResourceOption(props: {
       </label>
       {checked && (
         <WorkflowNodePythonDependencyEditor
+          key={resource.id}
           resourceId={resource.id}
           dependency={dependency}
           readOnly={props.readOnly}

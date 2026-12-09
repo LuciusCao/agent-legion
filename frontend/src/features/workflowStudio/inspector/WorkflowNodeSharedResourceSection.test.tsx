@@ -1,4 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import yaml from 'js-yaml'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { WorkflowNodeSharedResourceSection } from './WorkflowNodeSharedResourceSection'
@@ -175,5 +177,67 @@ describe('WorkflowNodeSharedResourceSection python dependencies', () => {
     ).toBeDisabled()
     expect(screen.getByRole('checkbox', { name: '资源 A' })).toBeDisabled()
     expect(setDefinitionYaml).not.toHaveBeenCalled()
+  })
+})
+
+describe('WorkflowNodeSharedResourceSection raw imports editing', () => {
+  beforeEach(() => {
+    api.mockReset()
+    api.mockResolvedValue(resourceResponse('resource-a', '资源 A'))
+  })
+
+  it('keeps typed and pasted text intact until blur, then writes matching YAML', async () => {
+    const yamlText = [
+      'key: demo',
+      'nodes:',
+      '  prepare:',
+      '    type: code',
+      '    shared_resources:',
+      '      - resource_id: resource-a',
+      '        python_dependency:',
+      '          root: python',
+      '          imports: [tiny_lib]',
+      '',
+    ].join('\n')
+    const setDefinitionYaml = vi.fn()
+    renderSection(setDefinitionYaml, yamlText)
+    const input = await screen.findByDisplayValue('tiny_lib')
+
+    await userEvent.type(input, ', tiny_dep')
+    expect(input).toHaveValue('tiny_lib, tiny_dep')
+    await userEvent.type(input, ',  ')
+    expect(input).toHaveValue('tiny_lib, tiny_dep,  ')
+    expect(setDefinitionYaml).not.toHaveBeenCalled()
+    fireEvent.blur(input)
+    expect(input).toHaveValue('tiny_lib, tiny_dep,  ')
+    let document = yaml.load(
+      setDefinitionYaml.mock.calls[setDefinitionYaml.mock.calls.length - 1][0]
+    ) as {
+      nodes: {
+        prepare: {
+          shared_resources: {
+            python_dependency: { imports: string[] }
+          }[]
+        }
+      }
+    }
+    expect(
+      document.nodes.prepare.shared_resources[0].python_dependency.imports
+    ).toEqual(['tiny_lib', 'tiny_dep'])
+
+    fireEvent.paste(input, {
+      clipboardData: { getData: () => 'tiny_lib, tiny_dep, tiny_extra' },
+    })
+    fireEvent.input(input, {
+      target: { value: 'tiny_lib, tiny_dep, tiny_extra' },
+    })
+    expect(input).toHaveValue('tiny_lib, tiny_dep, tiny_extra')
+    fireEvent.blur(input)
+    document = yaml.load(
+      setDefinitionYaml.mock.calls[setDefinitionYaml.mock.calls.length - 1][0]
+    ) as typeof document
+    expect(
+      document.nodes.prepare.shared_resources[0].python_dependency.imports
+    ).toEqual(['tiny_lib', 'tiny_dep', 'tiny_extra'])
   })
 })

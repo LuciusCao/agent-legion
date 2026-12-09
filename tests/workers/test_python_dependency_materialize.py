@@ -216,3 +216,28 @@ def test_entrypoint_module_collision_fails_before_any_download(
     with pytest.raises(ValueError, match="shadows reserved"):
         materialize_claim_shared_resources(manifest, tmp_path / "work" / "exec")
     assert opened == []
+
+
+def test_undeclared_dependency_root_module_fails_before_any_download(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    manifest = _python_manifest()
+    dependency = {"root": "python", "imports": ["tiny_lib"]}
+    pin = manifest["runtime_context"]["shared_resources"]["pins"][0]
+    pin["python_dependency"] = dependency
+    manifest["runtime_context"]["job"]["workflow_definition_snapshot_json"] = json.dumps(
+        {
+            "nodes": {
+                "prepare": {
+                    "shared_resources": [{"resource_id": "rules", "python_dependency": dependency}]
+                }
+            }
+        }
+    )
+    opened = _install_downloads(monkeypatch, _objects(manifest))
+
+    with pytest.raises(
+        (MaterializeError, ValueError), match="failed verification|exposes undeclared"
+    ):
+        materialize_claim_shared_resources(manifest, tmp_path / "work" / "exec")
+    assert opened == []

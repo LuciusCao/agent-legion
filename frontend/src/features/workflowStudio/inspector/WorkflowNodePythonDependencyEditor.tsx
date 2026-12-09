@@ -1,4 +1,9 @@
+import { useState } from 'react'
 import styles from './WorkflowNodeSharedResourceSection.module.css'
+
+function parseImports(value: string): string[] {
+  return value.split(/[\s,]+/).filter(Boolean)
+}
 
 export function WorkflowNodePythonDependencyEditor(props: {
   resourceId: string
@@ -10,6 +15,8 @@ export function WorkflowNodePythonDependencyEditor(props: {
   ) => void
 }) {
   const { dependency, resourceId } = props
+  const serializedImports = (dependency?.imports ?? []).join(', ')
+  const [importsText, setImportsText] = useState(serializedImports)
   return (
     <div className={styles.dependency}>
       <label className={styles.choice}>
@@ -44,13 +51,14 @@ export function WorkflowNodePythonDependencyEditor(props: {
           <label>
             允许的顶层 import（逗号分隔，含传递依赖）
             <input
-              value={(dependency.imports ?? []).join(', ')}
+              value={importsText}
               disabled={props.readOnly}
               placeholder="tiny_lib, tiny_dep"
-              onChange={(event) =>
+              onChange={(event) => setImportsText(event.target.value)}
+              onBlur={() =>
                 props.onChange(resourceId, {
                   root: dependency.root ?? '',
-                  imports: event.target.value.split(/[\s,]+/).filter(Boolean),
+                  imports: parseImports(importsText),
                 })
               }
             />

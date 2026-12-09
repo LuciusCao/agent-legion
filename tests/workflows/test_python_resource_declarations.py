@@ -175,10 +175,13 @@ def test_run_freeze_contains_dependency_declaration_and_exact_manifest_identity(
     identity = dependency_eligibility_identity(freeze, "draft")
     assert identity["resource-1"]["manifest_hash"] == _pin()["manifest_hash"]
 
+    changed_pin = _pin()
+    for file in changed_pin["files"]:
+        file["path"] = file["path"].removeprefix("python/")
     changed_declaration = make_resource_freeze(
         {"draft": ["resource-1"]},
-        [_pin()],
-        python_dependencies={"draft": {"resource-1": _dependency(imports=["tiny_lib"])}},
+        [changed_pin],
+        python_dependencies={"draft": {"resource-1": _dependency(root=".")}},
     )
     assert changed_declaration["pins_hash"] != freeze["pins_hash"]
     legacy = make_resource_freeze({"draft": ["resource-1"]}, [_pin()])
@@ -300,3 +303,20 @@ def test_import_root_collision_guard_mutation_check(
         dependency, files, "collision", import_roots=(tmp_path,)
     )
     assert normalized["imports"] == ["node_code"]
+
+
+def test_dependency_root_rejects_undeclared_top_level_modules() -> None:
+    with pytest.raises(ValueError, match="exposes undeclared top-level modules: tiny_dep"):
+        validate_python_dependency_files(
+            _dependency(imports=["tiny_lib"]), _pin()["files"], "resource-1"
+        )
+
+
+def test_dependency_root_allows_declared_packages_and_non_module_data() -> None:
+    files = [
+        *_pin()["files"],
+        {"path": "python/README.md"},
+        {"path": "python/tiny_lib/data.json"},
+    ]
+    normalized = validate_python_dependency_files(_dependency(), files, "resource-1")
+    assert normalized["imports"] == ["tiny_dep", "tiny_lib"]

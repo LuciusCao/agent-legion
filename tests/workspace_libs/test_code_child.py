@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 
 from shared.code_sandbox import child_env
+from shared.python_dependencies import validate_python_dependency_files
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -304,3 +305,46 @@ def test_preloaded_dependency_is_rejected_before_node_execution(
         or "collides with the code node loader" in result["message"]
     )
     assert not (tmp_path / "executed").exists()
+
+
+def test_two_dependency_roots_keep_transitive_version_exact(tmp_path: Path) -> None:
+    root_a = tmp_path / "resource-a"
+    root_b = tmp_path / "resource-b"
+    root_b.mkdir(parents=True)
+    (root_a / "tiny_lib").mkdir(parents=True)
+    (root_a / "tiny_lib" / "__init__.py").write_text(
+        "from tiny_dep import VALUE\n", encoding="utf-8"
+    )
+    (root_b / "tiny_dep.py").write_text("VALUE = 43\n", encoding="utf-8")
+    dependency_a = {"root": ".", "imports": ["tiny_lib"]}
+    dependency_b = {"root": ".", "imports": ["tiny_dep"]}
+    validate_python_dependency_files(dependency_a, [{"path": "tiny_lib/__init__.py"}], "resource-a")
+    validate_python_dependency_files(dependency_b, [{"path": "tiny_dep.py"}], "resource-b")
+    job_dir = tmp_path / "job"
+    job_dir.mkdir()
+    result_path = job_dir / "result.json"
+    resources = {
+        "resource-a": {"python_dependency": dependency_a},
+        "resource-b": {"python_dependency": dependency_b},
+    }
+    payload = _payload(
+        """
+        import tiny_lib
+        import tiny_dep
+
+        def run(job, job_dir, runtime):
+            (job_dir / "out.txt").write_text(
+                f"{tiny_dep.VALUE}|{tiny_lib.__file__}|{tiny_dep.__file__}"
+            )
+        """,
+        job_dir,
+        shared_resources=resources,
+    )
+
+    completed = _run_child(result_path, payload, dependency_roots=[root_a, root_b])
+    assert completed.returncode == 0, completed.stdout
+    assert (job_dir / "out.txt").read_text(encoding="utf-8").split("|") == [
+        "43",
+        str(root_a / "tiny_lib" / "__init__.py"),
+        str(root_b / "tiny_dep.py"),
+    ]

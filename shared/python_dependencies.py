@@ -13,6 +13,7 @@ from typing import Any
 
 from shared.import_roots import execution_entrypoint_module_names, import_root_module_names
 from shared.material_cache import MaterializeError
+from shared.python_dependency_manifest import manifest_top_level_modules
 
 PYTHON_DEPENDENCY_FIELD = "python_dependency"
 _RESOURCE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
@@ -145,6 +146,12 @@ def validate_python_dependency_files(
             raise ValueError(
                 f"{source} python_dependency is missing import {name!r} under {root!r}"
             )
+    undeclared = manifest_top_level_modules(root, files).difference(normalized["imports"])
+    if undeclared:
+        raise ValueError(
+            f"{source} python_dependency exposes undeclared top-level modules:"
+            f" {', '.join(sorted(undeclared))}"
+        )
     return normalized
 
 
