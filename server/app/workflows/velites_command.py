@@ -27,6 +27,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from server.app.workflows.agent_material import (
+    MATERIAL_MANIFEST_KEY,
+    MATERIAL_PATH_PLACEHOLDER,
+)
+
 # 节点 config 中 velites 预算的保留键名（capability config_schema 声明后才可能出现在
 # manifest["config"] 里；未声明的键在解析链上就被拒绝）。
 MAX_TURNS_KEY = "max_turns"
@@ -87,6 +92,20 @@ def build_velites_command(
         # #715: the bash tool's network is denied by default (same as the
         # code sandbox); only the node's explicit sandbox_network opts in.
         cmd.append("--allow-network")
+    material = manifest.get(MATERIAL_MANIFEST_KEY)
+    if material is not None:
+        cmd.extend(
+            [
+                "--material",
+                MATERIAL_PATH_PLACEHOLDER,
+                "--material-id",
+                str(material["material_id"]),
+                "--material-sha256",
+                str(material["sha256"]),
+                "--material-size-bytes",
+                str(material["size_bytes"]),
+            ]
+        )
     for output in manifest.get("expected_outputs") or []:
         cmd.extend(["--require-output", str(output)])
     cmd.extend([f"@{prompt_file}", prompt_instruction])

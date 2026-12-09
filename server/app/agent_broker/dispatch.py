@@ -17,8 +17,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from server.app.agent_broker.agent_artifacts import stage_agent_inputs
 from server.app.agent_broker.agent_bundle import build_agent_bundle, cleanup_bundle_on_error
+from server.app.agent_broker.agent_material import stage_agent_dispatch_inputs as stage_agent_inputs
 from server.app.agent_broker.broker import AgentExecutionBroker, AgentExecutionRequest
 from server.app.agent_broker.dispatch_pool import AgentEnqueuePool
 from server.app.agent_broker.dispatch_profile import profile_row_fields
@@ -90,14 +90,12 @@ class AgentDispatchService:
         # #550：超时从 dispatch 解析后的节点 config 取（agent 节点的有效
         # schema 已合并保留键）；#691 起这里只是 base（默认 → 节点 config），
         # 由 Worker claim 叠加 workspace 覆盖后判定；缺省/畸形回落产品常量。
-        timeout_raw = (node_config or {}).get("timeout_seconds")
-        timeout = timeout_raw if isinstance(timeout_raw, int) and timeout_raw >= 1 else None
         # #715：agent bash 工具的网络开关沿用节点保留键 sandbox_network（intake
         # 冻结、默认 false）；只有字面 True 才放开（velites --allow-network）。
         execution = resolve_execution_block(
             node,
             definition.runtime,
-            timeout_seconds=timeout,
+            timeout_seconds=(node_config or {}).get("timeout_seconds"),
             sandbox_network=(node_config or {}).get("sandbox_network"),
         )
         execution_id = str(uuid.uuid4())
@@ -142,9 +140,8 @@ class AgentDispatchService:
             # 快照冻结，claim 不再从 job 关联的 revision 重读（见 live_claim_manifest）。
             if node_profile_pin is not None:
                 manifest[NODE_PROFILE_PIN_MANIFEST_KEY] = dict(node_profile_pin)
-            if timeout_base:
-                # #691: the claim decides the timeout from this base + live L2.
-                manifest[TIMEOUT_BASE_MANIFEST_KEY] = timeout_base
+            # #691: the claim decides the timeout from this base + live L2.
+            manifest.update({TIMEOUT_BASE_MANIFEST_KEY: timeout_base} if timeout_base else {})
             context = ExecutionContext(
                 execution_id=execution_id,
                 lease_id="",
@@ -161,7 +158,10 @@ class AgentDispatchService:
                 log_path=log_path,
                 inputs=inputs,
                 expected_outputs=tuple(node.outputs),
-                runtime={"node_execution": node_execution_payload(node.execution)},
+                runtime={
+                    "node_execution": node_execution_payload(node.execution),
+                    "material": node.material,
+                },
             )
             stage_agent_inputs(self.artifact_store, context, manifest)
             # D12: the object-storage artifact channel (presigned PUT/GET) is

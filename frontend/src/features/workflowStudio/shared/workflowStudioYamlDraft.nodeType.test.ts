@@ -429,7 +429,7 @@ describe('patchWorkflowNodeType agent profile fields (#935)', () => {
     expect(parseNodes(out).nodes?.intake).not.toHaveProperty('execution')
   })
 
-  it('strips runtime / requires_labels / tools when an agent node becomes code', () => {
+  it('strips runtime / requires_labels / tools / material when an agent node becomes code', () => {
     const agentYaml = [
       'key: demo',
       'nodes:',
@@ -440,6 +440,7 @@ describe('patchWorkflowNodeType agent profile fields (#935)', () => {
       '    capability: gen',
       '    after: [_start]',
       '    tools: [read]',
+      '    material: true',
       '    requires_labels: {gpu: a100}',
       '    execution: {runtime: velites, model: m}',
       '',
@@ -449,5 +450,6 @@ describe('patchWorkflowNodeType agent profile fields (#935)', () => {
     expect(gen?.execution).toEqual({ model: 'm' })
     expect(gen).not.toHaveProperty('requires_labels')
     expect(gen).not.toHaveProperty('tools')
+    expect(gen).not.toHaveProperty('material')
   })
 })

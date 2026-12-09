@@ -35,6 +35,19 @@ pub struct Cli {
     #[arg(long)]
     pub skill: Vec<PathBuf>,
 
+    /// One explicitly declared ordinary material file, exposed read-only.
+    #[arg(long)]
+    pub material: Option<PathBuf>,
+    /// Material identity used in verification errors.
+    #[arg(long)]
+    pub material_id: Option<String>,
+    /// Actual SHA-256 frozen at Host dispatch and rechecked before the Agent loop.
+    #[arg(long)]
+    pub material_sha256: Option<String>,
+    /// Exact byte size frozen at Host dispatch.
+    #[arg(long)]
+    pub material_size_bytes: Option<u64>,
+
     /// Enabled tools: comma-separated subset of read,write,bash,uuid,json,read_media,validate.
     /// The default stays the core triple; utility and media tools are opt-in
     /// via the workflow's tool selection (`validate` remains forced when its

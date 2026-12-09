@@ -67,6 +67,7 @@ velites/                 # Cargo crate（本仓库根下新目录）
     skill.rs             # SKILL.md 加载
     budget.rs            # 预算治理
     cancel.rs            # 取消/信号
+    material.rs          # 单个声明材料的身份/hash/size 核验与只读根边界（#1614）
     sandbox/             # OS 沙箱：mod.rs（跨平台类型 + Linux bubblewrap）、macos.rs（seatbelt），§5
     bin/velites_schema.rs # 事件流 JSON Schema 导出（schemars）
     bin/velites_sandbox.rs # 独立沙箱 wrapper 二进制（code 节点执行，#383）
@@ -218,12 +219,16 @@ TPS 不冗余存储：消费方按 `usage.output / (streamMs / 1000)` 自行计�
 范围（本期只做文件系统）：
 
 - **读**允许：cwd（job 目录）+ session dir + 显式 `--skill` 目录（只读）+
-  系统库/二进制（只读，进程执行必需）；
-- **写**允许：仅 cwd + session dir + `/tmp`（含 `$TMPDIR`）；
+  系统库/二进制（只读，进程执行必需）+ 可选 `--material` 指定的**一个**普通非 symlink 文件（只读，
+  #1614）；材料缓存 sibling 不因父目录而获得读权限；
+- **写**允许：仅 cwd + session dir + `/tmp`（含 `$TMPDIR`）。材料若位于系统临时目录下，本次运行移除覆盖它的
+  临时目录写授权；材料若落在 cwd/session 等可写根内则启动拒绝，不能以该布局执行；
 - **网络默认拒绝**（#715 起，与 `sandbox wrap` 同语义；模型调用由 velites 进程自身
   发出、不经 bash 沙箱，不受影响）：节点 `sandbox_network: true` 时 Host 下发
   `--allow-network` 放开 bash 子进程网络，见下文「网络语义与权衡」；
-- **默认开启**，`--no-sandbox` 作为运维逃生门（worker 正常路径不传）。
+- **默认开启**，`--no-sandbox` 作为运维逃生门（worker 正常路径不传）；声明 `--material` 时禁止该逃生门，
+  避免材料缓存失去只读边界。材料启动校验在任何 provider 调用前完成：regular non-symlink file、精确 size 和
+  Host 冻结的实际 SHA-256 任一不符均 exit≠0，包括已有缓存被毒化的情形。
 
 实现：
 
@@ -322,6 +327,7 @@ velites --mode json \
         --provider <provider-key> --model <model-id> --thinking low \
         [--max-turns N] [--max-tokens N] [--max-output-tokens N] [--require-output f ...] \
         [--no-sandbox] [--allow-network] \
+        [--material <file> --material-id <id> --material-sha256 <hex> --material-size-bytes <n>] \
         @<run>/prompt.md "Execute the attached node instructions."
 ```
 
@@ -411,8 +417,8 @@ fail-closed 报错，内置节点不受影响。
 
 ## 8. 工具实现
 
-- **read**：路径必须解析在 cwd 或任一 `--skill` 目录 / session dir 内（后两者为只读
-  根，与 §5 OS 沙箱的读放行口径一致；`..`/symlink 逃逸一律拒绝），支持行区间读取；
+- **read**：路径必须解析在 cwd、任一 `--skill` 目录 / session dir 或 `--material` 指定的精确文件内
+  （后三者为只读根，与 §5 OS 沙箱的读放行口径一致；`..`/symlink 逃逸一律拒绝），支持行区间读取；
 - **read_media（#1603，opt-in，仅 velites runtime）**：一次只读一个本地普通文件，复用
   `resolve_readable` 的 cwd/skill/session 只读边界；canonicalize 后的 symlink 仍须落在允许根内，
   逃逸拒绝。目录、FIFO、设备、socket、URL、data URI、批量路径一律报错，不跟随 URL、不自动

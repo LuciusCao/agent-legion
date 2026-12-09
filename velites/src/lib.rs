@@ -13,6 +13,7 @@ pub mod contract_gate;
 pub mod entrypoint;
 pub mod event_sink;
 pub mod events;
+pub mod material;
 pub mod models;
 pub mod provider;
 pub mod sandbox;
@@ -52,6 +53,8 @@ pub async fn run(cli: Cli) -> anyhow::Result<u8> {
             }
         }
     }
+
+    let material_input = material::MaterialInput::from_cli(&cli)?;
 
     // Explicit context assembly: --system-prompt + --skill SKILL.md files.
     // Nothing else is ever read into the context (zero auto-discovery).
@@ -94,6 +97,10 @@ pub async fn run(cli: Cli) -> anyhow::Result<u8> {
             })?,
         );
     }
+    if let Some(material) = &material_input {
+        // A file root admits exactly this cache entry, never its siblings.
+        read_roots.push(material.path.clone());
+    }
 
     // #476 forced-tool activation: `--require-output` non-empty AND the first
     // --skill directory declares a parseable contract block → advertise
@@ -121,10 +128,13 @@ pub async fn run(cli: Cli) -> anyhow::Result<u8> {
         None
     } else {
         Some(std::sync::Arc::new(
-            sandbox::Sandbox::new(
+            sandbox::Sandbox::new_with_material(
                 &cwd,
                 cli.session_dir.as_deref(),
                 &cli.skill,
+                material_input
+                    .as_ref()
+                    .map(|material| material.path.as_path()),
                 cli.allow_network,
             )
             .context("filesystem sandbox unavailable (fail-closed); pass --no-sandbox to bypass")?,

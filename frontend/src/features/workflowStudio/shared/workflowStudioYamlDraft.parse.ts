@@ -24,6 +24,8 @@ export type WorkflowYamlNode = {
   skill?: string | { key?: string; ref?: string }
   // #443：节点级工具声明（仅 agent 节点）；空/缺省 = 跟随 runtime 默认档。
   tools?: string[]
+  // #1614：直接位于 start 后的 velites agent 可显式读取当前 job 的单个普通 material。
+  material?: boolean
   shared_resources?: string[]
   after?: string[]
   inputs?: string[]
