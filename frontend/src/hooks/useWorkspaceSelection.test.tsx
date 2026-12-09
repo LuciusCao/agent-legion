@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { renderHook } from '@testing-library/react'
+import { act, renderHook } from '@testing-library/react'
 import { useWorkspaceSelection } from './useWorkspaceSelection'
 import { useJobStore } from '../stores/jobStore'
 import { makeJob } from '../testing/fixtures'
@@ -33,6 +33,14 @@ describe('useWorkspaceSelection', () => {
       selectionFilter: null,
       excludedIds: new Set(),
       selectionCount: null,
+      totalJobs: null,
+      filterConfig: {
+        status: 'awaiting_approval',
+        search: '',
+        workflowVersion: null,
+        activeNodeKey: null,
+        paused: null,
+      },
     })
   })
 
@@ -57,6 +65,7 @@ describe('useWorkspaceSelection', () => {
     ])
     expect(result.current.selectedCount).toBe(2)
     expect(result.current.allMatchingCount).toBe(2)
+    expect(result.current.allMatchingJobsLoaded).toBe(true)
   })
 
   it('keeps the frozen matched total when matching jobs are not loaded', () => {
@@ -75,6 +84,7 @@ describe('useWorkspaceSelection', () => {
     expect(result.current.selectedJobs).toHaveLength(2)
     expect(result.current.selectedCount).toBe(20)
     expect(result.current.allMatchingCount).toBe(20)
+    expect(result.current.allMatchingJobsLoaded).toBe(false)
   })
 
   it('keeps explicit mixed-selection ids independent of loaded eligibility', () => {
@@ -92,5 +102,44 @@ describe('useWorkspaceSelection', () => {
     ])
     expect(result.current.selectedCount).toBe(3)
     expect(result.current.allMatchingCount).toBeNull()
+    expect(result.current.allMatchingJobsLoaded).toBeNull()
+  })
+
+  it('keeps the selection incomplete when selectAll freezes an unknown total', () => {
+    seedJobs([
+      makeJob({ id: 'j1', status: 'awaiting_approval' }),
+      makeJob({ id: 'j2', status: 'awaiting_approval', source_id: 'Q2' }),
+    ])
+    act(() => useJobStore.getState().selectAll())
+
+    const { result } = renderHook(() => useWorkspaceSelection())
+
+    expect(result.current.selectedJobs).toHaveLength(2)
+    expect(result.current.selectedCount).toBe(2)
+    expect(result.current.allMatchingCount).toBe(2)
+    expect(result.current.allMatchingJobsLoaded).toBe(false)
+  })
+
+  it('marks 500 loaded jobs incomplete against a frozen total of 512', () => {
+    seedJobs(
+      Array.from({ length: 500 }, (_, index) =>
+        makeJob({
+          id: `j${index}`,
+          source_id: `Q${index}`,
+          status: 'awaiting_approval',
+        })
+      )
+    )
+    useJobStore.setState({
+      selectionMode: 'allMatching',
+      selectionFilter: awaitingApprovalFilter,
+      selectionCount: 512,
+    })
+
+    const { result } = renderHook(() => useWorkspaceSelection())
+
+    expect(result.current.selectedJobs).toHaveLength(500)
+    expect(result.current.selectedCount).toBe(512)
+    expect(result.current.allMatchingJobsLoaded).toBe(false)
   })
 })

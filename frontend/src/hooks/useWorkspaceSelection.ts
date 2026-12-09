@@ -10,6 +10,8 @@ export type WorkspaceSelection = {
   selectedCount: number
   /** Non-null when the selection is filter-based ('allMatching' mode). */
   allMatchingCount: number | null
+  /** Independent of the display-count fallback: unknown totals are incomplete. */
+  allMatchingJobsLoaded: boolean | null
 }
 
 export function useWorkspaceSelection(): WorkspaceSelection {
@@ -30,6 +32,7 @@ export function useWorkspaceSelection(): WorkspaceSelection {
           .filter((job): job is JobSummary => job !== undefined),
         selectedCount: selectedIds.size,
         allMatchingCount: null,
+        allMatchingJobsLoaded: null,
       }
     }
     const matchingLoaded: JobSummary[] = []
@@ -46,6 +49,8 @@ export function useWorkspaceSelection(): WorkspaceSelection {
       selectedJobs: matchingLoaded,
       selectedCount: count,
       allMatchingCount: count,
+      allMatchingJobsLoaded:
+        selectionCount != null && matchingLoadedTotal === selectionCount,
     }
   }, [
     allMatching,
