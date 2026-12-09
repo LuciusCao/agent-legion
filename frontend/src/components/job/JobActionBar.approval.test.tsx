@@ -21,6 +21,7 @@ const mockBatchApprovalJobs = vi.mocked(batchApprovalJobs)
 function renderApprovalBar({
   onApproval = vi.fn(),
   allMatchingCount = null as number | null,
+  allMatchingJobsLoaded = null as boolean | null,
   jobs = [
     makeJob({ id: 'j1', status: 'awaiting_approval' }),
     makeJob({
@@ -43,6 +44,7 @@ function renderApprovalBar({
 }: {
   onApproval?: (kind: ApprovalBatchKind) => void | Promise<unknown>
   allMatchingCount?: number | null
+  allMatchingJobsLoaded?: boolean | null
   jobs?: ReturnType<typeof makeJob>[]
   selectedCount?: number
   loading?: boolean
@@ -54,6 +56,7 @@ function renderApprovalBar({
       mode="batch"
       selectedCount={selectedCount}
       allMatchingCount={allMatchingCount}
+      allMatchingJobsLoaded={allMatchingJobsLoaded}
       loading={loading}
       onApproval={withApprovalHandler ? onApproval : undefined}
       onRerun={vi.fn()}
@@ -121,10 +124,30 @@ describe('JobActionBar batch approvals', () => {
     )
   })
 
+  it('exposes disabled reasons through keyboard focus and accessible description', async () => {
+    const user = userEvent.setup()
+    renderApprovalBar({
+      jobs: [makeJob({ status: 'completed' })],
+      selectedCount: 1,
+    })
+    const group = screen.getByRole('group', { name: '批量审批操作' })
+
+    await user.tab()
+
+    expect(group).toHaveFocus()
+    expect(group).toHaveAccessibleDescription(
+      '所选任务中没有待审批门，请调整筛选或重新选择。'
+    )
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      '所选任务中没有待审批门，请调整筛选或重新选择'
+    )
+  })
+
   it('enables decisions when every matching job is loaded', async () => {
     const user = userEvent.setup()
     const { onApproval } = renderApprovalBar({
       allMatchingCount: 3,
+      allMatchingJobsLoaded: true,
       selectedCount: 3,
     })
 
@@ -173,6 +196,7 @@ describe('JobActionBar batch approvals', () => {
     })
     renderApprovalBar({
       allMatchingCount: 20,
+      allMatchingJobsLoaded: false,
       selectedCount: 20,
       onApproval: (kind) => useJobStore.getState().batchApproval('ws1', kind),
     })
@@ -204,10 +228,29 @@ describe('JobActionBar batch approvals', () => {
     renderApprovalBar({
       jobs: [makeJob({ status: 'completed' })],
       allMatchingCount: 20,
+      allMatchingJobsLoaded: false,
       selectedCount: 20,
     })
     expect(screen.getByRole('button', { name: '通过' })).toBeEnabled()
     expect(screen.getByRole('button', { name: '终止' })).toBeEnabled()
+  })
+
+  it('ignores matching display counts when selection completeness is unknown', async () => {
+    const user = userEvent.setup()
+    renderApprovalBar({
+      jobs: [makeJob({ status: 'completed' })],
+      allMatchingCount: 1,
+      allMatchingJobsLoaded: false,
+      selectedCount: 1,
+    })
+
+    expect(screen.getByRole('button', { name: '通过' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '终止' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: '通过' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('包含尚未加载的任务')
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(
+      '筛选命中的任务已全部加载'
+    )
   })
 
   it('explains an empty selection instead of silently disabling it', async () => {
@@ -226,6 +269,7 @@ describe('JobActionBar batch approvals', () => {
     renderApprovalBar({
       jobs: [makeJob({ status: 'completed' })],
       allMatchingCount: 1,
+      allMatchingJobsLoaded: true,
       selectedCount: 1,
     })
     expect(screen.getByRole('button', { name: '通过' })).toBeDisabled()

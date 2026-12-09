@@ -53,7 +53,7 @@ export function JobActionBarActions(props: JobActionBarActionsProps) {
     : computeActionDisabled(jobs, loading)
   const approvalEligible = jobs.filter(canApproveJob).length
   const selectedCount = props.selectedCount ?? jobs.length
-  const allMatchingJobsLoaded = allMatching && jobs.length === selectedCount
+  const allMatchingJobsLoaded = props.allMatchingJobsLoaded === true
   const approvalDisabledReason = loading
     ? '批量操作进行中，请等待完成后再试。'
     : selectedCount === 0
@@ -71,7 +71,7 @@ export function JobActionBarActions(props: JobActionBarActionsProps) {
         {isBatch && onApproval && (
           <JobBatchApprovalButtons
             reason={approvalDisabledReason}
-            onOpenApproval={setApproval}
+            onApproval={setApproval}
           />
         )}
         {isBatch && (

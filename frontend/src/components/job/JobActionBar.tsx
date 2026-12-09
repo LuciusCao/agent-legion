@@ -37,6 +37,8 @@ export type JobActionBarProps = {
    * selections disable actions that need per-job client-side eligibility.
    */
   allMatchingCount?: number | null
+  /** Null for explicit ids; false for unknown totals or unloaded matches. */
+  allMatchingJobsLoaded?: boolean | null
   onRerun: (
     nodeKey: string | null,
     fromFailedNode?: boolean,
