@@ -27,7 +27,6 @@ from server.app.services.workspace_preview_settings import (
     write_preview_hidden,
 )
 from server.app.services.workspace_role_projection import project_current_user_roles
-from server.app.services.workspace_settings_payload import workspace_settings_payload
 from server.app.services.workspace_settings_schemas import (
     workspace_settings_payload_with_schemas,
 )
@@ -126,7 +125,6 @@ class WorkspaceConfigurationService:
         try:
             workspace = self.job_db.create_workspace(
                 clean_name,
-                default_entity=payload.get("default_entity", "question"),
                 resource_config=payload.get("resource_config", {}),
                 workspace_id=workspace_id,
             )
@@ -148,7 +146,6 @@ class WorkspaceConfigurationService:
                 workspace_id,
                 name=payload.get("name"),
                 description=payload.get("description"),
-                default_entity=payload.get("default_entity"),
                 resource_config=payload.get("resource_config"),
             )
         except ValueError as exc:
@@ -187,7 +184,6 @@ class WorkspaceConfigurationService:
         agent_capacity: int | None = None,
     ) -> dict[str, Any]:
         workspace = self._workspace(workspace_id)
-        current = workspace_settings_payload(workspace)
         # Schema v62 / #211 M3: the workspace id is the workflow identifier.
         workflow = self._definition_for_seed(workspace_id, workspace_id)
         # workflow is None before the first publish; the validator then runs
@@ -219,7 +215,6 @@ class WorkspaceConfigurationService:
                 workspace_id,
                 name=name,
                 description=description,
-                default_entity=settings_patch.get("entityType") or str(current["entityType"]),
                 resource_config=resource_config,
                 node_limits=node_limits,
             )
@@ -247,14 +242,7 @@ class WorkspaceConfigurationService:
         self, workspace_id: str, section: str, patch: dict[str, Any]
     ) -> dict[str, Any]:
         workspace = self._workspace(workspace_id)
-        if section == "intake":
-            # Intake modes / label overrides are retired (schema v64); only
-            # the entry entity type remains configurable here.
-            workspace = self.job_db.update_workspace(
-                workspace_id,
-                default_entity=patch.get("entityType"),
-            )
-        elif section == "workflow":
+        if section == "workflow":
             # Schema v62: the workflow key is immutable (bound to the id).
             # The section stays so legacy clients sending an unchanged key
             # keep working; any change is rejected.

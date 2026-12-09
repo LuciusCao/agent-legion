@@ -22,7 +22,7 @@ def test_workspace_configuration_saves_all_sections_atomically(tmp_path):
                 "name": "Updated Workspace",
                 "description": "Atomic settings",
                 "settings": {
-                    "entityType": "video",
+                    "previewHidden": ["questions.json"],
                 },
                 "node_limits": [
                     {
@@ -36,7 +36,9 @@ def test_workspace_configuration_saves_all_sections_atomically(tmp_path):
     assert response.status_code == 200
     body = response.json()
     assert body["workspace"]["name"] == "Updated Workspace"
-    assert body["settings"]["entityType"] == "video"
+    assert body["settings"]["previewHidden"] == ["questions.json"]
+    assert "entityType" not in body["settings"]
+    assert "default_entity" not in body["workspace"]
     # P-0.5：execution_configuration 只剩 node_limits（allocations/bindings 已退役）。
     assert body["execution_configuration"]["node_limits"] == [
         {
@@ -197,17 +199,13 @@ def _settings_put(client, ws_id: str, settings: dict) -> object:
 
 
 def test_put_configuration_without_workflow_key_succeeds(client_factory):
-    """#211 Phase 2 第二批：settings blob 无 workflowKey 不再 422。
-
-    契约侧 workflowKey 降 optional（缺省=沿用已存，同 previewHidden 的
-    兼容模式）；旧版前端 PUT 白名单缺 key 时 422 的行为就此退役。
-    """
+    """#211 Phase 2 第二批：settings blob 无 workflowKey 不再 422。"""
     with client_factory() as c:
         ws_id = _create_workspace(c, "no-key")
-        response = _settings_put(c, ws_id, {"entityType": "video"})
+        response = _settings_put(c, ws_id, {"previewHidden": []})
 
     assert response.status_code == 200, response.text
-    assert response.json()["settings"]["entityType"] == "video"
+    assert response.json()["settings"] == {"previewHidden": []}
 
 
 def test_put_configuration_rejects_retired_workflow_key(client_factory):
@@ -215,13 +213,28 @@ def test_put_configuration_rejects_retired_workflow_key(client_factory):
     a client still sending it, matching or not, gets 422."""
     with client_factory() as c:
         ws_id = _create_workspace(c, "with-key")
-        matching = _settings_put(c, ws_id, {"workflowKey": ws_id, "entityType": "video"})
-        other = _settings_put(c, ws_id, {"workflowKey": "some_other", "entityType": "video"})
+        matching = _settings_put(c, ws_id, {"workflowKey": ws_id})
+        other = _settings_put(c, ws_id, {"workflowKey": "some_other"})
         fetched = c.get(f"/api/workspaces/{ws_id}/settings").json()["settings"]
 
     assert matching.status_code == 422, matching.text
     assert other.status_code == 422, other.text
     assert "workflowKey" not in fetched
+
+
+def test_put_configuration_rejects_retired_default_entity_fields(client_factory):
+    with client_factory() as c:
+        ws_id = _create_workspace(c, "retired-entity")
+        before = c.get(f"/api/workspaces/{ws_id}/settings").json()["settings"]
+        for legacy_field in ("entityType", "default_entity"):
+            response = _settings_put(c, ws_id, {legacy_field: "video"})
+            assert response.status_code == 422, response.text
+            assert response.json()["detail"][0]["type"] == "extra_forbidden"
+            assert response.json()["detail"][0]["loc"] == ["body", "settings", legacy_field]
+        after = c.get(f"/api/workspaces/{ws_id}/settings").json()["settings"]
+
+    assert after == before
+    assert "entityType" not in after
 
 
 def test_put_configuration_old_snapshot_round_trip_keeps_stored_fields(client_factory):
@@ -241,7 +254,6 @@ def test_put_configuration_old_snapshot_round_trip_keeps_stored_fields(client_fa
             c,
             ws_id,
             {
-                "entityType": snapshot["entityType"],
                 "previewHidden": snapshot["previewHidden"],
             },
         )
@@ -249,4 +261,4 @@ def test_put_configuration_old_snapshot_round_trip_keeps_stored_fields(client_fa
 
     assert legacy_put.status_code == 200, legacy_put.text
     assert fetched.json()["settings"]["previewHidden"] == ["questions.json"]
-    assert fetched.json()["settings"]["entityType"] == snapshot["entityType"]
+    assert "entityType" not in fetched.json()["settings"]

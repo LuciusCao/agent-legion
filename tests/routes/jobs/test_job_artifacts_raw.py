@@ -17,6 +17,7 @@ def _create_job(c) -> tuple[str, Path]:
         f"/api/workspaces/{workspace_id}/job-batches",
         json={
             "workflow_key": "test",
+            "entity": "question",
             "source_kind": "direct_ids",
             "knowledge_point_ids": ["Q003"],
         },

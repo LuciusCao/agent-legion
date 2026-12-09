@@ -27,7 +27,6 @@ def test_replace_node_limits_is_authoritative(queries: JobQueries) -> None:
         workspace["id"],
         name="Math",
         description="",
-        default_entity="question",
         resource_config={},
         node_limits=[
             {
@@ -41,7 +40,6 @@ def test_replace_node_limits_is_authoritative(queries: JobQueries) -> None:
         workspace["id"],
         name="Math",
         description="",
-        default_entity="question",
         resource_config={},
         node_limits=[],
     )

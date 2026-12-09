@@ -20,6 +20,7 @@ def _create_job(client, ws_id, source_id):
         f"/api/workspaces/{ws_id}/job-batches",
         json={
             "workflow_key": "education_video_problems_generation",
+            "entity": "question",
             "source_kind": "direct_ids",
             "knowledge_point_ids": [source_id],
         },

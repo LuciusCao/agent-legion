@@ -18,12 +18,17 @@ from tests.postgres_support import TEST_DATABASE_URL
 
 
 def _restore_key_column(conn) -> None:
-    """v91 (#211 M3) dropped the key column; these tests drive the v62
-    migration against the pre-v91 shape, so they re-add it (the
-    fresh_schema marker rebuilds the terminal shape afterwards)."""
+    """Recreate the pre-v91/pre-v113 columns that v62 reads and copies.
+
+    The fresh_schema marker rebuilds the terminal shape afterwards.
+    """
     conn.execute(
         "alter table workspaces add column if not exists"
         " default_workflow_key text not null default ''"
+    )
+    conn.execute(
+        "alter table workspaces add column if not exists"
+        " default_entity text not null default 'question'"
     )
 
 

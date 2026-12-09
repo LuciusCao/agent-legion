@@ -45,7 +45,6 @@ export type SettingStoreSet = (
 ) => void
 
 export const defaultSettings: WorkspaceSettings = {
-  entityType: 'question',
   previewHidden: [],
 }
 

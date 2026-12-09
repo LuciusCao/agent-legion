@@ -99,7 +99,6 @@ def test_settings_get_put_round_trip_accepted(client_factory):
     PUT 契约没跟上（或前端忘了过滤），此测试会以 422 暴露。
     """
     put_whitelist = {
-        "entityType",
         "previewHidden",
     }
     with client_factory() as c:

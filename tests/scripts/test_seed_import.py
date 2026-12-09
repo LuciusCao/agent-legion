@@ -161,7 +161,6 @@ class FakeClient:
             WORKSPACE_ID: {
                 "id": WORKSPACE_ID,
                 "name": "Acme",
-                "default_entity": "invoice",
             }
         }
         self.revisions: dict[str, dict] = (
@@ -425,7 +424,7 @@ def test_fresh_workspace_bootstrap_gap_is_reported():
     surface this as a clear failure, not hang or half-apply."""
     client = FakeClient(with_revision=False)
     client.workspaces = {}
-    failures = run_all(client, make_seed(), ["Acme=invoices_pipeline:invoice"])
+    failures = run_all(client, make_seed(), ["Acme=invoices_pipeline"])
     assert any("no published node code" in failure for failure in failures)
     assert any("draft publish failed" in failure for failure in failures)
 
@@ -435,18 +434,17 @@ def test_workspace_spec_creation_flow():
     # Unbind the pre-seeded workspace so the spec drives creation.
     client.workspaces = {}
     client.revisions = {}
-    run_all(client, make_seed(), ["Acme Labs=invoices_pipeline:invoice"])
+    run_all(client, make_seed(), ["Acme Labs=invoices_pipeline"])
     assert WORKFLOW_KEY in client.workspaces
-    assert client.workspaces[WORKFLOW_KEY]["name"] == "Acme Labs"
-    assert client.workspaces[WORKFLOW_KEY]["default_entity"] == "invoice"
+    assert client.workspaces[WORKFLOW_KEY] == {
+        "id": WORKFLOW_KEY,
+        "name": "Acme Labs",
+    }
 
 
 def test_parse_workspace_spec():
-    assert parse_workspace_spec("Acme=invoices_pipeline:invoice") == (
-        "Acme",
-        "invoices_pipeline",
-        "invoice",
-    )
-    assert parse_workspace_spec("Acme=invoices_pipeline") == ("Acme", "invoices_pipeline", None)
+    assert parse_workspace_spec("Acme=invoices_pipeline") == ("Acme", "invoices_pipeline")
+    with pytest.raises(SystemExit, match="retired default-entity suffix"):
+        parse_workspace_spec("Acme=invoices_pipeline:invoice")
     with pytest.raises(SystemExit):
         parse_workspace_spec("no-separator")

@@ -72,7 +72,6 @@ describe('WorkflowNodeConfigSection dual-channel (#418)', () => {
     useSettingStore.setState({
       workspaceId: 'ws1',
       settings: {
-        entityType: 'question',
         previewHidden: [],
         nodeConfig: { generate: { page_size: 30 } },
         nodeConfigSchemas: { generate: liveSchema },
@@ -251,7 +250,6 @@ nodes:
     useSettingStore.setState({
       workspaceId: 'ws1',
       settings: {
-        entityType: 'question',
         previewHidden: [],
         nodeConfigSchemas: { generate: liveSchema },
       },
@@ -401,7 +399,6 @@ nodes:
     useSettingStore.setState({
       workspaceId: 'ws1',
       settings: {
-        entityType: 'question',
         previewHidden: [],
         nodeConfig: { generate: { api_key: 'live-secret' } },
         nodeConfigSchemas: { generate: liveSchema },
@@ -425,7 +422,6 @@ nodes:
     useSettingStore.setState({
       workspaceId: 'ws1',
       settings: {
-        entityType: 'question',
         previewHidden: [],
         // 只有 secret 键有覆盖：版本值表单没有可见字段被遮蔽，
         // 提示语不应出现。
@@ -464,7 +460,6 @@ nodes:
     useSettingStore.setState({
       workspaceId: 'ws1',
       settings: {
-        entityType: 'question',
         previewHidden: [],
       },
     })

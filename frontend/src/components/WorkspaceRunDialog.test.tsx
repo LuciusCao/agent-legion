@@ -98,7 +98,6 @@ describe('WorkspaceRunDialog expansion flow', () => {
     useTaskCenterStore.setState({ acceptedNotice: null })
     useSettingStore.setState({
       settings: {
-        entityType: 'question',
         previewHidden: [],
         nodeConfig: {
           prepare: { variant_count: 3, variant_prefix: 'kept' },
@@ -106,7 +105,6 @@ describe('WorkspaceRunDialog expansion flow', () => {
         },
       },
       originalSettings: {
-        entityType: 'question',
         previewHidden: [],
         nodeConfig: {
           prepare: { variant_count: 3, variant_prefix: 'kept' },

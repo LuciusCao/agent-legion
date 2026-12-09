@@ -39,7 +39,7 @@ function mockSnapshotApi(workspaceName = '空间一') {
     }
     if (path === '/api/workspaces/ws1/settings') {
       return Promise.resolve({
-        entityType: 'knowledge',
+        previewHidden: ['questions.json'],
       })
     }
     if (path === '/api/workspaces/ws1/agent-routes') {
@@ -72,7 +72,7 @@ function resetStore() {
     workspaceName: '',
     workspaceDescription: '',
     settings: {
-      entityType: 'question',
+      previewHidden: [],
     },
     originalWorkspaceName: '',
     originalWorkspaceDescription: '',
@@ -108,7 +108,7 @@ describe('useWorkspaceSettingsQuery', () => {
     if (!snapshot) return
     expect(snapshot.workspaceName).toBe('空间一')
     expect(snapshot.workspaceDescription).toBe('描述一')
-    expect(snapshot.settings.entityType).toBe('knowledge')
+    expect(snapshot.settings.previewHidden).toEqual(['questions.json'])
     expect(snapshot.executionConfiguration.migration_warnings).toEqual([
       'legacy migration',
     ])
@@ -144,7 +144,7 @@ describe('useWorkspaceSettingsQuery', () => {
         return Promise.resolve({ workspace: { name: '空间一' } })
       }
       if (path === '/api/workspaces/ws1/settings') {
-        return Promise.resolve({ entityType: 'knowledge' })
+        return Promise.resolve({ previewHidden: ['questions.json'] })
       }
       return Promise.resolve({})
     })
@@ -195,7 +195,7 @@ describe('useSettingStoreHydration', () => {
     const state = useSettingStore.getState()
     expect(state.workspaceId).toBe('ws1')
     expect(state.originalWorkspaceName).toBe('空间一')
-    expect(state.originalSettings?.entityType).toBe('knowledge')
+    expect(state.originalSettings?.previewHidden).toEqual(['questions.json'])
     expect(state.isDirty).toBe(false)
   })
 

@@ -77,7 +77,8 @@ def test_workspace_configuration_update_delegates(workspace_service, workspace):
 def test_workspace_configuration_settings_payload(workspace_service, workspace):
     payload = workspace_service.settings_payload(workspace["id"])
     assert "workflowKey" not in payload  # #211 M3: retired settings member
-    assert payload["entityType"]
+    assert "entityType" not in payload  # #1613: retired workspace default entity
+    assert payload["previewHidden"] == []
 
 
 def _claim_code_lease(job_db, workspace_id: str, job_id: str, settings, capacity: int = 16):

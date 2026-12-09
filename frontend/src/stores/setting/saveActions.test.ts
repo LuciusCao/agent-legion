@@ -27,7 +27,6 @@ type SettingsStoreModule = typeof import('./index')
 async function setupStore(overrides: Partial<WorkspaceSettings> = {}) {
   const { useSettingStore } = (await import('./index')) as SettingsStoreModule
   const settings: WorkspaceSettings = {
-    entityType: 'question',
     previewHidden: ['questions.json'],
     // 服务端 GET 附加键（真实水合后 draft 会带上）。
     nodeConfig: { some_node: { timeout_seconds: 10 } },
@@ -78,9 +77,7 @@ describe('saveActions PUT body', () => {
 
     expect(ok).toBe(true)
     const body = JSON.parse(mockApi.mock.calls[0][1].body)
-    expect(Object.keys(body.settings).sort()).toEqual(
-      ['entityType', 'previewHidden'].sort()
-    )
+    expect(Object.keys(body.settings)).toEqual(['previewHidden'])
     expect(body.settings.previewHidden).toEqual(['questions.json'])
     expect(body.settings.workflowKey).toBeUndefined()
     expect(body.settings.nodeConfig).toBeUndefined()

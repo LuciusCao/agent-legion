@@ -8,6 +8,12 @@ import pytest
 from server.app.db.migration_chain import MIGRATIONS
 from server.app.db.schema import SCHEMA_VERSION, init_db
 
+ACTION_REQUEST_SCHEMA_VERSION = next(
+    migration.version
+    for migration in MIGRATIONS
+    if migration.name == "studio_agent_action_requests"
+)
+
 
 def _workspace(job_db) -> str:
     return str(job_db.create_workspace("action-request-migration")["id"])
@@ -26,8 +32,7 @@ def _create(job_db, workspace_id: str, key: str = "idem-1", ttl_seconds: int = 3
 
 
 def test_latest_migration_registers_action_request_schema(job_db) -> None:
-    assert MIGRATIONS[-1].name == "studio_agent_action_requests"
-    assert MIGRATIONS[-1].version == SCHEMA_VERSION
+    assert ACTION_REQUEST_SCHEMA_VERSION < SCHEMA_VERSION
     with job_db.read() as conn:
         columns = {
             row["column_name"]
@@ -42,7 +47,8 @@ def test_latest_migration_registers_action_request_schema(job_db) -> None:
             " where tgname='studio_agent_action_request_intent_immutable'"
         ).fetchone()
         migration = conn.execute(
-            "select name from schema_migrations where version=%s", (SCHEMA_VERSION,)
+            "select name from schema_migrations where version=%s",
+            (ACTION_REQUEST_SCHEMA_VERSION,),
         ).fetchone()
         acceptance_table = conn.execute(
             "select to_regclass('studio_agent_action_run_acceptances') as name"
@@ -203,12 +209,15 @@ def test_pending_ttl_and_cancel_are_terminal(job_db) -> None:
 
 
 @pytest.mark.fresh_schema
-def test_action_request_migration_replays_after_latest_rewind(job_db) -> None:
+def test_action_request_migration_replays_after_later_rewind(job_db) -> None:
     with job_db.write() as conn:
         conn.execute("drop table studio_agent_action_run_acceptances")
         conn.execute("drop table studio_agent_action_requests")
         conn.execute("drop function studio_agent_action_request_intent_immutable()")
-        conn.execute("delete from schema_migrations where version=%s", (SCHEMA_VERSION,))
+        conn.execute(
+            "delete from schema_migrations where version >= %s",
+            (ACTION_REQUEST_SCHEMA_VERSION,),
+        )
     init_db(job_db.dsn_identity)
     with job_db.read() as conn:
         table = conn.execute(
@@ -217,7 +226,12 @@ def test_action_request_migration_replays_after_latest_rewind(job_db) -> None:
             " and table_name='studio_agent_action_requests'"
         ).fetchone()
         migration = conn.execute(
+            "select name from schema_migrations where version=%s",
+            (ACTION_REQUEST_SCHEMA_VERSION,),
+        ).fetchone()
+        latest = conn.execute(
             "select name from schema_migrations where version=%s", (SCHEMA_VERSION,)
         ).fetchone()
     assert table is not None
     assert migration["name"] == "studio_agent_action_requests"
+    assert latest["name"] == "workspace_default_entity_retirement"

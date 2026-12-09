@@ -47,6 +47,14 @@ class JobIntakeService:
         )
 
     def create_batch(self, workspace_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        raw_entity = payload.get("entity")
+        if not isinstance(raw_entity, str) or not raw_entity.strip():
+            raise InvalidOperationError(
+                "entity is required: workspace default entity fallback was retired in #1613. "
+                "Set entity explicitly to 'question', 'knowledge', or 'video' in every "
+                "/job-batches request; queued and historical replay payloads are unaffected."
+            )
+        entity = raw_entity.strip()
         workspace = get_workspace(self.job_db, workspace_id)
         workflow_key = payload["workflow_key"]
         active_revision = self.job_db.get_active_workflow_revision(workspace_id, workflow_key)
@@ -68,8 +76,6 @@ class JobIntakeService:
                 f"At least one {singular_field_name(mode.input_field)} is required"
             )
 
-        workspace_entity = str(workspace.get("default_entity") or "question")
-        entity = (payload.get("entity") or workspace_entity).strip() or "question"
         spec = RESOLVERS.get((entity, mode.key))
         if spec is None:
             raise InvalidOperationError("Unsupported entity and intake mode combination")

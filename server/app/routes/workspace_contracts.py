@@ -9,7 +9,6 @@ class WorkspaceRecord(BaseModel):
     id: str
     name: str
     description: str
-    default_entity: str
     resource_config_json: str
     node_config_json: str
     created_at: str

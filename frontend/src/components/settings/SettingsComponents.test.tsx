@@ -1,16 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, act } from '@testing-library/react'
+import { render, screen, fireEvent } from '@testing-library/react'
 import { BasicInfoSection } from './BasicInfoSection'
 
 describe('BasicInfoSection', () => {
   const mockNameChange = vi.fn()
   const mockDescriptionChange = vi.fn()
-  const mockEntityTypeChange = vi.fn()
 
   beforeEach(() => {
     mockNameChange.mockReset()
     mockDescriptionChange.mockReset()
-    mockEntityTypeChange.mockReset()
   })
 
   function renderSection(saveError: string | null = null) {
@@ -18,11 +16,9 @@ describe('BasicInfoSection', () => {
       <BasicInfoSection
         workspaceName="Test Workspace"
         workspaceDescription="描述"
-        entityType="question"
         saveError={saveError}
         onNameChange={mockNameChange}
         onDescriptionChange={mockDescriptionChange}
-        onEntityTypeChange={mockEntityTypeChange}
       />
     )
   }
@@ -37,18 +33,14 @@ describe('BasicInfoSection', () => {
     expect(mockNameChange).toHaveBeenCalledWith('New Name')
   })
 
-  it('changes entity type', async () => {
+  it('edits the workspace description', () => {
     renderSection()
 
-    const select = screen.getByRole('combobox', { name: '默认实体类型' })
-    await act(async () => {
-      fireEvent.mouseDown(select)
-    })
-    await act(async () => {
-      fireEvent.click(screen.getByRole('option', { name: 'knowledge' }))
+    fireEvent.change(screen.getByLabelText('描述'), {
+      target: { value: '新描述' },
     })
 
-    expect(mockEntityTypeChange).toHaveBeenCalledWith('knowledge')
+    expect(mockDescriptionChange).toHaveBeenCalledWith('新描述')
   })
 
   it('shows save error when provided', () => {

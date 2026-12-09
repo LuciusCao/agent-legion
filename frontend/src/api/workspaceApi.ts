@@ -31,7 +31,6 @@ export async function updateWorkspace(
   fields: {
     name?: string
     description?: string
-    default_entity?: string
     resource_config?: Record<string, unknown>
   }
 ): Promise<WorkspaceRecord> {
