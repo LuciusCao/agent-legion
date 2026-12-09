@@ -291,9 +291,72 @@ describe('JobActionBar batch approvals', () => {
     )
   })
 
+  it('does not treat zero loaded jobs as an empty unknown selection', async () => {
+    const user = userEvent.setup()
+    renderApprovalBar({
+      jobs: [],
+      allMatchingCount: 0,
+      allMatchingJobsLoaded: false,
+      selectedCount: 0,
+    })
+
+    expect(screen.getByRole('button', { name: '通过' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '终止' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: '通过' }))
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('0 项')
+    expect(screen.getByRole('dialog')).toHaveTextContent('包含尚未加载的任务')
+  })
+
+  it('submits frozen filter exclusions after all loaded jobs are excluded', async () => {
+    const user = userEvent.setup()
+    const refreshFirstPage = vi.fn().mockResolvedValue(undefined)
+    const selectionFilter = {
+      status: 'awaiting_approval' as const,
+      search: null,
+      workflow_version: null,
+      workflow_version_none: false,
+      active_node_key: null,
+      paused: null,
+    }
+    useJobStore.setState({
+      selectionMode: 'allMatching',
+      selectionFilter,
+      excludedIds: new Set(['loaded-1', 'loaded-2']),
+      selectionCount: null,
+      refreshFirstPage,
+    })
+    mockBatchApprovalJobs.mockResolvedValue({
+      results: [
+        { job_id: 'unloaded-1', operation: 'approve', status: 'succeeded' },
+      ],
+    })
+    renderApprovalBar({
+      jobs: [],
+      allMatchingCount: 0,
+      allMatchingJobsLoaded: false,
+      selectedCount: 0,
+      onApproval: (kind) => useJobStore.getState().batchApproval('ws1', kind),
+    })
+
+    await user.click(screen.getByRole('button', { name: '通过' }))
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('0 项')
+    await user.click(screen.getByRole('button', { name: '确认通过' }))
+    await waitFor(() =>
+      expect(mockBatchApprovalJobs).toHaveBeenCalledWith('ws1', 'approve', {
+        filter: selectionFilter,
+        excludeIds: ['loaded-1', 'loaded-2'],
+      })
+    )
+  })
+
   it('explains an empty selection instead of silently disabling it', async () => {
     const user = userEvent.setup()
-    renderApprovalBar({ jobs: [], allMatchingCount: 0, selectedCount: 0 })
+    renderApprovalBar({
+      jobs: [],
+      allMatchingCount: 0,
+      allMatchingJobsLoaded: true,
+      selectedCount: 0,
+    })
     const approve = screen.getByRole('button', { name: '通过' })
     expect(approve).toBeDisabled()
 

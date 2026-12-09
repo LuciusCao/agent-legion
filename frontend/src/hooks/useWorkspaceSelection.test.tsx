@@ -120,6 +120,35 @@ describe('useWorkspaceSelection', () => {
     expect(result.current.allMatchingJobsLoaded).toBe(false)
   })
 
+  it('keeps zero loaded jobs incomplete when the total is unknown', () => {
+    act(() => useJobStore.getState().selectAll())
+
+    const { result } = renderHook(() => useWorkspaceSelection())
+
+    expect(result.current.selectedJobs).toEqual([])
+    expect(result.current.selectedCount).toBe(0)
+    expect(result.current.allMatchingCount).toBe(0)
+    expect(result.current.allMatchingJobsLoaded).toBe(false)
+  })
+
+  it('keeps an unknown selection open when every loaded match is excluded', () => {
+    seedJobs([
+      makeJob({ id: 'j1', status: 'awaiting_approval' }),
+      makeJob({ id: 'j2', status: 'awaiting_approval', source_id: 'Q2' }),
+    ])
+    act(() => useJobStore.getState().selectAll())
+    act(() => {
+      useJobStore.setState({ excludedIds: new Set(['j1', 'j2']) })
+    })
+
+    const { result } = renderHook(() => useWorkspaceSelection())
+
+    expect(result.current.selectedJobs).toEqual([])
+    expect(result.current.selectedCount).toBe(0)
+    expect(result.current.allMatchingCount).toBe(0)
+    expect(result.current.allMatchingJobsLoaded).toBe(false)
+  })
+
   it('marks 500 loaded jobs incomplete against a frozen total of 512', () => {
     seedJobs(
       Array.from({ length: 500 }, (_, index) =>
