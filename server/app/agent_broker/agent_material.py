@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from server.app.agent_broker.agent_artifacts import stage_agent_inputs
@@ -12,7 +13,7 @@ from server.app.services.job_artifact_objects import JobArtifactObjectStore
 from server.app.services.material_claim_descriptors import material_claim_block
 from server.app.workflows.agent_material import MATERIAL_DOWNLOAD_KEY, MATERIAL_MANIFEST_KEY
 from server.app.workflows.schema import WorkflowNode
-from shared.material_cache import MATERIALS_CACHE_DIRNAME, MaterializeError
+from shared.material_cache import MaterializeError
 from shared.protocol import AGENT_MATERIAL_PROTOCOL_VERSION
 
 __all__ = ["freeze_agent_material"]
@@ -47,7 +48,7 @@ def stage_agent_dispatch_inputs(
         workspace_id=context.workspace_id,
         job=context.job,
         connect_source=artifact_store.connect_source,
-        cache_root=context.job_dir.parent.parent / MATERIALS_CACHE_DIRNAME,
+        cache_root=Path(str(context.runtime["materials_cache_root"])),
         storage=getattr(artifact_store, "material_storage", None),
     )
     return stage_agent_inputs(artifact_store, context, manifest)

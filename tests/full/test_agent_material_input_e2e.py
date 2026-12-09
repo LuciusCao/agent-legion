@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -17,15 +18,28 @@ import pytest
 from server.app.agent_broker import AgentExecutionBroker
 from server.app.agent_broker.artifact_object_block import inject_artifact_object_block
 from server.app.agent_broker.dispatch import AgentDispatchService
-from server.app.agent_catalog import AgentDefinition
 from server.app.agent_control.registry import AgentWorkerRegistry
+from server.app.jobs.storage_layout import job_storage_dir
+from server.app.services.agent_node_profile_types import PROFILE_SOURCE_NODE
 from server.app.services.artifact_store import ArtifactStore
 from server.app.services.job_artifact_objects import JobArtifactObjectStore
+from server.app.services.job_workflow_upgrade_diff import compute_inherit_reset_nodes
+from server.app.services.material_cache import material_runtime_block
 from server.app.settings import Settings
-from server.app.workflows.schema import WorkflowNode, WorkflowNodeExecution
+from server.app.workflow_worker.agent_claim import claim_agent_node
+from server.app.workflow_worker.state import WorkflowWorkerState
+from server.app.workflows.revision_format import definition_from_job_snapshot, serialize_definition
+from server.app.workflows.schema import (
+    WorkflowDefinition,
+    WorkflowEdge,
+    WorkflowIntake,
+    WorkflowNode,
+    WorkflowNodeExecution,
+    WorkflowNodeSkill,
+)
+from shared.material_cache import MATERIALS_CACHE_DIRNAME
 from shared.protocol import AGENT_MATERIAL_PROTOCOL_VERSION
 from tests.fakes.storage import FakeObjectStorage, etag_of
-from tests.helpers import replace_agent_catalog
 from tests.helpers.agent_worker_api import insert_job_rows
 from tests.postgres_support import TEST_DATABASE_URL
 from worker.execution.prepare import prepare_execution
@@ -64,6 +78,9 @@ class _LocalSkillManager:
     def checkout_skill(self, skill: str, _execution_id: str, ref: str | None = None):
         return self.skill_root / skill, "0" * 40, f"{ref or 'local'}@{'0' * 12}"
 
+    def checkout_skill_commit(self, skill: str, _execution_id: str, _commit: str) -> Path:
+        return self.skill_root / skill
+
     def cleanup_execution(self, _execution_id: str) -> None:
         return None
 
@@ -90,15 +107,6 @@ def _settings(tmp_path: Path) -> Settings:
     )
 
 
-def _definition() -> AgentDefinition:
-    return AgentDefinition(
-        capability="review",
-        runtime="velites",
-        skill="demo/review",
-        tools=("read", "write"),
-    )
-
-
 def _node() -> WorkflowNode:
     return WorkflowNode(
         key="review",
@@ -107,7 +115,26 @@ def _node() -> WorkflowNode:
         node_type="agent",
         material=True,
         outputs=["answer.json"],
+        skill=WorkflowNodeSkill(key="demo/review", ref="local"),
         execution=WorkflowNodeExecution(runtime="velites", provider="stub", model="stub"),
+    )
+
+
+def _workflow_definition() -> WorkflowDefinition:
+    start = WorkflowNode(
+        key="_start",
+        label="Start",
+        capability="",
+        node_type="start",
+        accepted_item_types=("material",),
+    )
+    return WorkflowDefinition(
+        key=WORKSPACE_ID,
+        label="Material run",
+        intake=WorkflowIntake(),
+        nodes={"_start": start, "review": _node()},
+        edges=[WorkflowEdge(source="_start", target="review")],
+        schema_version=2,
     )
 
 
@@ -122,27 +149,42 @@ def _insert(job_db, job_id: str) -> None:
     )
     with job_db.connect() as conn:
         conn.execute(
-            "update jobs set input_json=%s where id=%s",
-            (json.dumps({"type": "material", "material_id": "mat-e2e"}), job_id),
+            "update jobs set input_json=%s, workflow_definition_snapshot_json=%s where id=%s",
+            (
+                json.dumps({"type": "material", "material_id": "mat-e2e"}),
+                serialize_definition(_workflow_definition()),
+                job_id,
+            ),
         )
 
 
-def _enqueue(service: AgentDispatchService, job_db, job_id: str, tmp_path: Path) -> None:
+def _enqueue(service: AgentDispatchService, job_db, job_id: str, settings: Settings) -> None:
     with job_db.connect() as conn:
         row = conn.execute("select * from jobs where id=%s", (job_id,)).fetchone()
-    job_dir = tmp_path / "host-jobs" / job_id
+    job_dir = job_storage_dir(settings.jobs_dir, WORKSPACE_ID, job_id)
     job_dir.mkdir(parents=True, exist_ok=True)
-    assert service.enqueue(
-        agent_id="material-reviewer",
-        definition=_definition(),
-        workspace={"id": WORKSPACE_ID},
-        job=dict(row),
-        workflow_key=WORKSPACE_ID,
-        node=_node(),
-        job_dir=job_dir,
-        log_path=tmp_path / f"{job_id}.log",
-        inputs=(),
+    definition = definition_from_job_snapshot(dict(row))
+    assert definition is not None
+    failures: list[str] = []
+    worker = SimpleNamespace(
+        agent_dispatch=service,
+        job_db=job_db,
+        state=WorkflowWorkerState(),
+        leases=SimpleNamespace(fail_without_lease=lambda _req, message: failures.append(message)),
     )
+    claimed = claim_agent_node(
+        worker,
+        {"id": WORKSPACE_ID},
+        dict(row),
+        definition.nodes["review"],
+        job_dir,
+        settings.logs_dir / f"{job_id}.log",
+        (),
+        "material-reviewer",
+        WORKSPACE_ID,
+        profile_source=PROFILE_SOURCE_NODE,
+    )
+    assert claimed is True and failures == []
 
 
 def _claim_and_prepare(
@@ -239,7 +281,6 @@ def test_host_worker_cache_identity_mixed_version_and_poison_e2e(
             " ('mat-e2e', %s, %s, 'notes.txt', 'text/plain', %s, %s, 'ready', 'user-1', %s)",
             (WORKSPACE_ID, HASH, len(PAYLOAD), STORAGE_KEY, etag_of(PAYLOAD)),
         )
-    replace_agent_catalog(WORKSPACE_ID, {"material-reviewer": _definition()})
     settings = _settings(tmp_path)
     bundle_dir = tmp_path / "bundles"
     bundle_dir.mkdir()
@@ -256,6 +297,7 @@ def test_host_worker_cache_identity_mixed_version_and_poison_e2e(
     (skill_dir / "scripts" / "validate_output.py").write_text("pass\n", encoding="utf-8")
     service.skill_manager = _LocalSkillManager(tmp_path / "skills")
     service.artifact_store.material_storage = storage
+    service.enqueue_pool = SimpleNamespace(submit=lambda fn: (fn(), True)[1])
     objects = JobArtifactObjectStore(TEST_DATABASE_URL, storage)
 
     downloads: list[dict[str, str]] = []
@@ -278,7 +320,7 @@ def test_host_worker_cache_identity_mixed_version_and_poison_e2e(
         )
 
     _insert(job_db, "job-e2e-1")
-    _enqueue(service, job_db, "job-e2e-1", tmp_path)
+    _enqueue(service, job_db, "job-e2e-1", settings)
     with job_db.connect() as conn:
         frozen = json.loads(
             conn.execute(
@@ -290,6 +332,19 @@ def test_host_worker_cache_identity_mixed_version_and_poison_e2e(
     assert PAYLOAD.decode() not in json.dumps(frozen)
     assert "download_url" not in json.dumps(frozen)
     assert storage.opened == 1
+    host_cache = settings.data_dir / MATERIALS_CACHE_DIRNAME / HASH[:2] / HASH
+    assert host_cache.is_file(), "Host must use the instance cache even for sharded job dirs"
+    with job_db.connect() as conn:
+        original_row = dict(conn.execute("select * from jobs where id='job-e2e-1'").fetchone())
+    code_block = material_runtime_block(
+        job_db.dsn_identity,
+        settings.data_dir / MATERIALS_CACHE_DIRNAME,
+        WORKSPACE_ID,
+        original_row,
+        storage=storage,
+    )
+    assert code_block is not None and Path(code_block["path"]) == host_cache
+    assert storage.opened == 1, "Agent and code materialization must share the same cache hit"
     assert broker.claim("worker-v8") is None, "a pre-feature Worker must leave the request queued"
 
     claim1, prepared1, exec1 = _claim_and_prepare(broker, objects, tmp_path, "exec-e2e-1")
@@ -310,7 +365,18 @@ def test_host_worker_cache_identity_mixed_version_and_poison_e2e(
     assert claim1.manifest["material_input"] == frozen["material_input"]
 
     _insert(job_db, "job-e2e-2")
-    _enqueue(service, job_db, "job-e2e-2", tmp_path)
+    with job_db.connect() as conn:
+        old_definition = definition_from_job_snapshot(
+            dict(conn.execute("select * from jobs where id='job-e2e-1'").fetchone())
+        )
+        new_definition = definition_from_job_snapshot(
+            dict(conn.execute("select * from jobs where id='job-e2e-2'").fetchone())
+        )
+    assert old_definition is not None and new_definition is not None
+    assert compute_inherit_reset_nodes(old_definition, None, new_definition, None) == set(), (
+        "unchanged material declarations must be inherited, not reset"
+    )
+    _enqueue(service, job_db, "job-e2e-2", settings)
     assert storage.opened == 1, "the second Host dispatch must reuse its cache"
     _, prepared2, exec2 = _claim_and_prepare(broker, objects, tmp_path, "exec-e2e-2")
     proc2, worker_path2 = _run_velites(binary, prepared2, exec2, tmp_path)
@@ -319,7 +385,7 @@ def test_host_worker_cache_identity_mixed_version_and_poison_e2e(
     assert len(downloads) == 1, "the second Worker execution must reuse its cache"
 
     _insert(job_db, "job-e2e-3")
-    _enqueue(service, job_db, "job-e2e-3", tmp_path)
+    _enqueue(service, job_db, "job-e2e-3", settings)
     _, prepared3, exec3 = _claim_and_prepare(broker, objects, tmp_path, "exec-e2e-3")
     worker_path1.write_bytes(b"x" * len(PAYLOAD))
     proc3, _ = _run_velites(binary, prepared3, exec3, tmp_path)
