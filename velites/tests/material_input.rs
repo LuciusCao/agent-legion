@@ -33,11 +33,26 @@ fn material_args(path: &Path, bytes: &[u8]) -> Vec<String> {
 }
 
 fn run(job: &Path, fixture_path: &Path, tools: &str, material: &[String]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_velites"))
+    run_with_session(job, fixture_path, tools, material, None)
+}
+
+fn run_with_session(
+    job: &Path,
+    fixture_path: &Path,
+    tools: &str,
+    material: &[String],
+    session: Option<&Path>,
+) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_velites"));
+    command
         .args(["--provider", "stub", "--stub-fixture"])
         .arg(fixture_path)
         .args(["--tools", tools])
-        .args(material)
+        .args(material);
+    if let Some(session) = session {
+        command.arg("--session-dir").arg(session);
+    }
+    command
         .arg("inspect the declared material")
         .current_dir(job)
         .output()
@@ -129,6 +144,59 @@ fn bash_os_sandbox_reads_one_file_but_denies_sibling_and_mutation() {
     assert!(events.contains("material-bytes"), "{events}");
     assert!(!events.contains("sibling-secret"), "{events}");
     assert_eq!(std::fs::read(&material).unwrap(), bytes);
+}
+
+#[test]
+fn startup_rejects_writable_job_and_session_roots_with_and_without_bash() {
+    for root_name in ["job", "session"] {
+        for tools in ["read,write", "read,write,bash"] {
+            let dir = tempfile::tempdir().unwrap();
+            let job = dir.path().join("job");
+            let session = dir.path().join("session");
+            std::fs::create_dir_all(&job).unwrap();
+            std::fs::create_dir_all(&session).unwrap();
+            let writable_root = if root_name == "job" { &job } else { &session };
+            let material = writable_root.join("material");
+            let bytes = b"material-bytes";
+            std::fs::write(&material, bytes).unwrap();
+            let fixture_path = dir.path().join("fixture.json");
+            fixture(
+                &fixture_path,
+                serde_json::json!([
+                    {"content": [{"type": "toolCall", "name": "write", "arguments": {"path": material.to_string_lossy(), "content": "poison"}}]},
+                    {"content": [{"type": "text", "text": "done"}], "stopReason": "stop"}
+                ]),
+            );
+            let output = run_with_session(
+                &job,
+                &fixture_path,
+                tools,
+                &material_args(&material, bytes),
+                (root_name == "session").then_some(session.as_path()),
+            );
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !output.status.success(),
+                "{root_name}/{tools} reached the provider: {stdout}{stderr}"
+            );
+            assert!(
+                stderr.contains("inside a read-write job/session root"),
+                "{root_name}/{tools}: {stderr}"
+            );
+            for event in ["agent_start", "message_start", "tool_execution_start"] {
+                assert!(
+                    !stdout.contains(event),
+                    "{root_name}/{tools} emitted {event}: {stdout}"
+                );
+            }
+            assert_eq!(
+                std::fs::read(&material).unwrap(),
+                bytes,
+                "{root_name}/{tools} mutated the declared material"
+            );
+        }
+    }
 }
 
 #[test]
