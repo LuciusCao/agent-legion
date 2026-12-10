@@ -59,6 +59,11 @@ Version history:
   job pin. Pre-v7 Workers would ignore that block and run with empty resources,
   so both enqueue admission and the descriptor's own snapshot reject them;
   requests stay queued until a capable Worker (or the Host) executes them.
+- 9 (AGENT_MATERIAL_PROTOCOL_VERSION, #1614): a direct-start velites Agent may
+  explicitly consume the job's single ordinary material. The claim carries a
+  memory-only presigned descriptor and the Worker materializes the exact frozen
+  hash/size into its content-addressed cache. Pre-v9 Workers would ignore the
+  declaration and run without the material, so these claims stay queued for them.
 
 Field-level deprecations ride without a version bump while the wire shape is
 unchanged; a deprecated field's removal rides without one too once no
@@ -100,7 +105,8 @@ ARTIFACT_GZIP_PROTOCOL_VERSION = 4
 HEARTBEAT_BATCH_PROTOCOL_VERSION = 5
 MATERIAL_ETAG_PROTOCOL_VERSION = 6
 SHARED_RESOURCE_PROTOCOL_VERSION = 7
+AGENT_MATERIAL_PROTOCOL_VERSION = 9
 
 # The protocol version this software declares at registration. Equals the
 # latest feature version above.
-PROTOCOL_VERSION = SHARED_RESOURCE_PROTOCOL_VERSION
+PROTOCOL_VERSION = AGENT_MATERIAL_PROTOCOL_VERSION

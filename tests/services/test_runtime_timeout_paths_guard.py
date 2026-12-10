@@ -81,8 +81,8 @@ SITES: dict[tuple[str, str], Site] = {
     (f"{BROKER}/dispatch.py", "AgentDispatchService.enqueue"): Site(
         paths=("single", "batch", "legacy"),
         evidence=(
-            f"{BROKER}/dispatch.py",
-            "AgentDispatchService.enqueue",
+            f"{BROKER}/dispatch_profile.py",
+            "apply_manifest_pins",
             "TIMEOUT_BASE_MANIFEST_KEY",
         ),
     ),

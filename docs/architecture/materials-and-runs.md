@@ -147,6 +147,34 @@ dispatch 按 material `content_hash` 查本地材料缓存，未命中则从对�
 物化全程 pin 住全部成员与树根，淘汰按 entry 粒度原子删除（「目录存在即完整」）。Worker 经 claim
 注入的 presigned 通道逐个拉取。
 
+直接位于 start 后的 velites Agent 可以显式消费当前 job 的单个普通 material（#1614，Worker 协议 v9）：
+
+```yaml
+nodes:
+  review:
+    type: agent
+    material: true
+    execution: {runtime: velites, provider: gateway, model: my-model}
+edges: [{from: _start, to: review}]
+```
+
+该声明必须位于直接连接 start 的 `type: agent` 节点，start 必须接受 `material`；Pi、下游 Agent、ref/bundle、
+多 material 和 Shared Resource 直读均不在本特性内。`inputs` 与后续 Agent 的 `input_artifacts` 语义不变。
+quality replay 的 copy job 原样携带完整 input document，不退化为 legacy ref。生产 sharded/flat job_dir 均不改变
+Host 缓存根：恒为 `settings.data_dir/materials_cache`，Agent 与 code 物化共用命中。
+revision/job snapshot 冻结声明；dispatch 在 Host 物化并复核字节，把 `material_id`、filename、content type、
+size、上传代次和实际 SHA-256 冻结为 `material_input`。无历史 `content_hash` 的行由首次已验证下载写入
+SHA-256 marker，后续 Host 命中必须按 marker 复核；marker 缺失时重新经 ETag/尺寸验证源对象，已有 marker
+的字节毒化直接失败，不以重新下载掩盖。队列和
+bundle 不保存本地路径、presigned URL 或文件字节。claim 重新读取 ready 材料行，核对 workspace、身份与代次，
+只在内存中附加 `material_download`（ETag + presigned GET）；删除、撤权、代次/身份漂移和 pre-v9 Worker 都
+fail-closed，其中旧 Worker 请求保持 queued，不错误执行。
+
+Worker prepare 复用同一内容寻址缓存和 ETag 通道，物化后才替换命令/prompt 中的 `{material_path}`。velites
+启动再次核验 regular non-symlink file、size 和 SHA-256，缓存命中毒化不会靠重新下载掩盖。Agent 只获得这一个
+文件的只读授权，缓存 sibling 不可读、材料不可写；不把字节放进 prompt/Base64 JSON，也不新增中转
+`job_artifacts` 或资源包。未声明的旧 revision/job/manifest 不经过该通道。
+
 ### 4.4 job 产物（EXEC-ARTIFACT-STORE-001 / EXEC-ARTIFACT-WORKER-001）
 
 - 对象存储是 job 产物的权威副本，`job_artifacts` 表为权威清单；job_dir 只是执行暂存与可淘汰

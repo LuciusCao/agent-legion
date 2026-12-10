@@ -5,7 +5,7 @@ from typing import Any
 
 import yaml
 
-from server.app.workflows.approval_node import validate_approval_edges
+from server.app.workflows.agent_material import load_material_declaration, validate_workflow_nodes
 from server.app.workflows.node_config_schema import (
     load_node_config,
     load_node_config_schema,
@@ -174,9 +174,7 @@ def _load_edges(
     return edges
 
 
-def _load_nodes(
-    raw_nodes: dict[str, Any],
-) -> dict[str, WorkflowNode]:
+def _load_nodes(raw_nodes: dict[str, Any]) -> dict[str, WorkflowNode]:
     nodes: dict[str, WorkflowNode] = {}
     for node_key, raw_node in raw_nodes.items():
         if not isinstance(node_key, str) or not node_key:
@@ -234,6 +232,7 @@ def _load_nodes(
             skill=load_node_skill(raw_node, node_key),
             tools=tuple(tools),
             shared_resources=load_shared_resources(raw_node, node_key, node_type),
+            material=load_material_declaration(raw_node, node_key, node_type),
             requires_labels=load_node_requires_labels(raw_node, node_key),
             **load_failure_policy(raw_node, node_key),
             shard=_load_shard(raw_node, node_key, inputs),
@@ -317,7 +316,7 @@ def _load_workflow_definition(
     )
     edges = _load_edges(raw, nodes, schema_version)
     nodes, edges = ensure_start_node(nodes, edges)
-    validate_approval_edges(nodes, edges)
+    validate_workflow_nodes(nodes, edges)
     _validate_acyclic(nodes, edges)
     return WorkflowDefinition(
         key=key,

@@ -24,12 +24,13 @@ def resolve_execution_block(
     node: WorkflowNode,
     runtime: str,
     *,
-    timeout_seconds: int | None = None,
+    timeout_seconds: object = None,
     sandbox_network: object = False,
 ) -> dict[str, Any]:
     """Resolve the manifest ``execution`` block (strict, node-only source;
     ``timeout_seconds`` / ``sandbox_network`` are the dispatch-resolved
     reserved-key values, #550 / #715)."""
+    timeout = timeout_seconds if isinstance(timeout_seconds, int) and timeout_seconds >= 1 else None
     return resolve_execution(
-        node, runtime, timeout_seconds=timeout_seconds, sandbox_network=sandbox_network
+        node, runtime, timeout_seconds=timeout, sandbox_network=sandbox_network
     )

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from server.app.agent_runtime.catalog import get_adapter
+from server.app.workflows.agent_material import MATERIAL_MANIFEST_KEY, material_prompt_lines
 from server.app.workflows.node_prompt import build_node_instructions
 from shared.pi_model_error import detect_model_error, fold_model_error
 
@@ -47,6 +48,7 @@ def build_platform_envelope(manifest: dict[str, Any], *, job_dir: Path, skill_di
     at dispatch; the Studio prompt panel shows the halves separately so
     the immutable part and the user-editable part stay distinct.
     """
+    material = manifest.get(MATERIAL_MANIFEST_KEY)
     lines = [
         "Execute the loaded node skill for this Agent Legion workflow job.",
         "",
@@ -61,17 +63,28 @@ def build_platform_envelope(manifest: dict[str, Any], *, job_dir: Path, skill_di
         "",
         "Required outputs:",
         *(f"- {item}" for item in manifest["expected_outputs"]),
-        "",
-        (
-            "Write required outputs directly into the working directory. "
-            "Never write outputs into the run/session directory (runs/); "
-            "all declared outputs must live at the top level of the working directory. "
-            "Do not modify inputs or create undeclared root-level artifacts. "
-            "Do not read, search, or modify anything outside the working directory "
-            "and the skill directory. "
-            "Finish after all required outputs are written and correct."
-        ),
     ]
+    lines.extend(material_prompt_lines(manifest))
+    read_boundary = (
+        "Do not read, search, or modify anything outside the working directory "
+        "and the skill directory. "
+        if material is None
+        else "Do not read, search, or modify anything outside the working directory, "
+        "the skill directory, and the declared material file. "
+    )
+    lines.extend(
+        [
+            "",
+            (
+                "Write required outputs directly into the working directory. "
+                "Never write outputs into the run/session directory (runs/); "
+                "all declared outputs must live at the top level of the working directory. "
+                "Do not modify inputs or create undeclared root-level artifacts. "
+                + read_boundary
+                + "Finish after all required outputs are written and correct."
+            ),
+        ]
+    )
     return "\n".join(lines)
 
 

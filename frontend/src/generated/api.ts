@@ -7381,7 +7381,7 @@ export interface components {
       allowed_workspaces: string[]
       /**
        * Host Protocol Version
-       * @default 7
+       * @default 9
        */
       host_protocol_version: number
       /** Worker Token */
