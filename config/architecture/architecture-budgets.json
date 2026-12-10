@@ -1290,6 +1290,7 @@
     "server/app/agent_broker/agent_artifacts.py": 25,
     "server/app/agent_broker/agent_bundle.py": 59,
     "server/app/agent_broker/agent_claim_compatibility.py": 56,
+    "server/app/agent_broker/agent_claim_gates.py": 23,
     "server/app/agent_broker/agent_material.py": 106,
     "server/app/agent_broker/agent_material_host.py": 153,
     "server/app/agent_broker/agent_result_commit.py": 62,

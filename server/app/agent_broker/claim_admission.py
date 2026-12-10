@@ -24,8 +24,7 @@ import json
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from server.app.agent_broker import agent_claim_compatibility
-from server.app.agent_broker.agent_material import reject_agent_material
+from server.app.agent_broker import agent_claim_compatibility, agent_claim_gates
 from server.app.agent_broker.claim_scan import ScanState, WorkerView, labels_satisfy
 from server.app.agent_broker.claim_timeout import decide_claim_timeout
 from server.app.agent_control.registry import CODE_PROTOCOL_VERSION
@@ -121,16 +120,7 @@ def admit_candidate(
         # Admission stops here (issue #284): protocol + code-pool capacity +
         # the workspace ACL above — capabilities no longer gate anything.
     else:
-        if reject_agent_material(manifest, view.protocol_version, state):
-            return None
-        if view.agent_active >= view.agent_capacity:
-            state.skip_reasons["capacity_full"] += 1
-            return None
-        if selected["runtime"] not in view.runtimes:
-            state.skip_reasons["runtime_mismatch"] += 1
-            return None
-        if not agent_claim_compatibility.worker_can_run(selected, manifest, view.models):
-            state.skip_reasons["model_mismatch"] += 1
+        if agent_claim_gates.reject_agent_claim(selected, manifest, view, state):
             return None
     if not labels_satisfy(
         view.labels, json.loads(selected["definition_json"]).get("requires_labels", {})
