@@ -13,6 +13,7 @@ type JobActionBarMoreMenuProps = {
   loading: boolean
   allMatching: boolean
   allMatchingCount: number
+  allMatchingCountKnown: boolean | null | undefined
   allMatchingJobsLoaded: boolean | null | undefined
   selectedCount: number
   disabled: JobActionDisabled
@@ -29,6 +30,7 @@ export function JobActionBarMoreMenu({
   loading,
   allMatching,
   allMatchingCount,
+  allMatchingCountKnown,
   allMatchingJobsLoaded,
   selectedCount,
   disabled,
@@ -45,8 +47,10 @@ export function JobActionBarMoreMenu({
   const empty = allMatching
     ? allMatchingJobsLoaded === true && allMatchingCount === 0
     : selectedCount === 0
+  const unknownEmpty =
+    allMatching && allMatchingCountKnown === false && allMatchingCount === 0
   const upgradeDisabled = allMatching
-    ? loading || empty || !onUpgradeWorkflow
+    ? loading || empty || unknownEmpty || !onUpgradeWorkflow
     : loading ||
       empty ||
       !onUpgradeWorkflow ||
@@ -137,6 +141,8 @@ export function JobActionBarMoreMenu({
         open={upgradeOpen}
         allMatching={allMatching}
         count={allMatchingCount}
+        countKnown={allMatchingCountKnown !== false}
+        confirmDisabled={unknownEmpty}
         jobs={jobs}
         itemLabel={itemLabel}
         loading={loading}

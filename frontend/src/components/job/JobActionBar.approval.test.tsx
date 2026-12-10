@@ -260,7 +260,7 @@ describe('JobActionBar batch approvals', () => {
     const dialog = await openApproval(user)
     expect(dialog).toHaveTextContent('将对筛选命中的 20 个任务执行批量审批')
     expect(dialog).toHaveTextContent('包含未加载任务，已排除 1 项')
-    expect(dialog).not.toHaveTextContent('预计执行')
+    expect(dialog).not.toHaveTextContent(/预计执行 \d/)
     await user.type(screen.getByLabelText('备注（可选）'), '跨页备注')
     await user.click(screen.getByRole('button', { name: '确认通过' }))
 
@@ -305,7 +305,7 @@ describe('JobActionBar batch approvals', () => {
     expect(screen.getByRole('button', { name: '批量审批' })).toBeEnabled()
     const dialog = await openApproval(user)
     expect(dialog).toHaveTextContent('总数待确认')
-    expect(dialog).not.toHaveTextContent('预计执行')
+    expect(dialog).not.toHaveTextContent(/预计执行 \d/)
     expect(dialog).not.toHaveTextContent('已选择 0 项')
   })
 
@@ -395,6 +395,40 @@ describe('JobActionBar batch approvals', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
       '批量操作进行中，请等待完成后再试'
     )
+  })
+
+  it('treats an explicit partially loaded selection as unknown eligibility', async () => {
+    const user = userEvent.setup()
+    renderApprovalBar({
+      jobs: [
+        makeJob({ id: 'j1', status: 'awaiting_approval' }),
+        makeJob({ id: 'j2', status: 'completed' }),
+      ],
+      selectedCount: 3,
+    })
+
+    expect(screen.getByRole('button', { name: '批量审批' })).toBeEnabled()
+    const dialog = await openApproval(user)
+    expect(dialog).toHaveTextContent(
+      '已选择 3 项，部分任务尚未加载，审批资格待确认'
+    )
+    expect(dialog).not.toHaveTextContent('所选任务均已加载')
+    expect(dialog).not.toHaveTextContent(/预计执行 \d/)
+    expect(dialog).not.toHaveTextContent('跳过 2 项')
+  })
+
+  it('does not disable approval when only the unloaded explicit selection could contain gates', async () => {
+    const user = userEvent.setup()
+    renderApprovalBar({
+      jobs: [makeJob({ id: 'j1', status: 'completed' })],
+      selectedCount: 2,
+    })
+
+    expect(screen.getByRole('button', { name: '批量审批' })).toBeEnabled()
+    const dialog = await openApproval(user)
+    expect(dialog).toHaveTextContent('部分任务尚未加载，审批资格待确认')
+    expect(dialog).not.toHaveTextContent('没有待审批门')
+    expect(dialog).not.toHaveTextContent(/预计执行 \d/)
   })
 
   it('keeps approval actions hidden without the approval handler', () => {

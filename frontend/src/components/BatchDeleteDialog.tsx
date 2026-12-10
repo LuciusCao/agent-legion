@@ -10,7 +10,8 @@ import {
 interface BatchDeleteDialogProps {
   open: boolean
   count: number
-  allMatching?: boolean
+  /** Null/undefined for explicit ids; boolean for filter selections. */
+  countKnown?: boolean | null
   onClose: () => void
   onConfirm: () => Promise<void>
 }
@@ -18,11 +19,14 @@ interface BatchDeleteDialogProps {
 export function BatchDeleteDialog({
   open,
   count,
-  allMatching = false,
+  countKnown = null,
   onClose,
   onConfirm,
 }: BatchDeleteDialogProps) {
   const [isDeleting, setIsDeleting] = useState(false)
+  const allMatching = countKnown != null
+  const totalKnown = countKnown !== false
+  const confirmDisabled = countKnown === false && count === 0
 
   if (!open) return null
 
@@ -41,8 +45,10 @@ export function BatchDeleteDialog({
       <DialogContent>
         {allMatching ? (
           <p>
-            将对符合筛选条件的 {count} 个 job
-            执行删除。本地视频和处理产物目录也会删除。
+            {totalKnown
+              ? `将对符合筛选条件的 ${count} 个 job 执行删除。`
+              : '将按当前筛选条件执行删除，总数待确认。'}
+            本地视频和处理产物目录也会删除。
           </p>
         ) : (
           <p>确定删除 {count} 个资源？本地视频和处理产物目录也会删除。</p>
@@ -56,7 +62,7 @@ export function BatchDeleteDialog({
           variant="contained"
           color="error"
           onClick={handleConfirm}
-          disabled={isDeleting}
+          disabled={isDeleting || confirmDisabled}
         >
           {isDeleting ? '删除中...' : '删除'}
         </Button>

@@ -6,6 +6,8 @@ export type JobUpgradeWorkflowDialogsProps = {
   open: boolean
   allMatching: boolean
   count: number
+  countKnown: boolean
+  confirmDisabled: boolean
   jobs: JobSummary[]
   itemLabel?: string
   loading?: boolean
@@ -20,6 +22,8 @@ export function JobUpgradeWorkflowDialogs({
   open,
   allMatching,
   count,
+  countKnown,
+  confirmDisabled,
   jobs,
   itemLabel = '任务',
   loading = false,
@@ -32,6 +36,8 @@ export function JobUpgradeWorkflowDialogs({
       <JobAllMatchingUpgradeDialog
         open={open}
         count={count}
+        countKnown={countKnown}
+        confirmDisabled={confirmDisabled}
         onClose={onClose}
         onConfirm={(mode) => onUpgradeWorkflow(undefined, mode)}
       />

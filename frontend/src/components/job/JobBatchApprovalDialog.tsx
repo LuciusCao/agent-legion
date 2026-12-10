@@ -23,7 +23,7 @@ type JobBatchApprovalDialogProps = {
   selectedCount: number
   approvalEligible: number
   allMatching: boolean
-  allMatchingJobsLoaded: boolean
+  selectionEligibilityKnown: boolean
   allMatchingCountKnown: boolean
   excludedCount: number
   onClose: () => void
@@ -39,7 +39,7 @@ function JobBatchApprovalDialogContent({
   selectedCount,
   approvalEligible,
   allMatching,
-  allMatchingJobsLoaded,
+  selectionEligibilityKnown,
   allMatchingCountKnown,
   excludedCount,
   onClose,
@@ -49,7 +49,7 @@ function JobBatchApprovalDialogContent({
   const [note, setNote] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const rejecting = decision === 'reject'
-  const eligibilityKnown = !allMatching || allMatchingJobsLoaded
+  const eligibilityKnown = selectionEligibilityKnown
   const exclusion = excludedCount > 0 ? `，已排除 ${excludedCount} 项` : ''
 
   let summaryTitle: string
@@ -57,6 +57,10 @@ function JobBatchApprovalDialogContent({
   if (eligibilityKnown) {
     summaryTitle = `已选择 ${selectedCount} 项，预计执行 ${approvalEligible} 项、跳过 ${Math.max(0, selectedCount - approvalEligible)} 项。`
     summaryDetail = `${allMatching ? '筛选全选 · 命中任务已全部加载' : '逐项选择 · 所选任务均已加载'}。预计值只反映当前已加载的待审批状态，服务端提交时仍会逐项复核。`
+  } else if (!allMatching) {
+    summaryTitle = `已选择 ${selectedCount} 项，部分任务尚未加载，审批资格待确认。`
+    summaryDetail =
+      '不根据已加载子集伪造预计执行 / 跳过数；实际执行和跳过数以提交结果或任务中心为准。'
   } else if (!allMatchingCountKnown) {
     summaryTitle = '将对当前筛选命中的任务执行批量审批，总数待确认。'
     summaryDetail = `冻结当前筛选条件${excludedCount > 0 ? `并排除 ${excludedCount} 项` : ''}；最终数量以服务端结果为准。`

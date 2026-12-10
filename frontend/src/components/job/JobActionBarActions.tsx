@@ -52,11 +52,14 @@ export function JobActionBarActions(props: JobActionBarActionsProps) {
   const approvalEligible = jobs.filter(canApproveJob).length
   const selectedCount = props.selectedCount ?? jobs.length
   const allMatchingJobsLoaded = props.allMatchingJobsLoaded === true
+  const selectionEligibilityKnown = allMatching
+    ? allMatchingJobsLoaded
+    : jobs.length === selectedCount
   const approvalDisabledReason = loading
     ? '批量操作进行中，请等待完成后再试。'
-    : (!allMatching || allMatchingJobsLoaded) && selectedCount === 0
+    : selectionEligibilityKnown && selectedCount === 0
       ? '尚未选择任务，请先选择要审批的任务。'
-      : (!allMatching || allMatchingJobsLoaded) && approvalEligible === 0
+      : selectionEligibilityKnown && approvalEligible === 0
         ? '所选任务中没有待审批门，请调整筛选或重新选择。'
         : ''
   const executionModel = buildBatchExecutionModel({
@@ -103,6 +106,7 @@ export function JobActionBarActions(props: JobActionBarActionsProps) {
             loading={loading}
             allMatching={allMatching}
             allMatchingCount={allMatchingCount ?? 0}
+            allMatchingCountKnown={props.allMatchingCountKnown}
             allMatchingJobsLoaded={props.allMatchingJobsLoaded}
             selectedCount={selectedCount}
             disabled={disabled}
@@ -143,7 +147,7 @@ export function JobActionBarActions(props: JobActionBarActionsProps) {
           selectedCount={selectedCount}
           approvalEligible={approvalEligible}
           allMatching={allMatching}
-          allMatchingJobsLoaded={allMatchingJobsLoaded}
+          selectionEligibilityKnown={selectionEligibilityKnown}
           allMatchingCountKnown={props.allMatchingCountKnown !== false}
           excludedCount={props.allMatchingExcludedCount ?? 0}
           onClose={() => setApprovalOpen(false)}
@@ -155,6 +159,7 @@ export function JobActionBarActions(props: JobActionBarActionsProps) {
         <JobAllMatchingRerunDialog
           open={rerunOpen}
           count={allMatchingCount}
+          countKnown={props.allMatchingCountKnown !== false}
           jobs={jobs}
           workspaceId={workspaceId}
           workflowDefinition={workflowDefinition}

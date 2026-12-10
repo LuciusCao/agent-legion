@@ -355,6 +355,35 @@ describe('WorkspaceMainPage', () => {
     expect(screen.getByText('仅失败')).toBeInTheDocument()
   })
 
+  it('shows an indeterminate total in delete confirmation for an unknown filter selection', async () => {
+    const job = makeJob({ id: 'j1', status: 'failed' })
+    useJobStore.setState({
+      jobs: [job],
+      jobsById: { j1: job },
+      jobIds: ['j1'],
+      selectMode: true,
+      selectionCount: null,
+      totalJobs: null,
+    })
+
+    await act(async () => {
+      renderPage()
+    })
+    await act(async () => {
+      screen.getByRole('button', { name: '全选' }).click()
+    })
+    await act(async () => {
+      screen.getByRole('button', { name: '更多' }).click()
+    })
+    await act(async () => {
+      screen.getByRole('menuitem', { name: /^删除/ }).click()
+    })
+
+    const dialog = screen.getByRole('dialog', { name: '确认删除' })
+    expect(dialog).toHaveTextContent('总数待确认')
+    expect(dialog).not.toHaveTextContent('1 个 job')
+  })
+
   it('loads jobs snapshot once on mount via SSE without polling', async () => {
     await act(async () => {
       renderPage()

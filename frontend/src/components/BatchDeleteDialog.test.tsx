@@ -64,4 +64,43 @@ describe('BatchDeleteDialog', () => {
     )
     expect(container.firstChild).toBeNull()
   })
+
+  it('shows an indeterminate total instead of a loaded lower bound', async () => {
+    const onConfirm = vi.fn().mockResolvedValue(undefined)
+    render(
+      <BatchDeleteDialog
+        open
+        count={12}
+        countKnown={false}
+        onClose={vi.fn()}
+        onConfirm={onConfirm}
+      />
+    )
+
+    const dialog = screen.getByRole('dialog', { name: '确认删除' })
+    expect(dialog).toHaveTextContent('总数待确认')
+    expect(dialog).not.toHaveTextContent('12 个 job')
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '删除' }))
+    })
+    expect(onConfirm).toHaveBeenCalledOnce()
+  })
+
+  it('blocks an unknown-zero filter deletion at the confirmation button', () => {
+    const onConfirm = vi.fn()
+    render(
+      <BatchDeleteDialog
+        open
+        count={0}
+        countKnown={false}
+        onClose={vi.fn()}
+        onConfirm={onConfirm}
+      />
+    )
+
+    expect(screen.getByRole('dialog')).toHaveTextContent('总数待确认')
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('0 个 job')
+    expect(screen.getByRole('button', { name: '删除' })).toBeDisabled()
+    expect(onConfirm).not.toHaveBeenCalled()
+  })
 })

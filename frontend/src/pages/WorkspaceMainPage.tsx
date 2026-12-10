@@ -182,7 +182,7 @@ export default function WorkspaceMainPage() {
           <BatchDeleteDialog
             open={deleteDialogOpen}
             count={selection.selectedCount}
-            allMatching={selection.allMatchingCount != null}
+            countKnown={selection.allMatchingCountKnown}
             onClose={() => setDeleteDialogOpen(false)}
             onConfirm={handleDeleteConfirm}
           />
