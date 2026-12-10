@@ -82,9 +82,11 @@ def build_claim_response(
         # embeds URLs); the object-storage artifact channel (presigned
         # PUT for outputs, presigned GET for staged inputs) is injected
         # here, on the per-claim freshly deserialized manifest — memory
-        # only, so URLs never persist and never expire in the queue. A
-        # storage error degrades to the legacy CAS channel inside the
-        # helper; the claim never fails over injection.
+        # only, so URLs never persist and never expire in the queue. Only
+        # artifact object-channel storage errors may degrade to legacy CAS;
+        # declared Agent material injection stays fail-closed and rejects
+        # the claim on protocol, missing-input, identity, or materialization
+        # errors.
         inject_artifact_object_block(
             job_artifact_objects,
             manifest,

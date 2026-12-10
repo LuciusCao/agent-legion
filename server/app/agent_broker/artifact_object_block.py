@@ -46,9 +46,12 @@ def inject_artifact_object_block(
     URL mid-run. ``worker_protocol_version`` (#338) selects the stored form:
     v4+ Workers compress (``.gz`` keys), older Workers stay raw.
 
-    Degradation: any storage error leaves the manifest on the legacy channel
-    (all-or-nothing — the new keys are built in locals and assigned once), so
-    a storage outage never fails the dispatch/claim itself.
+    Degradation is limited to artifact object-channel storage errors: they
+    leave the manifest on the legacy per-file POST channel (all-or-nothing —
+    the new keys are built in locals and assigned once). Declared Agent
+    material injection is outside this fallback and rejects the claim on old
+    Worker protocols, missing materials, identity drift, or materialization
+    errors.
     """
     inject_agent_material_claim(
         object_store, manifest, worker_protocol_version=worker_protocol_version
