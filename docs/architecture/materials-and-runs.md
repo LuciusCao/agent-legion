@@ -189,6 +189,19 @@ Worker prepare 复用同一内容寻址缓存和 ETag 通道，物化后才替�
 - 读路径：本地缓存命中直读、缺失回退对象存储；quality artifact_contents 刻意 manifest-first，
   直接读对象存储持久化记录。
 
+节点 `inputs` 按 job 级产物名消费，生产者不必是显式直接父节点。A→B→Agent 中，只要 A 声明了所需
+output，Agent 声明同名 input，B 就无需为转发而重复声明或复制 A 的产物；简洁 YAML 见
+[Workflow Authoring Guide](../../server/app/mcp_server/authoring_guide.md#reading-artifacts-across-multiple-ancestors)。
+ready gate 仍按显式入边选择、input 文件与生产者状态判定；本地缓存缺失时 `input_hydration` 从
+`job_artifacts` 恢复，Agent dispatch 把实际读取的字节冻结为 `input_artifacts`，Worker 按该引用下载。
+跨层读取不新增协议字段。
+
+同名多生产者仍共用一个名称：普通 input 屏障等待非自身生产者到达 `completed` / `not_applicable`；
+hydration 需要清单恢复时选择 `(uploaded_at, node_key)` 决胜的 latest 行，dispatch 则冻结当时 job_dir
+中的实际字节。`inputs` 不指定精确 `node+output`，需要区分来源时应使用不同产物名。条件分支仍按现有
+`when` / `not_applicable` 语义参与调度，跨层 input 本身不会激活未选中的分支；quality replay 仍从原
+job 复制其冻结输入到隔离 copy job，不新增按历史 attempt 固定生产者的语义。
+
 ### 4.5 产物 key 布局与直连 URL 版本固定（#853）
 
 ```

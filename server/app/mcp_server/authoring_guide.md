@@ -263,6 +263,38 @@ Hard rules enforced at parse/validate time:
   Nodes never declare commands or runners; an agent node's runtime goes ONLY
   in its own `execution.runtime` (section 5).
 
+### Reading artifacts across multiple ancestors
+
+`inputs` declares job-scoped artifact names; it is not restricted to outputs of
+the node's direct parents. For `understand -> expand -> review`, the Agent can
+read `understanding.json` without `expand` declaring or copying it:
+
+```yaml
+nodes:
+  understand:
+    type: code
+    outputs: [understanding.json]
+  expand:
+    type: code
+    outputs: [expanded.json]
+  review:
+    type: agent
+    inputs: [understanding.json]
+    skill: {key: analysis/review, ref: latest}
+    execution: {runtime: velites, provider: gateway, model: my-model}
+edges:
+  - {from: understand, to: expand}
+  - {from: expand, to: review}
+```
+
+Declare only the artifacts a node actually reads, not forwarding-only inputs or
+outputs on intermediate nodes. Multiple producers of one name still share the
+existing job-level name resolution; `inputs` cannot select a precise
+`node+output` producer. Conditional branches keep their existing `when` and
+`not_applicable` semantics, and quality replay keeps its existing frozen-input
+copy behavior. Use distinct artifact names when producer identity matters;
+precise producer or historical-attempt selection is not part of this contract.
+
 ## 4. Capabilities and node kinds
 
 A non-empty capability label is a snake_case verb_noun (`fetch_data`,
