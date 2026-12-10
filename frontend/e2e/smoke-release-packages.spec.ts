@@ -122,7 +122,8 @@ test('不可变发布包与跨 Workspace 分享走真实 API，覆盖失败、�
         response.url().includes(`/api/workspaces/${SOURCE}/jobs/package`) &&
         response.request().method() === 'POST'
     ),
-    page.getByRole('button', { name: '打包', exact: true }).click(),
+    page.getByRole('button', { name: '更多', exact: true }).click(),
+    page.getByRole('menuitem', { name: '打包', exact: true }).click(),
   ])
   expect(packageResponse.ok()).toBeTruthy()
   const packageResult =
