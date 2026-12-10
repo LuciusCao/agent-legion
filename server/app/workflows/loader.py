@@ -174,7 +174,9 @@ def _load_edges(
     return edges
 
 
-def _load_nodes(raw_nodes: dict[str, Any]) -> dict[str, WorkflowNode]:
+def _load_nodes(
+    raw_nodes: dict[str, Any],
+) -> dict[str, WorkflowNode]:
     nodes: dict[str, WorkflowNode] = {}
     for node_key, raw_node in raw_nodes.items():
         if not isinstance(node_key, str) or not node_key:

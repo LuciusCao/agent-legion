@@ -156,7 +156,9 @@ class WorkflowNode:
     on_failure: dict[str, str] = field(default_factory=dict)
     failure_default: str = ""
 
-    run_expansion = property(lambda self: getattr(self.text_input, "run_expansion", None))
+    @property
+    def run_expansion(self) -> WorkflowRunExpansion | None:
+        return getattr(self.text_input, "run_expansion", None)
 
 
 @dataclass(frozen=True)
