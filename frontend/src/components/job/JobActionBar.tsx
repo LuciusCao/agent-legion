@@ -1,4 +1,3 @@
-import { Button } from '@mui/material'
 import type { JobSummary, UpgradeMode } from '../../types'
 import type { ApprovalBatchKind } from '../../api/jobApprovalApi'
 import type { NodeCatalog } from '../../lib/nodeCatalog'
@@ -6,6 +5,7 @@ import type { FailureCategory } from '../../types/failureTypes'
 import type { WorkflowNodesByKey } from '../JobRerunDialog'
 import type { FailureCategoryContext } from '../JobRerunDialog/useFailureCategories'
 import { JobActionBarActions } from './JobActionBarActions'
+import { JobActionBarBatchHeader } from './JobActionBarBatchHeader'
 import styles from './JobActionBar.module.css'
 
 export {
@@ -39,6 +39,9 @@ export type JobActionBarProps = {
   allMatchingCount?: number | null
   /** Null for explicit ids; false for unknown totals or unloaded matches. */
   allMatchingJobsLoaded?: boolean | null
+  /** False when a filter selection has no authoritative frozen total yet. */
+  allMatchingCountKnown?: boolean | null
+  allMatchingExcludedCount?: number
   onRerun: (
     nodeKey: string | null,
     fromFailedNode?: boolean,
@@ -52,7 +55,10 @@ export type JobActionBarProps = {
   onDelete: () => void | Promise<void>
   onPause?: () => void | Promise<void>
   onResume?: () => void | Promise<void>
-  onApproval?: (kind: ApprovalBatchKind) => void | Promise<unknown>
+  onApproval?: (
+    kind: ApprovalBatchKind,
+    note: string
+  ) => void | Promise<unknown>
   onUpgradeWorkflow?: (
     jobIds?: string[],
     mode?: UpgradeMode
@@ -61,31 +67,16 @@ export type JobActionBarProps = {
 }
 
 export function JobActionBar(props: JobActionBarProps) {
-  const { jobs, selectedCount, mode, filters } = props
+  const { jobs, selectedCount, mode } = props
   const isBatch = (mode ?? (jobs.length > 1 ? 'batch' : 'single')) === 'batch'
-  const count = selectedCount ?? jobs.length
-
   return (
     <div className={styles.actionBar} data-testid="job-action-bar">
       {isBatch && (
-        <div className={styles.batchHeader}>
-          <span className={styles.count}>已选择 {count} 项</span>
-          {filters && filters.length > 0 && (
-            <div className={styles.filters}>
-              {filters.map((filter) => (
-                <Button
-                  key={filter.key}
-                  variant="text"
-                  onClick={filter.onClick}
-                >
-                  {filter.label}
-                </Button>
-              ))}
-            </div>
-          )}
-        </div>
+        <JobActionBarBatchHeader
+          {...props}
+          count={selectedCount ?? jobs.length}
+        />
       )}
-
       <JobActionBarActions {...props} isBatch={isBatch} />
     </div>
   )

@@ -345,6 +345,9 @@ describe('WorkspaceMainPage', () => {
 
     expect(screen.getByText(/已选择 2 项/)).toBeInTheDocument()
     expect(screen.getByText('重跑')).toBeInTheDocument()
+    await act(async () => {
+      screen.getByRole('button', { name: '更多' }).click()
+    })
     expect(screen.getByText('打包')).toBeInTheDocument()
     expect(screen.getByText('删除')).toBeInTheDocument()
     expect(screen.getByText('全选')).toBeInTheDocument()

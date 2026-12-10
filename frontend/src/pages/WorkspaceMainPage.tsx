@@ -152,6 +152,8 @@ export default function WorkspaceMainPage() {
             selectedCount={selection.selectedCount}
             allMatchingCount={selection.allMatchingCount}
             allMatchingJobsLoaded={selection.allMatchingJobsLoaded}
+            allMatchingCountKnown={selection.allMatchingCountKnown}
+            allMatchingExcludedCount={selection.allMatchingExcludedCount}
             workspaceId={workspaceId}
             workflowDefinition={workflowDefinition}
             workflowNodesByKey={workflowNodesByKey}

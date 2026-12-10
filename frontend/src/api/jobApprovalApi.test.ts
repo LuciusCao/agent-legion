@@ -35,6 +35,25 @@ describe('batchApprovalJobs', () => {
     )
   })
 
+  it('posts a trimmed optional note', async () => {
+    const fetchMock = mockFetchJson({ results: [] })
+    global.fetch = fetchMock
+
+    await batchApprovalJobs(
+      'ws1',
+      'approve',
+      { jobIds: ['j1'] },
+      '  审批备注  '
+    )
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/workspaces/ws1/jobs/batch-approve',
+      expect.objectContaining({
+        body: JSON.stringify({ job_ids: ['j1'], note: '审批备注' }),
+      })
+    )
+  })
+
   it('posts a rejection filter and exclusions', async () => {
     const fetchMock = mockFetchJson({ results: [] })
     global.fetch = fetchMock

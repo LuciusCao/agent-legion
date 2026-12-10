@@ -20,8 +20,8 @@ export function useWorkspacePauseActions(workspaceId: string | undefined) {
     if (workspaceId) await batchResume(workspaceId)
   }
 
-  const handleApproval = async (kind: 'approve' | 'reject') => {
-    if (workspaceId) await batchApproval(workspaceId, kind)
+  const handleApproval = async (kind: 'approve' | 'reject', note = '') => {
+    if (workspaceId) await batchApproval(workspaceId, kind, note)
   }
 
   return { handlePause, handleResume, handleApproval, pauseLoading }

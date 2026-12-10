@@ -12,6 +12,9 @@ export type WorkspaceSelection = {
   allMatchingCount: number | null
   /** Independent of the display-count fallback: unknown totals are incomplete. */
   allMatchingJobsLoaded: boolean | null
+  /** Whether the frozen filter total is known, independently of exclusions. */
+  allMatchingCountKnown: boolean | null
+  allMatchingExcludedCount: number
 }
 
 export function useWorkspaceSelection(): WorkspaceSelection {
@@ -33,6 +36,8 @@ export function useWorkspaceSelection(): WorkspaceSelection {
         selectedCount: selectedIds.size,
         allMatchingCount: null,
         allMatchingJobsLoaded: null,
+        allMatchingCountKnown: null,
+        allMatchingExcludedCount: 0,
       }
     }
     const matchingLoaded: JobSummary[] = []
@@ -51,6 +56,8 @@ export function useWorkspaceSelection(): WorkspaceSelection {
       allMatchingCount: count,
       allMatchingJobsLoaded:
         selectionCount != null && matchingLoadedTotal === selectionCount,
+      allMatchingCountKnown: selectionCount != null,
+      allMatchingExcludedCount: excludedIds.size,
     }
   }, [
     allMatching,

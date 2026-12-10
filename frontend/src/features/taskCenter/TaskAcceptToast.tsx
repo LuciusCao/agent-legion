@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTaskCenterStore } from '../../stores/taskCenterStore'
 import { JOB_BATCH_OP_META } from './jobBatchOpMeta'
+import { acceptedNoticeText } from './taskAcceptToastText'
 import styles from './TaskCenterChrome.module.css'
 
 const AUTO_DISMISS_MS = 8000
@@ -35,11 +36,7 @@ export function TaskAcceptToast({ workspaceId }: { workspaceId?: string }) {
       data-testid="task-accept-toast"
     >
       <span>
-        {opMeta
-          ? `已受理 ${notice.itemsTotal.toLocaleString()} 个任务，正在后台${opMeta.action}。`
-          : notice.preparing
-            ? '运行已受理，正在准备条目；预览并确认后才会创建任务。'
-            : `已受理 ${notice.itemsTotal.toLocaleString()} 个条目，正在后台创建。`}
+        {acceptedNoticeText(notice, opMeta?.action)}
         <br />
         进度见右上角「任务」，期间可以继续其他操作。
       </span>

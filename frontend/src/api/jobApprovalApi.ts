@@ -4,14 +4,13 @@ import { targetBody, type BatchJobTarget } from './batchTarget'
 import type { BatchOpMaybeAccepted } from './jobBatchOperationsApi'
 import { BULK_REQUEST_TIMEOUT } from './requestTimeout'
 
-export type ApprovalDecision = components['schemas']['ApprovalDecisionResponse']
-export type ApprovalDecisionCreateRequest =
-  components['schemas']['ApprovalDecisionCreateRequest']
+type Api = components['schemas']
+
+export type ApprovalDecision = Api['ApprovalDecisionResponse']
+export type ApprovalDecisionCreateRequest = Api['ApprovalDecisionCreateRequest']
 export type ApprovalVerdict = ApprovalDecisionCreateRequest['verdict']
-export type BatchApprovalJobsResult =
-  components['schemas']['BatchApprovalJobsResponse']
-export type ApprovalBatchKind =
-  components['schemas']['ApprovalBatchResultResponse']['operation']
+export type BatchApprovalJobsResult = Api['BatchApprovalJobsResponse']
+export type ApprovalBatchKind = Api['ApprovalBatchResultResponse']['operation']
 
 export async function decideApproval(
   workspaceId: string,
@@ -44,11 +43,12 @@ export async function fetchApprovalDecisions(
 export async function batchApprovalJobs(
   workspaceId: string,
   kind: ApprovalBatchKind,
-  target: BatchJobTarget
+  target: BatchJobTarget,
+  note = ''
 ): Promise<BatchOpMaybeAccepted<BatchApprovalJobsResult>> {
-  const body: components['schemas']['BatchApprovalJobsRequest'] = {
+  const body: Api['BatchApprovalJobsRequest'] = {
     ...targetBody(target),
-    note: '',
+    note: note.trim(),
   }
   return api<BatchOpMaybeAccepted<BatchApprovalJobsResult>>(
     `/api/workspaces/${encodeURIComponent(workspaceId)}/jobs/batch-${kind}`,

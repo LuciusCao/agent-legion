@@ -2,8 +2,9 @@ import { Button, Tooltip } from '@mui/material'
 import { canApproveJob } from '../jobActionEligibility'
 import { LabeledIconButton } from '../LabeledIconButton'
 import type { JobActionBarProps } from './JobActionBar'
+import styles from './JobActionBarBatch.module.css'
 
-type Props = Pick<JobActionBarProps, 'onApproval'> & { reason: string }
+type Props = { reason: string; onOpen: () => void }
 type SingleProps = Pick<JobActionBarProps, 'jobs' | 'loading'> & {
   onOpenApproval?: () => void
 }
@@ -25,26 +26,23 @@ export function JobApprovalActionButton({
   )
 }
 
-export function JobBatchApprovalButtons({ reason, onApproval }: Props) {
+export function JobBatchApprovalButton({ reason, onOpen }: Props) {
   return (
     <Tooltip title={reason} describeChild>
       <span
         role="group"
         aria-label="批量审批操作"
         tabIndex={reason ? 0 : -1}
-        style={{ display: 'flex', gap: 8 }}
+        className={styles.approvalAction}
       >
-        {(['approve', 'reject'] as const).map((kind) => (
-          <Button
-            key={kind}
-            variant="outlined"
-            color={kind === 'reject' ? 'error' : 'primary'}
-            disabled={reason !== ''}
-            onClick={() => onApproval?.(kind)}
-          >
-            {kind === 'approve' ? '通过' : '终止'}
-          </Button>
-        ))}
+        <Button
+          variant="outlined"
+          disabled={reason !== ''}
+          onClick={onOpen}
+          fullWidth
+        >
+          批量审批
+        </Button>
       </span>
     </Tooltip>
   )

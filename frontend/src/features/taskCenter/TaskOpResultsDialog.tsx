@@ -8,6 +8,7 @@ import {
 import { useJobBatchOpResults } from './useJobBatchOps'
 import { jobBatchOpReasonLabel } from './jobBatchOpMeta'
 import styles from './TaskOpResultsDialog.module.css'
+import layoutStyles from './TaskOpResultsDialogLayout.module.css'
 
 const RESULT_STATUS_LABEL: Record<string, string> = {
   succeeded: '成功',
@@ -51,56 +52,70 @@ export function TaskOpResultsDialog({
           <div className={styles.hint}>没有逐条结果记录。</div>
         )}
         {items.length > 0 && (
-          <table className={styles.resultTable}>
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>任务</th>
-                <th>结果</th>
-                <th>原因 / 说明</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => {
-                const result = item.result as {
-                  job_id?: string
-                  status?: string
-                  reason_code?: string | null
-                  message?: string | null
-                }
-                return (
-                  <tr key={item.seq}>
-                    <td className={styles.mono}>{item.seq}</td>
-                    <td
-                      className={styles.mono}
-                      title={String(result.job_id ?? '')}
-                    >
-                      {String(result.job_id ?? '').slice(0, 12) || '—'}
-                    </td>
-                    <td>
-                      <span
-                        className={`${styles.resultStatus} ${
-                          styles[result.status ?? ''] ?? ''
-                        }`}
+          <div className={layoutStyles.tableWrap}>
+            <table
+              className={`${styles.resultTable} ${layoutStyles.resultTable}`}
+            >
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>任务</th>
+                  <th>结果</th>
+                  <th>原因 / 说明</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((item) => {
+                  const result = item.result as {
+                    job_id?: string
+                    status?: string
+                    reason_code?: string | null
+                    message?: string | null
+                  }
+                  return (
+                    <tr key={item.seq}>
+                      <td data-label="#" className={styles.mono}>
+                        {item.seq}
+                      </td>
+                      <td
+                        data-label="任务"
+                        className={styles.mono}
+                        title={String(result.job_id ?? '')}
                       >
-                        {RESULT_STATUS_LABEL[result.status ?? ''] ??
-                          result.status ??
-                          '—'}
-                      </span>
-                    </td>
-                    <td className={styles.reasonCell}>
-                      {result.reason_code
-                        ? jobBatchOpReasonLabel(result.reason_code)
-                        : ''}
-                      {result.message ? (
-                        <span className={styles.message}>{result.message}</span>
-                      ) : null}
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+                        {String(result.job_id ?? '').slice(0, 12) || '—'}
+                      </td>
+                      <td data-label="结果">
+                        <span
+                          className={`${styles.resultStatus} ${
+                            styles[result.status ?? ''] ?? ''
+                          }`}
+                        >
+                          {RESULT_STATUS_LABEL[result.status ?? ''] ??
+                            result.status ??
+                            '—'}
+                        </span>
+                      </td>
+                      <td
+                        data-label="原因 / 说明"
+                        className={`${styles.reasonCell} ${layoutStyles.reasonCell}`}
+                      >
+                        {result.reason_code
+                          ? jobBatchOpReasonLabel(result.reason_code)
+                          : ''}
+                        {result.message ? (
+                          <span
+                            className={`${styles.message} ${layoutStyles.message}`}
+                          >
+                            {result.message}
+                          </span>
+                        ) : null}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
         {query.hasNextPage && (
           <div className={styles.moreWrap}>

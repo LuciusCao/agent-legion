@@ -22,6 +22,7 @@ export interface JobSupplementalActions extends RerunByFailureActions {
   batchApprovalLoading: boolean
   batchApproval: (
     workspaceId: string,
-    kind: ApprovalBatchKind
+    kind: ApprovalBatchKind,
+    note?: string
   ) => Promise<BatchOpMaybeAccepted<BatchApprovalJobsResult>>
 }

@@ -1,88 +1,61 @@
 import { useState } from 'react'
-import { Button, Tooltip } from '@mui/material'
-import type { JobActionBarProps } from './JobActionBar'
-import { JobActionBarUpgrade } from './JobActionBarUpgrade'
-import { JobAllMatchingUpgradeDialog } from './JobAllMatchingUpgradeDialog'
-
-type RunToProps = {
-  disabled: boolean
-  allMatching: boolean
-  onOpen: () => void
-}
-
-export function JobRunToAction({ disabled, allMatching, onOpen }: RunToProps) {
-  return (
-    <Tooltip title={allMatching ? '全量选择模式下不可用' : ''}>
-      <span>
-        <Button variant="outlined" onClick={onOpen} disabled={disabled}>
-          运行到
-        </Button>
-      </span>
-    </Tooltip>
-  )
-}
+import { Button, ButtonGroup } from '@mui/material'
+import { ArrowDropDown } from '@mui/icons-material'
+import type { BatchExecutionModel } from './jobBatchExecutionModel'
+import { JobBatchExecutionMenu } from './JobBatchExecutionMenu'
+import styles from './JobActionBarBatch.module.css'
 
 export interface JobActionBarBatchButtonsProps {
-  allMatching: boolean
-  allMatchingCount: number
-  jobs: JobActionBarProps['jobs']
-  itemLabel: string
-  loading: boolean
-  onUpgradeWorkflow?: JobActionBarProps['onUpgradeWorkflow']
+  model: BatchExecutionModel
   onPause?: () => void | Promise<void>
   onResume?: () => void | Promise<void>
 }
 
-/** Batch-mode leading actions: workflow upgrade plus execution pause/resume. */
 export function JobActionBarBatchButtons({
-  allMatching,
-  allMatchingCount,
-  jobs,
-  itemLabel,
-  loading,
-  onUpgradeWorkflow,
+  model,
   onPause,
   onResume,
 }: JobActionBarBatchButtonsProps) {
-  const [upgradeOpen, setUpgradeOpen] = useState(false)
-  const pauseDisabled =
-    loading || (allMatching ? allMatchingCount : jobs.length) === 0
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null)
+  if (!onPause && !onResume) return null
+  const open = anchor !== null
+  const mainHandler = model.mainKind === 'pause' ? onPause : onResume
+
   return (
     <>
-      {allMatching ? (
+      <ButtonGroup
+        variant="outlined"
+        className={`${styles.splitButton} ${model.split ? '' : styles.singleExecution}`}
+        aria-label="暂停或恢复"
+      >
         <Button
-          variant="outlined"
-          onClick={() => setUpgradeOpen(true)}
-          disabled={loading || allMatchingCount === 0 || !onUpgradeWorkflow}
+          onClick={mainHandler}
+          disabled={model.disabled || !mainHandler}
+          aria-describedby="job-batch-action-hint"
         >
-          升级 workflow
+          {model.label}
         </Button>
-      ) : (
-        <JobActionBarUpgrade
-          jobs={jobs}
-          itemLabel={itemLabel}
-          loading={loading}
-          onUpgradeWorkflow={onUpgradeWorkflow}
-        />
-      )}
-      {onPause && (
-        <Button variant="outlined" onClick={onPause} disabled={pauseDisabled}>
-          暂停
-        </Button>
-      )}
-      {onResume && (
-        <Button variant="outlined" onClick={onResume} disabled={pauseDisabled}>
-          恢复
-        </Button>
-      )}
-      {allMatching && (
-        <JobAllMatchingUpgradeDialog
-          open={upgradeOpen}
-          count={allMatchingCount}
-          onClose={() => setUpgradeOpen(false)}
-          onConfirm={(mode) => onUpgradeWorkflow?.(undefined, mode)}
-        />
-      )}
+        {model.split && (
+          <Button
+            size="small"
+            aria-label="展开暂停或恢复选项"
+            aria-haspopup="menu"
+            aria-expanded={open}
+            aria-controls={open ? 'batch-execution-menu' : undefined}
+            disabled={model.disabled}
+            onClick={(event) => setAnchor(event.currentTarget)}
+          >
+            <ArrowDropDown />
+          </Button>
+        )}
+      </ButtonGroup>
+      <JobBatchExecutionMenu
+        anchor={anchor}
+        model={model}
+        onClose={() => setAnchor(null)}
+        onPause={onPause}
+        onResume={onResume}
+      />
     </>
   )
 }

@@ -18,10 +18,17 @@ vi.mock('../../api/jobApprovalApi', async (importOriginal) => ({
 
 const mockBatchApprovalJobs = vi.mocked(batchApprovalJobs)
 
+type ApprovalHandler = (
+  kind: ApprovalBatchKind,
+  note: string
+) => void | Promise<unknown>
+
 function renderApprovalBar({
   onApproval = vi.fn(),
   allMatchingCount = null as number | null,
   allMatchingJobsLoaded = null as boolean | null,
+  allMatchingCountKnown = null as boolean | null,
+  allMatchingExcludedCount = 0,
   jobs = [
     makeJob({ id: 'j1', status: 'awaiting_approval' }),
     makeJob({
@@ -42,9 +49,11 @@ function renderApprovalBar({
   loading = false,
   withApprovalHandler = true,
 }: {
-  onApproval?: (kind: ApprovalBatchKind) => void | Promise<unknown>
+  onApproval?: ApprovalHandler
   allMatchingCount?: number | null
   allMatchingJobsLoaded?: boolean | null
+  allMatchingCountKnown?: boolean | null
+  allMatchingExcludedCount?: number
   jobs?: ReturnType<typeof makeJob>[]
   selectedCount?: number
   loading?: boolean
@@ -57,6 +66,8 @@ function renderApprovalBar({
       selectedCount={selectedCount}
       allMatchingCount={allMatchingCount}
       allMatchingJobsLoaded={allMatchingJobsLoaded}
+      allMatchingCountKnown={allMatchingCountKnown}
+      allMatchingExcludedCount={allMatchingExcludedCount}
       loading={loading}
       onApproval={withApprovalHandler ? onApproval : undefined}
       onRerun={vi.fn()}
@@ -66,6 +77,11 @@ function renderApprovalBar({
     { wrapper: TestQueryProvider }
   )
   return { onApproval }
+}
+
+async function openApproval(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: '批量审批' }))
+  return screen.getByRole('dialog', { name: '批量审批' })
 }
 
 describe('JobActionBar batch approvals', () => {
@@ -82,42 +98,74 @@ describe('JobActionBar batch approvals', () => {
     useUiStore.setState({ toast: null })
   })
 
-  it('shows selected, executable and skipped counts before approval', async () => {
+  it('defaults to approval and preserves loaded executable and skipped estimates', async () => {
     const user = userEvent.setup()
     const { onApproval } = renderApprovalBar()
 
-    await user.click(screen.getByRole('button', { name: '通过' }))
-    expect(screen.getByText('确认批量通过')).toBeInTheDocument()
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      '已选择 3 项，预计执行 2 项、跳过 1 项'
-    )
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      '需要人工补充输入的审批门会跳过'
-    )
+    const dialog = await openApproval(user)
+    expect(screen.getByRole('radio', { name: /^通过/ })).toBeChecked()
+    expect(dialog).toHaveTextContent('已选择 3 项，预计执行 2 项、跳过 1 项')
+    expect(dialog).toHaveTextContent('需要人工输入')
+    expect(dialog).not.toHaveTextContent('确认批量终止')
 
     await user.click(screen.getByRole('button', { name: '确认通过' }))
-    await waitFor(() => expect(onApproval).toHaveBeenCalledWith('approve'))
-    expect(screen.queryByText('确认批量通过')).not.toBeInTheDocument()
+    await waitFor(() => expect(onApproval).toHaveBeenCalledWith('approve', ''))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('confirms termination through the same submission channel', async () => {
+  it('requires an explicit termination decision through the same channel', async () => {
     const user = userEvent.setup()
     const { onApproval } = renderApprovalBar()
 
-    await user.click(screen.getByRole('button', { name: '终止' }))
-    expect(screen.getByText('确认批量终止')).toBeInTheDocument()
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      '需要人工补充输入的审批门仍可终止'
-    )
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      '非待审批或状态冲突的任务会逐项跳过'
-    )
-    expect(screen.getByRole('dialog')).not.toHaveTextContent(
-      '需要人工补充输入的审批门会跳过'
-    )
-    await user.click(screen.getByRole('button', { name: '确认终止' }))
+    const dialog = await openApproval(user)
+    expect(
+      screen.queryByRole('button', { name: '确认终止' })
+    ).not.toBeInTheDocument()
+    await user.click(screen.getByRole('radio', { name: /^终止/ }))
+    expect(dialog).toHaveTextContent('终止后该任务标记失败')
+    expect(dialog).toHaveTextContent('需要人工输入的任务也可终止')
+    expect(dialog).toHaveTextContent('非待审批、多个待审批门或状态已变化')
 
-    await waitFor(() => expect(onApproval).toHaveBeenCalledWith('reject'))
+    await user.click(screen.getByRole('button', { name: '确认终止' }))
+    await waitFor(() => expect(onApproval).toHaveBeenCalledWith('reject', ''))
+  })
+
+  it('submits an optional trimmed note with the existing 20000-character contract', async () => {
+    const user = userEvent.setup()
+    const { onApproval } = renderApprovalBar()
+
+    await openApproval(user)
+    const note = screen.getByLabelText('备注（可选）')
+    expect(note).toHaveAttribute('maxlength', '20000')
+    await user.type(note, '  本批次已抽查  ')
+    await user.click(screen.getByRole('button', { name: '确认通过' }))
+
+    await waitFor(() =>
+      expect(onApproval).toHaveBeenCalledWith('approve', '本批次已抽查')
+    )
+  })
+
+  it('resets dangerous decisions and notes after cancel or Escape', async () => {
+    const user = userEvent.setup()
+    const { onApproval } = renderApprovalBar()
+
+    await openApproval(user)
+    await user.click(screen.getByRole('radio', { name: /^终止/ }))
+    await user.type(screen.getByLabelText('备注（可选）'), '危险选择')
+    await user.click(screen.getByRole('button', { name: '取消' }))
+
+    let dialog = await openApproval(user)
+    expect(screen.getByRole('radio', { name: /^通过/ })).toBeChecked()
+    expect(screen.getByLabelText('备注（可选）')).toHaveValue('')
+    expect(dialog).not.toHaveTextContent('终止后该任务标记失败')
+
+    await user.click(screen.getByRole('radio', { name: /^终止/ }))
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(onApproval).not.toHaveBeenCalled()
+    dialog = await openApproval(user)
+    expect(screen.getByRole('radio', { name: /^通过/ })).toBeChecked()
+    expect(dialog).not.toHaveTextContent('终止后该任务标记失败')
   })
 
   it('explains how to proceed when no selected job awaits approval', async () => {
@@ -126,11 +174,10 @@ describe('JobActionBar batch approvals', () => {
       jobs: [makeJob({ status: 'completed' })],
       selectedCount: 1,
     })
-    const approve = screen.getByRole('button', { name: '通过' })
-    expect(approve).toBeDisabled()
-    expect(screen.getByRole('button', { name: '终止' })).toBeDisabled()
+    const approval = screen.getByRole('button', { name: '批量审批' })
+    expect(approval).toBeDisabled()
 
-    await user.hover(approve.parentElement as HTMLElement)
+    await user.hover(approval.parentElement as HTMLElement)
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
       '所选任务中没有待审批门，请调整筛选或重新选择'
     )
@@ -145,7 +192,6 @@ describe('JobActionBar batch approvals', () => {
     const group = screen.getByRole('group', { name: '批量审批操作' })
 
     await user.tab()
-
     expect(group).toHaveFocus()
     expect(group).toHaveAccessibleDescription(
       '所选任务中没有待审批门，请调整筛选或重新选择。'
@@ -155,51 +201,23 @@ describe('JobActionBar batch approvals', () => {
     )
   })
 
-  it('enables decisions when every matching job is loaded', async () => {
+  it('uses estimates for a filter selection only when every match is loaded', async () => {
     const user = userEvent.setup()
     const { onApproval } = renderApprovalBar({
       allMatchingCount: 3,
       allMatchingJobsLoaded: true,
+      allMatchingCountKnown: true,
       selectedCount: 3,
     })
 
-    await user.click(screen.getByRole('button', { name: '通过' }))
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      '将对符合筛选条件的 3 项请求批量通过'
-    )
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      '筛选命中的任务已全部加载'
-    )
-    expect(screen.getByRole('dialog')).not.toHaveTextContent('预计执行')
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      '需要人工补充输入的审批门会跳过'
-    )
-
+    const dialog = await openApproval(user)
+    expect(dialog).toHaveTextContent('筛选全选 · 命中任务已全部加载')
+    expect(dialog).toHaveTextContent('预计执行 2 项、跳过 1 项')
     await user.click(screen.getByRole('button', { name: '确认通过' }))
-    await waitFor(() => expect(onApproval).toHaveBeenCalledWith('approve'))
+    await waitFor(() => expect(onApproval).toHaveBeenCalledWith('approve', ''))
   })
 
-  it('describes manual-input gates as terminable for all-matching rejection', async () => {
-    const user = userEvent.setup()
-    renderApprovalBar({
-      allMatchingCount: 3,
-      allMatchingJobsLoaded: true,
-      selectedCount: 3,
-    })
-
-    await user.click(screen.getByRole('button', { name: '终止' }))
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      '需要人工补充输入的审批门仍可终止'
-    )
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      '非待审批或状态冲突的任务会逐项跳过'
-    )
-    expect(screen.getByRole('dialog')).not.toHaveTextContent(
-      '需要人工补充输入的审批门会跳过'
-    )
-  })
-
-  it('submits a cross-page frozen filter and reports authoritative result counts', async () => {
+  it('submits a frozen filter, exclusions and note while reporting authoritative counts', async () => {
     const user = userEvent.setup()
     const refreshFirstPage = vi.fn().mockResolvedValue(undefined)
     const selectionFilter = {
@@ -214,7 +232,7 @@ describe('JobActionBar batch approvals', () => {
       selectionMode: 'allMatching',
       selectionFilter,
       excludedIds: new Set(['j9']),
-      selectionCount: 20,
+      selectionCount: 21,
       refreshFirstPage,
     })
     mockBatchApprovalJobs.mockResolvedValue({
@@ -232,28 +250,27 @@ describe('JobActionBar batch approvals', () => {
     renderApprovalBar({
       allMatchingCount: 20,
       allMatchingJobsLoaded: false,
+      allMatchingCountKnown: true,
+      allMatchingExcludedCount: 1,
       selectedCount: 20,
-      onApproval: (kind) => useJobStore.getState().batchApproval('ws1', kind),
+      onApproval: (kind, note) =>
+        useJobStore.getState().batchApproval('ws1', kind, note),
     })
 
-    expect(screen.getByRole('button', { name: '通过' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: '终止' })).toBeEnabled()
-    await user.click(screen.getByRole('button', { name: '通过' }))
-    expect(screen.getByRole('dialog')).toHaveTextContent('包含尚未加载的任务')
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      '实际执行和跳过数量以提交结果或任务中心为准'
-    )
-    expect(screen.getByRole('dialog')).not.toHaveTextContent('预计执行')
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      '需要人工补充输入的审批门会跳过'
-    )
-
+    const dialog = await openApproval(user)
+    expect(dialog).toHaveTextContent('将对筛选命中的 20 个任务执行批量审批')
+    expect(dialog).toHaveTextContent('包含未加载任务，已排除 1 项')
+    expect(dialog).not.toHaveTextContent('预计执行')
+    await user.type(screen.getByLabelText('备注（可选）'), '跨页备注')
     await user.click(screen.getByRole('button', { name: '确认通过' }))
+
     await waitFor(() =>
-      expect(mockBatchApprovalJobs).toHaveBeenCalledWith('ws1', 'approve', {
-        filter: selectionFilter,
-        excludeIds: ['j9'],
-      })
+      expect(mockBatchApprovalJobs).toHaveBeenCalledWith(
+        'ws1',
+        'approve',
+        { filter: selectionFilter, excludeIds: ['j9'] },
+        '跨页备注'
+      )
     )
     await waitFor(() => expect(refreshFirstPage).toHaveBeenCalledWith('ws1'))
     expect(useUiStore.getState().toast).toEqual({
@@ -262,49 +279,34 @@ describe('JobActionBar batch approvals', () => {
     })
   })
 
-  it('keeps cross-page decisions enabled when loaded jobs are not eligible', () => {
+  it('keeps cross-page approval enabled when loaded jobs are not eligible', () => {
     renderApprovalBar({
       jobs: [makeJob({ status: 'completed' })],
       allMatchingCount: 20,
       allMatchingJobsLoaded: false,
+      allMatchingCountKnown: true,
       selectedCount: 20,
     })
-    expect(screen.getByRole('button', { name: '通过' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: '终止' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '批量审批' })).toBeEnabled()
   })
 
-  it('ignores matching display counts when selection completeness is unknown', async () => {
-    const user = userEvent.setup()
-    renderApprovalBar({
-      jobs: [makeJob({ status: 'completed' })],
-      allMatchingCount: 1,
-      allMatchingJobsLoaded: false,
-      selectedCount: 1,
-    })
-
-    expect(screen.getByRole('button', { name: '通过' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: '终止' })).toBeEnabled()
-    await user.click(screen.getByRole('button', { name: '通过' }))
-    expect(screen.getByRole('dialog')).toHaveTextContent('包含尚未加载的任务')
-    expect(screen.getByRole('dialog')).not.toHaveTextContent(
-      '筛选命中的任务已全部加载'
-    )
-  })
-
-  it('does not treat zero loaded jobs as an empty unknown selection', async () => {
+  it('does not invent a zero or exact total for an unknown cross-page selection', async () => {
     const user = userEvent.setup()
     renderApprovalBar({
       jobs: [],
       allMatchingCount: 0,
       allMatchingJobsLoaded: false,
+      allMatchingCountKnown: false,
       selectedCount: 0,
     })
 
-    expect(screen.getByRole('button', { name: '通过' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: '终止' })).toBeEnabled()
-    await user.click(screen.getByRole('button', { name: '通过' }))
-    expect(screen.getByRole('dialog')).not.toHaveTextContent('0 项')
-    expect(screen.getByRole('dialog')).toHaveTextContent('包含尚未加载的任务')
+    expect(screen.getByText('已选择筛选命中任务')).toBeInTheDocument()
+    expect(screen.queryByText('已选择 0 项')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '批量审批' })).toBeEnabled()
+    const dialog = await openApproval(user)
+    expect(dialog).toHaveTextContent('总数待确认')
+    expect(dialog).not.toHaveTextContent('预计执行')
+    expect(dialog).not.toHaveTextContent('已选择 0 项')
   })
 
   it('submits frozen filter exclusions after all loaded jobs are excluded', async () => {
@@ -334,33 +336,39 @@ describe('JobActionBar batch approvals', () => {
       jobs: [],
       allMatchingCount: 0,
       allMatchingJobsLoaded: false,
+      allMatchingCountKnown: false,
+      allMatchingExcludedCount: 2,
       selectedCount: 0,
-      onApproval: (kind) => useJobStore.getState().batchApproval('ws1', kind),
+      onApproval: (kind, note) =>
+        useJobStore.getState().batchApproval('ws1', kind, note),
     })
 
-    await user.click(screen.getByRole('button', { name: '通过' }))
-    expect(screen.getByRole('dialog')).not.toHaveTextContent('0 项')
+    const dialog = await openApproval(user)
+    expect(dialog).toHaveTextContent('并排除 2 项')
     await user.click(screen.getByRole('button', { name: '确认通过' }))
     await waitFor(() =>
-      expect(mockBatchApprovalJobs).toHaveBeenCalledWith('ws1', 'approve', {
-        filter: selectionFilter,
-        excludeIds: ['loaded-1', 'loaded-2'],
-      })
+      expect(mockBatchApprovalJobs).toHaveBeenCalledWith(
+        'ws1',
+        'approve',
+        { filter: selectionFilter, excludeIds: ['loaded-1', 'loaded-2'] },
+        ''
+      )
     )
   })
 
-  it('explains an empty selection instead of silently disabling it', async () => {
+  it('explains an empty known selection instead of silently disabling it', async () => {
     const user = userEvent.setup()
     renderApprovalBar({
       jobs: [],
       allMatchingCount: 0,
       allMatchingJobsLoaded: true,
+      allMatchingCountKnown: true,
       selectedCount: 0,
     })
-    const approve = screen.getByRole('button', { name: '通过' })
-    expect(approve).toBeDisabled()
+    const approval = screen.getByRole('button', { name: '批量审批' })
+    expect(approval).toBeDisabled()
 
-    await user.hover(approve.parentElement as HTMLElement)
+    await user.hover(approval.parentElement as HTMLElement)
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
       '尚未选择任务，请先选择要审批的任务'
     )
@@ -371,19 +379,19 @@ describe('JobActionBar batch approvals', () => {
       jobs: [makeJob({ status: 'completed' })],
       allMatchingCount: 1,
       allMatchingJobsLoaded: true,
+      allMatchingCountKnown: true,
       selectedCount: 1,
     })
-    expect(screen.getByRole('button', { name: '通过' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '终止' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '批量审批' })).toBeDisabled()
   })
 
   it('explains loading without suggesting a different selection', async () => {
     const user = userEvent.setup()
     renderApprovalBar({ loading: true })
-    const approve = screen.getByRole('button', { name: '通过' })
-    expect(approve).toBeDisabled()
+    const approval = screen.getByRole('button', { name: '批量审批' })
+    expect(approval).toBeDisabled()
 
-    await user.hover(approve.parentElement as HTMLElement)
+    await user.hover(approval.parentElement as HTMLElement)
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
       '批量操作进行中，请等待完成后再试'
     )
@@ -392,10 +400,7 @@ describe('JobActionBar batch approvals', () => {
   it('keeps approval actions hidden without the approval handler', () => {
     renderApprovalBar({ withApprovalHandler: false })
     expect(
-      screen.queryByRole('button', { name: '通过' })
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: '终止' })
+      screen.queryByRole('button', { name: '批量审批' })
     ).not.toBeInTheDocument()
   })
 })

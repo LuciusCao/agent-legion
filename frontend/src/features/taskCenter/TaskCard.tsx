@@ -16,10 +16,13 @@ function countLine(card: TaskCardModel): string {
   const expansionLine = expansionCountLine(card)
   if (expansionLine) return expansionLine
   if (card.selectionComplete === false) {
-    const known = `已知 ${card.total.toLocaleString()}+ 条`
     const prefix = COUNT_PREFIX[card.status] ?? '已处理'
     const suffix = card.status === 'running' ? '仍在计算' : '选择尚未完成'
-    return `${prefix} ${card.processed.toLocaleString()} · ${known}（${suffix}）`
+    const selection =
+      card.total > 0
+        ? `已知 ${card.total.toLocaleString()}+ 条（${suffix}） · 总量未定`
+        : `总量未定（${suffix}）`
+    return `${prefix} ${card.processed.toLocaleString()} · ${selection}`
   }
   switch (card.status) {
     case 'queued':

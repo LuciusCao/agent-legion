@@ -1,0 +1,97 @@
+.batchHeader {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.selectionSummary {
+  min-width: 0;
+}
+
+.selectionLine {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.count {
+  color: #1a1c1e;
+  font-weight: 500;
+}
+
+.selectionMeta {
+  display: block;
+  margin-top: 3px;
+  color: #43474e;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.filters {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.batchActions,
+.mainAction,
+.approvalAction,
+.splitButton {
+  min-width: 0;
+}
+
+.approvalAction {
+  display: flex;
+}
+
+.actionHint {
+  display: flex;
+  flex: 0 0 100%;
+  flex-direction: column;
+  gap: 3px;
+  max-width: 100%;
+  padding-top: 8px;
+  border-top: 1px solid #f0f0f0;
+  color: #43474e;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.menuTitle {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 190px;
+}
+
+@media (max-width: 600px) {
+  .batchHeader {
+    width: 100%;
+  }
+
+  .batchActions.batchActions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .batchActions > * {
+    min-width: 0;
+  }
+
+  .mainAction,
+  .approvalAction,
+  .splitButton {
+    width: 100%;
+  }
+
+  .splitButton > button:first-child {
+    flex: 1;
+    min-width: 0;
+  }
+}

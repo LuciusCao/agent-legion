@@ -10,7 +10,7 @@ import type { JobBatchOperation } from '../api/jobBatchOperationsApi'
  */
 export type AcceptedNotice = {
   workspaceId: string
-  itemsTotal: number
+  itemsTotal: number | null
   /** run_batches 受理（批量创建）的句柄 id。 */
   runId?: string
   /** 展开运行先准备条目，数量待准备完成后确认。 */
@@ -39,7 +39,8 @@ export function notifyJobBatchAccepted(
 ): void {
   useTaskCenterStore.getState().showAcceptedNotice({
     workspaceId,
-    itemsTotal: operation.items_total,
+    itemsTotal:
+      operation.selection_complete === false ? null : operation.items_total,
     opId: operation.id,
     opKind: operation.kind,
   })

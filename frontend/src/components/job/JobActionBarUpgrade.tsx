@@ -1,59 +1,58 @@
-import { useState } from 'react'
-import { Button } from '@mui/material'
 import type { JobSummary, UpgradeMode } from '../../types'
 import { BatchUpgradeDialog } from '../BatchUpgradeDialog'
-import { canUpgradeJob } from '../canUpgradeJob'
+import { JobAllMatchingUpgradeDialog } from './JobAllMatchingUpgradeDialog'
 
-export type JobActionBarUpgradeProps = {
+export type JobUpgradeWorkflowDialogsProps = {
+  open: boolean
+  allMatching: boolean
+  count: number
   jobs: JobSummary[]
   itemLabel?: string
   loading?: boolean
+  onClose: () => void
   onUpgradeWorkflow?: (
-    jobIds: string[],
+    jobIds?: string[],
     mode?: UpgradeMode
   ) => void | Promise<void>
 }
 
-export function JobActionBarUpgrade({
+export function JobUpgradeWorkflowDialogs({
+  open,
+  allMatching,
+  count,
   jobs,
   itemLabel = '任务',
   loading = false,
+  onClose,
   onUpgradeWorkflow,
-}: JobActionBarUpgradeProps) {
-  const [open, setOpen] = useState(false)
-  const disabled =
-    jobs.length === 0 ||
-    loading ||
-    !onUpgradeWorkflow ||
-    !jobs.some(canUpgradeJob)
-
+}: JobUpgradeWorkflowDialogsProps) {
+  if (!onUpgradeWorkflow) return null
+  if (allMatching) {
+    return (
+      <JobAllMatchingUpgradeDialog
+        open={open}
+        count={count}
+        onClose={onClose}
+        onConfirm={(mode) => onUpgradeWorkflow(undefined, mode)}
+      />
+    )
+  }
   return (
-    <>
-      <Button
-        variant="outlined"
-        onClick={() => setOpen(true)}
-        disabled={disabled}
-      >
-        升级 workflow
-      </Button>
-      {onUpgradeWorkflow && (
-        <BatchUpgradeDialog
-          open={open}
-          jobs={jobs.map((job) => ({
-            id: job.id,
-            name: job.title || job.source_id || job.id,
-            status: job.status,
-            isWorkflowOutdated: job.is_workflow_outdated ?? false,
-          }))}
-          itemLabel={itemLabel}
-          loading={loading}
-          onClose={() => setOpen(false)}
-          onConfirm={async (jobIds, mode) => {
-            await onUpgradeWorkflow(jobIds, mode)
-            setOpen(false)
-          }}
-        />
-      )}
-    </>
+    <BatchUpgradeDialog
+      open={open}
+      jobs={jobs.map((job) => ({
+        id: job.id,
+        name: job.title || job.source_id || job.id,
+        status: job.status,
+        isWorkflowOutdated: job.is_workflow_outdated ?? false,
+      }))}
+      itemLabel={itemLabel}
+      loading={loading}
+      onClose={onClose}
+      onConfirm={async (jobIds, mode) => {
+        await onUpgradeWorkflow(jobIds, mode)
+        onClose()
+      }}
+    />
   )
 }
