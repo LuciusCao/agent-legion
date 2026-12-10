@@ -1,16 +1,16 @@
+import { useState } from 'react'
 import { Button, Tooltip } from '@mui/material'
-import type { JobSummary, UpgradeMode } from '../../types'
+import type { JobActionBarProps } from './JobActionBar'
 import { JobActionBarUpgrade } from './JobActionBarUpgrade'
+import { JobAllMatchingUpgradeDialog } from './JobAllMatchingUpgradeDialog'
 
-export function JobRunToAction({
-  disabled,
-  allMatching,
-  onOpen,
-}: {
+type RunToProps = {
   disabled: boolean
   allMatching: boolean
   onOpen: () => void
-}) {
+}
+
+export function JobRunToAction({ disabled, allMatching, onOpen }: RunToProps) {
   return (
     <Tooltip title={allMatching ? '全量选择模式下不可用' : ''}>
       <span>
@@ -25,14 +25,10 @@ export function JobRunToAction({
 export interface JobActionBarBatchButtonsProps {
   allMatching: boolean
   allMatchingCount: number
-  jobs: JobSummary[]
+  jobs: JobActionBarProps['jobs']
   itemLabel: string
   loading: boolean
-  onOpenUpgrade: () => void
-  onUpgradeWorkflow?: (
-    jobIds?: string[],
-    mode?: UpgradeMode
-  ) => void | Promise<void>
+  onUpgradeWorkflow?: JobActionBarProps['onUpgradeWorkflow']
   onPause?: () => void | Promise<void>
   onResume?: () => void | Promise<void>
 }
@@ -44,11 +40,11 @@ export function JobActionBarBatchButtons({
   jobs,
   itemLabel,
   loading,
-  onOpenUpgrade,
   onUpgradeWorkflow,
   onPause,
   onResume,
 }: JobActionBarBatchButtonsProps) {
+  const [upgradeOpen, setUpgradeOpen] = useState(false)
   const pauseDisabled =
     loading || (allMatching ? allMatchingCount : jobs.length) === 0
   return (
@@ -56,7 +52,7 @@ export function JobActionBarBatchButtons({
       {allMatching ? (
         <Button
           variant="outlined"
-          onClick={onOpenUpgrade}
+          onClick={() => setUpgradeOpen(true)}
           disabled={loading || allMatchingCount === 0 || !onUpgradeWorkflow}
         >
           升级 workflow
@@ -78,6 +74,14 @@ export function JobActionBarBatchButtons({
         <Button variant="outlined" onClick={onResume} disabled={pauseDisabled}>
           恢复
         </Button>
+      )}
+      {allMatching && (
+        <JobAllMatchingUpgradeDialog
+          open={upgradeOpen}
+          count={allMatchingCount}
+          onClose={() => setUpgradeOpen(false)}
+          onConfirm={(mode) => onUpgradeWorkflow?.(undefined, mode)}
+        />
       )}
     </>
   )
