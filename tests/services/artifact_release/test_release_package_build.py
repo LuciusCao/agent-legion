@@ -52,9 +52,10 @@ def test_raw_gzip_snapshots_idempotency_and_source_preservation(job_db, settings
     assert source.read_bytes() == b"source-input"
 
     package_path = service.resolve_workspace_package_download(workspace, package_id)[1]
+    entry_paths = {item["job_id"]: item["entry_path"] for item in items}
     with zipfile.ZipFile(package_path) as archive:
-        assert archive.read(f"{raw_job['id']}/result.json") == raw
-        assert archive.read(f"{gzip_job['id']}/result.json") == compressed
+        assert archive.read(entry_paths[raw_job["id"]]) == raw
+        assert archive.read(entry_paths[gzip_job["id"]]) == compressed
         manifest_json = archive.read("manifest.json")
     assert str(package_id).encode() in manifest_json
 
@@ -184,7 +185,7 @@ def test_rerun_does_not_change_existing_package_or_rebuilt_zip(job_db, settings)
     package_path.unlink()
     rebuilt_path = service.resolve_workspace_package_download(workspace, package_id)[1]
     with zipfile.ZipFile(rebuilt_path) as archive:
-        assert archive.read(f"{job['id']}/result.json") == b"old"
+        assert archive.read(old_items[0]["entry_path"]) == b"old"
     assert job_db.list_release_package_items(package_id) == old_items
     assert old_snapshot == b"old"
 

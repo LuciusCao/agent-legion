@@ -31,6 +31,7 @@ def create_job(
     status: str = "completed",
     outputs: list[str] | None = None,
     second_node_same_name: bool = False,
+    title: str | None = None,
 ) -> dict[str, Any]:
     if job_db.get_workspace(workspace_id) is None:
         job_db.create_workspace(workspace_id)
@@ -40,7 +41,7 @@ def create_job(
         "test",
         source_id,
         "",
-        source_id,
+        source_id if title is None else title,
         ["produce"],
         workspace_id=workspace_id,
         workflow_revision_id=f"revision-{workspace_id}",

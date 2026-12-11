@@ -154,7 +154,7 @@ def test_stale_attempt_cleanup_preserves_successor_ready_snapshot(
     zip_path.unlink()
     _, rebuilt_path = service_b.resolve_workspace_package_download(workspace, package_id)
     with zipfile.ZipFile(rebuilt_path) as archive:
-        assert archive.read(f"{job['id']}/result.json") == payload
+        assert archive.read(item["entry_path"]) == payload
 
     receipt = PackageSharesService(job_db, storage).share(
         workspace,

@@ -96,7 +96,7 @@ def test_release_package_by_id_api_permissions_lock_delete_and_legacy(client_fac
         download = viewer.get(f"{detail_url}/download")
         assert download.status_code == 200, download.text
         with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
-            assert archive.read(f"{job['id']}/result.json") == b"published"
+            assert archive.read(item["entry_path"]) == b"published"
         assert (
             viewer.post(
                 f"/api/workspaces/{workspace}/jobs/package", json={"job_ids": [job["id"]]}
@@ -309,7 +309,8 @@ def test_concurrent_http_rebuild_returns_two_complete_identical_responses(
         assert responses[0].content == final_path.read_bytes()
         with zipfile.ZipFile(io.BytesIO(responses[0].content)) as archive:
             assert archive.testzip() is None
-            assert archive.read(f"{job['id']}/result.json") == b"payload"
+            entry_path = job_db.list_release_package_items(package_id)[0]["entry_path"]
+            assert archive.read(entry_path) == b"payload"
 
 
 def test_post_replace_http_failure_preserves_success_response_and_lifecycle_cleanup(
