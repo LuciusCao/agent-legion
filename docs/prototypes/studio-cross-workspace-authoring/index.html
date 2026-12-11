@@ -348,6 +348,16 @@
       .dialog-content { padding: 8px 16px 12px; }
       .dialog-actions { padding: 10px 16px 14px; }
       .dialog-actions .button { flex: 1 1 0; padding-right: 10px; padding-left: 10px; }
+      .product[data-global-role="admin"] .agent-titlebar {
+        display: grid; grid-template-columns: minmax(0, 1fr) 32px; grid-template-rows: auto auto;
+        align-items: center; gap: 6px; min-height: 76px; flex-wrap: nowrap;
+      }
+      .product[data-global-role="admin"] .dock-title { grid-column: 1; grid-row: 1; }
+      .product[data-global-role="admin"] .dock-close { grid-column: 2; grid-row: 1; justify-self: end; }
+      .product[data-global-role="admin"] .session-controls {
+        grid-column: 1 / -1; grid-row: 2; width: 100%; flex: none; margin-left: 0;
+      }
+      .product[data-global-role="admin"] .session-popover { top: 76px; }
       .product[data-global-role="admin"] .mobile-nav {
         position: absolute; z-index: 7; top: 0; right: 0; left: 0; display: flex; gap: 20px; height: 42px;
         padding: 0 12px; border-bottom: 1px solid #e0e0e0; background: #fff;
@@ -430,8 +440,10 @@
       <label class="control-field">确认时服务端竞态
         <select id="raceMode" data-testid="race-mode">
           <option value="none">无</option>
-          <option value="hash">内容 hash 失效 → 替代请求（409）</option>
+          <option value="hash">immutable 内容 hash 不一致（409）</option>
           <option value="version">request version CAS 失效（409）</option>
+          <option value="wrong-key">错误 confirmation key（409）</option>
+          <option value="wrong-owner">错误 request owner（404）</option>
           <option value="target">目标 base identity 已变化（409）</option>
           <option value="revoked">确认前撤权（404）</option>
           <option value="downgrade">editor → viewer（403/重新确认）</option>
@@ -600,7 +612,8 @@
       busy: false, error: null, needsRefresh: null, needsRebase: false, idempotentReplay: false,
       requestEpoch: 0, requestBaseVersion: 1, previousSnapshot: null,
       dialog: null, dialogTriggerSelector: null, composer: '', agent: 'kimi', session: 'migration',
-      roleOverrides: {}, switched: false, dockHidden: false, notice: '', switchError: null, switchTarget: null
+      roleOverrides: {}, switched: false, dockHidden: false, notice: '', switchError: null, switchTarget: null,
+      validationTrace: []
     });
     let state = initialState();
     let completionTimer = null;
@@ -653,18 +666,30 @@
       return `human-confirm:${requestId()}:v${state.requestBaseVersion}`;
     }
 
+    function submittedConfirmationKey() {
+      return state.race === 'wrong-key' ? `human-confirm:${requestId()}:wrong` : confirmationKey();
+    }
+
+    function requestOwner() {
+      return state.race === 'wrong-owner' ? 'user-other-02' : 'user-current-01';
+    }
+
     function seededHash(value) {
       let seed = 2166136261;
       for (const character of value) seed = Math.imul(seed ^ character.codePointAt(0), 16777619) >>> 0;
       return makeHash(seed.toString(16));
     }
 
+    function switchIdentityMaterial() {
+      return `${state.session}:${state.home}:${state.switchTarget}`;
+    }
+
     function switchRequestId() {
-      return `req_home_switch_${seededHash(state.switchTarget ?? '').slice(0, 12)}`;
+      return `req_home_switch_${seededHash(switchIdentityMaterial()).slice(0, 12)}`;
     }
 
     function switchPayloadHash() {
-      return seededHash(`${state.session}:${state.home}:${state.switchTarget}`);
+      return seededHash(switchIdentityMaterial());
     }
 
     function canPrepareInstruction(targetId = 'workspace-b') {
@@ -710,11 +735,12 @@
         ${detailHtml('Action kind', operation.kind)}
         ${detailHtml('Request ID', requestId())}
         ${detailHtml('Request version / CAS', String(requestVersion()))}
+        ${detailHtml('requested_by（新创作 kind 的 confirm/replay 新增校验）', requestOwner(), true)}
         ${detailHtml('操作资源', operation.resource, true)}
         ${detailHtml('Payload / content SHA-256', payloadHash(), true)}
         ${detailHtml(operation.baseLabel, operation.baseValue, true)}
         ${detailHtml('TTL', state.requestStatus === 'expired' ? '已到期 · 只能重新发起' : '3600 秒 · 到期不执行', true)}
-        ${includeKey ? detailHtml('确认幂等键', confirmationKey(), true) : ''}
+        ${includeKey ? detailHtml('本次提交确认幂等键', submittedConfirmationKey(), true) : ''}
       </div>`;
     }
 
@@ -753,6 +779,8 @@
       card.dataset.payloadHash = payloadHash();
       card.dataset.requestVersion = String(requestVersion());
       card.dataset.confirmationKey = confirmationKey();
+      card.dataset.requestOwner = requestOwner();
+      card.dataset.validationTrace = state.validationTrace.join(' > ');
       card.dataset.effectCount = String(state.effectCount);
       card.setAttribute('aria-label', operation.title);
       card.tabIndex = -1;
@@ -950,7 +978,7 @@ files=SKILL.md, references/output-contract.md, scripts/validate_output.py</pre><
       return `<div class="dialog-shell">
         <h2 class="dialog-title" id="actionDialogTitle" tabindex="-1">${duplicate ? '幂等重复确认' : operation.title}</h2>
         <div class="dialog-content">
-          <p id="actionDialogDescription">当前完整登录会话：林岚。${duplicate ? '仍重查当前用户身份/权限、request owner、immutable payload 完整性和同一确认幂等键；通过后恢复原回执，不重新执行目标 base preflight。' : '确认前会按此用户重新检查 Home / Target 权限、payload hash、请求版本、TTL 与冻结的目标 base。'}</p>
+          <p id="actionDialogDescription">当前完整登录会话：林岚（user-current-01）。${duplicate ? '仍重查当前用户身份/权限、immutable payload hash/status 和同一确认幂等键；新创作 kind 另行收紧 request owner==当前用户。全部通过才恢复原回执，且不重新执行目标 base preflight。' : '确认前重查 Home / Target 权限、payload hash、请求版本、TTL 与冻结 base；新创作 kind 另新增 request owner==当前用户校验。'}</p>
           <div class="dialog-identity">${icon('lock')}Agent token 不能确认或取消；只接受当前 full-session human RBAC。</div>
           ${routeHtml(state.home, 'workspace-b')}
           ${requestDetailsHtml(true)}
@@ -998,6 +1026,8 @@ files=SKILL.md, references/output-contract.md, scripts/validate_output.py</pre><
     function renderSwitchDialog() {
       const dialog = $('#switchDialog');
       dialog.dataset.targetWorkspaceId = state.switchTarget ?? '';
+      dialog.dataset.originHome = state.home;
+      dialog.dataset.sessionId = state.session;
       dialog.dataset.requestId = switchRequestId();
       dialog.dataset.payloadHash = switchPayloadHash();
       dialog.innerHTML = switchDialogHtml();
@@ -1088,8 +1118,15 @@ files=SKILL.md, references/output-contract.md, scripts/validate_output.py</pre><
       return null;
     }
 
+    function validateImmutableRequest() {
+      if (state.race === 'wrong-owner') return { message: 'request owner 与当前 full-session 用户不符（404）；新创作 kind 的新增收紧已拒绝，未恢复原回执或执行业务写入。', type: 'wrong-owner' };
+      if (state.race === 'hash') return { message: 'immutable payload hash 与持久化请求不一致（409）；hash 校验先于 confirmed/key 回放，未恢复原回执或执行业务写入。', type: 'hash' };
+      if (!['pending', 'confirmed'].includes(state.requestStatus)) return { message: 'request status 不允许确认（409）；未产生新业务效果。', type: 'status' };
+      if (state.race === 'wrong-key') return { message: 'confirmation key 与该请求已接受/待确认身份不一致（409）；未恢复原回执或执行业务写入。', type: 'wrong-key' };
+      return null;
+    }
+
     function applyPendingRace() {
-      if (state.race === 'hash') return { message: 'immutable payload hash 与权威请求不一致（409）；旧请求未执行。权威重读将生成新 request ID/hash 的替代 pending request，之后必须重新明确确认。', type: 'hash' };
       if (state.race === 'version') return { message: 'expected_version 已失效（409 CAS）；未执行写入。权威重读将展示新 row version 与新确认幂等键，immutable payload hash 不变。', type: 'version' };
       if (state.race === 'target') {
         const messages = {
@@ -1107,14 +1144,25 @@ files=SKILL.md, references/output-contract.md, scripts/validate_output.py</pre><
     function finishActionConfirmation() {
       const wasConfirmed = state.requestStatus === 'confirmed';
       let failure = applyAuthorizationRace();
+      if (!failure) failure = validateImmutableRequest();
       if (!failure && !wasConfirmed) failure = applyPendingRace();
+      const trace = ['identity+authorization'];
+      if (!failure || ['version', 'target'].includes(failure.type)) trace.push('request-owner', 'payload-hash', 'status', 'confirmation-key');
+      else if (failure.type === 'wrong-key') trace.push('request-owner', 'payload-hash', 'status', 'confirmation-key');
+      else if (failure.type === 'status') trace.push('request-owner', 'payload-hash', 'status');
+      else if (failure.type === 'hash') trace.push('request-owner', 'payload-hash');
+      else if (failure.type === 'wrong-owner') trace.push('request-owner');
+      if (!failure && wasConfirmed) trace.push('replay-original-result');
+      if (!failure && !wasConfirmed) trace.push('pending-version+target-base-preflight', 'execute-once');
+      if (failure) trace.push(`rejected:${failure.type}`);
+      state.validationTrace = trace;
       state.busy = false;
       state.dialog = null;
       $('#actionDialog').close();
       if (failure) {
         state.error = failure;
-        if (['hash', 'version'].includes(failure.type)) state.needsRefresh = failure.type;
-        if (failure.type === 'target') state.needsRebase = true;
+        if (!wasConfirmed && ['hash', 'version'].includes(failure.type)) state.needsRefresh = failure.type;
+        if (!wasConfirmed && failure.type === 'target') state.needsRebase = true;
       } else if (wasConfirmed) {
         state.error = null;
         state.idempotentReplay = true;
@@ -1125,7 +1173,7 @@ files=SKILL.md, references/output-contract.md, scripts/validate_output.py</pre><
       }
       renderAll();
       requestAnimationFrame(restoreDialogFocus);
-      announce(failure ? failure.message : state.idempotentReplay ? '身份/权限、完整性与同 key 校验通过；已恢复原回执且未重跑目标 base preflight' : `${currentOperation().result}；模拟业务效果一次`);
+      announce(failure ? failure.message : state.idempotentReplay ? '身份/权限、owner、immutable hash/status 与同 key 校验通过；恢复原回执且未重跑目标 base preflight' : `${currentOperation().result}；模拟业务效果一次`);
     }
 
     function finishSwitchConfirmation() {

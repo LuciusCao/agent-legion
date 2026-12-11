@@ -1,6 +1,6 @@
 # Studio Agent 跨 Workspace 创作 HTML 原型（#1636）
 
-状态：**已处理 `a12a80ee1c0f78837f6be2a97521a9990f6d92e9` 的全部 P1/P2/P3，等待原 reviewer `agent-382` 复验，之后再交维护者验收**。本目录只有离线交互原型、现状核查与验证截图；不包含生产 UI、API、MCP、数据库 schema 或迁移修改，不开 PR。维护者明确确认前不得进入生产实现。
+状态：**已处理原 reviewer 两轮提出的全部 P1/P2/P3，等待 `agent-382` 对最新 moved tip 复验，之后再交维护者验收**。本目录只有离线交互原型、现状核查与验证截图；不包含生产 UI、API、MCP、数据库 schema 或迁移修改，不开 PR。维护者明确确认前不得进入生产实现。
 
 核查基点：`46d988f38f3b81ed0d06616a83fd6c7f449b7728`（2026-12-11）。Issue 全文：[LuciusCao/agent-legion#1636](https://github.com/LuciusCao/agent-legion/issues/1636)。现行协议权威说明：[studio-agent-cross-workspace-access.md](../../architecture/studio-agent-cross-workspace-access.md)。
 
@@ -63,7 +63,8 @@ HTML 内联全部样式、Material 风格 SVG 图标和脚本，无构建步骤�
 - 当前严格 union 只有 release manifest/package、Share、Run 五类；`extra=forbid`，默认 TTL 3600 秒、允许 60–86400 秒，confirm 携带 `expected_payload_hash + expected_version + confirmation_key`：[studio_agent_action_request_contracts.py](../../../server/app/routes/studio_agent_action_request_contracts.py#L85-L104)。
 - 创建按当前用户/target/kind/idempotency key 幂等，同 key 不同 canonical payload/hash 返回 409；request 阶段只落 pending：[studio_agent_action_requests.py](../../../server/app/services/studio_agent_action_requests.py#L160-L191)。
 - confirm 先按当前 human 重新授权，再执行原子 `pending → confirming → confirmed` CAS；同 confirmation key 可 replay，300 秒租约与 heartbeat 支持恢复：[服务入口](../../../server/app/services/studio_agent_action_requests.py#L399-L460)、[JobQueries CAS](../../../server/app/jobs/queries/studio_agent_action_requests.py#L115-L211)。
-- 对 `confirmed` 的同 key 重放，仍须依次通过当前用户身份/权限、request owner、immutable payload 完整性和 confirmation key 校验；随后直接恢复原回执。首次保存已经推进目标 generation，因此回放不得重新进入 pending 的 target-base preflight。撤权/降级仍拒绝，但不抹掉原回执、不新增业务效果。
+- 对现有 kind 的 `confirmed` 同 key 重放，持久化查询先比较 payload hash，再检查 confirmed status 与 confirmation key 并恢复原回执；当前身份/target 权限仍重查，首次保存推进 generation 不会触发 pending target-base preflight。[hash 先于 replay](../../../server/app/jobs/queries/studio_agent_action_requests.py#L136-L141)。
+- **现行 confirm 没有 request-owner==当前用户校验。** `confirm()` 当前是 authorize + key/CAS；owner 检查存在于 request `get()`。[confirm](../../../server/app/services/studio_agent_action_requests.py#L399-L416)、[get](../../../server/app/services/studio_agent_action_requests.py#L193-L201)。#1636 新创作 kind 必须另加 confirm/replay owner 校验，这是新增收紧而非既有能力；现有 release/Share/Run kind 不暗中改变。
 - cancel 只接受 pending，并绑定 payload hash/version；已取消的同 hash 读取可幂等返回：[studio_agent_action_requests.py](../../../server/app/services/studio_agent_action_requests.py#L462-L475)、[cancel CAS](../../../server/app/jobs/queries/studio_agent_action_requests.py#L227-L239)。
 - full-session confirm/cancel 路由拒绝 scoped identity；target 创建面要求 editor/admin：[studio_agent_action_requests.py 路由](../../../server/app/routes/studio_agent_action_requests.py#L53-L66)、[confirm/cancel 挂载](../../../server/app/routes/studio_agent_action_requests.py#L252-L280)。
 - 治理约束见 `STUDIO-AGENT-003/004`、`STUDIO-AGENT-001`、`VAULT-SECRET-001`、`CONFIG-MANIFEST-001`、`EXEC-SKILL-NODE-001`：[architecture-invariants.yaml](../../../config/architecture/architecture-invariants.yaml)。
@@ -85,10 +86,10 @@ HTML 内联全部样式、Material 风格 SVG 图标和脚本，无构建步骤�
 ### Review 后收紧的协议不变量
 
 - **Prompt 冻结 base 是生产必改任务。** 现行 `save_node_prompt` 在 [:168-174](../../../server/app/services/node_prompt_preview.py#L168-L174) 执行时读取当前 draft generation，并在 [:207-208](../../../server/app/services/node_prompt_preview.py#L207-L208) 使用刚读到的值 CAS；现有请求契约 [:41-49](../../../server/app/routes/workflow_node_prompt_contracts.py#L41-L49) 也没有 expected base。因此 `node_prompt_save` 不能仅复用该签名。新 immutable action 在创建时保存 `expected_base_generation`；preflight 和 execute 均向下游传这个冻结值。下游可以读取内容用于构建，但不得把重读到的更新 generation 当成调用方许可。生产回归必须实际覆盖创建时 7 → 确认前他人推进 8 → preflight/execute 均 409 且草稿不变。
-- **Confirmed 回放有明确短路顺序。** 当前用户身份/权限、request owner、payload hash/integrity、request status 与相同 confirmation key 先校验；通过后恢复原 result。`target base` 只用于尚未接受的 pending 首次执行，不在 confirmed replay 中重跑。若撤权/降级，返回 403/404 且新增效果为 0，原 result 和原效果计数保持可审计。
+- **Confirmed 回放有明确短路顺序。** 当前用户身份/权限先通过；新创作 kind 再执行新增的 request-owner==当前用户校验；immutable payload hash、request status 与相同 confirmation key 也必须通过。只有这些校验全部成功才恢复原 result。Hash mismatch、wrong owner、wrong key 均拒绝且不恢复原回执。`target base` 只用于尚未接受的 pending 首次执行，不在合法 confirmed replay 中重跑。若撤权/降级，返回 403/404 且新增效果为 0，原 result 和原效果计数保持可审计。
 - **Version 409 与内容 hash 409 不混为一谈。** 仅 row version 漂移时，权威 BFF 重读返回同一 request ID、同一 immutable payload hash，但展示实际新版本（原型 1→2）并使用新的 expected_version/confirmation key；这是一次新的明确 CAS 确认。若规范化内容/hash 真变化，旧 intent 绝不被原地改写：权威读取后由 Agent 创建替代 pending request，原型从 `req_workflow_01` / H1 变为 `req_workflow_02` / H2，替代行从 version=1 开始并使用新 key。按钮明确标为「读取并生成替代请求」；创建 pending 仍无业务写，替代请求还需人工确认。
 - **Prepare 也有双层权限门。** 按钮和事件 handler 共同要求当前 Home 可对话、目标实时为 editor/admin、权限读取成功且非 busy/dialog。Viewer、non-member、权限 loading/error/empty 时，即使直接派发 `click` 事件也不能改 composer；发送禁用不是权限边界。
-- **Switch intent 是通用 target 模型。** 每次点击把实际 `target_workspace_id` 固定进 pending switch；目标名称/角色、request identity、payload hash 和 key 均从当前 Home、session 与该 target 派生。切到 B 后还能合法切回原 Home，不能出现其他卡片上 enabled 但固定写 B 的无效入口。
+- **Switch intent 是通用 target 模型。** 每次点击把实际 `target_workspace_id` 固定进 pending switch；request identity 与 payload hash 使用同一份 `session + 当前 Home + target` 身份材料，key 又绑定派生 request ID。不同 Home 指向同一 target 也得到不同 identity/hash/key。切到 B 后还能合法切回原 Home，不能出现其他卡片上 enabled 但固定写 B 的无效入口。
 - **不伪装第二会话已建模。** 本原型只有 migration 会话可选；「上游配置只读审查」显示“原型未建模 / 不可选”，按钮原生 disabled，handler 也拒绝。因此不能把 migration 的消息、composer、Home 或 request 标签贴到另一 session。生产实现必须按 session 分别加载/保存这些状态。
 
 ### Secret 与 skill 读取建议
@@ -146,6 +147,7 @@ HTML 内联全部样式、Material 风格 SVG 图标和脚本，无构建步骤�
 - 「Request / 读取状态」演练快照加载、读取失败、confirmed、cancelled、expired。首次 full-session 读取成功前按钮保持禁用；终态只能由有当前写权限且权限刷新成功的用户准备重新发起指令，viewer 或权限 loading/error 时按钮和 handler 均拒绝。
 - 「Workspace 权限读取」演练 loading、错误重试、空 target 和长名称。错误时旧角色结论失效；空 target 不显示可写入口。
 - Tab 上使用 ArrowLeft/ArrowRight/Home/End；对话框支持双向 Tab 圈定、Escape/返回与焦点恢复，busy 时禁止重复提交和关闭。
+- 390px admin 的 Dock 标题/关闭按钮占第一行，Agent/会话控件占第二行，tabs 顺序跟在标题栏后。除页面宽度外，还必须用 `elementFromPoint` 和真实 Playwright 点击验证关闭按钮不被 tab 覆盖，关闭后焦点到重开按钮，重开后回到 Agent 选择器。
 - 直接把浏览器视口设为 390×844，可检查内部滚动、长名称、长 hash 换行和完整操作按钮。
 
 ## 竞态与副作用矩阵
@@ -154,7 +156,10 @@ HTML 内联全部样式、Material 风格 SVG 图标和脚本，无构建步骤�
 | --- | --- | --- |
 | pending 未确认、Escape、返回 | 状态仍 pending，效果 0 | 不写 draft、local repo、DB 业务实体、S3，不发布/运行 |
 | 取消 pending | cancelled，效果 0 | full-session + CSRF + hash/version + 当前角色；不取消 confirming 的未知结果 |
-| 首次 confirmed 后目标 generation 已推进，再同 key 重放 | 恢复 generation=8 原回执，效果仍 1 | 先重查身份/权限、owner、integrity 和同 key，再直接恢复原 result；不重跑 pending target-base preflight |
+| 首次 confirmed 后目标 generation 已推进，再同 key 重放 | 恢复 generation=8 原回执，效果仍 1 | 先重查身份/权限、新创作 owner、integrity 和同 key，再直接恢复原 result；不重跑 pending target-base preflight |
+| Confirmed + payload hash mismatch | 409；不恢复原回执，原效果仍 1 | hash 校验先于 confirmed/key 回放；不得因已 confirmed 而跳过 immutable integrity |
+| Confirmed + wrong confirmation key | 409；不恢复原回执，无新增效果 | persisted key 与提交 key 必须相同；不得绕过 key/CAS |
+| Confirmed + wrong request owner | 404；不恢复原回执，无新增效果 | 仅 #1636 新创作 kind 新增 owner==当前用户；现有 kind 不在此暗改 |
 | Request version CAS 失效 | 409，效果 0；权威重读后 version 1→2、确认 key 改变，payload hash 不变 | immutable 内容无需伪造新 hash；使用新 expected_version/key 做下一次明确确认 |
 | 实际 payload/content hash 不一致 | 409，效果 0；权威重读后显示新 request ID/hash（R1→R2、H1→H2） | 旧 intent 不可改；生成替代 pending（version=1、新 key），再经人工确认，不能用相同旧值直接成功 |
 | 目标 draft generation/content 已变化 | 409，效果 0；旧请求禁止盲重试 | 不覆盖新内容；原 intent 不可变，由 Agent 基于新 base 创建新 request，再走一次人工确认 |
@@ -181,10 +186,11 @@ HTML 内联全部样式、Material 风格 SVG 图标和脚本，无构建步骤�
 - 不改变 group skill 共享读模型，不开放 member 本地 staging，不返回 secret、私有 source ref、本地路径或下载凭据。
 - 不新增 preview panel 写操作、不创建全局 workflow catalog、不增加 capability/global/active revision fallback。
 - 不引入另一套 Workspace drawer 或 member Home 写通道；现有运行、Share、release 和人工发布行为不因本原型改变。
+- 不对现有 release/Share/Run kind 暗中追加 owner-only confirm/replay；若要对全部既有 kind 收紧，另立独立安全变更与兼容评审。
 
 ## 浏览器证据
 
-使用项目现有 **Playwright 1.61.1** 驱动真实 **Chromium 149.0.7827.55**，`file://` + `offline=true`。本轮修复后的完整矩阵 **24/24 通过**，`pageerror=0`、console error=0、无 file 之外请求。检查覆盖：
+使用项目现有 **Playwright 1.61.1** 驱动真实 **Chromium 149.0.7827.55**，`file://` + `offline=true`。本轮修复后的完整矩阵 **30/30 通过**，`pageerror=0`、console error=0、无 file 之外请求。检查覆盖：
 
 - 未确认、Escape/返回、首次确认、重复确认同 key、五类 kind 的 draft/local-only 回执；
 - 取消、TTL、version 409 后 version/key 实际更新、hash 409 后替代 request ID/hash/key、目标 generation CAS、确认前撤权/降级；
@@ -213,22 +219,23 @@ HTML 内联全部样式、Material 风格 SVG 图标和脚本，无构建步骤�
 | [`10-desktop-admin-dock.png`](screenshots/10-desktop-admin-dock.png) | 全局 admin 的现有 Studio 画布 + 572px 非模态 Agent Dock |
 | [`11-desktop-access-error.png`](screenshots/11-desktop-access-error.png) | 权限读取失败、旧角色失效与安全重试 |
 | [`12-desktop-hash-replacement.png`](screenshots/12-desktop-hash-replacement.png) | hash 409 后权威重读生成新 request ID/hash 的替代 pending，旧请求未执行 |
+| [`13-mobile-admin-dock-390.png`](screenshots/13-mobile-admin-dock-390.png) | 390px admin 的独立标题/关闭行、第二行会话控件与不重叠 tabs |
 
-浏览器验收还发现并修复了两个原型自身问题：member 页误显示 Dock 关闭按钮；confirmed CSS 选择器未匹配实际 `data-request-status`。第二轮修复了 review 指出的 prompt 冻结 base、confirmed 回放顺序、prepare 权限、通用 switch target、session 隔离与 409 快照更新。两轮修复后均重跑交互检查，最终 14 张图片已重新逐张检查。
+浏览器验收还发现并修复了两个原型自身问题：member 页误显示 Dock 关闭按钮；confirmed CSS 选择器未匹配实际 `data-request-status`。第二轮修复了 prompt 冻结 base、回放顺序、prepare 权限、通用 switch target、session 隔离与 409 快照更新。第三轮进一步拆分 immutable hash/status/key 与 pending-only preflight，补 confirmed hash/owner/key 反例，统一 session/Home/target 的 switch 身份，并修复 390px admin 的真实点击遮挡。每轮均重跑交互检查，最终 15 张图片已重新逐张检查。
 
 ## Quality Impact
 
 ### 本阶段实际验证
 
 - 只有本目录 HTML/README/PNG 新文件；无生产运行面变化。
-- 真实 Chromium/Playwright 覆盖上述 24 组交互、权限、竞态、焦点与 390px 溢出检查；离线无网络副作用。
-- 对 review 的每个 P1/P2/P3 均有可复现浏览器回归：prompt 冻结 base、confirmed→generation 推进→同 key 回放、回放撤权、viewer/权限失败 prepare 双层拒绝、B→原 Home 的 target 派生、第二 session 禁止混用、version/hash 409 后实际快照变化。
+- 真实 Chromium/Playwright 覆盖上述 30 组交互、权限、竞态、焦点、390px 溢出与实际命中/点击检查；离线无网络副作用。
+- 对 review 的每个 P1/P2/P3 均有可复现浏览器回归：prompt 冻结 base、confirmed→generation 推进→同 key 回放、confirmed+hash mismatch、wrong key、wrong owner、回放撤权、viewer/权限失败 prepare 双层拒绝、B→原 Home 与不同 Home→同 target 的身份派生、第二 session 禁止混用、version/hash 409 后实际快照变化、390px admin 命中与真实关闭/重开。
 - 文档核查把现行行为与建议契约分开，特别标出 node code/shared material/skill 现有保存入口不能直接等同于新 target CAS。
 
 ### 生产实现必须新增的门禁
 
 - **后端契约与 PostgreSQL**：严格 union/`extra=forbid`、canonical payload+target hash、TTL、不可变 intent、同 user/target/kind/key 幂等、request version CAS、业务 base CAS、并发双确认、租约恢复、取消/过期终态。
-- **权限与安全**：viewer/editor/global admin、request owner、non-member/unknown 同形 404、确认前撤权/降级、scoped/full-session/API token 隔离、CSRF、skill owner、IDOR/confused deputy、secret 与本地元数据裁剪。所有 request/rejected confirm 用爆炸替身证明业务 service、DB、S3、local git/filesystem 零调用。
+- **权限与安全**：viewer/editor/global admin、#1636 新创作 kind 的 request-owner confirm/replay 收紧、non-member/unknown 同形 404、确认前撤权/降级、scoped/full-session/API token 隔离、CSRF、skill owner、IDOR/confused deputy、secret 与本地元数据裁剪。所有 request/rejected confirm 用爆炸替身证明业务 service、DB、S3、local git/filesystem 零调用；现有 kind 不随新创作实现暗中收紧。
 - **故障注入**：五类业务 service 的 preflight、执行后回执失败、重复/崩溃恢复；local commit 与 staged swap 必须区分未接受和已接受，未知结果保持 confirming，不靠重试猜身份。
 - **Frontend Vitest**：五类 DTO 摘要、BFF 权威快照、viewer 禁用、慢/错误/空权限、hash/target/TTL 文案、双 confirm、busy Escape/backdrop、焦点恢复与长 token。
 - **真实隔离 E2E**：同一 session 读 A → B 草稿，五类回执不发布；prompt 必须实测创建 base=7、确认前推进 8、preflight 与 execute 均拒绝且不写；confirmed 后在 generation 推进/撤权下分别验证原回执恢复与零新增效果；Home switch 的 token/runtime 代次、任意合法 target 与不同 session 状态隔离；撤权/降级/竞态/幂等；admin Dock 与 member 页、390px、长名称、键盘。沿用现有 `quality-gate` 与 PostgreSQL lanes，不以 HTML 检查替代生产测试。
