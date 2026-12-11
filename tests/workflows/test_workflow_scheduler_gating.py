@@ -7,9 +7,15 @@ The readiness/branching basics and the start-node semantics stay in
 test_workflow_scheduler.py.
 """
 
+import hashlib
 import json
 from pathlib import Path
+from unittest.mock import MagicMock
 
+import pytest
+
+from server.app.agent_broker.agent_artifacts import stage_agent_inputs
+from server.app.executors.models import ExecutionContext
 from server.app.workflows.definition import load_workflow_definition
 from server.app.workflows.scheduler import find_ready_nodes
 from server.app.workflows.workflow_branching import evaluate_branches
@@ -51,6 +57,73 @@ def test_find_ready_nodes_blocks_implicit_consumer_until_producer_finishes(tmp_p
     statuses["p"] = "completed"
     ready = find_ready_nodes(definition, statuses, artifact_dir=tmp_path)
     assert [node.key for node in ready] == ["q"]
+
+
+@pytest.mark.no_db
+def test_agent_stages_grandparent_input_without_intermediate_forwarding(tmp_path):
+    """A→B→Agent 中 B 无需声明或复制 A 的产物，Agent 仍冻结 A 的输入字节。"""
+    path = tmp_path / "ancestor_inputs.yaml"
+    path.write_text(
+        """
+key: ancestor_inputs
+label: Ancestor inputs
+schema_version: 2
+nodes:
+  understand:
+    type: code
+    outputs: [understanding.json]
+  expand:
+    type: code
+    outputs: [expanded.json]
+  review:
+    type: agent
+    inputs: [understanding.json]
+    skill: {key: analysis/review, ref: latest}
+    execution: {runtime: velites, provider: gateway, model: my-model}
+edges:
+  - {from: understand, to: expand}
+  - {from: expand, to: review}
+""",
+        encoding="utf-8",
+    )
+    definition = load_workflow_definition(path)
+    assert definition.nodes["expand"].inputs == []
+    assert definition.nodes["expand"].outputs == ["expanded.json"]
+
+    understanding = b'{"source":"understand"}'
+    (tmp_path / "understanding.json").write_bytes(understanding)
+    (tmp_path / "expanded.json").write_bytes(b'{"source":"expand"}')
+    statuses = {"understand": "completed", "expand": "completed", "review": "pending"}
+    ready = find_ready_nodes(definition, statuses, artifact_dir=tmp_path)
+    assert [node.key for node in ready] == ["review"]
+
+    agent = ready[0]
+    store = MagicMock()
+    store.put.side_effect = lambda data: hashlib.sha256(data).hexdigest()
+    context = ExecutionContext(
+        execution_id="exec-review",
+        lease_id="",
+        node_run_id=0,
+        executor_id="agent:review",
+        workspace_id="ws",
+        job_id="job-1",
+        workflow_key="ancestor_inputs",
+        node_key=agent.key,
+        capability=agent.capability,
+        workspace={},
+        job={},
+        job_dir=tmp_path,
+        log_path=tmp_path / "review.log",
+        inputs=tuple(agent.inputs),
+        expected_outputs=tuple(agent.outputs),
+    )
+    manifest = {}
+    stage_agent_inputs(store, context, manifest)
+
+    digest = hashlib.sha256(understanding).hexdigest()
+    store.put.assert_called_once_with(understanding)
+    store.add_ref.assert_called_once_with("job-1", "review", "understanding.json", digest)
+    assert manifest["input_artifacts"] == {"understanding.json": f"sha256:{digest}"}
 
 
 def test_find_ready_nodes_implicit_barrier_ignores_terminal_producers(tmp_path):
