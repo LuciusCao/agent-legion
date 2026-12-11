@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import ntpath
 import unicodedata
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -32,7 +33,9 @@ def test_build_download_and_extract_readable_frozen_job_directories(
         chinese = create_job(job_db, workspace, "chinese", title="第一章 分数加法")
         duplicate = create_job(job_db, workspace, "duplicate", title="VIDEO-001")
         blank = create_job(job_db, workspace, "blank", title="")
-        source_jobs = [plain, chinese, duplicate, blank]
+        console_input = create_job(job_db, workspace, "console-input", title="CONIN$")
+        console_output = create_job(job_db, workspace, "console-output", title="conout$.txt")
+        source_jobs = [plain, chinese, duplicate, blank, console_input, console_output]
         payloads = {
             str(job["id"]): f"payload-{index}".encode() for index, job in enumerate(source_jobs)
         }
@@ -43,7 +46,14 @@ def test_build_download_and_extract_readable_frozen_job_directories(
         created = client.post(
             f"/api/workspaces/{workspace}/jobs/package",
             json={
-                "job_ids": [duplicate["id"], blank["id"], chinese["id"], plain["id"]],
+                "job_ids": [
+                    duplicate["id"],
+                    blank["id"],
+                    console_input["id"],
+                    chinese["id"],
+                    console_output["id"],
+                    plain["id"],
+                ],
                 "idempotency_key": "readable-directories",
             },
         )
@@ -78,6 +88,7 @@ def test_build_download_and_extract_readable_frozen_job_directories(
         unpacked = tmp_path / "unpacked"
         with zipfile.ZipFile(download_path) as archive:
             assert archive.testzip() is None
+            assert all(not ntpath.isreserved(name) for name in archive.namelist())
             assert set(archive.namelist()) == {
                 "manifest.json",
                 *(item["entry_path"] for item in api_items),

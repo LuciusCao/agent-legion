@@ -12,7 +12,7 @@ from server.app.services.job_artifact_names import MAX_ARTIFACT_NAME_SEGMENT_BYT
 MAX_RELEASE_JOB_DIRECTORY_BYTES = MAX_ARTIFACT_NAME_SEGMENT_BYTES
 _ARCHIVE_ROOT_NAMES = frozenset({"manifest.json"})
 _WINDOWS_RESERVED_STEMS = frozenset(
-    {"CON", "PRN", "AUX", "NUL", "CLOCK$"}
+    {"CON", "PRN", "AUX", "NUL", "CLOCK$", "CONIN$", "CONOUT$"}
     | {f"COM{index}" for index in range(1, 10)}
     | {f"LPT{index}" for index in range(1, 10)}
 )

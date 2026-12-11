@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import ntpath
 import unicodedata
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -71,6 +72,19 @@ def test_windows_and_archive_reserved_names_cannot_collide() -> None:
     assert names["job-5"].startswith("manifest.json~")
     assert len({_portable_key(name) for name in names.values()}) == len(titles)
     assert "manifest.json" not in {_portable_key(name) for name in names.values()}
+    assert all(not ntpath.isreserved(name) for name in names.values())
+
+
+@pytest.mark.parametrize("stem", ["CONIN$", "conin$", "CONOUT$", "conout$"])
+@pytest.mark.parametrize("suffix", ["", ".txt", ".", " "])
+def test_windows_console_device_names_are_never_reserved(stem: str, suffix: str) -> None:
+    title = f"{stem}{suffix}"
+    assert ntpath.isreserved(title)
+
+    name = release_job_directory_names([{"id": "job-console", "title": title}])["job-console"]
+
+    assert name == f"_{title.rstrip(' .')}"
+    assert not ntpath.isreserved(name)
 
 
 def test_sanitized_case_and_trailing_collisions_are_unique_and_deterministic() -> None:
