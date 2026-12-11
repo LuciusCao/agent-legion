@@ -16,6 +16,7 @@ import { useBatchRerunPreview } from './useBatchRerunPreview'
 export type JobAllMatchingRerunDialogProps = {
   open: boolean
   count: number
+  countKnown?: boolean
   jobs: JobSummary[]
   workspaceId?: string
   workflowDefinition?: NodeCatalog | null
@@ -32,6 +33,7 @@ export type JobAllMatchingRerunDialogProps = {
 export function JobAllMatchingRerunDialog({
   open,
   count,
+  countKnown = true,
   jobs,
   workspaceId,
   workflowDefinition,
@@ -82,7 +84,11 @@ export function JobAllMatchingRerunDialog({
     <Dialog open onClose={onClose}>
       <DialogTitle>批量重跑</DialogTitle>
       <DialogContent>
-        <p>将对符合筛选条件的 {count} 个 job 执行（按筛选条件由服务端解析）</p>
+        <p>
+          {countKnown
+            ? `将对符合筛选条件的 ${count} 个 job 执行（按筛选条件由服务端解析）`
+            : '将按当前筛选条件执行，总数待确认（由服务端解析）'}
+        </p>
         <JobAllMatchingNodeRow
           nodes={orderedNodes}
           selectedNodeKey={selectedNodeKey}

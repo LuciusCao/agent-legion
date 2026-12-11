@@ -10,6 +10,8 @@ import {
 } from './selectionModeState'
 import type { JobState, JobStoreSet } from '../state'
 
+type ApprovalKind = 'approve' | 'reject'
+
 export function pauseActions(set: JobStoreSet, get: () => JobState) {
   return {
     async batchPause(workspaceId: string, reason?: string) {
@@ -60,10 +62,10 @@ export function pauseActions(set: JobStoreSet, get: () => JobState) {
       }
     },
 
-    async batchApproval(workspaceId: string, kind: 'approve' | 'reject') {
+    async batchApproval(workspaceId: string, kind: ApprovalKind, note = '') {
       set({ batchApprovalLoading: true })
       try {
-        return await runBatchApproval(set, get, workspaceId, kind)
+        return await runBatchApproval(set, get, workspaceId, kind, note)
       } catch (err) {
         const message =
           err instanceof Error ? err.message : 'Batch approval failed'

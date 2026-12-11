@@ -66,6 +66,8 @@ describe('useWorkspaceSelection', () => {
     expect(result.current.selectedCount).toBe(2)
     expect(result.current.allMatchingCount).toBe(2)
     expect(result.current.allMatchingJobsLoaded).toBe(true)
+    expect(result.current.allMatchingCountKnown).toBe(true)
+    expect(result.current.allMatchingExcludedCount).toBe(1)
   })
 
   it('keeps the frozen matched total when matching jobs are not loaded', () => {
@@ -85,6 +87,8 @@ describe('useWorkspaceSelection', () => {
     expect(result.current.selectedCount).toBe(20)
     expect(result.current.allMatchingCount).toBe(20)
     expect(result.current.allMatchingJobsLoaded).toBe(false)
+    expect(result.current.allMatchingCountKnown).toBe(true)
+    expect(result.current.allMatchingExcludedCount).toBe(0)
   })
 
   it('keeps explicit mixed-selection ids independent of loaded eligibility', () => {
@@ -103,6 +107,8 @@ describe('useWorkspaceSelection', () => {
     expect(result.current.selectedCount).toBe(3)
     expect(result.current.allMatchingCount).toBeNull()
     expect(result.current.allMatchingJobsLoaded).toBeNull()
+    expect(result.current.allMatchingCountKnown).toBeNull()
+    expect(result.current.allMatchingExcludedCount).toBe(0)
   })
 
   it('keeps the selection incomplete when selectAll freezes an unknown total', () => {
@@ -118,6 +124,7 @@ describe('useWorkspaceSelection', () => {
     expect(result.current.selectedCount).toBe(2)
     expect(result.current.allMatchingCount).toBe(2)
     expect(result.current.allMatchingJobsLoaded).toBe(false)
+    expect(result.current.allMatchingCountKnown).toBe(false)
   })
 
   it('keeps zero loaded jobs incomplete when the total is unknown', () => {
@@ -129,6 +136,7 @@ describe('useWorkspaceSelection', () => {
     expect(result.current.selectedCount).toBe(0)
     expect(result.current.allMatchingCount).toBe(0)
     expect(result.current.allMatchingJobsLoaded).toBe(false)
+    expect(result.current.allMatchingCountKnown).toBe(false)
   })
 
   it('keeps an unknown selection open when every loaded match is excluded', () => {
@@ -147,6 +155,8 @@ describe('useWorkspaceSelection', () => {
     expect(result.current.selectedCount).toBe(0)
     expect(result.current.allMatchingCount).toBe(0)
     expect(result.current.allMatchingJobsLoaded).toBe(false)
+    expect(result.current.allMatchingCountKnown).toBe(false)
+    expect(result.current.allMatchingExcludedCount).toBe(2)
   })
 
   it('marks 500 loaded jobs incomplete against a frozen total of 512', () => {

@@ -82,6 +82,12 @@ function renderWithClient(ui: ReactElement) {
   return render(ui, { wrapper: TestQueryProvider })
 }
 
+async function openMoreActions() {
+  await act(async () => {
+    screen.getByText('更多').click()
+  })
+}
+
 describe('JobActionBar', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -205,6 +211,7 @@ describe('JobActionBar', () => {
       />
     )
 
+    await openMoreActions()
     await act(async () => {
       screen.getByText('清空打包状态').click()
     })
@@ -283,7 +290,7 @@ describe('JobActionBar', () => {
     expect(screen.getByText('删除')).toHaveAttribute('disabled')
   })
 
-  it('disables upgrade workflow button when loading', () => {
+  it('disables upgrade workflow button when loading', async () => {
     renderWithClient(
       <JobActionBar
         jobs={[
@@ -303,7 +310,10 @@ describe('JobActionBar', () => {
         onUpgradeWorkflow={vi.fn()}
       />
     )
-    expect(screen.getByText('升级 workflow')).toHaveAttribute('disabled')
+    await openMoreActions()
+    expect(
+      screen.getByRole('menuitem', { name: '升级 workflow' })
+    ).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('opens run-to dialog when the run-to button is clicked', async () => {
@@ -410,7 +420,7 @@ describe('JobActionBar', () => {
     expect(screen.queryByText('继续完整流程')).not.toBeInTheDocument()
   })
 
-  it('shows upgrade workflow button in batch mode', () => {
+  it('shows upgrade workflow button in batch mode', async () => {
     renderWithClient(
       <JobActionBar
         jobs={[
@@ -430,11 +440,13 @@ describe('JobActionBar', () => {
         onUpgradeWorkflow={vi.fn()}
       />
     )
-    expect(screen.getByText('升级 workflow')).toBeInTheDocument()
-    expect(screen.getByText('升级 workflow')).not.toHaveAttribute('disabled')
+    await openMoreActions()
+    expect(
+      screen.getByRole('menuitem', { name: '升级 workflow' })
+    ).toBeEnabled()
   })
 
-  it('disables upgrade workflow button when handler is not provided', () => {
+  it('disables upgrade workflow button when handler is not provided', async () => {
     renderWithClient(
       <JobActionBar
         jobs={[
@@ -452,10 +464,13 @@ describe('JobActionBar', () => {
         onDelete={vi.fn()}
       />
     )
-    expect(screen.getByText('升级 workflow')).toHaveAttribute('disabled')
+    await openMoreActions()
+    expect(
+      screen.getByRole('menuitem', { name: '升级 workflow' })
+    ).toHaveAttribute('aria-disabled', 'true')
   })
 
-  it('disables upgrade workflow button when no job is upgradeable', () => {
+  it('disables upgrade workflow button when no job is upgradeable', async () => {
     renderWithClient(
       <JobActionBar
         jobs={[
@@ -474,7 +489,10 @@ describe('JobActionBar', () => {
         onDelete={vi.fn()}
       />
     )
-    expect(screen.getByText('升级 workflow')).toHaveAttribute('disabled')
+    await openMoreActions()
+    expect(
+      screen.getByRole('menuitem', { name: '升级 workflow' })
+    ).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('opens upgrade dialog and forwards upgradeable job ids', async () => {
@@ -498,8 +516,9 @@ describe('JobActionBar', () => {
         onUpgradeWorkflow={onUpgradeWorkflow}
       />
     )
+    await openMoreActions()
     await act(async () => {
-      screen.getByText('升级 workflow').click()
+      screen.getByRole('menuitem', { name: '升级 workflow' }).click()
     })
     expect(screen.getByText('确认升级 workflow')).toBeInTheDocument()
     await act(async () => {
@@ -541,23 +560,32 @@ describe('JobActionBar in allMatching selection mode', () => {
     return { onRerun, onUpgradeWorkflow }
   }
 
-  it('keeps filter-safe actions enabled and disables per-job actions', () => {
+  it('keeps filter-safe actions enabled and disables per-job actions', async () => {
     renderAllMatching()
 
     expect(screen.getByText(/已选择 10 项/)).toBeInTheDocument()
-    expect(screen.getByText('删除')).not.toHaveAttribute('disabled')
-    expect(screen.getByText('打包')).not.toHaveAttribute('disabled')
-    expect(screen.getByText('清空打包状态')).not.toHaveAttribute('disabled')
-    expect(screen.getByText('重跑')).not.toHaveAttribute('disabled')
-    expect(screen.getByText('升级 workflow')).not.toHaveAttribute('disabled')
-    expect(screen.getByText('运行到')).toHaveAttribute('disabled')
+    expect(screen.getByText('重跑')).toBeEnabled()
+    await openMoreActions()
+    expect(screen.getByRole('menuitem', { name: /^删除/ })).toBeEnabled()
+    expect(screen.getByRole('menuitem', { name: /^打包/ })).toBeEnabled()
+    expect(
+      screen.getByRole('menuitem', { name: /^清空打包状态/ })
+    ).toBeEnabled()
+    expect(
+      screen.getByRole('menuitem', { name: '升级 workflow' })
+    ).toBeEnabled()
+    expect(screen.getByRole('menuitem', { name: /^运行到/ })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    )
   })
 
   it('opens the all-matching upgrade dialog and confirms without job ids', async () => {
     const { onUpgradeWorkflow } = renderAllMatching()
 
+    await openMoreActions()
     await act(async () => {
-      screen.getByText('升级 workflow').click()
+      screen.getByRole('menuitem', { name: '升级 workflow' }).click()
     })
     expect(
       screen.getByText(/将对符合筛选条件的 10 个 job 执行 workflow/)

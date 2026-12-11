@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { TaskOpResultsDialog } from './TaskOpResultsDialog'
 import type { JobBatchOperationResultsPage } from '../../api/jobBatchOperationsApi'
+import layoutStyles from './TaskOpResultsDialogLayout.module.css'
 
 const fetchNextPage = vi.fn()
 
@@ -116,5 +117,47 @@ describe('TaskOpResultsDialog（#946 / M52）', () => {
       />
     )
     expect(screen.getByText('没有逐条结果记录。')).toBeTruthy()
+  })
+
+  it('keeps long notes whole and labels cells for the mobile card layout', () => {
+    const longNote = 'x'.repeat(20000)
+    mockState = {
+      data: {
+        pages: [
+          page([
+            {
+              seq: 0,
+              result: {
+                job_id: 'job-with-note',
+                status: 'succeeded',
+                reason_code: null,
+                message: longNote,
+              },
+            },
+          ]),
+        ],
+      },
+      isLoading: false,
+      isError: false,
+      hasNextPage: false,
+      isFetchingNextPage: false,
+    }
+    render(
+      <TaskOpResultsDialog
+        workspaceId="ws1"
+        opId="op1"
+        title="批量通过"
+        open
+        onClose={() => {}}
+      />
+    )
+
+    expect(screen.getByText(longNote)).toBeInTheDocument()
+    expect(screen.getByRole('table').className).toContain(
+      layoutStyles.resultTable
+    )
+    expect(
+      screen.getAllByRole('cell').map((cell) => cell.getAttribute('data-label'))
+    ).toEqual(['#', '任务', '结果', '原因 / 说明'])
   })
 })

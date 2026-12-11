@@ -119,7 +119,8 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
         response.url().includes(`/api/workspaces/${sourceId}/jobs/package`) &&
         response.request().method() === 'POST'
     ),
-    page.getByRole('button', { name: '打包', exact: true }).click(),
+    page.getByRole('button', { name: '更多', exact: true }).click(),
+    page.getByRole('menuitem', { name: '打包', exact: true }).click(),
   ])
   expect(packageResponse.ok()).toBeTruthy()
   const packageResult =

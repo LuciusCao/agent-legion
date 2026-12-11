@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useJobStore } from '../index'
 import { batchApprovalJobs } from '../../../api/jobApprovalApi'
 import type { JobBatchOperation } from '../../../api/jobBatchOperationsApi'
+import type { JobListFilterParams } from '../../../types/jobTypes'
 import { createMockUiState } from '../../../testing/fixtures'
 import { useTaskCenterStore } from '../../taskCenterStore'
 import { useUiStore } from '../../uiStore'
@@ -52,9 +53,14 @@ describe('batch approval actions', () => {
 
     await useJobStore.getState().batchApproval('ws1', 'approve')
 
-    expect(mockBatchApprovalJobs).toHaveBeenCalledWith('ws1', 'approve', {
-      jobIds: ['j1', 'j2'],
-    })
+    expect(mockBatchApprovalJobs).toHaveBeenCalledWith(
+      'ws1',
+      'approve',
+      {
+        jobIds: ['j1', 'j2'],
+      },
+      ''
+    )
     expect(mockShowToast).toHaveBeenCalledWith(
       '通过完成：成功 1 项，跳过 1 项',
       'success'
@@ -98,5 +104,80 @@ describe('batch approval actions', () => {
     ).rejects.toThrow('network down')
     expect(mockShowToast).toHaveBeenCalledWith('network down', 'error')
     expect(useJobStore.getState().batchApprovalLoading).toBe(false)
+  })
+
+  it('freezes the filter, exclusions and note at submission time', async () => {
+    const selectionFilter: JobListFilterParams = {
+      status: 'awaiting_approval',
+      search: null,
+      workflow_version: null,
+      workflow_version_none: false,
+      active_node_key: null,
+      paused: null,
+    }
+    const excludedIds = new Set(['j9'])
+    useJobStore.setState({
+      selectedIds: new Set(),
+      selectionMode: 'allMatching',
+      selectionFilter,
+      excludedIds,
+      selectionCount: 1001,
+    })
+    let resolveRequest!: (value: { operation: JobBatchOperation }) => void
+    mockBatchApprovalJobs.mockReturnValue(
+      new Promise((resolve) => {
+        resolveRequest = resolve
+      })
+    )
+
+    const pending = useJobStore
+      .getState()
+      .batchApproval('ws1', 'approve', '冻结备注')
+    selectionFilter.status = 'failed'
+    excludedIds.add('later-change')
+    useJobStore.setState({ selectionFilter, excludedIds })
+
+    expect(mockBatchApprovalJobs).toHaveBeenCalledWith(
+      'ws1',
+      'approve',
+      {
+        filter: {
+          status: 'awaiting_approval',
+          search: null,
+          workflow_version: null,
+          workflow_version_none: false,
+          active_node_key: null,
+          paused: null,
+        },
+        excludeIds: ['j9'],
+      },
+      '冻结备注'
+    )
+    resolveRequest({
+      operation: {
+        id: 'op-frozen',
+        kind: 'approve',
+        items_total: 1001,
+      } as JobBatchOperation,
+    })
+    await pending
+  })
+
+  it('keeps an accepted operation total unknown while selection is incomplete', async () => {
+    mockBatchApprovalJobs.mockResolvedValue({
+      operation: {
+        id: 'op-unknown',
+        kind: 'approve',
+        items_total: 1000,
+        selection_complete: false,
+      } as JobBatchOperation,
+    })
+
+    await useJobStore.getState().batchApproval('ws1', 'approve')
+
+    expect(useTaskCenterStore.getState().acceptedNotice).toMatchObject({
+      opId: 'op-unknown',
+      itemsTotal: null,
+    })
   })
 })

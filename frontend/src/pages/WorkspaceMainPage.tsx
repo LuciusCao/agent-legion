@@ -152,6 +152,8 @@ export default function WorkspaceMainPage() {
             selectedCount={selection.selectedCount}
             allMatchingCount={selection.allMatchingCount}
             allMatchingJobsLoaded={selection.allMatchingJobsLoaded}
+            allMatchingCountKnown={selection.allMatchingCountKnown}
+            allMatchingExcludedCount={selection.allMatchingExcludedCount}
             workspaceId={workspaceId}
             workflowDefinition={workflowDefinition}
             workflowNodesByKey={workflowNodesByKey}
@@ -180,7 +182,7 @@ export default function WorkspaceMainPage() {
           <BatchDeleteDialog
             open={deleteDialogOpen}
             count={selection.selectedCount}
-            allMatching={selection.allMatchingCount != null}
+            countKnown={selection.allMatchingCountKnown}
             onClose={() => setDeleteDialogOpen(false)}
             onConfirm={handleDeleteConfirm}
           />

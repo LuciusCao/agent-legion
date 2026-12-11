@@ -12,6 +12,8 @@ import { UpgradeModeSelector } from './UpgradeModeSelector'
 interface JobAllMatchingUpgradeDialogProps {
   open: boolean
   count: number
+  countKnown?: boolean
+  confirmDisabled?: boolean
   onClose: () => void
   onConfirm: (mode: UpgradeMode) => void | Promise<void>
 }
@@ -19,6 +21,8 @@ interface JobAllMatchingUpgradeDialogProps {
 export function JobAllMatchingUpgradeDialog({
   open,
   count,
+  countKnown = true,
+  confirmDisabled = false,
   onClose,
   onConfirm,
 }: JobAllMatchingUpgradeDialogProps) {
@@ -46,8 +50,10 @@ export function JobAllMatchingUpgradeDialog({
       <DialogContent>
         <UpgradeModeSelector value={mode} onChange={setMode} />
         <p>
-          将对符合筛选条件的 {count} 个 job 执行 workflow
-          升级。已是最新版本或运行中的 job 会自动跳过。
+          {countKnown
+            ? `将对符合筛选条件的 ${count} 个 job 执行 workflow 升级。`
+            : '将按当前筛选条件执行 workflow 升级，总数待确认。'}
+          已是最新版本或运行中的 job 会自动跳过。
         </p>
       </DialogContent>
       <DialogActions>
@@ -57,7 +63,7 @@ export function JobAllMatchingUpgradeDialog({
         <Button
           variant="contained"
           onClick={handleConfirm}
-          disabled={isUpgrading}
+          disabled={isUpgrading || confirmDisabled}
         >
           {isUpgrading ? '升级中...' : '确认升级'}
         </Button>

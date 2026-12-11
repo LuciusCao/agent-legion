@@ -26,6 +26,18 @@ export function canApproveJob(job: JobSummary): boolean {
   )
 }
 
+function isPausedJob(job: JobSummary): boolean {
+  return job.status === 'paused' || job.execution_control?.paused === true
+}
+
+export function canPauseJob(job: JobSummary): boolean {
+  return !['completed', 'failed'].includes(job.status) && !isPausedJob(job)
+}
+
+export function canResumeJob(job: JobSummary): boolean {
+  return isPausedJob(job) && !canContinueJob(job)
+}
+
 export type JobActionDisabled = {
   rerun: boolean
   runTo: boolean

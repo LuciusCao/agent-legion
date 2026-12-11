@@ -60,7 +60,7 @@ export function resolveBatchTarget(
 ): BatchJobTarget | null {
   if (selection.selectionMode === 'allMatching' && selection.selectionFilter) {
     return {
-      filter: selection.selectionFilter,
+      filter: { ...selection.selectionFilter },
       excludeIds: Array.from(selection.excludedIds),
     }
   }
@@ -91,11 +91,12 @@ export async function runBatchApproval(
   set: JobStoreSet,
   get: () => JobState,
   workspaceId: string,
-  kind: Parameters<typeof batchApprovalJobs>[1]
+  kind: Parameters<typeof batchApprovalJobs>[1],
+  note = ''
 ) {
   const target = resolveBatchTarget(get())
   if (!target) return { results: [] }
-  const data = await batchApprovalJobs(workspaceId, kind, target)
+  const data = await batchApprovalJobs(workspaceId, kind, target, note)
   if (isJobBatchAccepted(data)) {
     notifyJobBatchAccepted(workspaceId, data.operation)
     return data

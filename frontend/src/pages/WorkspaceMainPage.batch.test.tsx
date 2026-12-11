@@ -144,6 +144,19 @@ function seedJobs(jobs: ReturnType<typeof makeJob>[]) {
   })
 }
 
+async function openMoreActions() {
+  await act(async () => {
+    screen.getByRole('button', { name: '更多' }).click()
+  })
+}
+
+async function clickMoreAction(name: RegExp) {
+  await openMoreActions()
+  await act(async () => {
+    screen.getByRole('menuitem', { name }).click()
+  })
+}
+
 const baseStats: WorkspaceStats = {
   workspace_id: 'question_content',
   name: 'WS One',
@@ -406,9 +419,7 @@ describe('WorkspaceMainPage batch operations', () => {
     seedJobs(seed)
     await loadJobsViaSSE()
 
-    await act(async () => {
-      screen.getByText('打包').click()
-    })
+    await clickMoreAction(/^打包/)
 
     expect(mockPackageJobs).toHaveBeenCalledWith(
       'ws1',
@@ -442,9 +453,7 @@ describe('WorkspaceMainPage batch operations', () => {
     seedJobs(seed)
     await loadJobsViaSSE()
 
-    await act(async () => {
-      screen.getByText('删除').click()
-    })
+    await clickMoreAction(/^删除/)
 
     expect(screen.getByText('确认删除')).toBeInTheDocument()
 
@@ -484,9 +493,7 @@ describe('WorkspaceMainPage batch operations', () => {
       expect(mockFetchWorkflowDefinition).toHaveBeenCalledWith('ws1')
     )
 
-    await act(async () => {
-      screen.getByText('运行到').click()
-    })
+    await clickMoreAction(/^运行到/)
 
     expect(screen.getByText('选择运行到节点')).toBeInTheDocument()
 
@@ -542,9 +549,7 @@ describe('WorkspaceMainPage batch operations', () => {
     seedJobs(seed)
     await loadJobsViaSSE()
 
-    await act(async () => {
-      screen.getByText('运行到').click()
-    })
+    await clickMoreAction(/^运行到/)
 
     await act(async () => {
       const chip = document.querySelector(
@@ -586,9 +591,7 @@ describe('WorkspaceMainPage batch operations', () => {
     seedJobs(seed)
     await loadJobsViaSSE()
 
-    await act(async () => {
-      screen.getByText('运行到').click()
-    })
+    await clickMoreAction(/^运行到/)
 
     await act(async () => {
       const chip = document.querySelector(
@@ -632,9 +635,7 @@ describe('WorkspaceMainPage batch operations', () => {
     seedJobs(seed)
     await loadJobsViaSSE()
 
-    await act(async () => {
-      screen.getByText('升级 workflow').click()
-    })
+    await clickMoreAction(/^升级 workflow/)
 
     expect(screen.getByText('确认升级 workflow')).toBeInTheDocument()
 
@@ -676,11 +677,17 @@ describe('WorkspaceMainPage batch operations', () => {
 
     expect(useJobStore.getState().selectionMode).toBe('allMatching')
     expect(screen.getByText(/已选择 25 项/)).toBeInTheDocument()
-    expect(screen.getByText('运行到')).toHaveAttribute('disabled')
-    expect(screen.getByText('升级 workflow')).not.toHaveAttribute('disabled')
+    await openMoreActions()
+    expect(screen.getByRole('menuitem', { name: /^运行到/ })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    )
+    expect(
+      screen.getByRole('menuitem', { name: /^升级 workflow/ })
+    ).toBeEnabled()
 
     await act(async () => {
-      screen.getByText('删除').click()
+      screen.getByRole('menuitem', { name: /^删除/ }).click()
     })
     expect(
       screen.getByText(/将对符合筛选条件的 25 个 job 执行删除/)
@@ -737,10 +744,13 @@ describe('WorkspaceMainPage batch operations', () => {
     })
 
     expect(useJobStore.getState().selectionMode).toBe('allMatching')
-    expect(screen.getByText('升级 workflow')).not.toHaveAttribute('disabled')
+    await openMoreActions()
+    expect(
+      screen.getByRole('menuitem', { name: /^升级 workflow/ })
+    ).toBeEnabled()
 
     await act(async () => {
-      screen.getByText('升级 workflow').click()
+      screen.getByRole('menuitem', { name: /^升级 workflow/ }).click()
     })
     expect(
       screen.getByText(/将对符合筛选条件的 25 个 job 执行 workflow/)
