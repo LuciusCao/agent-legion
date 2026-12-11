@@ -33,6 +33,7 @@ def test_plain_chinese_and_empty_titles() -> None:
             {"id": "job-chinese", "title": "第一章 分数加法"},
             {"id": "job-empty", "title": ""},
             {"id": "job-blank", "title": " \t"},
+            {"id": "job-normal", "title": "Normal title .txt"},
         ]
     )
 
@@ -40,6 +41,7 @@ def test_plain_chinese_and_empty_titles() -> None:
     assert names["job-chinese"] == "第一章 分数加法"
     assert names["job-empty"] == "job-empty"
     assert names["job-blank"] == "job-blank"
+    assert names["job-normal"] == "Normal title .txt"
 
 
 def test_path_controls_absolute_names_and_dot_names_are_safe() -> None:
@@ -76,7 +78,7 @@ def test_windows_and_archive_reserved_names_cannot_collide() -> None:
 
 
 @pytest.mark.parametrize("stem", ["CONIN$", "conin$", "CONOUT$", "conout$"])
-@pytest.mark.parametrize("suffix", ["", ".txt", ".", " "])
+@pytest.mark.parametrize("suffix", ["", ".txt", ".", " ", " .txt"])
 def test_windows_console_device_names_are_never_reserved(stem: str, suffix: str) -> None:
     title = f"{stem}{suffix}"
     assert ntpath.isreserved(title)
@@ -84,6 +86,16 @@ def test_windows_console_device_names_are_never_reserved(stem: str, suffix: str)
     name = release_job_directory_names([{"id": "job-console", "title": title}])["job-console"]
 
     assert name == f"_{title.rstrip(' .')}"
+    assert not ntpath.isreserved(name)
+
+
+@pytest.mark.parametrize("title", ["CON .txt", "NUL .json", "LPT1 .report"])
+def test_windows_reserved_stem_trailing_space_is_never_reserved(title: str) -> None:
+    assert ntpath.isreserved(title)
+
+    name = release_job_directory_names([{"id": "job-reserved", "title": title}])["job-reserved"]
+
+    assert name == f"_{title}"
     assert not ntpath.isreserved(name)
 
 

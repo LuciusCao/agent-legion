@@ -35,7 +35,16 @@ def test_build_download_and_extract_readable_frozen_job_directories(
         blank = create_job(job_db, workspace, "blank", title="")
         console_input = create_job(job_db, workspace, "console-input", title="CONIN$")
         console_output = create_job(job_db, workspace, "console-output", title="conout$.txt")
-        source_jobs = [plain, chinese, duplicate, blank, console_input, console_output]
+        spaced_reserved = create_job(job_db, workspace, "spaced-reserved", title="CON .txt")
+        source_jobs = [
+            plain,
+            chinese,
+            duplicate,
+            blank,
+            console_input,
+            console_output,
+            spaced_reserved,
+        ]
         payloads = {
             str(job["id"]): f"payload-{index}".encode() for index, job in enumerate(source_jobs)
         }
@@ -52,6 +61,7 @@ def test_build_download_and_extract_readable_frozen_job_directories(
                     console_input["id"],
                     chinese["id"],
                     console_output["id"],
+                    spaced_reserved["id"],
                     plain["id"],
                 ],
                 "idempotency_key": "readable-directories",

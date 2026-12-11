@@ -24,7 +24,7 @@ def _collision_key(value: str) -> str:
 
 
 def _windows_reserved(value: str) -> bool:
-    return value.split(".", 1)[0].upper() in _WINDOWS_RESERVED_STEMS
+    return value.split(".", 1)[0].rstrip(" ").upper() in _WINDOWS_RESERVED_STEMS
 
 
 def _truncate_utf8(value: str, max_bytes: int) -> str:
