@@ -104,6 +104,7 @@
       color: #212121; font-size: 13px; text-align: left; cursor: pointer;
     }
     .session-row-main span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .session-row-main:disabled { color: #9e9e9e; cursor: default; }
     .session-row small { flex: none; color: #757575; font-size: 10px; }
     .session-note { padding: 8px 12px; border-top: 1px solid #f0f0f0; color: #74777f; font-size: 11px; line-height: 1.5; }
     .tabs {
@@ -429,8 +430,9 @@
       <label class="control-field">确认时服务端竞态
         <select id="raceMode" data-testid="race-mode">
           <option value="none">无</option>
-          <option value="hash">客户端 hash/version 失效（409）</option>
-          <option value="target">目标 generation 已变化（409）</option>
+          <option value="hash">内容 hash 失效 → 替代请求（409）</option>
+          <option value="version">request version CAS 失效（409）</option>
+          <option value="target">目标 base identity 已变化（409）</option>
           <option value="revoked">确认前撤权（404）</option>
           <option value="downgrade">editor → viewer（403/重新确认）</option>
         </select>
@@ -488,9 +490,9 @@
         <div class="session-popover" id="sessionPopover" role="dialog" aria-label="会话管理" hidden>
           <ul aria-label="会话列表">
             <li class="session-row" data-active="true"><button type="button" class="session-row-main" data-session="migration"><span>A → B 跨 Workspace 移植</span></button><small>当前</small></li>
-            <li class="session-row" data-active="false"><button type="button" class="session-row-main" data-session="review"><span>上游配置只读审查</span></button></li>
+            <li class="session-row" data-active="false"><button type="button" class="session-row-main" data-session="review" disabled aria-disabled="true" title="第二会话未建模，不可选；不会复用当前消息、Home 或 request"><span>上游配置只读审查（原型未建模）</span></button><small>不可选</small></li>
           </ul>
-          <p class="session-note" id="sessionNote">会话选择、改名与归档仍在顶部；本原型只演示选择，不重写历史。</p>
+          <p class="session-note" id="sessionNote">会话管理留在顶部。第二会话未建模且不可选，避免复用当前消息、composer、Home 或 request。</p>
         </div>
         <div class="tabs" role="tablist" aria-label="Agent 助手视图">
           <button class="tab" id="chatTab" type="button" role="tab" aria-selected="true" aria-controls="chatPanel" tabindex="0" data-view="chat">对话</button>
@@ -574,8 +576,8 @@
       },
       prompt: {
         kind: 'node_prompt_save', title: '保存节点 Prompt', resource: 'understand_question · prompt_mode=append',
-        baseLabel: 'Workflow base generation', baseValue: '7', result: '节点 prompt 已写入 Workflow 草稿 · generation=8 · 未发布',
-        effect: '仅修改 B 草稿中的 execution.prompt / prompt_mode；不写 active revision。',
+        baseLabel: 'expected_base_generation（immutable）', baseValue: '7', result: '节点 prompt 已写入 Workflow 草稿 · generation=8 · 未发布',
+        effect: '仅修改 B 草稿中的 execution.prompt / prompt_mode；immutable action 冻结 expected_base_generation=7，preflight 与 execute 都把 7 传给下游服务；禁止执行时重读后改接受新 base。不写 active revision。',
         instruction: '请基于 Workspace B 最新草稿 generation 重新创建 node_prompt_save 待确认请求；保持 prompt_mode=append，不要发布。'
       },
       skill: {
@@ -595,9 +597,10 @@
     const initialState = () => ({
       role: 'editor', operation: 'workflow', requestStatus: 'pending', race: 'none', access: 'normal',
       home: 'migration-hub', view: 'chat', readTarget: null, effectCount: 0, switchCount: 0,
-      busy: false, error: null, needsRefresh: false, needsRebase: false, idempotentReplay: false,
+      busy: false, error: null, needsRefresh: null, needsRebase: false, idempotentReplay: false,
+      requestEpoch: 0, requestBaseVersion: 1, previousSnapshot: null,
       dialog: null, dialogTriggerSelector: null, composer: '', agent: 'kimi', session: 'migration',
-      roleOverrides: {}, switched: false, dockHidden: false, notice: '', switchError: null
+      roleOverrides: {}, switched: false, dockHidden: false, notice: '', switchError: null, switchTarget: null
     });
     let state = initialState();
     let completionTimer = null;
@@ -631,11 +634,41 @@
     }
 
     function requestId() {
-      return `req_${state.operation}_01`;
+      return `req_${state.operation}_${String(state.requestEpoch + 1).padStart(2, '0')}`;
     }
 
     function payloadHash() {
-      return makeHash({ workflow: '7bf2c49a', code: 'c0de1a5e', prompt: '9a0m97'.replace('m', '0'), skill: '5c111e', shared: '5a4ed1' }[state.operation]);
+      const base = { workflow: '7bf2c49a', code: 'c0de1a5e', prompt: '9a0097', skill: '5c111e', shared: '5a4ed1' }[state.operation];
+      const suffix = state.requestEpoch === 0 ? base : (parseInt(base, 16) + state.requestEpoch).toString(16);
+      return makeHash(suffix);
+    }
+
+    function requestVersion() {
+      if (state.requestStatus === 'confirmed') return state.requestBaseVersion + 2;
+      if (['cancelled', 'expired'].includes(state.requestStatus)) return state.requestBaseVersion + 1;
+      return state.requestBaseVersion;
+    }
+
+    function confirmationKey() {
+      return `human-confirm:${requestId()}:v${state.requestBaseVersion}`;
+    }
+
+    function seededHash(value) {
+      let seed = 2166136261;
+      for (const character of value) seed = Math.imul(seed ^ character.codePointAt(0), 16777619) >>> 0;
+      return makeHash(seed.toString(16));
+    }
+
+    function switchRequestId() {
+      return `req_home_switch_${seededHash(state.switchTarget ?? '').slice(0, 12)}`;
+    }
+
+    function switchPayloadHash() {
+      return seededHash(`${state.session}:${state.home}:${state.switchTarget}`);
+    }
+
+    function canPrepareInstruction(targetId = 'workspace-b') {
+      return !state.busy && !state.dialog && accessReady() && ['editor', 'admin'].includes(roleFor(state.home)) && canRequest(targetId);
     }
 
     function statusLabel() {
@@ -673,16 +706,15 @@
 
     function requestDetailsHtml(includeKey = false) {
       const operation = currentOperation();
-      const version = state.requestStatus === 'confirmed' ? 3 : ['cancelled', 'expired'].includes(state.requestStatus) ? 2 : 1;
       return `<div class="detail-grid">
         ${detailHtml('Action kind', operation.kind)}
         ${detailHtml('Request ID', requestId())}
-        ${detailHtml('Request version / CAS', String(version))}
+        ${detailHtml('Request version / CAS', String(requestVersion()))}
         ${detailHtml('操作资源', operation.resource, true)}
         ${detailHtml('Payload / content SHA-256', payloadHash(), true)}
         ${detailHtml(operation.baseLabel, operation.baseValue, true)}
         ${detailHtml('TTL', state.requestStatus === 'expired' ? '已到期 · 只能重新发起' : '3600 秒 · 到期不执行', true)}
-        ${includeKey ? detailHtml('确认幂等键', `human-confirm:${requestId()}:v1`, true) : ''}
+        ${includeKey ? detailHtml('确认幂等键', confirmationKey(), true) : ''}
       </div>`;
     }
 
@@ -694,6 +726,16 @@
       if (state.requestStatus === 'cancelled') return '请求已取消，未保存草稿、未创建 skill commit、未发布或运行。';
       if (state.requestStatus === 'expired') return 'TTL 已到期，未执行业务写入；只能让 Agent 基于最新状态重新发起。';
       return '请求已创建，尚未执行业务写入。只有完整登录会话确认后才继续。';
+    }
+
+    function snapshotNoticeHtml() {
+      const previous = state.previousSnapshot;
+      if (!previous) return '';
+      const next = previous.next;
+      if (previous.kind === 'hash') {
+        return `<div class="inline-info" id="snapshotNotice" role="status">${icon('refresh')}<span>权威重读已生成替代 pending request：<code>${previous.id}</code> → <code>${next.id}</code>；payload hash <code>${previous.hash.slice(0, 12)}…</code> → <code>${next.hash.slice(0, 12)}…</code>。旧请求 version=${previous.version} 未执行；替代请求创建时 version=${next.version}，必须重新明确确认。</span></div>`;
+      }
+      return `<div class="inline-info" id="snapshotNotice" role="status">${icon('refresh')}<span>权威重读更新 <code>${next.id}</code> 的 request version：<code>${previous.version}</code> → <code>${next.version}</code>；immutable payload hash 保持不变。新的 expected_version 与确认幂等键将用于下一次明确确认。</span></div>`;
     }
 
     function renderActionCard() {
@@ -708,6 +750,9 @@
       const statusClass = confirmed ? 'confirmed' : terminal ? 'terminal' : 'pending';
       card.dataset.requestId = requestId();
       card.dataset.requestStatus = state.requestStatus;
+      card.dataset.payloadHash = payloadHash();
+      card.dataset.requestVersion = String(requestVersion());
+      card.dataset.confirmationKey = confirmationKey();
       card.dataset.effectCount = String(state.effectCount);
       card.setAttribute('aria-label', operation.title);
       card.tabIndex = -1;
@@ -717,12 +762,15 @@
       if (!snapshotReady() && !state.error) feedback += `<div class="inline-info" role="status">${state.requestStatus === 'loading' ? '正在读取权威 request…' : '读取失败；请重试。'} 旧工具快照不能越权确认。</div>`;
       if (!write && !terminal && accessReady()) feedback += `<div class="inline-warning" role="note">目标当前角色为 ${roleFor('workspace-b') ?? '不可访问'}。viewer / non-member 不能确认或取消；服务端仍会重新鉴权。</div>`;
       if (!accessReady() && !terminal) feedback += `<div class="inline-warning" role="note">Workspace 权限未成功刷新，旧角色结论已失效；确认与取消暂时不可用。</div>`;
-      if (state.needsRefresh) feedback += `<div class="inline-warning" role="note">先重新读取 full-session 权威 hash/version；读取后仍需再次打开对话框明确确认。</div>`;
+      if (state.needsRefresh === 'hash') feedback += `<div class="inline-warning" role="note">原 immutable intent 不可改写。权威重读会生成带新 request ID/hash 的替代 pending request；旧请求未执行，新请求仍需人工确认。</div>`;
+      if (state.needsRefresh === 'version') feedback += `<div class="inline-warning" role="note">权威重读将展示新的 request version 并更新确认幂等键；immutable payload hash 不变，仍需再次明确确认。</div>`;
       if (state.needsRebase) feedback += `<div class="inline-warning" role="note">原 pending intent 不可变，不能改写 base identity。请取消旧请求或让 Agent 基于最新目标另建新请求。</div>`;
+      feedback += snapshotNoticeHtml();
       const buttons = [];
-      buttons.push(`<button type="button" class="secondary-button" data-request-action="refresh"${disabled(state.busy)}>${icon('refresh')}重新读取</button>`);
+      const refreshLabel = state.needsRefresh === 'hash' ? '读取并生成替代请求' : '重新读取';
+      buttons.push(`<button type="button" class="secondary-button" data-request-action="refresh"${disabled(state.busy)}>${icon('refresh')}${refreshLabel}</button>`);
       if (state.requestStatus === 'pending') buttons.push(`<button type="button" class="danger-button" data-request-action="cancel"${disabled(!canCancel)}>取消请求</button>`);
-      if (state.needsRebase || terminal) buttons.push(`<button type="button" class="secondary-button" data-request-action="prepare">${icon('edit')}准备重新发起指令</button>`);
+      if (state.needsRebase || terminal) buttons.push(`<button type="button" class="secondary-button" data-request-action="prepare"${disabled(!canPrepareInstruction())}>${icon('edit')}准备重新发起指令</button>`);
       if (['pending', 'confirmed', 'loading', 'read-error'].includes(state.requestStatus)) buttons.push(`<button type="button" class="primary-button" id="confirmActionButton" data-request-action="confirm"${disabled(!canConfirm)}>${icon('lock')}${confirmed ? '重复确认（幂等）' : '完整会话确认'}</button>`);
       card.innerHTML = `<div class="action-heading">
         ${icon(headingIcon)}
@@ -735,7 +783,7 @@
       ${requestDetailsHtml(false)}
       <div class="inline-info" role="note">${icon('lock')}<span>${escapeHtml(operation.effect)} 模拟业务效果次数：<strong data-testid="effect-count">${state.effectCount}</strong>。</span></div>
       ${feedback}
-      <div class="action-actions"><span class="action-note">hash、version、TTL、目标 base 与当前权限均由服务端复核；pending 本身不是保存回执。</span>${buttons.join('')}</div>`;
+      <div class="action-actions"><span class="action-note">${confirmed ? '已 confirmed：重查身份/权限、请求完整性与同 key 后恢复原回执，不重跑目标 base preflight。' : 'hash、version、TTL、目标 base 与当前权限均由服务端复核；pending 本身不是保存回执。'}</span>${buttons.join('')}</div>`;
     }
 
     function renderHomeScope() {
@@ -757,13 +805,13 @@
       $('#newChat').disabled = locked;
       input.placeholder = homeRole === 'viewer' ? 'viewer 只读，不能发送对话或创建写请求' : accessReady() ? '继续描述移植要求…' : '权限刷新成功后才能发送';
       $('#composerHint').textContent = homeRole === 'viewer'
-        ? 'viewer 可读取自己的会话与授权 target；新对话、会话修改、Home 切换和全部业务写均不可用。'
+        ? 'viewer 可读取自己的会话与授权 target；新对话、准备指令、会话修改、Home 切换和全部业务写均不可用。'
         : accessReady()
           ? '定向写入只创建 pending request；当前 full-session 人工确认后才保存草稿。'
-          : '旧权限结论已失效；重新加载成功前不能发送或确认。';
+          : '旧权限结论已失效；重新加载成功前不能发送、准备指令或确认。';
       $('#sessionNote').textContent = homeRole === 'viewer'
-        ? 'viewer 只读：可选择自己的会话，不显示改名、归档或删除动作。'
-        : '会话选择、改名与归档仍在顶部；本原型只演示选择，不重写历史。';
+        ? 'viewer 只读：可选择自己的会话；第二会话未建模且不可选，不复用当前消息、composer、Home 或 request。'
+        : '会话管理留在顶部。第二会话未建模且不可选，避免复用当前消息、composer、Home 或 request。';
     }
 
     function workspaceCardHtml(id, isHome) {
@@ -902,11 +950,11 @@ files=SKILL.md, references/output-contract.md, scripts/validate_output.py</pre><
       return `<div class="dialog-shell">
         <h2 class="dialog-title" id="actionDialogTitle" tabindex="-1">${duplicate ? '幂等重复确认' : operation.title}</h2>
         <div class="dialog-content">
-          <p id="actionDialogDescription">当前完整登录会话：林岚。${duplicate ? '本次只重放同一确认幂等键并核对原结果，不创建第二份业务效果。' : '确认前会按此用户重新检查 Home / Target 权限、payload hash、请求版本、TTL 与目标 base。'}</p>
+          <p id="actionDialogDescription">当前完整登录会话：林岚。${duplicate ? '仍重查当前用户身份/权限、request owner、immutable payload 完整性和同一确认幂等键；通过后恢复原回执，不重新执行目标 base preflight。' : '确认前会按此用户重新检查 Home / Target 权限、payload hash、请求版本、TTL 与冻结的目标 base。'}</p>
           <div class="dialog-identity">${icon('lock')}Agent token 不能确认或取消；只接受当前 full-session human RBAC。</div>
           ${routeHtml(state.home, 'workspace-b')}
           ${requestDetailsHtml(true)}
-          <div class="dialog-callout"><strong>确认后的唯一业务效果：</strong>${escapeHtml(operation.effect)} 原 pending intent 不可变；Hash/CAS/TTL 或权限失效时返回错误，不自动重放为新内容。</div>
+          <div class="dialog-callout"><strong>${duplicate ? '幂等回放边界：' : '确认后的唯一业务效果：'}</strong>${duplicate ? '首次保存推进 generation 不影响回放；撤权/降级仍拒绝且不产生新效果。' : `${escapeHtml(operation.effect)} 原 pending intent 不可变；Hash/CAS/TTL 或权限失效时返回错误，不自动重放为新内容。`}</div>
         </div>
         <div class="dialog-actions">
           <button class="button" type="button" data-dialog-action="close"${disabled(state.busy)}>返回</button>
@@ -920,20 +968,23 @@ files=SKILL.md, references/output-contract.md, scripts/validate_output.py</pre><
     }
 
     function switchDialogHtml() {
-      const targetRole = roleFor('workspace-b');
+      const target = state.switchTarget;
+      const targetRole = roleFor(target);
+      const id = switchRequestId();
       return `<div class="dialog-shell">
         <h2 class="dialog-title" id="switchDialogTitle" tabindex="-1">切换会话 Home</h2>
         <div class="dialog-content">
           <p id="switchDialogDescription">当前完整登录会话：林岚。确认前实时重查 session owner、目标 membership 与角色；若角色与本次展示不一致，必须重新确认。</p>
           <div class="dialog-identity">${icon('home')}操作类型：session_home_switch · 只改当前会话 Home，不是创作保存。</div>
-          ${routeHtml(state.home, 'workspace-b')}
+          ${routeHtml(state.home, target)}
           <div class="detail-grid">
-            ${detailHtml('Switch request ID', 'req_home_switch_01')}
+            ${detailHtml('Switch request ID', id)}
             ${detailHtml('Request version / CAS', '1')}
+            ${detailHtml('显式 target_workspace_id', target)}
             ${detailHtml('目标当前用户角色', `effective_role=${targetRole}`)}
             ${detailHtml('TTL', '3600 秒')}
-            ${detailHtml('Switch payload SHA-256', makeHash('5a17c4'), true)}
-            ${detailHtml('确认幂等键', 'human-confirm:req_home_switch_01:v1', true)}
+            ${detailHtml('Switch payload SHA-256', switchPayloadHash(), true)}
+            ${detailHtml('确认幂等键', `human-confirm:${id}:v1`, true)}
           </div>
           <div class="dialog-callout"><strong>保留：</strong>同一 session ID、42 条对话上下文、${state.agent === 'kimi' ? 'Kimi Code' : 'Velites'} 与未发送输入。<br><strong>不执行：</strong>不保存 workflow / code / prompt / skill / 共享材料，不发布、不运行；已有 request 的 target_workspace_id 保持原值。viewer 不能确认此会话修改。</div>
         </div>
@@ -945,7 +996,11 @@ files=SKILL.md, references/output-contract.md, scripts/validate_output.py</pre><
     }
 
     function renderSwitchDialog() {
-      $('#switchDialog').innerHTML = switchDialogHtml();
+      const dialog = $('#switchDialog');
+      dialog.dataset.targetWorkspaceId = state.switchTarget ?? '';
+      dialog.dataset.requestId = switchRequestId();
+      dialog.dataset.payloadHash = switchPayloadHash();
+      dialog.innerHTML = switchDialogHtml();
     }
 
     function trapDialogFocus(dialog) {
@@ -972,10 +1027,13 @@ files=SKILL.md, references/output-contract.md, scripts/validate_output.py</pre><
       });
     }
 
-    function openDialog(kind, triggerSelector) {
+    function openDialog(kind, triggerSelector, targetId = null) {
       if (state.busy || state.dialog || !accessReady()) return;
       if (kind === 'action' && (!canRequest('workspace-b') || !snapshotReady() || !['pending', 'confirmed'].includes(state.requestStatus) || state.needsRefresh || state.needsRebase)) return;
-      if (kind === 'switch' && (!canRequest('workspace-b') || roleFor(state.home) === 'viewer' || state.home === 'workspace-b')) return;
+      if (kind === 'switch') {
+        if (!targetId || !canRequest(targetId) || roleFor(state.home) === 'viewer' || state.home === targetId) return;
+        state.switchTarget = targetId;
+      }
       state.dialog = kind;
       state.dialogTriggerSelector = triggerSelector;
       state.error = null;
@@ -1015,22 +1073,28 @@ files=SKILL.md, references/output-contract.md, scripts/validate_output.py</pre><
       announce(kind === 'action' ? '已返回，请求仍未确认；没有业务写入' : '已返回，Home 未切换');
     }
 
-    function applyRoleRace() {
+    function applyAuthorizationRace() {
+      const target = state.dialog === 'switch' ? state.switchTarget : 'workspace-b';
       if (state.race === 'revoked') {
         if (state.role === 'admin') state.role = 'editor';
-        state.roleOverrides['workspace-b'] = null;
-        return { message: '目标已撤权或不存在（404）；未执行任何业务写入或 Home 切换。', type: 'revoked' };
+        state.roleOverrides[target] = null;
+        return { message: `目标 ${workspaceName(target)} 已撤权或不存在（404）；未执行任何新业务写入或 Home 切换。`, type: 'revoked' };
       }
       if (state.race === 'downgrade') {
         if (state.role === 'admin') state.role = 'editor';
-        state.roleOverrides['workspace-b'] = 'viewer';
-        return { message: '目标角色已从 editor 降为 viewer（403）；未执行写入或 Home 切换。重新发起时必须展示并确认新角色。', type: 'downgrade' };
+        state.roleOverrides[target] = 'viewer';
+        return { message: `目标 ${workspaceName(target)} 已从 editor 降为 viewer（403）；未执行新写入或 Home 切换。重新发起时必须展示并确认新角色。`, type: 'downgrade' };
       }
-      if (state.race === 'hash') return { message: '客户端 expected_payload_hash / expected_version 已失效（409）；未执行写入。请重新读取权威快照后再次明确确认。', type: 'hash' };
+      return null;
+    }
+
+    function applyPendingRace() {
+      if (state.race === 'hash') return { message: 'immutable payload hash 与权威请求不一致（409）；旧请求未执行。权威重读将生成新 request ID/hash 的替代 pending request，之后必须重新明确确认。', type: 'hash' };
+      if (state.race === 'version') return { message: 'expected_version 已失效（409 CAS）；未执行写入。权威重读将展示新 row version 与新确认幂等键，immutable payload hash 不变。', type: 'version' };
       if (state.race === 'target') {
         const messages = {
           workflow: '目标 base generation 已从 7 变为 8（409 CAS）；未覆盖他人的新草稿。',
-          prompt: '目标 Workflow base generation 已从 7 变为 8（409 CAS）；未覆盖他人的新 prompt 草稿。',
+          prompt: '冻结的 expected_base_generation=7 与当前 8 不符（409 CAS）；preflight 和 execute 均不得改用 8，未覆盖新 prompt 草稿。',
           code: '目标节点 base draft code_hash 已变化（409 CAS）；未覆盖他人的新代码草稿。',
           skill: '目标 skill base HEAD 或 new_tag 已变化（409 CAS）；未创建意外 commit/tag。',
           shared: '目标 _shared base content hash 已变化（409 CAS）；未覆盖他人的新材料。'
@@ -1041,15 +1105,18 @@ files=SKILL.md, references/output-contract.md, scripts/validate_output.py</pre><
     }
 
     function finishActionConfirmation() {
-      const failure = applyRoleRace();
+      const wasConfirmed = state.requestStatus === 'confirmed';
+      let failure = applyAuthorizationRace();
+      if (!failure && !wasConfirmed) failure = applyPendingRace();
       state.busy = false;
       state.dialog = null;
       $('#actionDialog').close();
       if (failure) {
         state.error = failure;
-        if (failure.type === 'hash') state.needsRefresh = true;
+        if (['hash', 'version'].includes(failure.type)) state.needsRefresh = failure.type;
         if (failure.type === 'target') state.needsRebase = true;
-      } else if (state.requestStatus === 'confirmed') {
+      } else if (wasConfirmed) {
+        state.error = null;
         state.idempotentReplay = true;
       } else {
         state.requestStatus = 'confirmed';
@@ -1058,18 +1125,19 @@ files=SKILL.md, references/output-contract.md, scripts/validate_output.py</pre><
       }
       renderAll();
       requestAnimationFrame(restoreDialogFocus);
-      announce(failure ? failure.message : state.idempotentReplay ? '重复确认已幂等返回，没有第二份效果' : `${currentOperation().result}；模拟业务效果一次`);
+      announce(failure ? failure.message : state.idempotentReplay ? '身份/权限、完整性与同 key 校验通过；已恢复原回执且未重跑目标 base preflight' : `${currentOperation().result}；模拟业务效果一次`);
     }
 
     function finishSwitchConfirmation() {
-      const failure = applyRoleRace();
+      const target = state.switchTarget;
+      const failure = applyAuthorizationRace();
       state.busy = false;
       state.dialog = null;
       $('#switchDialog').close();
       if (failure) {
         state.switchError = { message: `Home 未切换。${failure.message}`, type: failure.type };
       } else {
-        state.home = 'workspace-b';
+        state.home = target;
         state.switched = true;
         state.switchCount += 1;
         state.switchError = null;
@@ -1078,7 +1146,7 @@ files=SKILL.md, references/output-contract.md, scripts/validate_output.py</pre><
       }
       renderAll();
       requestAnimationFrame(restoreDialogFocus);
-      announce(failure ? state.switchError.message : 'Home 已切换到 Workspace B；42 条上下文和未发送输入保留，没有业务写入');
+      announce(failure ? state.switchError.message : `Home 已切换到 ${workspaceName(target)}；42 条上下文和未发送输入保留，没有业务写入`);
     }
 
     function beginConfirmation() {
@@ -1095,12 +1163,17 @@ files=SKILL.md, references/output-contract.md, scripts/validate_output.py</pre><
       }, 320);
     }
 
-    function prepareInstruction(text) {
+    function prepareInstruction(text, targetId = 'workspace-b') {
+      if (!canPrepareInstruction(targetId)) {
+        announce('当前角色或权限快照不允许准备指令；composer 与 request 均未改变');
+        return false;
+      }
       state.composer = text;
       state.view = 'chat';
       renderAll();
       $('#composerInput').focus();
       announce('已填入给 Agent 的指令；未发送、未创建新 request、无业务写入');
+      return true;
     }
 
     $('#actionCard').addEventListener('click', (event) => {
@@ -1119,20 +1192,34 @@ files=SKILL.md, references/output-contract.md, scripts/validate_output.py</pre><
         announce('请求已取消；没有草稿、skill commit、发布或运行副作用');
       }
       if (action === 'refresh') {
-        const recoveringHash = state.needsRefresh;
+        const recovery = state.needsRefresh;
+        if (recovery) {
+          state.previousSnapshot = { kind: recovery, id: requestId(), hash: payloadHash(), version: requestVersion() };
+        }
+        if (recovery === 'hash') {
+          state.requestEpoch += 1;
+          state.requestBaseVersion = 1;
+        }
+        if (recovery === 'version') state.requestBaseVersion += 1;
+        if (recovery) state.previousSnapshot.next = { id: requestId(), hash: payloadHash(), version: requestVersion() };
         state.requestStatus = state.requestStatus === 'confirmed' ? 'confirmed' : 'pending';
         state.error = null;
         state.idempotentReplay = false;
-        if (recoveringHash) {
-          state.needsRefresh = false;
+        if (recovery) {
+          state.needsRefresh = null;
           state.race = 'none';
         }
         renderAll();
         const nextFocus = $('#confirmActionButton:not([disabled])') ?? $('#actionCard');
         nextFocus.focus();
-        announce(state.needsRebase ? '已读取最新目标；原请求 base 仍旧，必须重新创建' : 'full-session 权威快照已更新；尚未确认或写入');
+        const message = recovery === 'hash'
+          ? `权威重读完成：替代请求 ${requestId()} 携带新 hash 与独立确认 key；旧请求未执行`
+          : recovery === 'version'
+            ? `权威重读完成：request version=${requestVersion()}，immutable hash 不变；新 key 需重新确认`
+            : state.needsRebase ? '已读取最新目标；原请求 base 仍旧，必须重新创建' : 'full-session 权威快照已更新；尚未确认或写入';
+        announce(message);
       }
-      if (action === 'prepare') prepareInstruction(currentOperation().instruction);
+      if (action === 'prepare' && canPrepareInstruction()) prepareInstruction(currentOperation().instruction);
     });
 
     $('#workspaceContent').addEventListener('click', (event) => {
@@ -1155,10 +1242,10 @@ files=SKILL.md, references/output-contract.md, scripts/validate_output.py</pre><
         $('.read-result').focus();
         announce(`已读取 ${workspaceName(target)} 的脱敏移植信息；没有写副作用`);
       }
-      if (action === 'compose') prepareInstruction(`请把 Workspace A 的已读取内容重建到「${workspaceName(target)}」（${target}），创建 ${currentOperation().kind} 定向 pending action；不要直接保存或发布。`);
-      if (action === 'share') prepareInstruction(`请读取目标 workspace「${workspaceName(target)}」（${target}）的当前可分享发布包，为我创建一个 Share 待确认请求；不要直接分享。`);
-      if (action === 'run') prepareInstruction(`请读取目标 workspace「${workspaceName(target)}」（${target}）的当前 workflow 与可用输入，为我创建 run_create 待确认请求；不要直接运行。`);
-      if (action === 'switch') openDialog('switch', `#${button.id}`);
+      if (action === 'compose') prepareInstruction(`请把 Workspace A 的已读取内容重建到「${workspaceName(target)}」（${target}），创建 ${currentOperation().kind} 定向 pending action；不要直接保存或发布。`, target);
+      if (action === 'share') prepareInstruction(`请读取目标 workspace「${workspaceName(target)}」（${target}）的当前可分享发布包，为我创建一个 Share 待确认请求；不要直接分享。`, target);
+      if (action === 'run') prepareInstruction(`请读取目标 workspace「${workspaceName(target)}」（${target}）的当前 workflow 与可用输入，为我创建 run_create 待确认请求；不要直接运行。`, target);
+      if (action === 'switch') openDialog('switch', `#${button.id}`, target);
     });
 
     $$('.tab').forEach((tab) => tab.addEventListener('click', () => setView(tab.dataset.view)));
@@ -1188,8 +1275,11 @@ files=SKILL.md, references/output-contract.md, scripts/validate_output.py</pre><
       state.requestStatus = 'pending';
       state.effectCount = 0;
       state.error = null;
-      state.needsRefresh = false;
+      state.needsRefresh = null;
       state.needsRebase = false;
+      state.requestEpoch = 0;
+      state.requestBaseVersion = 1;
+      state.previousSnapshot = null;
       state.idempotentReplay = false;
       renderAll();
       announce(`已切换为 ${currentOperation().kind} 建议请求；尚未确认`);
@@ -1198,8 +1288,11 @@ files=SKILL.md, references/output-contract.md, scripts/validate_output.py</pre><
       state.requestStatus = event.target.value;
       state.effectCount = state.requestStatus === 'confirmed' ? 1 : 0;
       state.error = null;
-      state.needsRefresh = false;
+      state.needsRefresh = null;
       state.needsRebase = false;
+      state.requestEpoch = 0;
+      state.requestBaseVersion = 1;
+      state.previousSnapshot = null;
       state.idempotentReplay = false;
       renderAll();
       announce(`Request 状态已设为 ${statusLabel()}；模拟业务效果 ${state.effectCount}`);
@@ -1226,6 +1319,10 @@ files=SKILL.md, references/output-contract.md, scripts/validate_output.py</pre><
       if (!popover.hidden) $('[data-session="migration"]', popover).focus();
     });
     $$('.session-row-main').forEach((button) => button.addEventListener('click', () => {
+      if (button.disabled || button.dataset.session !== 'migration') {
+        announce('该会话未建模且不可选；当前消息、composer、Home 与 request 均未改变');
+        return;
+      }
       state.session = button.dataset.session;
       $('#sessionPopover').hidden = true;
       $('#sessionTrigger').setAttribute('aria-expanded', 'false');
