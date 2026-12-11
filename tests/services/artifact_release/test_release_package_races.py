@@ -268,7 +268,10 @@ def test_concurrent_rebuild_uses_unique_temporary_files_and_identical_zip(
     )
     with zipfile.ZipFile(io.BytesIO(payloads[0])) as archive:
         assert archive.testzip() is None
-        assert archive.read(f"{job['id']}/result.json") == b"payload"
+        assert (
+            archive.read(job_db.list_release_package_items(package_id)[0]["entry_path"])
+            == b"payload"
+        )
     assert list(destination.parent.glob(f".{destination.name}.*.tmp")) == []
 
 
@@ -337,7 +340,10 @@ def test_post_replace_failure_does_not_unlink_successful_builders_destination(
     )
     with zipfile.ZipFile(io.BytesIO(payload)) as archive:
         assert archive.testzip() is None
-        assert archive.read(f"{job['id']}/result.json") == b"payload"
+        assert (
+            archive.read(job_db.list_release_package_items(package_id)[0]["entry_path"])
+            == b"payload"
+        )
 
 
 def _lock_worker(dsn, data_dir, workspace, package_id, attempted, acquired, release, done):

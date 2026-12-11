@@ -28,6 +28,11 @@ from server.app.services.job_selection_resolver import (
     EmptyJobSelectionError,
     resolve_batch_selection,
 )
+from server.app.services.release_package_intake_jobs import (
+    failed_frozen_job_record,
+    frozen_job_record,
+)
+from server.app.services.release_package_paths import release_job_directory_names
 from server.app.services.workspace_package_create import WORKSPACE_PACKAGE_FILES
 from server.app.services.workspace_release_manifests import release_manifest_optional_names
 from server.app.storage_paths import resolve_job_dir
@@ -79,38 +84,6 @@ def _open_local_artifact(job: dict[str, Any], jobs_dir: Any, name: str) -> Itera
         descriptor = open_regular_at(parent, parts[-1])
         with os.fdopen(descriptor, "rb") as stream:
             yield stream
-
-
-def _job_record(job: dict[str, Any], seq: int, job_id: str) -> dict[str, Any]:
-    return {
-        "id": uuid.uuid4().hex,
-        "seq": seq,
-        "job_id": job_id,
-        "source_id": str(job.get("source_id") or ""),
-        "workflow_revision_id": str(job.get("workflow_revision_id") or ""),
-        "workflow_definition_hash": str(job.get("workflow_definition_hash") or ""),
-        "workflow_snapshot_json": str(job.get("workflow_definition_snapshot_json") or ""),
-        "job_snapshot": dict(job),
-        "status": "pending",
-        "reason_code": None,
-        "message": None,
-    }
-
-
-def _failed_job(seq: int, job_id: str, reason: str, message: str) -> dict[str, Any]:
-    return {
-        "id": uuid.uuid4().hex,
-        "seq": seq,
-        "job_id": job_id,
-        "source_id": "",
-        "workflow_revision_id": "",
-        "workflow_definition_hash": "",
-        "workflow_snapshot_json": "",
-        "job_snapshot": {},
-        "status": "failed",
-        "reason_code": reason,
-        "message": message,
-    }
 
 
 def _node_names(snapshot_json: str) -> dict[str, list[str]]:
@@ -336,6 +309,7 @@ class ReleasePackageIntakeService:
         optional_names = frozenset(manifest.get("optional_artifact_names", []))
         source_job_rows = self.job_db.list_jobs_by_ids(workspace_id, ids)
         source_jobs = {str(job["id"]): job for job in source_job_rows}
+        directory_names = release_job_directory_names(source_job_rows)
         artifact_rows: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(
             lambda: defaultdict(list)
         )
@@ -351,14 +325,17 @@ class ReleasePackageIntakeService:
         for seq, job_id in enumerate(ids):
             source = source_jobs.get(job_id)
             if source is None:
-                frozen_jobs.append(_failed_job(seq, job_id, "not_found", "Job not found"))
+                frozen_jobs.append(
+                    failed_frozen_job_record(seq, job_id, "not_found", "Job not found")
+                )
                 continue
             if source.get("status") != "completed":
                 frozen_jobs.append(
-                    _failed_job(seq, job_id, "not_completed", "Job is not completed")
+                    failed_frozen_job_record(seq, job_id, "not_completed", "Job is not completed")
                 )
                 continue
-            job = _job_record(source, seq, job_id)
+            job = frozen_job_record(source, seq, job_id)
+            job["entry_directory"] = directory_names[job_id]
             try:
                 job_items, failure = self._freeze_job_items(
                     job, artifact_rows.get(job_id, {}), names, optional_names
@@ -492,7 +469,7 @@ class ReleasePackageIntakeService:
             "node_key": node_key,
             "artifact_name": name,
             "artifact_version": version,
-            "entry_path": f"{job['job_id']}/{name}",
+            "entry_path": f"{job['entry_directory']}/{name}",
             "source_storage_key": storage_key,
             "source_size_bytes": source_size,
             "source_content_hash": source_hash,

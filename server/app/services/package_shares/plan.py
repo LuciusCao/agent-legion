@@ -50,10 +50,7 @@ def request_fingerprint(
 
 
 def _member_path(item: dict[str, Any]) -> str:
-    entry_path = str(item["entry_path"])
-    prefix = f"{item['job_id']}/"
-    relative = entry_path[len(prefix) :] if entry_path.startswith(prefix) else entry_path
-    return validate_member_path(relative)
+    return validate_member_path(str(item["artifact_name"]))
 
 
 def _check_source_item(package: dict[str, Any], item: dict[str, Any]) -> None:
