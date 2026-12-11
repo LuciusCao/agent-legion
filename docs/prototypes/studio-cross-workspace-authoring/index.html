@@ -35,6 +35,12 @@
     .demo-field { display: flex; flex-direction: column; gap: 4px; color: #43474e; font-size: 11px; }
     .demo-field select { min-height: 32px; max-width: 220px; padding: 4px 26px 4px 8px; border: 1px solid #bdbdbd; border-radius: 2px; background: #fff; color: #1a1c1e; font-size: 12px; }
     .demo-reset { min-height: 32px; padding: 4px 10px; border: 1px solid #c3c6cf; border-radius: 2px; background: #fff; color: #424242; font-size: 12px; cursor: pointer; }
+    .security-harness { margin-top: 10px; border: 1px dashed #c3c6cf; border-radius: 4px; background: #fafafa; }
+    .security-harness > summary { padding: 8px 10px; color: #616161; font-size: 11px; cursor: pointer; }
+    .security-body { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; padding: 0 10px 10px; }
+    .security-body label { display: flex; flex-direction: column; gap: 4px; color: #616161; font-size: 10px; }
+    .security-body select, .security-body button { min-height: 30px; padding: 4px 8px; border: 1px solid #bdbdbd; border-radius: 2px; background: #fff; color: #424242; font-size: 11px; }
+    .security-body output { flex: 1 1 280px; color: #43474e; font-size: 11px; line-height: 1.5; }
     .prototype-frame { max-width: 1380px; margin: 0 auto; padding: 0 20px 20px; }
     .product { position: relative; display: flex; flex-direction: column; height: 780px; min-height: 0; overflow: hidden; border: 1px solid #e0e0e0; border-radius: 8px; background: #f5f6f8; box-shadow: 0 2px 8px rgba(0,0,0,.05); }
     .member-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 16px 16px 12px; }
@@ -301,6 +307,16 @@
       </label>
       <button class="demo-reset" id="resetPrototype" type="button">重置演示</button>
     </div>
+    <details class="security-harness" id="securityHarness">
+      <summary>离线安全回归（非拟上线 UI，不进入正常操作路径）</summary>
+      <div class="security-body">
+        <label>Confirmed 回放场景
+          <select id="securityCase"><option value="valid">合法同 key 回放</option><option value="wrong-owner">错误 request owner</option><option value="wrong-hash">错误 payload hash</option><option value="wrong-key">错误 confirmation key</option></select>
+        </label>
+        <button id="runSecurityCase" type="button">运行离线校验</button>
+        <output id="securityResult" role="status">尚未运行；此区不产生业务操作。</output>
+      </div>
+    </details>
   </header>
 
   <main class="prototype-frame">
@@ -310,7 +326,7 @@
         <span class="member-badge" id="memberBadge">member editor · 无 Home authoring</span>
       </header>
       <div class="studio-canvas" aria-label="Workflow Studio 操作区">
-        <div class="canvas-island"><strong id="canvasHomeName">内容移植协调</strong><span>Active v12</span><span class="home-badge">Home</span><span>草稿已同步</span></div>
+        <div class="canvas-island"><strong id="canvasHomeName">内容移植协调</strong><span id="canvasActiveVersion">Active v12</span><span class="home-badge">Home</span><span>草稿已同步</span></div>
         <div class="mobile-nav" aria-label="Workflow studio panels"><span>画布</span><span class="active">Agent</span></div>
         <div class="studio-surface" id="studioSurface"></div>
       </div>
@@ -390,12 +406,38 @@
       'workspace-b': '下游 · 面向跨区域课程生产与人工审核的超长 Workspace 名称示例（含中英双语与版本标识）'
     };
     const TARGET_WRITES = {
-      workflow: { label: 'Workflow 草稿', source: 'Agent 移植建议 · 来源 A active v12', version: '保存为 B 的未发布草稿', impact: '只创建或更新 B 的未发布草稿；不发布、不运行。', result: '已保存到 Workspace B · Workflow 草稿未发布' },
-      code: { label: '节点代码草稿', source: 'normalize_question · Agent 建议代码', version: '保存为 B 的未发布代码草稿', impact: '只保存节点代码草稿；不改变新执行使用的已发布代码。', result: '节点代码草稿已保存到 Workspace B · 未发布' },
-      prompt: { label: '节点 Prompt 草稿', source: 'understand_question · Agent 建议 Prompt', version: '写入 B 的未发布 Workflow 草稿', impact: '只更新 B 的未发布 Prompt 草稿，不改变 active 运行配置；与人工保存运行配置的即时生效不同。', result: '节点 Prompt 草稿已保存到 Workspace B · active 配置未改变' },
-      skill: { label: 'Skill 版本', source: 'workspace-b/understand_question · Agent 建议', version: '创建本地版本；不修改现有节点锁定', impact: '只在 B 的本地 skill 仓库创建版本；不发布、不修改现有节点使用的版本。', result: 'Skill 本地版本已保存 · 现有节点锁定未改变' },
-      shared: { label: '共享材料', source: '_shared 映射与参考文件 · Agent 建议', version: '保存 B 的完整共享材料快照', impact: '只保存共享材料；不自动传播到 skill，不修改现有执行版本。', result: '共享材料已保存到 Workspace B · 未自动传播' }
+      workflow: {
+        label: 'Workflow 草稿', kind: 'workflow_draft_save', base: 'expected_base_generation=7', latestBase: 'expected_base_generation=8',
+        payload: { definition: { nodes: ['start', 'understand_question'], config: { timeout_seconds: 300 } } },
+        latestPayload: { definition: { nodes: ['start', 'understand_question', 'review_key_info'], config: { timeout_seconds: 300 } } },
+        source: 'Agent 移植建议 · 来源 A active v12', version: '保存为 B 的未发布草稿', impact: '只创建或更新 B 的未发布草稿；不发布、不运行。', result: '已保存到 Workspace B · Workflow 草稿未发布'
+      },
+      code: {
+        label: '节点代码草稿', kind: 'node_code_draft_save', base: 'expected_draft_hash=code-v4', latestBase: 'expected_draft_hash=code-v5',
+        payload: { node_key: 'normalize_question', code: 'def run(ctx):\n    return {"question": ctx.input_text.strip()}' },
+        latestPayload: { node_key: 'normalize_question', code: 'def run(ctx):\n    value = ctx.input_text.strip()\n    if not value:\n        raise ValueError("输入不能为空")\n    return {"question": value}' },
+        source: 'normalize_question · Agent 建议代码', version: '保存为 B 的未发布代码草稿', impact: '只保存节点代码草稿；不改变新执行使用的已发布代码。', result: '节点代码草稿已保存到 Workspace B · 未发布'
+      },
+      prompt: {
+        label: '节点 Prompt 草稿', kind: 'node_prompt_save', base: 'expected_base_generation=7', latestBase: 'expected_base_generation=8',
+        payload: { node_key: 'understand_question', prompt: '包含前置知识与常见错误。', prompt_mode: 'append' },
+        latestPayload: { node_key: 'understand_question', prompt: '包含前置知识、常见错误与输出格式约束。', prompt_mode: 'append' },
+        source: 'understand_question · Agent 建议 Prompt', version: '写入 B 的未发布 Workflow 草稿', impact: '只更新 B 的未发布 Prompt 草稿，不改变 active 运行配置；与人工保存运行配置的即时生效不同。', result: '节点 Prompt 草稿已保存到 Workspace B · active 配置未改变'
+      },
+      skill: {
+        label: 'Skill 版本', kind: 'skill_version_save', base: 'expected_head=4bb832e1;new_tag=v1.1.0', latestBase: 'expected_head=9f31c7a2;new_tag=v1.2.0',
+        payload: { skill_key: 'workspace-b/understand_question', new_tag: 'v1.1.0', files: [{ path: 'SKILL.md', content: '提取解题关键信息。' }] },
+        latestPayload: { skill_key: 'workspace-b/understand_question', new_tag: 'v1.2.0', files: [{ path: 'SKILL.md', content: '提取解题关键信息并标注原文位置。' }] },
+        source: 'workspace-b/understand_question · Agent 建议', version: '创建本地版本；不自动 re-pin/relock', impact: '只在 B 的本地 skill 仓库创建版本；已 pin 节点的 DB lock 不变；latest 节点后续 dispatch 跟随新 HEAD；不自动 re-pin/relock。', result: 'Skill 本地版本已保存 · pinned 节点 lock 不变 · latest 后续跟随新 HEAD'
+      },
+      shared: {
+        label: '共享材料', kind: 'shared_materials_save', base: 'expected_shared_generation=4', latestBase: 'expected_shared_generation=5',
+        payload: { files: [{ path: 'references/output-contract.md', content: '关键信息输出约定。' }] },
+        latestPayload: { files: [{ path: 'references/output-contract.md', content: '关键信息与位置标注输出约定。' }] },
+        source: '_shared 映射与参考文件 · Agent 建议', version: '保存 B 的完整共享材料快照', impact: '只保存共享材料；不自动传播到 skill，不修改现有执行版本。', result: '共享材料已保存到 Workspace B · 未自动传播'
+      }
     };
+    const WORKFLOW_DRAFT_CONTENT = { nodes: ['start', 'understand_question', 'review_key_info'], edges: ['start→understand_question', 'understand_question→review_key_info'] };
     const STUDIO_OPERATIONS = new Set(['workflow-publish', 'agent-publish', 'code-save', 'code-publish', 'prompt-save', 'manifest-save', 'draft-reset']);
 
     function readPersisted() {
@@ -411,13 +453,15 @@
       targetWrite: 'workflow', readTarget: null, changedTarget: null, changedRole: null,
       dialogOperation: null, dialogTarget: null, dialogOriginHome: null, updatedReview: false,
       destructiveAck: false, busy: false, toast: null, dockHidden: false,
-      completed: {}, effects: {}, taskResults: []
+      completed: {}, effects: {}, taskResults: [], activeRevisions: {}, runtimeGeneration: 1
     });
     let state = initialState();
     if (typeof persisted.home === 'string' && WORKSPACES[persisted.home]) state.home = persisted.home;
     if (persisted.completed && typeof persisted.completed === 'object') state.completed = { ...persisted.completed };
     if (persisted.effects && typeof persisted.effects === 'object') state.effects = { ...persisted.effects };
     if (Array.isArray(persisted.taskResults)) state.taskResults = persisted.taskResults.filter((item) => typeof item === 'string').slice(-20);
+    if (persisted.activeRevisions && typeof persisted.activeRevisions === 'object') state.activeRevisions = { ...persisted.activeRevisions };
+    if (Number.isInteger(persisted.runtimeGeneration) && persisted.runtimeGeneration > 0) state.runtimeGeneration = persisted.runtimeGeneration;
     let completionTimer = null;
 
     function workspaceName(id) { return state.access === 'long' ? LONG_NAMES[id] : WORKSPACES[id].name; }
@@ -436,9 +480,11 @@
     }
     function operationKey(id = state.dialogOperation, explicitTarget = null) {
       const target = explicitTarget ?? (id === 'target-write' ? (state.dialogTarget ?? 'workspace-b') : (state.dialogOriginHome ?? state.home));
-      if (id === 'home-switch') return `${id}:${state.session}:${state.home}:${target}`;
+      if (id === 'home-switch') return `${id}:${state.session}:${state.home}:${state.runtimeGeneration}:${target}`;
+      if (id === 'workflow-publish' || id === 'agent-publish') return `workflow-publish:${target}`;
       return id === 'target-write' ? `${id}:${state.targetWrite}:${target}` : `${id}:${target}`;
     }
+    function activeRevisionFor(id) { return Number(state.activeRevisions[id] ?? 12); }
     function effectCount(id, target = null) { return Number(state.effects[operationKey(id, target)] ?? 0); }
     function isComplete(id, target = null) { return Boolean(state.completed[operationKey(id, target)]); }
     function hasOperationPermission(id, target) {
@@ -452,13 +498,16 @@
 
     function operationFor(id) {
       const home = state.dialogOriginHome ?? state.home;
-      if (id === 'workflow-publish' || id === 'agent-publish') return {
-        id, target: home, title: id === 'agent-publish' ? '发布 Agent 建议的 Workflow' : '发布 Workflow 新版本', kind: 'Workflow 发布',
-        source: id === 'agent-publish' ? 'Agent 建议 · 当前会话 · 已审查 2 个节点变更' : '当前 Studio 草稿 · 2 个节点变更 · 1 条边变更',
-        version: '当前 active v12 → 新 revision v13', latestVersion: '最新权威草稿：3 个节点变更 · 由协作成员刚刚更新',
-        impact: '发布后创建新的 active revision，新任务使用新版本；进行中的任务保持原快照。不会发布未包含的节点代码草稿。',
-        confirmLabel: '确认发布', result: id === 'agent-publish' ? 'Agent 建议已发布为 revision v13' : 'Workflow revision v13 已发布', tone: 'publish'
-      };
+      if (id === 'workflow-publish' || id === 'agent-publish') {
+        const active = activeRevisionFor(home);
+        return {
+          id, target: home, title: id === 'agent-publish' ? '发布 Agent 建议的 Workflow' : '发布 Workflow 新版本', kind: 'Workflow 发布',
+          source: id === 'agent-publish' ? 'Agent 建议 · 当前会话 · 已审查 2 个节点变更' : '当前 Studio 草稿 · 2 个节点变更 · 1 条边变更',
+          version: `当前 active v${active} → 新 revision v${active + 1}`, latestVersion: '最新权威草稿：3 个节点变更 · 由协作成员刚刚更新',
+          impact: '发布后创建新的 active revision，新任务使用新版本；进行中的任务保持原快照。不会发布未包含的节点代码草稿。',
+          confirmLabel: '确认发布', result: `Workflow revision v${active + 1} 已发布`, tone: 'publish'
+        };
+      }
     if (id === 'code-save') return {
       id, target: home, title: '保存节点代码草稿', kind: '节点代码 · 保存草稿', source: 'normalize_question · 当前编辑器内容', version: '保存为新的未发布代码草稿',
       latestVersion: '最新权威草稿：另一会话已补充输入校验 · 可基于该版本保存', impact: '只保存草稿，不影响任何正在运行或之后启动的任务；之后需要单独发布代码。', confirmLabel: '确认保存草稿', result: '节点代码草稿已保存 · 未发布', tone: 'draft'
@@ -490,9 +539,64 @@
     };
   }
 
+    function canonicalize(value) {
+      if (Array.isArray(value)) return value.map(canonicalize);
+      if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonicalize(value[key])]));
+      return value;
+    }
+
+    function operationSecurityDescriptor(operation) {
+      if (operation.id === 'target-write') {
+        const write = TARGET_WRITES[state.targetWrite];
+        return { kind: write.kind, base: state.updatedReview ? write.latestBase : write.base, canonicalPayload: state.updatedReview ? write.latestPayload : write.payload };
+      }
+      if (operation.id === 'home-switch') return {
+        kind: 'session_home_switch', base: `runtime_generation=${state.runtimeGeneration}`,
+        canonicalPayload: { from_home: state.dialogOriginHome, target_workspace_id: operation.target, preserve_context: true }
+      };
+      if (operation.id === 'workflow-publish' || operation.id === 'agent-publish') return {
+        kind: 'workflow_revision_publish', base: `active_revision=${activeRevisionFor(operation.target)}`,
+        canonicalPayload: state.updatedReview ? { definition: { ...WORKFLOW_DRAFT_CONTENT, review_note: '采用最新权威内容并重新复核' } } : WORKFLOW_DRAFT_CONTENT
+      };
+      return { kind: operation.id, base: operation.version, canonicalPayload: { source: state.updatedReview ? operation.latestVersion : operation.source, version: state.updatedReview ? operation.latestVersion : operation.version } };
+    }
+
     function intentIdentity(operation) {
-      const material = `${state.session}:${state.dialogOriginHome}:${operation.id}:${operation.target}`;
-      return { material, id: `audit_${seededHash(material).slice(0, 12)}`, hash: seededHash(material) };
+      const security = operationSecurityDescriptor(operation);
+      const material = JSON.stringify(canonicalize({
+        contract: 'studio-action-v1', session_id: state.session, origin_home: state.dialogOriginHome,
+        kind: security.kind, target_workspace_id: operation.target, base: security.base,
+        canonical_payload: security.canonicalPayload,
+        ...(operation.id === 'home-switch' ? { runtime_generation: state.runtimeGeneration } : {})
+      }));
+      return { material, id: `audit_${seededHash(material).slice(0, 12)}`, hash: seededHash(material), security };
+    }
+
+    function validateConfirmedReplay(identity, scenario) {
+      const accepted = { owner: 'user-current-01', hash: identity.hash, key: `key:${identity.id}`, status: 'confirmed', result: '已接受的原结果' };
+      const submitted = {
+        owner: scenario === 'wrong-owner' ? 'user-other-02' : accepted.owner,
+        hash: scenario === 'wrong-hash' ? '0'.repeat(64) : accepted.hash,
+        key: scenario === 'wrong-key' ? 'wrong-key' : accepted.key,
+        status: accepted.status
+      };
+      if (submitted.owner !== accepted.owner) return { allowed: false, status: 404, reason: 'request owner 不匹配' };
+      if (submitted.hash !== accepted.hash) return { allowed: false, status: 409, reason: 'immutable payload hash 不匹配' };
+      if (submitted.status !== 'confirmed' || submitted.key !== accepted.key) return { allowed: false, status: 409, reason: 'status 或 confirmation key 不匹配' };
+      return { allowed: true, status: 200, result: accepted.result };
+    }
+
+    function runSecurityCase() {
+      const scenario = $('#securityCase').value;
+      const identity = intentIdentity(operationFor('target-write'));
+      const result = validateConfirmedReplay(identity, scenario);
+      const output = $('#securityResult');
+      output.dataset.allowed = String(result.allowed);
+      output.dataset.newEffects = '0';
+      output.textContent = result.allowed
+        ? '通过：身份/权限、owner、immutable hash、confirmed status 与同 key 均匹配；恢复原结果，新增效果 0。'
+        : `拒绝（${result.status}）：${result.reason}；不恢复原回执，新增效果 0。`;
+      announce(output.textContent);
     }
 
     function operationButton(id, target, label, className = 'primary-button', elementId = '') {
@@ -519,6 +623,7 @@
         'manifest-save': ['发布清单', '保存全量清单', '本次 3 个发布输出；保存不影响已有任务产物。'],
         'draft-reset': ['版本历史 · 当前草稿', '重置未发布草稿', '低频破坏性操作；在同一确认框内显式选择影响。']
       }[state.scene];
+      if (state.scene === 'workflow-publish') labels[2] = `当前 active v${activeRevisionFor(state.home)}；本次包含 2 个节点变更与 1 条边变更。`;
       const entryLabels = { 'workflow-publish': '发布新版本', 'code-save': '保存代码草稿', 'code-publish': '发布节点代码', 'prompt-save': '保存 Prompt 配置', 'manifest-save': '保存发布清单', 'draft-reset': '重置当前草稿' };
       $('#studioSurface').dataset.effectCount = String(effectCount(state.scene, state.home));
       $('#studioSurface').innerHTML = `<section class="operation-card" aria-label="${labels[0]}">
@@ -535,6 +640,8 @@
     function renderHomeScope() {
       const changed = state.home !== 'migration-hub';
       $('#canvasHomeName').textContent = workspaceName(state.home);
+      $('#canvasActiveVersion').textContent = `Active v${activeRevisionFor(state.home)}`;
+      $('#product').dataset.runtimeGeneration = String(state.runtimeGeneration);
       $('#homeScope').innerHTML = `${icon('home')}<strong>Home：${escapeHtml(workspaceName(state.home))}</strong><span class="role-chip">effective_role=${roleFor(state.home)}</span><span>当前授权范围：此 Home + 每次显式 target。</span>${changed ? '<span class="home-badge">对话上下文已保留</span>' : ''}`;
     }
 
@@ -545,7 +652,8 @@
       $('#targetWriteButton').disabled = !canOpenOperation('target-write', 'workspace-b');
       $('#targetWriteButton').title = !accessReady() ? '权限读取成功后才能操作' : roleFor('workspace-b') === 'viewer' ? 'viewer 仅可查看，不能保存到 target' : roleFor('workspace-b') === null ? '当前没有目标 Workspace 权限' : '';
       $('#agentPublishButton').dataset.target = state.home;
-      $('#agentPublishButton').title = state.role === 'viewer' ? 'viewer 仅可查看，不能发布' : state.role !== 'admin' ? 'member 不开放 Home Studio 发布；可使用有权限的跨 Workspace 保存' : '';
+      $('#agentPublishButton').textContent = isComplete('agent-publish', state.home) ? '已发布' : '发布 Agent 建议';
+      $('#agentPublishButton').title = isComplete('agent-publish', state.home) ? '同一 Workflow 内容已发布，恢复原结果即可' : state.role === 'viewer' ? 'viewer 仅可查看，不能发布' : state.role !== 'admin' ? 'member 不开放 Home Studio 发布；可使用有权限的跨 Workspace 保存' : '';
       $('#agentPublishButton').disabled = !canOpenOperation('agent-publish', state.home);
       const results = [state.completed[operationKey('target-write', 'workspace-b')], state.completed[operationKey('agent-publish', state.home)]].filter(Boolean);
       const changeNotice = state.changedTarget === 'workspace-b' ? `<div class="inline-warning" role="note">${icon('alert')}<span>${state.changedRole === 'viewer' ? '你已降为 viewer，只能查看。' : '此 Workspace 的访问权限已移除。'} 请查看最新权限后再选择操作。</span></div>` : '';
@@ -617,6 +725,9 @@ skill: ${id}/understand_question · ref=v1.4.0</pre><p>不返回 secret 值、�
       dialog.dataset.operation = state.dialogOperation;
       dialog.dataset.intentId = identity.id;
       dialog.dataset.intentHash = identity.hash;
+      dialog.dataset.intentKind = identity.security.kind;
+      dialog.dataset.intentBase = identity.security.base;
+      dialog.dataset.canonicalPayload = JSON.stringify(canonicalize(identity.security.canonicalPayload));
       dialog.dataset.targetWorkspace = operation.target;
       dialog.dataset.originHome = state.dialogOriginHome;
       const source = state.access === 'long' ? `${operation.source} · 这是一段用于验证长内容在确认框中自然换行的来源摘要，而不是需要用户处理的协议字段。` : operation.source;
@@ -634,7 +745,7 @@ skill: ${id}/understand_question · ref=v1.4.0</pre><p>不返回 secret 值、�
           <div class="risk-note" data-tone="${operation.tone}"><strong>影响范围：</strong>${escapeHtml(operation.impact)}</div>
           ${operation.requiresAck ? `<label class="destructive-choice"><input id="destructiveAck" type="checkbox"${state.destructiveAck ? ' checked' : ''}${disabled(state.busy)}><span>明确选择：丢弃当前未发布草稿并恢复 active 内容。已发布历史保留。</span></label>` : ''}
           ${state.busy ? '<p class="busy-note" role="status">正在执行，请勿重复操作。完成前不能重复提交或关闭。</p>' : ''}
-          <details class="audit-details"><summary>审计详情</summary><dl><dt>操作审计身份</dt><dd>${identity.id}</dd><dt>内容校验摘要</dt><dd>${identity.hash}</dd><dt>权限与内容复核</dt><dd>由系统在确认时完成；用户不需要处理内部标识。</dd></dl></details>
+          <details class="audit-details"><summary>审计详情</summary><dl><dt>操作审计身份</dt><dd>${identity.id}</dd><dt>内容校验摘要</dt><dd>${identity.hash}</dd><dt>操作 kind / 目标 base</dt><dd>${identity.security.kind}<br>${escapeHtml(identity.security.base)}</dd><dt>Canonical payload</dt><dd><code>${escapeHtml(JSON.stringify(canonicalize(identity.security.canonicalPayload)))}</code></dd><dt>权限与内容复核</dt><dd>由系统在确认时完成；用户不需要处理内部标识。</dd></dl></details>
         </div>
         <div class="dialog-actions"><button class="button" type="button" data-dialog-close${disabled(state.busy)}>取消</button><button class="button contained${operation.requiresAck ? ' danger' : ''}" id="dialogConfirm" type="button" data-dialog-confirm${disabled(confirmDisabled)}>${state.busy ? '正在执行…' : state.updatedReview ? '确认最新内容' : escapeHtml(operation.confirmLabel)}</button></div>
       </div>`;
@@ -682,7 +793,7 @@ skill: ${id}/understand_question · ref=v1.4.0</pre><p>不返回 secret 值、�
     }
 
     function persist() {
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ completed: state.completed, effects: state.effects, home: state.home, taskResults: state.taskResults })); } catch { /* 离线演示保持当前页面状态 */ }
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ completed: state.completed, effects: state.effects, home: state.home, taskResults: state.taskResults, activeRevisions: state.activeRevisions, runtimeGeneration: state.runtimeGeneration })); } catch { /* 离线演示保持当前页面状态 */ }
     }
 
     function finishExecution() {
@@ -701,7 +812,8 @@ skill: ${id}/understand_question · ref=v1.4.0</pre><p>不返回 secret 值、�
       const key = operationKey(id, operation.target);
       state.effects[key] = effectCount(id, operation.target) + 1; state.completed[key] = operation.result;
       state.taskResults.push(operation.result);
-      if (id === 'home-switch') state.home = operation.target;
+      if (id === 'workflow-publish' || id === 'agent-publish') state.activeRevisions[operation.target] = activeRevisionFor(operation.target) + 1;
+      if (id === 'home-switch') { state.home = operation.target; state.runtimeGeneration += 1; }
       state.busy = false; $('#actionDialog').close(); state.dialogOperation = null;
       state.toast = { tone: 'success', message: operation.result };
       persist(); renderAll(); requestAnimationFrame(() => focusAfterClose(true)); announce(`${operation.result}；仅执行一次`);
@@ -778,9 +890,12 @@ skill: ${id}/understand_question · ref=v1.4.0</pre><p>不返回 secret 值、�
       if (completionTimer) clearTimeout(completionTimer); completionTimer = null;
       if ($('#actionDialog').open) $('#actionDialog').close();
       try { localStorage.removeItem(STORAGE_KEY); } catch { /* 无持久化时只重置当前页 */ }
-      state = initialState(); $('#sessionPopover').hidden = true; renderAll(); announce('演示已重置，尚未执行任何操作');
+      state = initialState(); $('#sessionPopover').hidden = true;
+      $('#securityResult').textContent = '尚未运行；此区不产生业务操作。'; $('#securityResult').removeAttribute('data-allowed'); $('#securityResult').removeAttribute('data-new-effects');
+      renderAll(); announce('演示已重置，尚未执行任何操作');
     }
     $('#resetPrototype').addEventListener('click', resetPrototype);
+    $('#runSecurityCase').addEventListener('click', runSecurityCase);
     renderAll();
   </script>
 </body>

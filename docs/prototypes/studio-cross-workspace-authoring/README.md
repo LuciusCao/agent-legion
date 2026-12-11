@@ -1,6 +1,6 @@
 # Studio 统一确认交互原型（#1639 / #1636）
 
-状态：**已按维护者意见改为简洁统一确认路径，等待原 reviewer `agent-382` 复验；维护者需要再次确认修订版后才进入生产实现**。本目录只有离线 HTML、设计/现状说明与最终截图；不修改生产 UI、API、MCP、schema/migration，不开 PR、不 push。
+状态：**已按维护者意见改为简洁统一确认路径，等待原 reviewer `agent-382` 复验；维护者需要再次确认修订版后才进入生产实现**。本目录只有离线 HTML、可复现浏览器检查脚本、设计/现状说明与最终截图；不修改生产 UI、API、MCP、schema/migration，不开 PR、不 push。
 
 - 治理 issue：[#1639](https://github.com/LuciusCao/agent-legion/issues/1639)。
 - 跨 Workspace 原 issue：[#1636](https://github.com/LuciusCao/agent-legion/issues/1636) 与 [维护者最新评论](https://github.com/LuciusCao/agent-legion/issues/1636#issuecomment-7614106659)。
@@ -13,9 +13,15 @@
 open docs/prototypes/studio-cross-workspace-authoring/index.html
 ```
 
+从本 worktree 根运行真实 Chromium 回归并重新生成最终截图：
+
+```bash
+node docs/prototypes/studio-cross-workspace-authoring/verify.mjs
+```
+
 HTML 内联全部样式、Material 风格 SVG 和脚本，无构建、无外部字体、无网络请求。所有 Workspace、用户、版本、内容和结果都是虚构数据。
 
-页面顶部「用户与页面形态 / 当前 Studio 操作 / 执行时服务端变化 / Workspace 权限读取」是**演示控制区**，用于切换测试场景，不属于拟上线 UI。下方 `Studio 统一确认原型` 才是维护者需要验收的界面。普通用户路径不使用协议调试按钮。
+页面顶部「用户与页面形态 / 当前 Studio 操作 / 执行时服务端变化 / Workspace 权限读取」和「离线安全回归」是**演示控制区**，用于切换测试场景，不属于拟上线 UI。下方 `Studio 统一确认原型` 才是维护者需要验收的界面。普通用户路径不使用协议调试按钮；wrong-owner/hash/key 负例只在离线安全层和 `verify.mjs` 中运行，不是正常 UI 操作按钮。
 
 ## 最终用户路径
 
@@ -64,7 +70,7 @@ HTML 内联全部样式、Material 风格 SVG 和脚本，无构建、无外部�
 | 人工 Prompt 运行配置保存 | 立即对新执行生效并追加配置版本；不创建 Workflow revision | 现有运行配置生效反馈与版本历史 |
 | Agent 跨 Workspace Prompt 草稿 | 只写 target 的未发布草稿，不改变 active 运行配置 | 明确显示“草稿已保存”，与人工即时生效区分 |
 | 发布清单保存 | 全量保存并作为后续发布依据；不改历史任务产物，不直接发布 Workflow/代码 | 现有清单内容 + 成功 Toast |
-| 跨 Workspace Workflow/代码/Prompt/skill/共享材料写入 | 只保存到显式 target 的草稿/本地版本；不直接发布、不自动 relock/传播 | 原位置结果 + 后台任务完成记录 |
+| 跨 Workspace Workflow/代码/Prompt/skill/共享材料写入 | 只保存到显式 target 的草稿/本地版本；不直接发布、不自动 relock/传播；Skill 已 pin 节点的 DB lock 不变，latest 节点后续 dispatch 跟随新 HEAD | 原位置结果 + 后台任务完成记录 |
 | Home 切换 | 只改变后续对话默认 Home；保留上下文；已有操作 target 不变；不保存、不发布、不运行 | Home/角色立即可见，对话和未发送输入保留 |
 | 重置草稿等破坏性操作 | 明确将丢弃的内容与保留的历史；在同一 Dialog 内勾选后才能确认 | 重置结果与可恢复的历史入口 |
 
@@ -87,7 +93,7 @@ HTML 内联全部样式、Material 风格 SVG 和脚本，无构建、无外部�
 1. 切换为 member editor，打开「Workspace 权限」。
 2. 读取 Workspace A，查看 active Workflow、脱敏 `config/config_schema` 和 target-owned skill；secret 只显示 `secret_set`。
 3. 点 B 的保存或切换入口，直接打开同一 Dialog。Home 切换后 42 条上下文、Agent 和未发送输入保留，已有创作操作仍指向 B。
-4. 从 B 再切回原 Home 会生成独立 intent。`viewer` 的写入与 Home 切换按钮禁用，并显示需要编辑权限/只能查看的原因。
+4. 从 B 再切回原 Home 会生成独立 intent；每次成功切换都推进 runtime/session generation。migration→B→migration 后再次切 B 使用新代次，不被第一轮完成态永久禁用；同一 intent 的双击/刷新仍恢复原结果。`viewer` 的写入与 Home 切换按钮禁用，并显示需要编辑权限/只能查看的原因。
 
 ### 4. 异常、重复与破坏性
 
@@ -100,10 +106,17 @@ HTML 内联全部样式、Material 风格 SVG 和脚本，无构建、无外部�
 
 UI 简化不削弱以下生产要求。内部标识可进入默认收起的审计详情或服务端日志，但不成为用户操作步骤。
 
+本轮复验锁定四条生产不变量：
+
+1. **Target-write 身份完整**：五类写入分别使用具体 kind；intent ID/hash 绑定 session、origin Home、kind、target、冻结 base 与 canonical payload。内容 409 后的替代 pending 必须采用最新 canonical payload/base 并获得新身份，不能沿用旧完成态。
+2. **Workflow 发布只有一个权威结果**：人工与 Agent 入口共享 target 的 active revision、内容 CAS、完成键与回执。同一 active 内容只能成功发布一次；成功后两入口都显示同一新 active 与完成结果，效果计数不重复。
+3. **Skill 风险按真实解析语义表达**：保存本地版本不修改已 pin 节点的 DB lock，也不自动 re-pin/relock；`latest`/空 ref 节点的后续 dispatch 会跟随新 HEAD，不能承诺现有节点版本全部不变。
+4. **Home 新迁移使用新代次**：同一 intent 的双击/刷新幂等；每次合法的新迁移使用新的 runtime/session generation，往返后再次选择同一 target 不被旧完成态阻塞，旧代次不能继续写。
+
 ### 权限、不可变 intent 与一次执行
 
 - 新 target 写操作仍由 scoped Agent 创建不可变 pending intent；scoped token 不直接执行业务写入。只有当前 full-session human 确认后才调用现有业务 service。
-- `target_workspace_id` 显式且不可随 Home 改变；canonical payload 与 target 绑定 SHA-256。创建按 user/target/kind/idempotency key 幂等，同 key 不同 payload 返回 409。
+- `target_workspace_id` 显式且不可随 Home 改变；五类 `workflow_draft_save` / `node_code_draft_save` / `node_prompt_save` / `skill_version_save` / `shared_materials_save` 的具体 kind、canonical payload、target 与 base 共同参与 SHA-256 身份派生。创建按 user/target/kind/idempotency key 幂等，同 key 不同 payload 返回 409。
 - TTL 保持默认 3600 秒、允许 60–86400 秒；确认使用 payload hash、request version CAS、confirmation key、稳定业务幂等身份与租约恢复。双击、跨 tab、刷新和恢复不得双写。
 - 新创作 kind 的 confirm/replay 必须新增 `requested_by==当前用户` 校验。base 的 `confirm()` 当前只有 authorize + key/CAS，owner 检查在 `get()`，见 [confirm](../../../server/app/services/studio_agent_action_requests.py#L399-L416) 与 [get](../../../server/app/services/studio_agent_action_requests.py#L193-L201)。这是一项新增收紧，不是现有能力。
 - 现有 release/Share/Run kind 不因新创作实现而暗中追加 owner-only confirm/replay；若需全量收紧，另立独立安全变更与兼容评审。
@@ -122,7 +135,7 @@ UI 简化不削弱以下生产要求。内部标识可进入默认收起的审�
 - `workflow_draft_save`：冻结 `base_generation`，复用 Workflow 草稿 CAS，stale base 409 且返回当前权威状态。
 - `node_prompt_save`：immutable action 必须携带 `expected_base_generation`，preflight 和实际 execute 都使用该值。现行 `save_node_prompt` 在 [168-174](../../../server/app/services/node_prompt_preview.py#L168-L174) 执行时读取当前 generation，再在 [207-208](../../../server/app/services/node_prompt_preview.py#L207-L208) 使用刚读到的值 CAS；现签名不能直接满足要求。生产必须让下游接收调用方 base，不得重读后顺带接受新 base。回归需实测 7→8 时 preflight/execute 均拒绝且草稿不变。
 - `node_code_draft_save`：补调用方 expected draft hash/CAS，不能只靠 request row version。
-- `skill_version_save`：校验 expected HEAD/tag，只创建 target 本地版本，不改 DB skill lock、不 re-pin/relock。
+- `skill_version_save`：校验 expected HEAD/tag，只创建 target 本地版本，不改 DB skill lock、不 re-pin/relock。已 pin 节点继续使用 locked commit；`latest` 节点下一次 dispatch 解析新 HEAD。生产语义见 [skill_editing.py](../../../server/app/services/skill_editing.py#L17-L25)。
 - `shared_materials_save`：绑定 expected 全量快照 hash/generation，保留全量预检与 staged swap，不自动传播。
 - 单纯 row version 漂移时，权威重读可更新 version 与确认身份，immutable payload hash 不变。实际内容 hash 变化时，旧 intent 不可原地修改；必须由 Agent 基于最新权威内容创建替代 pending，再经一次人工确认。
 - UI 只呈现最新权威内容与“重新确认”，上述 hash/version/替代 intent 过程由系统完成。
@@ -130,7 +143,7 @@ UI 简化不削弱以下生产要求。内部标识可进入默认收起的审�
 
 ### Home 与 session 隔离
 
-- Switch intent identity/hash 使用同一 `session + 当前 Home + target` 材料，确认 key 绑定派生 identity；不同 Home 指向同一 target 也不得冲突。
+- Switch intent identity/hash 使用同一 `session + 当前 Home + runtime generation + target` 材料，确认 key 绑定派生 identity；不同 Home 指向同一 target 也不得冲突。完成态按该身份幂等；每次成功切换推进 generation，往返后的新迁移生成新 intent，同一 intent 的双击/刷新仍恢复原回执。
 - Home 切换不能只改 DB/UI：必须撤销旧 scoped token、建立新 runtime/token 绑定，并保证 ACP 历史不重复注入、旧 generation 不能再写。
 - 不同 session 的消息、composer、Home、pending/完成结果必须分别加载与保存。当前原型未建模的第二会话明确不可选。
 - 现有 release/Share/Run、Share source/target 角色与 Run 双门保持原行为；不改变 skill workspace 隔离或 secret/vault 边界。
@@ -153,12 +166,16 @@ UI 简化不削弱以下生产要求。内部标识可进入默认收起的审�
 
 ## 浏览器证据与最终截图
 
-使用项目现有 **Playwright 1.61.1** 驱动真实 **Chromium 149.0.7827.55**，`file://` + `offline=true`。最终完整矩阵 **25/25 通过**，`pageerror=0`、console error=0、无外部请求：
+使用项目现有 **Playwright 1.61.1** 驱动真实 **Chromium 149.0.7827.55**，`file://` + `offline=true`。运行 `node docs/prototypes/studio-cross-workspace-authoring/verify.mjs` 可复现；最终完整矩阵 **31/31 通过**，`pageerror=0`、console error=0、无外部请求：
 
 - Workflow、Agent、节点代码保存/发布、Prompt 运行配置、发布清单、五类跨 Workspace 写入、Home 切换均验证统一入口→Dialog→一次结果。
 - 取消、Escape、backdrop、焦点圈定/恢复、双击、刷新后重复提交、409 最新摘要、撤权/降级、viewer 禁用原因均通过。
 - 真实 390px 覆盖长内容、操作区、移动 Dialog，以及 admin 关闭/重开的 `elementFromPoint` 与实际点击。
 - 权限 loading/error/empty、长名称、第二 session 隔离、脱敏读取和后台任务反馈均通过。
+- 五类 target-write 的 kind/base/canonical payload 均进入独立 ID/hash；内容更新后的替代 pending 的 ID/hash/base/payload 全部变化，审计详情默认收起。
+- 人工→Agent、Agent→人工两个方向都共享 active v13、CAS 与完成回执，任务效果不重复；Skill pinned/latest 文案与真实 dispatch 语义一致。
+- migration→B→migration→刷新→B 可再次合法切换，新 intent 使用新 runtime generation；同一 intent 双击/刷新保持幂等。
+- 离线安全层验证合法 confirmed 回放恢复原结果，wrong-owner/hash/key 全部拒绝且不恢复原回执、不新增效果；这些负例不进入正常操作路径。
 
 旧协议版截图已删除，目录只保留以下最终简洁方案图片；全部已逐张查看：
 
@@ -179,14 +196,17 @@ UI 简化不削弱以下生产要求。内部标识可进入默认收起的审�
 | [`13-long-content.png`](screenshots/13-long-content.png) | 长 Workspace 名称与长来源摘要自然换行 |
 | [`14-access-error.png`](screenshots/14-access-error.png) | 权限读取失败、写操作暂停与恢复入口 |
 | [`15-workspace-read.png`](screenshots/15-workspace-read.png) | 同 tab 读取 Workflow、脱敏配置与授权 skill |
+| [`16-skill-version-risk.png`](screenshots/16-skill-version-risk.png) | Skill pinned 节点 lock 不变、latest 后续跟随新 HEAD 的风险说明 |
+| [`17-offline-security.png`](screenshots/17-offline-security.png) | 演示区离线安全负例、零新增效果与正常界面隔离 |
+| [`18-target-write-audit.png`](screenshots/18-target-write-audit.png) | 默认收起的审计详情展开后显示具体 kind/base 与 canonical payload |
 
 ## Quality Impact
 
 ### 本阶段实际验证
 
-- 只有本目录 HTML/README/最终 PNG；无生产运行面变化，旧协议截图已清理。
-- 真实 Chromium/Playwright 的 25 组检查覆盖所有操作族、权限、幂等、409、撤权、焦点、390px 溢出与实际 hit-test/点击。
-- README 将真实现状、共享 UI 建议和新增后端安全要求分开；维护者需再次确认修订版。
+- 只有本目录 HTML、README、`verify.mjs` 与 18 张最终 PNG；无生产运行面变化，旧协议截图已清理。
+- 真实 Chromium/Playwright 的 31 组检查覆盖所有操作族、权限、幂等、409、撤权、焦点、390px 溢出与实际 hit-test/点击，并覆盖本轮身份、共享发布、Skill 风险和 Home 新代次修复。
+- README 将真实现状、共享 UI 建议和新增后端安全要求分开；wrong-owner/hash/key 仅由离线安全回归验证，维护者需再次确认修订版。
 
 ### 生产实现门禁
 
