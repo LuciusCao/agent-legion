@@ -1,0 +1,1292 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Studio Agent 跨 Workspace 创作 · 交互原型</title>
+  <style>
+    * { box-sizing: border-box; }
+    :root {
+      color: #1a1c1e;
+      background: #f5f5f5;
+      font-family: Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", ui-sans-serif, system-ui, sans-serif;
+      font-synthesis: none;
+    }
+    body { margin: 0; }
+    button, select, textarea { font: inherit; }
+    button { -webkit-tap-highlight-color: transparent; }
+    button:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex="-1"]:focus-visible, summary:focus-visible {
+      outline: 2px solid #1976d2;
+      outline-offset: 2px;
+    }
+    button:disabled { cursor: default; }
+    h1, h2, h3, h4, p, dl, dd { margin: 0; }
+    code, pre { font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; }
+    code { overflow-wrap: anywhere; }
+    .svg-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+    .icon { display: block; width: 20px; height: 20px; flex: 0 0 20px; fill: currentColor; }
+    .icon-small { width: 16px; height: 16px; flex-basis: 16px; }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+    }
+    [hidden] { display: none !important; }
+    .prototype-bar { max-width: 1380px; margin: 0 auto; padding: 12px 20px; }
+    .prototype-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 10px; }
+    .prototype-heading h1 { font-size: 16px; font-weight: 500; }
+    .prototype-tag {
+      display: inline-flex; align-items: center; min-height: 22px; padding: 2px 7px;
+      border: 1px solid #c3c6cf; border-radius: 2px; background: #fff; color: #616161; font-size: 11px;
+    }
+    .prototype-note { margin-left: auto; color: #74777f; font-size: 12px; }
+    .prototype-controls {
+      display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px 12px;
+      padding: 10px 12px; border: 1px solid #e0e0e0; border-radius: 6px; background: #fff;
+    }
+    .control-field { display: flex; flex-direction: column; gap: 4px; color: #43474e; font-size: 11px; }
+    .control-field select {
+      min-height: 32px; max-width: 220px; padding: 4px 26px 4px 8px;
+      border: 1px solid #bdbdbd; border-radius: 2px; background: #fff; color: #1a1c1e; font-size: 12px;
+    }
+    .control-field select:disabled { color: #9e9e9e; background: #f5f5f5; }
+    .scenario-button {
+      display: inline-flex; align-items: center; justify-content: center; min-height: 32px;
+      padding: 4px 10px; border: 1px solid #c3c6cf; border-radius: 2px;
+      background: #fff; color: #424242; font-size: 12px; cursor: pointer;
+    }
+    .scenario-button:hover { background: #f5f5f5; }
+    .prototype-frame { max-width: 1380px; margin: 0 auto; padding: 0 20px 20px; }
+    .product {
+      position: relative; display: flex; flex-direction: column; height: 780px; min-height: 0;
+      overflow: hidden; border: 1px solid #e0e0e0; border-radius: 8px; background: #f5f6f8;
+      box-shadow: 0 2px 8px rgba(0,0,0,.05);
+    }
+    .member-header {
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+      gap: 8px; padding: 16px 16px 12px;
+    }
+    .member-header h1 { color: #1a1c1e; font-size: 20px; font-weight: 600; }
+    .member-header p { margin-top: 4px; color: #616161; font-size: 12px; }
+    .member-badge { padding: 3px 8px; border-radius: 4px; background: #eeeeee; color: #616161; font-size: 11px; }
+    .agent-frame {
+      position: relative; display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0;
+      margin: 0 16px 16px; overflow: hidden; border: 1px solid #e0e0e0; border-radius: 10px; background: #fff;
+    }
+    .agent-titlebar {
+      position: relative; display: flex; align-items: center; gap: 6px; min-height: 46px;
+      padding: 7px 12px; border-bottom: 1px solid #f0f0f0; background: #fff; color: #616161;
+    }
+    .dock-title { display: none; min-width: 0; color: #1a1c1e; font-size: 14px; font-weight: 600; white-space: nowrap; }
+    .session-controls { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; }
+    .picker, .session-trigger {
+      min-width: 0; max-width: 150px; min-height: 30px; border: 1px solid #e0e0e0; border-radius: 6px;
+      padding: 3px 7px; background: #fff; color: #424242; font-size: 12px;
+    }
+    .session-trigger { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; text-align: left; }
+    .session-trigger > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .session-trigger .icon { margin-left: auto; }
+    .new-chat {
+      margin-left: auto; flex: none; border: 0; min-height: 30px; padding: 3px 2px 3px 6px;
+      background: none; color: #1565c0; font-size: 12px; cursor: pointer; white-space: nowrap;
+    }
+    .new-chat:disabled { color: #9e9e9e; }
+    .agent-titlebar .dock-close { display: none; }
+    .session-popover {
+      position: absolute; z-index: 20; top: 42px; left: 142px; width: min(340px, calc(100% - 20px));
+      max-height: 330px; overflow-y: auto; padding: 4px 0; border: 1px solid #e0e0e0;
+      border-radius: 4px; background: #fff; box-shadow: 0 5px 16px rgba(0,0,0,.18);
+    }
+    .session-popover ul { margin: 0; padding: 0; list-style: none; }
+    .session-row { display: flex; align-items: center; gap: 4px; padding: 3px 8px; }
+    .session-row[data-active="true"] { background: #f5f7fa; }
+    .session-row-main {
+      flex: 1; min-width: 0; border: 0; padding: 7px 6px; background: transparent;
+      color: #212121; font-size: 13px; text-align: left; cursor: pointer;
+    }
+    .session-row-main span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .session-row small { flex: none; color: #757575; font-size: 10px; }
+    .session-note { padding: 8px 12px; border-top: 1px solid #f0f0f0; color: #74777f; font-size: 11px; line-height: 1.5; }
+    .tabs {
+      display: flex; align-items: stretch; gap: 20px; min-height: 42px; padding: 0 12px;
+      border-bottom: 1px solid #e0e0e0; flex: none;
+    }
+    .tab {
+      position: relative; display: flex; align-items: center; gap: 6px; border: 0; padding: 0 2px;
+      background: transparent; color: #616161; font-size: 12px; cursor: pointer;
+    }
+    .tab[aria-selected="true"] { color: #1565c0; font-weight: 600; }
+    .tab[aria-selected="true"]::after {
+      content: ""; position: absolute; right: 0; bottom: -1px; left: 0; height: 2px; background: #1976d2;
+    }
+    .task-count { min-width: 18px; padding: 1px 5px; border-radius: 9px; background: #eeeeee; color: #616161; font-size: 10px; text-align: center; }
+    .tab[aria-selected="true"] .task-count { background: #e3f2fd; color: #1565c0; }
+    .tab-panel { display: flex; flex: 1 1 auto; min-height: 0; min-width: 0; }
+    .chat-panel { flex-direction: column; background: #fff; }
+    .home-scope {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin: 10px 12px 0;
+      padding: 8px 10px; border: 1px solid #bbdefb; border-radius: 6px; background: #f5f9ff;
+      color: #424242; font-size: 11px; line-height: 1.5;
+    }
+    .home-scope .icon { color: #1976d2; }
+    .home-scope strong { min-width: 0; overflow-wrap: anywhere; }
+    .home-scope .scope-detail { flex: 1 1 180px; color: #616161; }
+    .role-chip, .home-badge, .target-badge, .status-badge {
+      display: inline-flex; align-items: center; min-height: 20px; padding: 1px 6px;
+      border-radius: 4px; background: #f5f5f5; color: #616161; font-size: 10px; line-height: 16px;
+    }
+    .home-badge { background: #e3f2fd; color: #1565c0; }
+    .target-badge { background: #eeeeee; color: #616161; }
+    .role-chip { font-family: ui-monospace, monospace; }
+    .home-notice { margin: 10px 12px 0; }
+    .messages { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .bubble-user {
+      align-self: flex-end; max-width: 92%; background: #1976d2; color: #fff;
+      border-radius: 12px 12px 4px 12px; padding: 8px 12px; font-size: 13px; line-height: 1.6;
+      white-space: pre-wrap; overflow-wrap: anywhere;
+    }
+    .bubble-agent { align-self: flex-start; max-width: 92%; color: #1a1c1e; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+    .tool-call { align-self: stretch; border: 1px solid #e0e0e0; border-radius: 6px; background: #fafafa; }
+    .tool-call summary { display: flex; align-items: center; gap: 6px; padding: 6px 9px; color: #424242; font-size: 12px; cursor: pointer; }
+    .tool-call summary code { min-width: 0; color: #1565c0; overflow-wrap: anywhere; }
+    .tool-call .tool-ok { color: #2e7d32; }
+    .tool-call pre { margin: 0; padding: 7px 9px; border-top: 1px solid #f0f0f0; color: #616161; font-size: 11px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .action-card {
+      align-self: stretch; min-width: 0; padding: 10px 12px; border: 1px solid #ef6c00;
+      border-radius: 8px; background: #fff3e0; color: #424242; font-size: 12px;
+    }
+    .action-card[data-request-status="confirmed"] { border-color: #a5d6a7; background: #f1f8e9; }
+    .action-card[data-request-status="cancelled"], .action-card[data-request-status="expired"] { border-color: #e0e0e0; background: #fafafa; }
+    .action-heading { display: flex; align-items: flex-start; gap: 8px; }
+    .action-heading > .icon { margin-top: 1px; color: #b26a00; }
+    .action-card[data-request-status="confirmed"] .action-heading > .icon { color: #2e7d32; }
+    .action-heading-main { flex: 1 1 auto; min-width: 0; }
+    .title-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+    .action-title { color: #1a1c1e; font-size: 13px; font-weight: 600; line-height: 20px; }
+    .kind { color: #616161; font-size: 11px; overflow-wrap: anywhere; }
+    .status-badge.pending { background: #ffecb3; color: #7a5d00; }
+    .status-badge.confirmed { background: #e8f5e9; color: #2e7d32; }
+    .status-badge.terminal { background: #eeeeee; color: #616161; }
+    .action-subtitle { margin-top: 3px; color: #616161; font-size: 11px; line-height: 1.55; }
+    .route-summary {
+      display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1px;
+      margin-top: 10px; overflow: hidden; border: 1px solid rgba(224,224,224,.85); border-radius: 6px; background: #e0e0e0;
+    }
+    .route-endpoint { min-width: 0; padding: 9px 10px; background: rgba(255,255,255,.94); }
+    .endpoint-label { display: flex; align-items: center; gap: 5px; color: #74777f; font-size: 10px; }
+    .route-endpoint strong { display: block; margin-top: 4px; color: #1a1c1e; font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
+    .route-endpoint p { margin-top: 4px; color: #616161; font-size: 11px; line-height: 1.5; }
+    .detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin-top: 10px; }
+    .detail-item { min-width: 0; }
+    .detail-full { grid-column: 1 / -1; }
+    .detail-label { display: block; margin-bottom: 3px; color: #74777f; font-size: 10px; }
+    .detail-value { display: block; color: #424242; font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; }
+    .inline-info, .inline-warning, .inline-error, .dialog-identity {
+      display: flex; align-items: flex-start; gap: 7px; margin-top: 10px; padding: 8px 9px;
+      border: 1px solid #bbdefb; border-radius: 6px; background: #e3f2fd; color: #0d47a1;
+      font-size: 11px; line-height: 1.55; overflow-wrap: anywhere;
+    }
+    .inline-warning { border-color: #ffe0b2; background: #fff8ec; color: #7a5d00; }
+    .inline-error { border-color: #ffcdd2; background: #ffebee; color: #b71c1c; }
+    .action-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(224,224,224,.9); }
+    .action-note { flex: 1 1 180px; color: #616161; font-size: 10px; line-height: 1.5; }
+    .primary-button, .secondary-button, .danger-button {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px;
+      padding: 4px 12px; border: 1px solid #1976d2; border-radius: 6px; background: #1976d2;
+      color: #fff; font-size: 12px; font-weight: 400; line-height: 20px; text-align: center; cursor: pointer;
+    }
+    .secondary-button { border-color: #cfcfcf; background: #fff; color: #424242; }
+    .danger-button { border-color: #ffcdd2; background: #fff; color: #c62828; }
+    .primary-button:disabled, .secondary-button:disabled, .danger-button:disabled { opacity: .5; cursor: default; }
+    .composer { display: flex; align-items: flex-end; gap: 8px; padding: 10px 12px 12px; border-top: 1px solid #f0f0f0; }
+    .composer textarea {
+      flex: 1; min-width: 0; min-height: 56px; max-height: 120px; resize: vertical; border: 1px solid #cfcfcf;
+      border-radius: 6px; padding: 8px 10px; color: #1a1c1e; font-size: 12px; line-height: 1.5;
+    }
+    .composer textarea:disabled { background: #f5f5f5; color: #757575; }
+    .send-button { min-height: 34px; flex: none; }
+    .composer-hint { padding: 0 12px 8px; color: #757575; font-size: 10px; line-height: 1.5; }
+    .tasks-panel { flex-direction: column; background: #fafafa; }
+    .tasks-summary { padding: 12px; border-bottom: 1px solid #f0f0f0; }
+    .tasks-summary h2 { font-size: 13px; font-weight: 600; }
+    .tasks-summary p { margin-top: 4px; color: #757575; font-size: 11px; line-height: 1.6; }
+    .task-card { margin: 10px; padding: 10px; border: 1px solid #e0e0e0; border-radius: 6px; background: #fff; }
+    .task-card strong { font-size: 12px; font-weight: 500; }
+    .task-card p { margin-top: 5px; color: #616161; font-size: 11px; line-height: 1.5; }
+    .workspace-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 12px; background: #fafafa; }
+    .workspace-panel { width: 100%; min-width: 0; color: #424242; font-size: 12px; }
+    .workspace-header { display: flex; align-items: center; gap: 6px; min-height: 30px; margin-bottom: 10px; }
+    .workspace-header h2 { flex: 1; color: #1a1c1e; font-size: 13px; font-weight: 600; }
+    .icon-button {
+      display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px;
+      flex: 0 0 30px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #616161; cursor: pointer;
+    }
+    .icon-button:disabled { opacity: .5; }
+    .workspace-intro { margin-bottom: 10px; color: #616161; font-size: 11px; line-height: 1.55; }
+    .workspace-list { display: grid; gap: 8px; }
+    .workspace-card { min-width: 0; padding: 10px; border: 1px solid #e0e0e0; border-radius: 8px; background: #fff; }
+    .workspace-card.home { background: #f5f9ff; border-color: #bbdefb; }
+    .workspace-title { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; color: #1976d2; }
+    .workspace-title h3 { min-width: 0; color: #1a1c1e; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+    .workspace-card .role-chip { margin-top: 6px; }
+    .workspace-card > p { margin-top: 6px; color: #616161; font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; }
+    .workspace-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid #e0e0e0; }
+    .workspace-actions .primary-button, .workspace-actions .secondary-button { font-size: 11px; }
+    .read-result { margin-top: 10px; padding: 10px; border: 1px solid #e0e0e0; border-radius: 8px; background: #fff; }
+    .read-result-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+    .read-result-header strong { min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+    .read-result-header span { flex: none; color: #2e7d32; font-size: 10px; }
+    .read-result > p { margin-bottom: 8px; color: #616161; font-size: 11px; line-height: 1.5; }
+    .read-details { margin-top: 6px; border: 1px solid #e0e0e0; border-radius: 6px; background: #fafafa; }
+    .read-details summary { padding: 7px 9px; color: #424242; font-size: 11px; font-weight: 500; cursor: pointer; }
+    .read-details pre {
+      max-height: 220px; margin: 0; overflow: auto; padding: 8px 9px; border-top: 1px solid #e0e0e0;
+      background: #fff; color: #424242; font-size: 10px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere;
+    }
+    .read-note { padding: 7px 9px; border-top: 1px solid #e0e0e0; color: #616161; font-size: 10px; line-height: 1.5; }
+    .secret-value { color: #6a1b9a; font-weight: 600; }
+    .empty-state { padding: 22px 12px; color: #757575; font-size: 12px; line-height: 1.6; text-align: center; }
+    .skeleton { height: 112px; margin-bottom: 8px; border-radius: 8px; background: #eeeeee; }
+    .error-card { display: grid; grid-template-columns: auto 1fr; gap: 8px; padding: 10px; border: 1px solid #ffcdd2; border-radius: 8px; background: #fff5f5; color: #b71c1c; }
+    .error-card p { margin-top: 4px; line-height: 1.5; }
+    .error-card .primary-button { grid-column: 1 / -1; }
+    .admin-canvas { display: none; }
+    .mobile-nav { display: none; }
+    .admin-reopen { display: none; }
+    .product[data-global-role="admin"] { background: #f5f5f5; }
+    .product[data-global-role="admin"] .member-header { display: none; }
+    .product[data-global-role="admin"] .admin-canvas { position: absolute; inset: 0; display: block; overflow: hidden; }
+    .product[data-global-role="admin"] .agent-frame {
+      position: absolute; z-index: 5; top: 54px; right: 16px; width: 572px; height: 704px; margin: 0;
+      flex: none; border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.24);
+    }
+    .product[data-global-role="admin"] .agent-titlebar { border-bottom-color: #c3c6cf; padding: 4px 8px 4px 12px; }
+    .product[data-global-role="admin"] .dock-title { display: block; }
+    .product[data-global-role="admin"] .session-controls { flex: 0 1 auto; margin-left: auto; }
+    .product[data-global-role="admin"] .picker, .product[data-global-role="admin"] .session-trigger { max-width: 105px; }
+    .product[data-global-role="admin"] .new-chat { margin-left: 0; }
+    .product[data-global-role="admin"] .dock-close { display: inline-flex; }
+    .product[data-global-role="admin"] .session-popover { left: auto; right: 38px; }
+    .product[data-global-role="admin"] .agent-frame.dock-hidden { display: none; }
+    .product[data-global-role="admin"] .admin-reopen {
+      position: absolute; z-index: 4; right: 16px; top: 16px; display: inline-flex; align-items: center; gap: 5px;
+      min-height: 36px; padding: 6px 10px; border: 1px solid #e0e0e0; border-radius: 8px;
+      background: rgba(255,255,255,.9); color: #1565c0; box-shadow: 0 4px 12px rgba(0,0,0,.12); cursor: pointer;
+    }
+    .canvas-island {
+      position: absolute; top: 12px; left: 12px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+      max-width: calc(100% - 190px); padding: 7px 10px; border-radius: 8px; background: rgba(255,255,255,.88);
+      backdrop-filter: blur(8px); box-shadow: 0 4px 12px rgba(0,0,0,.12); font-size: 12px;
+    }
+    .canvas-island strong { font-size: 13px; font-weight: 600; }
+    .canvas-island span { color: #616161; }
+    .dag { position: absolute; inset: 100px 40px 60px; }
+    .dag-node {
+      position: absolute; width: 150px; padding: 12px; border: 1px solid #bdbdbd; border-radius: 8px;
+      background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.08); color: #424242; font-size: 12px;
+    }
+    .dag-node strong { display: block; margin-bottom: 5px; color: #1a1c1e; font-weight: 500; }
+    .dag-node.start { left: 2%; top: 40%; }
+    .dag-node.understand { left: 32%; top: 16%; border-color: #90caf9; }
+    .dag-node.review { left: 60%; top: 48%; }
+    .dag-line { position: absolute; height: 2px; background: #90a4ae; transform-origin: left center; }
+    .dag-line.one { left: 16%; top: 47%; width: 23%; transform: rotate(-20deg); }
+    .dag-line.two { left: 45%; top: 32%; width: 27%; transform: rotate(24deg); }
+    .canvas-note { position: absolute; left: 16px; bottom: 16px; color: #757575; font-size: 11px; }
+    dialog {
+      width: min(600px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); margin: auto; padding: 0;
+      overflow: hidden; border: 0; border-radius: 4px; background: #fff; color: #1a1c1e;
+      box-shadow: 0 11px 30px rgba(0,0,0,.25);
+    }
+    dialog::backdrop { background: rgba(0,0,0,.45); }
+    .dialog-shell { display: flex; flex-direction: column; max-height: calc(100dvh - 48px); }
+    .dialog-title { padding: 16px 24px 8px; font-size: 20px; font-weight: 500; line-height: 1.4; }
+    .dialog-content { min-height: 0; overflow-y: auto; padding: 8px 24px 16px; color: #43474e; font-size: 13px; line-height: 1.6; }
+    .dialog-identity { align-items: center; margin: 12px 0; border-color: #e0e0e0; background: #f5f5f5; color: #424242; }
+    .dialog-callout { margin-top: 12px; padding: 9px 10px; border: 1px solid #ffe0b2; border-radius: 6px; background: #fff8ec; color: #7a5d00; font-size: 11px; line-height: 1.6; }
+    .dialog-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 24px 18px; }
+    .dialog-actions .button {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px;
+      padding: 6px 16px; border: 1px solid #c3c6cf; border-radius: 9999px; background: #fff;
+      color: #000; font-size: 12px; font-weight: 500; letter-spacing: .04em; cursor: pointer;
+    }
+    .dialog-actions .button.contained { border-color: #000; background: #000; color: #fff; }
+    .dialog-actions .button:disabled { opacity: .45; }
+    .prototype-footnote { margin-top: 10px; color: #74777f; font-size: 11px; line-height: 1.6; text-align: center; }
+    @media (max-width: 700px) {
+      .prototype-bar { padding: 10px 12px; }
+      .prototype-note { width: 100%; margin-left: 0; }
+      .prototype-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .control-field select { width: 100%; max-width: none; }
+      .scenario-button { width: 100%; }
+      .prototype-frame { padding: 0 0 12px; }
+      .product { height: 760px; border-right: 0; border-left: 0; border-radius: 0; }
+      .member-header { align-items: flex-start; flex-direction: column; padding: 10px 8px; }
+      .member-header p { line-height: 1.5; }
+      .agent-frame { margin: 0 8px 8px; }
+      .agent-titlebar { flex-wrap: wrap; padding: 6px 8px; }
+      .session-controls { width: 100%; flex-basis: 100%; }
+      .picker, .session-trigger { max-width: 112px; flex: 1 1 0; }
+      .new-chat { padding-left: 3px; }
+      .session-popover { left: 8px; right: auto; top: 43px; }
+      .tabs { gap: 14px; padding: 0 10px; }
+      .tab { font-size: 11px; }
+      .messages { padding: 10px; }
+      .home-scope, .home-notice { margin-right: 10px; margin-left: 10px; }
+      .route-summary, .detail-grid { grid-template-columns: minmax(0, 1fr); }
+      .detail-full { grid-column: auto; }
+      .action-actions { align-items: stretch; flex-direction: column; }
+      .action-note { flex-basis: auto; }
+      .action-actions .primary-button, .action-actions .secondary-button, .action-actions .danger-button { width: 100%; min-height: 36px; }
+      .workspace-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+      .workspace-actions .primary-button, .workspace-actions .secondary-button { width: 100%; min-height: 36px; }
+      .composer { padding-right: 10px; padding-left: 10px; }
+      .composer-hint { padding-right: 10px; padding-left: 10px; }
+      dialog { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); }
+      .dialog-shell { max-height: calc(100dvh - 24px); }
+      .dialog-title { padding: 14px 16px 6px; font-size: 18px; }
+      .dialog-content { padding: 8px 16px 12px; }
+      .dialog-actions { padding: 10px 16px 14px; }
+      .dialog-actions .button { flex: 1 1 0; padding-right: 10px; padding-left: 10px; }
+      .product[data-global-role="admin"] .mobile-nav {
+        position: absolute; z-index: 7; top: 0; right: 0; left: 0; display: flex; gap: 20px; height: 42px;
+        padding: 0 12px; border-bottom: 1px solid #e0e0e0; background: #fff;
+      }
+      .mobile-nav span { display: flex; align-items: center; border-bottom: 2px solid transparent; color: #616161; font-size: 12px; }
+      .mobile-nav span.active { border-bottom-color: #1976d2; color: #1565c0; font-weight: 600; }
+      .product[data-global-role="admin"] .agent-frame { top: 42px; right: 0; bottom: 0; left: 0; width: auto; height: auto; border: 0; border-radius: 0; }
+      .product[data-global-role="admin"] .picker, .product[data-global-role="admin"] .session-trigger { max-width: 92px; }
+      .product[data-global-role="admin"] .dock-title { font-size: 12px; }
+      .product[data-global-role="admin"] .session-popover { right: auto; left: 8px; }
+      .product[data-global-role="admin"] .admin-reopen { top: 54px; }
+      .canvas-island { max-width: calc(100% - 24px); }
+      .dag { inset: 100px 10px 60px; }
+      .dag-node { width: 120px; }
+      .dag-node.understand { left: 42%; }
+      .dag-node.review { left: 48%; top: 65%; }
+    }
+    @media (max-width: 390px) {
+      .tabs { gap: 10px; }
+      .new-chat { font-size: 11px; }
+      .session-controls { gap: 4px; }
+      .picker, .session-trigger { font-size: 11px; }
+      .dialog-actions { flex-wrap: wrap; }
+      .dialog-actions .button { min-width: 120px; }
+    }
+  </style>
+</head>
+<body>
+  <svg class="svg-sprite" aria-hidden="true">
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M12 3 2 12h3v8h6v-6h2v6h6v-8h3z"/></symbol>
+    <symbol id="i-workspaces" viewBox="0 0 24 24"><path d="M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4z"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M12 4.5C6.5 4.5 2.3 9.3 1 12c1.3 2.7 5.5 7.5 11 7.5S21.7 14.7 23 12c-1.3-2.7-5.5-7.5-11-7.5zm0 12.5a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-2a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><path d="M17 8h-1V6a4 4 0 0 0-8 0v2H7a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2zm-7-2a2 2 0 0 1 4 0v2h-4zm3 11.7V19h-2v-1.3a2 2 0 1 1 2 0z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 15-5-5 1.4-1.4L10 14.2l7.6-7.6L19 8z"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 2 1 21h22zm1 14h-2v2h2zm0-7h-2v6h2z"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8.7 16.7-1.4 1.4L0 12l7.3-6.1 1.4 1.4L3.4 12zm6.6 0 1.4 1.4L24 12l-7.3-6.1-1.4 1.4 5.3 4.7z"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 2h13a3 3 0 0 1 3 3v17H6a4 4 0 0 1-4-4V4a2 2 0 0 1 2-2zm2 2v13h12V5a1 1 0 0 0-1-1zM6 19a2 2 0 0 0 2 2h10v-2z"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M18 16a3 3 0 0 0-2.2 1L8.9 12.7a3 3 0 0 0 0-1.4l6.9-4.2A3 3 0 1 0 15 5a3 3 0 0 0 .1.7L8.2 9.9a3 3 0 1 0 0 4.2l7 4.2A3 3 0 1 0 18 16z"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></symbol>
+    <symbol id="i-agent" viewBox="0 0 24 24"><path d="M11 2h2v3h4a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3h4zM8 9a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm8 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm-7 7h6v2H9z"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5z"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M3 17.2V21h3.8L17.9 9.9l-3.8-3.8zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.8 3.8z"/></symbol>
+  </svg>
+
+  <header class="prototype-bar">
+    <div class="prototype-heading">
+      <h1>Studio Agent 跨 Workspace 创作 · #1636</h1>
+      <span class="prototype-tag">只读交互原型</span>
+      <span class="prototype-note">无真实 API / 无业务副作用</span>
+    </div>
+    <div class="prototype-controls" aria-label="原型演练工具，非拟上线 UI">
+      <label class="control-field">当前用户全局角色
+        <select id="roleSelect" data-testid="role-select">
+          <option value="editor">member（Home editor）</option>
+          <option value="admin">global admin</option>
+          <option value="viewer">member（Home viewer）</option>
+        </select>
+      </label>
+      <label class="control-field">创作请求类型（建议 kind）
+        <select id="operationSelect" data-testid="operation-select">
+          <option value="workflow">workflow_draft_save</option>
+          <option value="code">node_code_draft_save</option>
+          <option value="prompt">node_prompt_save</option>
+          <option value="skill">skill_version_save</option>
+          <option value="shared">shared_materials_save</option>
+        </select>
+      </label>
+      <label class="control-field">Request / 读取状态
+        <select id="requestState" data-testid="request-state">
+          <option value="pending">pending · 未确认</option>
+          <option value="loading">full-session 快照加载中</option>
+          <option value="read-error">full-session 读取失败</option>
+          <option value="confirmed">confirmed · 可重复确认</option>
+          <option value="cancelled">cancelled · 已取消</option>
+          <option value="expired">expired · TTL 到期</option>
+        </select>
+      </label>
+      <label class="control-field">确认时服务端竞态
+        <select id="raceMode" data-testid="race-mode">
+          <option value="none">无</option>
+          <option value="hash">客户端 hash/version 失效（409）</option>
+          <option value="target">目标 generation 已变化（409）</option>
+          <option value="revoked">确认前撤权（404）</option>
+          <option value="downgrade">editor → viewer（403/重新确认）</option>
+        </select>
+      </label>
+      <label class="control-field">Workspace 权限读取
+        <select id="accessState" data-testid="access-state">
+          <option value="normal">正常</option>
+          <option value="loading">加载中</option>
+          <option value="error">加载失败</option>
+          <option value="empty">空 target 权限</option>
+          <option value="long">长名称</option>
+        </select>
+      </label>
+      <button class="scenario-button" id="resetPrototype" type="button">重置原型</button>
+    </div>
+  </header>
+
+  <main class="prototype-frame">
+    <section class="product" id="product" data-global-role="editor" aria-label="Studio Agent 原型">
+      <header class="member-header">
+        <div>
+          <h1>Studio Agent</h1>
+          <p>对话、跨 Workspace 只读与完整会话人工确认</p>
+        </div>
+        <span class="member-badge" id="memberBadge">member · 无 Home authoring</span>
+      </header>
+      <div class="admin-canvas" aria-label="Workflow Studio 画布背景">
+        <div class="canvas-island"><strong id="canvasHomeName">内容移植协调</strong><span>Active v3</span><span class="home-badge">Home</span><span>草稿已同步</span></div>
+        <div class="mobile-nav" aria-label="Workflow studio panels"><span>画布</span><span class="active">Agent</span></div>
+        <div class="dag" aria-hidden="true">
+          <div class="dag-line one"></div><div class="dag-line two"></div>
+          <div class="dag-node start"><strong>开始</strong>start · 输入材料</div>
+          <div class="dag-node understand"><strong>理解题目</strong>agent · understand_question</div>
+          <div class="dag-node review"><strong>审核关键信息</strong>agent · review_key_info</div>
+        </div>
+        <p class="canvas-note">Admin 继续使用现有 Studio 画布与 Home authoring；右侧为非模态 Agent Dock。</p>
+      </div>
+      <button class="admin-reopen" id="adminReopen" type="button" aria-label="toggle agent panel"><svg class="icon icon-small"><use href="#i-agent"/></svg>Agent 助手</button>
+
+      <section class="agent-frame" id="agentFrame" aria-label="Agent 助手">
+        <div class="agent-titlebar" data-testid="studio-chat-titlebar">
+          <span class="dock-title">Agent 助手</span>
+          <div class="session-controls" data-testid="studio-chat-session-controls">
+            <select class="picker" id="agentPicker" aria-label="选择 Agent" title="Agent">
+              <option value="kimi">Kimi Code</option>
+              <option value="velites">Velites</option>
+            </select>
+            <button class="session-trigger" id="sessionTrigger" type="button" aria-label="选择会话" aria-haspopup="dialog" aria-expanded="false" title="A → B 跨 Workspace 移植">
+              <span id="sessionLabel">A → B 跨 Workspace 移植</span><svg class="icon icon-small"><use href="#i-expand"/></svg>
+            </button>
+            <button class="new-chat" id="newChat" type="button">＋ 新对话</button>
+          </div>
+          <button class="icon-button dock-close" id="dockClose" type="button" aria-label="关闭" title="关闭"><svg class="icon icon-small"><use href="#i-close"/></svg></button>
+        </div>
+        <div class="session-popover" id="sessionPopover" role="dialog" aria-label="会话管理" hidden>
+          <ul aria-label="会话列表">
+            <li class="session-row" data-active="true"><button type="button" class="session-row-main" data-session="migration"><span>A → B 跨 Workspace 移植</span></button><small>当前</small></li>
+            <li class="session-row" data-active="false"><button type="button" class="session-row-main" data-session="review"><span>上游配置只读审查</span></button></li>
+          </ul>
+          <p class="session-note" id="sessionNote">会话选择、改名与归档仍在顶部；本原型只演示选择，不重写历史。</p>
+        </div>
+        <div class="tabs" role="tablist" aria-label="Agent 助手视图">
+          <button class="tab" id="chatTab" type="button" role="tab" aria-selected="true" aria-controls="chatPanel" tabindex="0" data-view="chat">对话</button>
+          <button class="tab" id="tasksTab" type="button" role="tab" aria-selected="false" aria-controls="tasksPanel" tabindex="-1" data-view="tasks">后台任务 <span class="task-count" aria-hidden="true">1</span></button>
+          <button class="tab" id="workspaceTab" type="button" role="tab" aria-selected="false" aria-controls="workspacePanel" tabindex="-1" data-view="workspace">Workspace 权限</button>
+        </div>
+
+        <section class="tab-panel chat-panel" id="chatPanel" role="tabpanel" aria-labelledby="chatTab">
+          <div class="home-scope" id="homeScope" tabindex="-1"></div>
+          <div class="home-notice" id="homeNotice" hidden></div>
+          <div class="messages" id="messages" data-context-message-count="42">
+            <div class="bubble-user">请读取 Workspace A 的 workflow、节点配置和经授权 skill，在 Workspace B 重建。先保存草稿，不要发布。</div>
+            <div class="bubble-agent">已在同一会话读取 A 的 active revision v12、节点 config / config_schema 与 skill v1.4.0。secret 只显示设置状态，不读取值。接下来为 B 创建定向 pending action；未经你确认不会保存。</div>
+            <details class="tool-call">
+              <summary><span class="tool-ok">✓</span><code>get_target_active_workflow("workspace-a")</code><span>只读</span></summary>
+              <pre>state=active · revision=v12 · nodes=4 · definition_yaml 不直接展开</pre>
+            </details>
+            <details class="tool-call">
+              <summary><span class="tool-ok">✓</span><code>get_target_skill("workspace-a", "workspace-a/understand_question")</code><span>经授权</span></summary>
+              <pre>ref=v1.4.0 · commit=9f31c7a2… · 仅 target-owned key · 不写 local repo</pre>
+            </details>
+            <article class="action-card" id="actionCard" data-testid="authoring-request-card"></article>
+          </div>
+          <form class="composer" id="composerForm">
+            <textarea id="composerInput" aria-label="消息输入" placeholder="继续描述移植要求…"></textarea>
+            <button class="primary-button send-button" id="sendButton" type="submit">发送</button>
+          </form>
+          <p class="composer-hint" id="composerHint">定向写入只创建 pending request；当前 full-session 人工确认后才保存草稿。</p>
+        </section>
+
+        <section class="tab-panel tasks-panel" id="tasksPanel" role="tabpanel" aria-labelledby="tasksTab" hidden>
+          <div class="tasks-summary"><h2>后台任务</h2><p>保留现有任务视图；定向创作确认不是后台自动批准。</p></div>
+          <article class="task-card"><strong>读取 Workspace A 移植信息</strong><p><span class="status-badge confirmed">completed</span></p><p>workflow、节点代码、脱敏 config 与授权 skill 已返回；没有写副作用。</p></article>
+        </section>
+
+        <section class="tab-panel" id="workspacePanel" role="tabpanel" aria-labelledby="workspaceTab" hidden>
+          <div class="workspace-scroll" data-testid="workspace-discovery-scroll">
+            <aside class="workspace-panel" aria-label="Workspace 权限" id="workspaceContent" tabindex="-1"></aside>
+          </div>
+        </section>
+      </section>
+    </section>
+    <p class="prototype-footnote">Workspace、request、hash、角色与时间均为通用虚构数据。此 HTML 离线运行，不保存真实草稿、不创建 skill 提交、不切换真实会话、不运行或发布。</p>
+  </main>
+
+  <dialog id="actionDialog" aria-labelledby="actionDialogTitle" aria-describedby="actionDialogDescription"></dialog>
+  <dialog id="switchDialog" aria-labelledby="switchDialogTitle" aria-describedby="switchDialogDescription"></dialog>
+  <div class="sr-only" id="announcer" aria-live="polite" aria-atomic="true"></div>
+  <script>
+    'use strict';
+
+    const $ = (selector, root = document) => root.querySelector(selector);
+    const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+    const icon = (name, small = true) => `<svg class="icon${small ? ' icon-small' : ''}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+    const escapeHtml = (value) => String(value).replace(/[&<>'"]/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[character]);
+    const disabled = (condition) => condition ? ' disabled' : '';
+    const makeHash = (prefix) => (prefix + '0123456789abcdef'.repeat(8)).slice(0, 64);
+
+    const WORKSPACES = {
+      'migration-hub': { id: 'migration-hub', name: '内容移植协调', memberRole: 'editor' },
+      'workspace-a': { id: 'workspace-a', name: '上游 · 题目理解', memberRole: 'viewer' },
+      'workspace-b': { id: 'workspace-b', name: '下游 · 课程制作', memberRole: 'editor' }
+    };
+    const LONG_NAMES = {
+      'migration-hub': '内容移植协调',
+      'workspace-a': '上游 · 一个用于验证长名称换行、授权范围与键盘焦点可见性的题目理解 Workspace',
+      'workspace-b': '下游 · 面向跨区域课程生产与人工审核的超长 Workspace 名称示例（含中英双语与版本标识）'
+    };
+    const OPERATIONS = {
+      workflow: {
+        kind: 'workflow_draft_save', title: '保存 Workflow 草稿', resource: '完整 definition YAML · 参考 Workspace A active v12',
+        baseLabel: 'Base generation', baseValue: '7', result: 'Workflow 草稿已保存 · generation=8 · 未发布',
+        effect: '仅写入 B 的 Studio 画布草稿；不发布 revision、不运行。',
+        instruction: '请基于 Workspace B 最新 draft generation 重新读取并创建 workflow_draft_save 待确认请求；不要直接保存或发布。'
+      },
+      code: {
+        kind: 'node_code_draft_save', title: '保存节点代码草稿', resource: 'normalize_question · expected_capability=""',
+        baseLabel: 'Expected base draft SHA-256', baseValue: makeHash('c0deba5e'), result: '节点代码草稿 v5 已保存 · code_hash 已返回 · 未发布',
+        effect: '仅保存 B 的 normalize_question 代码草稿；不调用实体发布。',
+        instruction: '请读取 Workspace B 的 normalize_question 当前草稿 hash，并重新创建 node_code_draft_save 待确认请求；不要发布。'
+      },
+      prompt: {
+        kind: 'node_prompt_save', title: '保存节点 Prompt', resource: 'understand_question · prompt_mode=append',
+        baseLabel: 'Workflow base generation', baseValue: '7', result: '节点 prompt 已写入 Workflow 草稿 · generation=8 · 未发布',
+        effect: '仅修改 B 草稿中的 execution.prompt / prompt_mode；不写 active revision。',
+        instruction: '请基于 Workspace B 最新草稿 generation 重新创建 node_prompt_save 待确认请求；保持 prompt_mode=append，不要发布。'
+      },
+      skill: {
+        kind: 'skill_version_save', title: '保存 Skill 版本', resource: 'workspace-b/understand_question · new_tag=v1.0.0',
+        baseLabel: 'Expected base HEAD', baseValue: '4bb832e1d05a…', result: '本地 commit 9c28f6a1… + tag v1.0.0 · skill lock 未改',
+        effect: '仅在 B 的 local in-place repo commit + tag；不 re-pin、不 relock、不发布。',
+        instruction: '请读取 Workspace B 的 skill 当前 HEAD，重新创建 skill_version_save 待确认请求；不要修改 skill lock。'
+      },
+      shared: {
+        kind: 'shared_materials_save', title: '保存共享材料', resource: '_shared · full-state files=3 · map.json + references + scripts',
+        baseLabel: 'Expected shared content SHA-256', baseValue: makeHash('5a4edba5e'), result: '_shared 完整快照已原子替换 · 未传播、未改 skill lock',
+        effect: '仅保存 B 的 _shared 草稿源；不自动同步 skill 副本或创建传播提交。',
+        instruction: '请读取 Workspace B 最新共享材料快照并重新创建 shared_materials_save 待确认请求；不要传播或修改 skill lock。'
+      }
+    };
+
+    const initialState = () => ({
+      role: 'editor', operation: 'workflow', requestStatus: 'pending', race: 'none', access: 'normal',
+      home: 'migration-hub', view: 'chat', readTarget: null, effectCount: 0, switchCount: 0,
+      busy: false, error: null, needsRefresh: false, needsRebase: false, idempotentReplay: false,
+      dialog: null, dialogTriggerSelector: null, composer: '', agent: 'kimi', session: 'migration',
+      roleOverrides: {}, switched: false, dockHidden: false, notice: '', switchError: null
+    });
+    let state = initialState();
+    let completionTimer = null;
+
+    function workspaceName(id) {
+      return state.access === 'long' ? LONG_NAMES[id] : WORKSPACES[id].name;
+    }
+
+    function roleFor(id) {
+      if (state.access === 'empty' && id !== state.home) return null;
+      if (Object.prototype.hasOwnProperty.call(state.roleOverrides, id)) return state.roleOverrides[id];
+      if (state.role === 'admin') return 'admin';
+      if (state.role === 'viewer') return 'viewer';
+      return WORKSPACES[id].memberRole;
+    }
+
+    function accessReady() {
+      return state.access === 'normal' || state.access === 'empty' || state.access === 'long';
+    }
+
+    function canRequest(id) {
+      return accessReady() && ['editor', 'admin'].includes(roleFor(id));
+    }
+
+    function snapshotReady() {
+      return state.requestStatus !== 'loading' && state.requestStatus !== 'read-error';
+    }
+
+    function currentOperation() {
+      return OPERATIONS[state.operation];
+    }
+
+    function requestId() {
+      return `req_${state.operation}_01`;
+    }
+
+    function payloadHash() {
+      return makeHash({ workflow: '7bf2c49a', code: 'c0de1a5e', prompt: '9a0m97'.replace('m', '0'), skill: '5c111e', shared: '5a4ed1' }[state.operation]);
+    }
+
+    function statusLabel() {
+      return {
+        pending: '待确认', loading: '快照读取中', 'read-error': '读取失败', confirmed: '已确认',
+        cancelled: '已取消', expired: '已过期'
+      }[state.requestStatus];
+    }
+
+    function announce(message) {
+      $('#announcer').textContent = '';
+      requestAnimationFrame(() => { $('#announcer').textContent = message; });
+    }
+
+    function routeHtml(sourceId, targetId) {
+      const sourceRole = accessReady() ? (roleFor(sourceId) ?? '不可访问') : '待重新读取';
+      const targetRole = accessReady() ? (roleFor(targetId) ?? '不可访问') : '待重新读取';
+      return `<div class="route-summary">
+        <div class="route-endpoint">
+          <span class="endpoint-label">${icon('home')}源 · 当前 Home</span>
+          <strong>${escapeHtml(workspaceName(sourceId))}</strong>
+          <p>当前 effective_role=${sourceRole} · 确认时重新检查</p>
+        </div>
+        <div class="route-endpoint">
+          <span class="endpoint-label">${icon('workspaces')}目标 · Target</span>
+          <strong>${escapeHtml(workspaceName(targetId))}</strong>
+          <p>当前 effective_role=${targetRole} · 不随 Home 切换重写</p>
+        </div>
+      </div>`;
+    }
+
+    function detailHtml(label, value, full = false) {
+      return `<div class="detail-item${full ? ' detail-full' : ''}"><span class="detail-label">${escapeHtml(label)}</span><span class="detail-value"><code>${escapeHtml(value)}</code></span></div>`;
+    }
+
+    function requestDetailsHtml(includeKey = false) {
+      const operation = currentOperation();
+      const version = state.requestStatus === 'confirmed' ? 3 : ['cancelled', 'expired'].includes(state.requestStatus) ? 2 : 1;
+      return `<div class="detail-grid">
+        ${detailHtml('Action kind', operation.kind)}
+        ${detailHtml('Request ID', requestId())}
+        ${detailHtml('Request version / CAS', String(version))}
+        ${detailHtml('操作资源', operation.resource, true)}
+        ${detailHtml('Payload / content SHA-256', payloadHash(), true)}
+        ${detailHtml(operation.baseLabel, operation.baseValue, true)}
+        ${detailHtml('TTL', state.requestStatus === 'expired' ? '已到期 · 只能重新发起' : '3600 秒 · 到期不执行', true)}
+        ${includeKey ? detailHtml('确认幂等键', `human-confirm:${requestId()}:v1`, true) : ''}
+      </div>`;
+    }
+
+    function actionSubtitle() {
+      const operation = currentOperation();
+      if (state.requestStatus === 'loading') return '正在核对 full-session request 快照；首次读取成功前不能确认或取消。';
+      if (state.requestStatus === 'read-error') return 'full-session 权威快照读取失败；工具输出不能作为确认依据。';
+      if (state.requestStatus === 'confirmed') return `${operation.result}。重复确认沿用同一确认幂等键。`;
+      if (state.requestStatus === 'cancelled') return '请求已取消，未保存草稿、未创建 skill commit、未发布或运行。';
+      if (state.requestStatus === 'expired') return 'TTL 已到期，未执行业务写入；只能让 Agent 基于最新状态重新发起。';
+      return '请求已创建，尚未执行业务写入。只有完整登录会话确认后才继续。';
+    }
+
+    function renderActionCard() {
+      const card = $('#actionCard');
+      const operation = currentOperation();
+      const terminal = ['cancelled', 'expired'].includes(state.requestStatus);
+      const confirmed = state.requestStatus === 'confirmed';
+      const write = canRequest('workspace-b');
+      const canConfirm = ['pending', 'confirmed'].includes(state.requestStatus) && snapshotReady() && write && !state.needsRefresh && !state.needsRebase && !state.busy;
+      const canCancel = state.requestStatus === 'pending' && snapshotReady() && write && !state.needsRefresh && !state.busy;
+      const headingIcon = confirmed ? 'check' : 'lock';
+      const statusClass = confirmed ? 'confirmed' : terminal ? 'terminal' : 'pending';
+      card.dataset.requestId = requestId();
+      card.dataset.requestStatus = state.requestStatus;
+      card.dataset.effectCount = String(state.effectCount);
+      card.setAttribute('aria-label', operation.title);
+      card.tabIndex = -1;
+      let feedback = '';
+      if (state.error) feedback += `<div class="inline-error" id="actionError" role="alert" tabindex="-1">${icon('alert')}<span>${escapeHtml(state.error.message)}</span></div>`;
+      if (state.idempotentReplay) feedback += `<div class="inline-info" role="status">${icon('check')}<span>重复确认已幂等返回原回执；模拟业务效果仍为 ${state.effectCount}，没有第二份草稿或 commit。</span></div>`;
+      if (!snapshotReady() && !state.error) feedback += `<div class="inline-info" role="status">${state.requestStatus === 'loading' ? '正在读取权威 request…' : '读取失败；请重试。'} 旧工具快照不能越权确认。</div>`;
+      if (!write && !terminal && accessReady()) feedback += `<div class="inline-warning" role="note">目标当前角色为 ${roleFor('workspace-b') ?? '不可访问'}。viewer / non-member 不能确认或取消；服务端仍会重新鉴权。</div>`;
+      if (!accessReady() && !terminal) feedback += `<div class="inline-warning" role="note">Workspace 权限未成功刷新，旧角色结论已失效；确认与取消暂时不可用。</div>`;
+      if (state.needsRefresh) feedback += `<div class="inline-warning" role="note">先重新读取 full-session 权威 hash/version；读取后仍需再次打开对话框明确确认。</div>`;
+      if (state.needsRebase) feedback += `<div class="inline-warning" role="note">原 pending intent 不可变，不能改写 base identity。请取消旧请求或让 Agent 基于最新目标另建新请求。</div>`;
+      const buttons = [];
+      buttons.push(`<button type="button" class="secondary-button" data-request-action="refresh"${disabled(state.busy)}>${icon('refresh')}重新读取</button>`);
+      if (state.requestStatus === 'pending') buttons.push(`<button type="button" class="danger-button" data-request-action="cancel"${disabled(!canCancel)}>取消请求</button>`);
+      if (state.needsRebase || terminal) buttons.push(`<button type="button" class="secondary-button" data-request-action="prepare">${icon('edit')}准备重新发起指令</button>`);
+      if (['pending', 'confirmed', 'loading', 'read-error'].includes(state.requestStatus)) buttons.push(`<button type="button" class="primary-button" id="confirmActionButton" data-request-action="confirm"${disabled(!canConfirm)}>${icon('lock')}${confirmed ? '重复确认（幂等）' : '完整会话确认'}</button>`);
+      card.innerHTML = `<div class="action-heading">
+        ${icon(headingIcon)}
+        <div class="action-heading-main">
+          <div class="title-line"><span class="action-title">${operation.title}</span><span class="kind">${operation.kind}</span><span class="status-badge ${statusClass}">${statusLabel()}</span></div>
+          <p class="action-subtitle">${escapeHtml(actionSubtitle())}</p>
+        </div>
+      </div>
+      ${routeHtml(state.home, 'workspace-b')}
+      ${requestDetailsHtml(false)}
+      <div class="inline-info" role="note">${icon('lock')}<span>${escapeHtml(operation.effect)} 模拟业务效果次数：<strong data-testid="effect-count">${state.effectCount}</strong>。</span></div>
+      ${feedback}
+      <div class="action-actions"><span class="action-note">hash、version、TTL、目标 base 与当前权限均由服务端复核；pending 本身不是保存回执。</span>${buttons.join('')}</div>`;
+    }
+
+    function renderHomeScope() {
+      const role = accessReady() ? (roleFor(state.home) ?? '不可访问') : '待重新读取';
+      $('#homeScope').innerHTML = `${icon('home')}<strong>Home：${escapeHtml(workspaceName(state.home))}</strong><span class="role-chip">effective_role=${role}</span><span class="scope-detail">当前授权范围：此 Home + 每次显式 target；不继承其他 workspace 权限。</span>`;
+      $('#canvasHomeName').textContent = workspaceName(state.home);
+      const notice = $('#homeNotice');
+      notice.hidden = !state.switched;
+      if (state.switched) notice.innerHTML = `<div class="inline-info" role="status">${icon('check')}<span>Home 已切换为 ${escapeHtml(workspaceName(state.home))}。42 条上下文消息、${state.agent === 'kimi' ? 'Kimi Code' : 'Velites'}、会话 ID 与未发送输入均保留；切换本身未保存或发布任何内容。</span></div>`;
+    }
+
+    function renderComposer() {
+      const input = $('#composerInput');
+      if (input.value !== state.composer) input.value = state.composer;
+      const homeRole = roleFor(state.home);
+      const locked = state.busy || !accessReady() || homeRole === 'viewer' || homeRole === null;
+      input.disabled = locked;
+      $('#sendButton').disabled = locked;
+      $('#newChat').disabled = locked;
+      input.placeholder = homeRole === 'viewer' ? 'viewer 只读，不能发送对话或创建写请求' : accessReady() ? '继续描述移植要求…' : '权限刷新成功后才能发送';
+      $('#composerHint').textContent = homeRole === 'viewer'
+        ? 'viewer 可读取自己的会话与授权 target；新对话、会话修改、Home 切换和全部业务写均不可用。'
+        : accessReady()
+          ? '定向写入只创建 pending request；当前 full-session 人工确认后才保存草稿。'
+          : '旧权限结论已失效；重新加载成功前不能发送或确认。';
+      $('#sessionNote').textContent = homeRole === 'viewer'
+        ? 'viewer 只读：可选择自己的会话，不显示改名、归档或删除动作。'
+        : '会话选择、改名与归档仍在顶部；本原型只演示选择，不重写历史。';
+    }
+
+    function workspaceCardHtml(id, isHome) {
+      const role = roleFor(id);
+      const write = canRequest(id);
+      const description = isHome
+        ? state.role === 'admin'
+          ? '全局 admin 保留现有 Home 画布与 authoring；显式 target 请求不改写其目标。'
+          : '当前会话 Home。member 的 legacy Home authoring 仍关闭；创作保存走显式 target pending action。'
+        : role === 'viewer'
+          ? '可读取 workflow、节点代码、脱敏 config / config_schema 与经授权 target-owned skill；不能写。'
+          : '只读 + 可发起创作 / Share / Run 待确认请求；scoped token 无直接业务写。';
+      return `<article class="workspace-card${isHome ? ' home' : ''}" data-workspace-id="${id}">
+        <div class="workspace-title">${icon(isHome ? 'home' : 'workspaces')}<h3>${escapeHtml(workspaceName(id))}</h3><span class="${isHome ? 'home-badge' : 'target-badge'}">${isHome ? 'Home' : 'Target'}</span></div>
+        <span class="role-chip">effective_role=${role}</span>
+        <p>${description}</p>
+        <div class="workspace-actions">
+          ${!isHome ? `<button type="button" class="secondary-button" data-workspace-action="read" data-target="${id}">${icon('eye')}读取</button>` : ''}
+          ${!isHome ? `<button type="button" class="secondary-button" data-workspace-action="compose" data-target="${id}"${disabled(!write || roleFor(state.home) === 'viewer')}>${icon('edit')}创作请求</button>` : ''}
+          ${!isHome ? `<button type="button" class="secondary-button" id="${id === 'workspace-b' ? 'switchHomeRequest' : `switch-${id}`}" data-workspace-action="switch" data-target="${id}"${disabled(!write || roleFor(state.home) === 'viewer')}>${icon('home')}切换 Home 请求</button>` : ''}
+          ${!isHome ? `<button type="button" class="secondary-button" data-workspace-action="share" data-target="${id}"${disabled(!write)}>${icon('share')}Share 请求</button>` : ''}
+          ${!isHome ? `<button type="button" class="primary-button" data-workspace-action="run" data-target="${id}"${disabled(!write)}>${icon('play')}Run 请求</button>` : ''}
+        </div>
+      </article>`;
+    }
+
+    function readResultHtml() {
+      if (!state.readTarget) return '';
+      const id = state.readTarget;
+      if (!accessReady() || !roleFor(id)) return `<section class="read-result" aria-label="Target 只读结果"><p role="alert">目标已撤权、不存在或权限快照失效；未返回缓存内容。</p></section>`;
+      const revision = id === 'workspace-a' ? 'v12' : 'v4';
+      return `<section class="read-result" aria-label="Target 只读结果" data-read-target="${id}" tabindex="-1">
+        <div class="read-result-header"><strong>${escapeHtml(workspaceName(id))}</strong><span>只读回执 · 当前 ${roleFor(id)}</span></div>
+        <p>target_workspace_id=${id} · 每次调用实时鉴权 · 不含本地 path、signed URL 或 secret 值</p>
+        <details class="read-details" open><summary>Workflow · active revision ${revision}</summary><pre>label: 题目理解流水线
+nodes:
+  start:             type=start
+  normalize_question: type=code   → published code v8
+  understand_question: type=agent → skill ${id}/understand_question
+  review_key_info:   type=agent
+edges: start → normalize_question → understand_question → review_key_info</pre><div class="read-note">结构化 DAG 与节点执行档案可读；definition_yaml 不作为不透明字符串直接返回。</div></details>
+        <details class="read-details" open><summary>节点 config / config_schema · secret 脱敏</summary><pre>node: understand_question
+config:
+  connection: "lesson-source"
+  timeout_seconds: 300
+  api_token: { <span class="secret-value">"secret_set": true</span> }
+config_schema:
+  connection: { type: string }
+  api_token:  { type: string, secret: true }
+  dry_run:    { type: boolean, runtime_mutable: true, default: false }</pre><div class="read-note">只返回非敏感值与 secret_set 标记；secret_ref、vault 明文/密文均不进入原型回执。保留键只读展示，不能由 config_schema 重声明。</div></details>
+        <details class="read-details"><summary>节点代码 · published + draft 状态</summary><pre>origin=custom · version=8
+has_draft=false · draft_code=null
+code_hash=91a20c7e…</pre><div class="read-note">代码读取不调用 save_node_code_draft，也不产生新版本。</div></details>
+        <details class="read-details" open><summary>经授权 Skill · target-owned</summary><pre>key=${id}/understand_question
+ref=v1.4.0 · commit=9f31c7a2…
+files=SKILL.md, references/output-contract.md, scripts/validate_output.py</pre><div class="read-note">仅当 key 的精确 owner 是显式 target 且当前用户至少有 viewer 时读取；group skill 隔离语义不扩大，不向 member 开放 for_edit / output_path 本地导出。</div></details>
+      </section>`;
+    }
+
+    function renderWorkspace() {
+      const content = $('#workspaceContent');
+      const header = `<div class="workspace-header">${icon('workspaces')}<h2>Workspace 权限</h2><button type="button" class="icon-button" data-access-action="refresh" aria-label="重新加载 workspaces" title="重新加载 workspaces"${disabled(state.busy || state.dialog !== null)}>${icon('refresh')}</button></div>
+        <p class="workspace-intro">Home 是当前对话范围；target 每次显式授权。角色与权限在请求和确认时重新检查。五类创作保存不经过 Home 切换，切换 Home 也不执行保存。</p>`;
+      if (state.access === 'loading') {
+        content.innerHTML = `${header}<div aria-label="正在加载 workspaces"><div class="skeleton"></div><div class="skeleton"></div></div>`;
+        return;
+      }
+      if (state.access === 'error') {
+        content.innerHTML = `${header}<div class="error-card" role="alert">${icon('alert')}<div><strong>无法获取可访问 workspace</strong><p>503 · 权限服务暂不可用</p><p>旧角色已失效；重新加载成功前不能创建请求、切换 Home 或发送对话。</p></div><button type="button" class="primary-button" data-access-action="refresh">${icon('refresh')}重新加载</button></div>`;
+        return;
+      }
+      const targets = state.access === 'empty' ? [] : ['workspace-a', 'workspace-b'].filter((id) => id !== state.home && roleFor(id) !== null);
+      if (state.home !== 'migration-hub' && roleFor('migration-hub') !== null) targets.unshift('migration-hub');
+      const switchFeedback = state.switchError ? `<div class="inline-error" id="switchError" role="alert" tabindex="-1">${icon('alert')}<span>${escapeHtml(state.switchError.message)}</span></div>` : '';
+      content.innerHTML = `${header}${switchFeedback}<div class="workspace-list">${workspaceCardHtml(state.home, true)}${targets.map((id) => workspaceCardHtml(id, false)).join('')}</div>
+        ${targets.length === 0 ? '<p class="empty-state">没有可访问的 target workspace。Home 只读面保持可用；没有可写 target 时不会出现创作、Share、Run 或 Home 切换入口。</p>' : ''}
+        ${readResultHtml()}`;
+    }
+
+    function renderView() {
+      const views = ['chat', 'tasks', 'workspace'];
+      for (const view of views) {
+        const selected = state.view === view;
+        const tab = $(`[data-view="${view}"]`);
+        tab.setAttribute('aria-selected', String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+        $(`#${view}Panel`).hidden = !selected;
+      }
+    }
+
+    function setDemoControlsDisabled() {
+      const locked = state.busy || state.dialog !== null;
+      $$('.prototype-controls select, .prototype-controls button').forEach((control) => { control.disabled = locked; });
+    }
+
+    function renderAll() {
+      $('#product').dataset.globalRole = state.role;
+      if (state.role === 'admin') {
+        $('#agentFrame').setAttribute('role', 'dialog');
+        $('#agentFrame').setAttribute('aria-modal', 'false');
+      } else {
+        $('#agentFrame').removeAttribute('role');
+        $('#agentFrame').removeAttribute('aria-modal');
+      }
+      $('#memberBadge').textContent = state.role === 'viewer' ? 'member viewer · 全程只读' : 'member editor · 无 Home authoring';
+      $('#roleSelect').value = state.role;
+      $('#operationSelect').value = state.operation;
+      $('#requestState').value = state.requestStatus;
+      $('#raceMode').value = state.race;
+      $('#accessState').value = state.access;
+      $('#agentPicker').value = state.agent;
+      $('#agentPicker').disabled = state.busy || state.dialog !== null;
+      $('#sessionTrigger').disabled = state.busy || state.dialog !== null;
+      $('#sessionLabel').textContent = state.session === 'migration' ? 'A → B 跨 Workspace 移植' : '上游配置只读审查';
+      $('#agentFrame').classList.toggle('dock-hidden', state.dockHidden);
+      $('#adminReopen').hidden = !state.dockHidden;
+      renderHomeScope();
+      renderActionCard();
+      renderComposer();
+      renderWorkspace();
+      renderView();
+      setDemoControlsDisabled();
+      if (state.dialog === 'action') renderActionDialog();
+      if (state.dialog === 'switch') renderSwitchDialog();
+    }
+
+    function setView(view, focus = false) {
+      state.view = view;
+      renderView();
+      if (focus) $(`[data-view="${view}"]`).focus();
+    }
+
+    function actionDialogHtml() {
+      const operation = currentOperation();
+      const duplicate = state.requestStatus === 'confirmed';
+      return `<div class="dialog-shell">
+        <h2 class="dialog-title" id="actionDialogTitle" tabindex="-1">${duplicate ? '幂等重复确认' : operation.title}</h2>
+        <div class="dialog-content">
+          <p id="actionDialogDescription">当前完整登录会话：林岚。${duplicate ? '本次只重放同一确认幂等键并核对原结果，不创建第二份业务效果。' : '确认前会按此用户重新检查 Home / Target 权限、payload hash、请求版本、TTL 与目标 base。'}</p>
+          <div class="dialog-identity">${icon('lock')}Agent token 不能确认或取消；只接受当前 full-session human RBAC。</div>
+          ${routeHtml(state.home, 'workspace-b')}
+          ${requestDetailsHtml(true)}
+          <div class="dialog-callout"><strong>确认后的唯一业务效果：</strong>${escapeHtml(operation.effect)} 原 pending intent 不可变；Hash/CAS/TTL 或权限失效时返回错误，不自动重放为新内容。</div>
+        </div>
+        <div class="dialog-actions">
+          <button class="button" type="button" data-dialog-action="close"${disabled(state.busy)}>返回</button>
+          <button class="button contained" id="dialogConfirmAction" type="button" data-dialog-action="confirm"${disabled(state.busy)}>${icon('lock')}${state.busy ? '确认中…' : duplicate ? '再次确认（幂等）' : '完整会话确认'}</button>
+        </div>
+      </div>`;
+    }
+
+    function renderActionDialog() {
+      $('#actionDialog').innerHTML = actionDialogHtml();
+    }
+
+    function switchDialogHtml() {
+      const targetRole = roleFor('workspace-b');
+      return `<div class="dialog-shell">
+        <h2 class="dialog-title" id="switchDialogTitle" tabindex="-1">切换会话 Home</h2>
+        <div class="dialog-content">
+          <p id="switchDialogDescription">当前完整登录会话：林岚。确认前实时重查 session owner、目标 membership 与角色；若角色与本次展示不一致，必须重新确认。</p>
+          <div class="dialog-identity">${icon('home')}操作类型：session_home_switch · 只改当前会话 Home，不是创作保存。</div>
+          ${routeHtml(state.home, 'workspace-b')}
+          <div class="detail-grid">
+            ${detailHtml('Switch request ID', 'req_home_switch_01')}
+            ${detailHtml('Request version / CAS', '1')}
+            ${detailHtml('目标当前用户角色', `effective_role=${targetRole}`)}
+            ${detailHtml('TTL', '3600 秒')}
+            ${detailHtml('Switch payload SHA-256', makeHash('5a17c4'), true)}
+            ${detailHtml('确认幂等键', 'human-confirm:req_home_switch_01:v1', true)}
+          </div>
+          <div class="dialog-callout"><strong>保留：</strong>同一 session ID、42 条对话上下文、${state.agent === 'kimi' ? 'Kimi Code' : 'Velites'} 与未发送输入。<br><strong>不执行：</strong>不保存 workflow / code / prompt / skill / 共享材料，不发布、不运行；已有 request 的 target_workspace_id 保持原值。viewer 不能确认此会话修改。</div>
+        </div>
+        <div class="dialog-actions">
+          <button class="button" type="button" data-dialog-action="close"${disabled(state.busy)}>返回</button>
+          <button class="button contained" id="dialogConfirmSwitch" type="button" data-dialog-action="confirm"${disabled(state.busy)}>${icon('home')}${state.busy ? '切换中…' : '确认切换 Home'}</button>
+        </div>
+      </div>`;
+    }
+
+    function renderSwitchDialog() {
+      $('#switchDialog').innerHTML = switchDialogHtml();
+    }
+
+    function trapDialogFocus(dialog) {
+      dialog.addEventListener('keydown', (event) => {
+        if (event.key !== 'Tab') return;
+        const focusable = $$('button:not([disabled]), select:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex="0"]', dialog)
+          .filter((element) => element.getClientRects().length > 0);
+        const title = $('[tabindex="-1"]', dialog);
+        if (focusable.length === 0) {
+          event.preventDefault();
+          if (title) title.focus();
+          return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const active = document.activeElement;
+        if (event.shiftKey && (active === first || !dialog.contains(active))) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && (active === last || !dialog.contains(active))) {
+          event.preventDefault();
+          first.focus();
+        }
+      });
+    }
+
+    function openDialog(kind, triggerSelector) {
+      if (state.busy || state.dialog || !accessReady()) return;
+      if (kind === 'action' && (!canRequest('workspace-b') || !snapshotReady() || !['pending', 'confirmed'].includes(state.requestStatus) || state.needsRefresh || state.needsRebase)) return;
+      if (kind === 'switch' && (!canRequest('workspace-b') || roleFor(state.home) === 'viewer' || state.home === 'workspace-b')) return;
+      state.dialog = kind;
+      state.dialogTriggerSelector = triggerSelector;
+      state.error = null;
+      if (kind === 'switch') state.switchError = null;
+      state.idempotentReplay = false;
+      renderAll();
+      const dialog = $(kind === 'action' ? '#actionDialog' : '#switchDialog');
+      dialog.showModal();
+      const confirm = $('[data-dialog-action="confirm"]', dialog);
+      if (confirm) confirm.focus();
+      announce(kind === 'action' ? '已打开完整会话确认；尚未执行业务写入' : '已打开 Home 切换确认；尚未切换');
+    }
+
+    function restoreDialogFocus() {
+      if (state.switchError && $('#switchError')) {
+        $('#switchError').focus();
+        return;
+      }
+      if (state.error && $('#actionError')) {
+        $('#actionError').focus();
+        return;
+      }
+      const trigger = state.dialogTriggerSelector ? $(state.dialogTriggerSelector) : null;
+      if (trigger && !trigger.disabled) trigger.focus();
+      else if ($('#actionCard').contains(document.activeElement) || state.error) $('#actionCard').focus();
+      else $('#chatTab').focus();
+    }
+
+    function closeDialog() {
+      if (state.busy || !state.dialog) return;
+      const kind = state.dialog;
+      const dialog = $(kind === 'action' ? '#actionDialog' : '#switchDialog');
+      dialog.close();
+      state.dialog = null;
+      renderAll();
+      requestAnimationFrame(restoreDialogFocus);
+      announce(kind === 'action' ? '已返回，请求仍未确认；没有业务写入' : '已返回，Home 未切换');
+    }
+
+    function applyRoleRace() {
+      if (state.race === 'revoked') {
+        if (state.role === 'admin') state.role = 'editor';
+        state.roleOverrides['workspace-b'] = null;
+        return { message: '目标已撤权或不存在（404）；未执行任何业务写入或 Home 切换。', type: 'revoked' };
+      }
+      if (state.race === 'downgrade') {
+        if (state.role === 'admin') state.role = 'editor';
+        state.roleOverrides['workspace-b'] = 'viewer';
+        return { message: '目标角色已从 editor 降为 viewer（403）；未执行写入或 Home 切换。重新发起时必须展示并确认新角色。', type: 'downgrade' };
+      }
+      if (state.race === 'hash') return { message: '客户端 expected_payload_hash / expected_version 已失效（409）；未执行写入。请重新读取权威快照后再次明确确认。', type: 'hash' };
+      if (state.race === 'target') {
+        const messages = {
+          workflow: '目标 base generation 已从 7 变为 8（409 CAS）；未覆盖他人的新草稿。',
+          prompt: '目标 Workflow base generation 已从 7 变为 8（409 CAS）；未覆盖他人的新 prompt 草稿。',
+          code: '目标节点 base draft code_hash 已变化（409 CAS）；未覆盖他人的新代码草稿。',
+          skill: '目标 skill base HEAD 或 new_tag 已变化（409 CAS）；未创建意外 commit/tag。',
+          shared: '目标 _shared base content hash 已变化（409 CAS）；未覆盖他人的新材料。'
+        };
+        return { message: `${messages[state.operation]} 原 intent 不可改写，请让 Agent 重新创建。`, type: 'target' };
+      }
+      return null;
+    }
+
+    function finishActionConfirmation() {
+      const failure = applyRoleRace();
+      state.busy = false;
+      state.dialog = null;
+      $('#actionDialog').close();
+      if (failure) {
+        state.error = failure;
+        if (failure.type === 'hash') state.needsRefresh = true;
+        if (failure.type === 'target') state.needsRebase = true;
+      } else if (state.requestStatus === 'confirmed') {
+        state.idempotentReplay = true;
+      } else {
+        state.requestStatus = 'confirmed';
+        state.effectCount = 1;
+        state.idempotentReplay = false;
+      }
+      renderAll();
+      requestAnimationFrame(restoreDialogFocus);
+      announce(failure ? failure.message : state.idempotentReplay ? '重复确认已幂等返回，没有第二份效果' : `${currentOperation().result}；模拟业务效果一次`);
+    }
+
+    function finishSwitchConfirmation() {
+      const failure = applyRoleRace();
+      state.busy = false;
+      state.dialog = null;
+      $('#switchDialog').close();
+      if (failure) {
+        state.switchError = { message: `Home 未切换。${failure.message}`, type: failure.type };
+      } else {
+        state.home = 'workspace-b';
+        state.switched = true;
+        state.switchCount += 1;
+        state.switchError = null;
+        state.view = 'chat';
+        $('#messages').dataset.homeSwitchCount = String(state.switchCount);
+      }
+      renderAll();
+      requestAnimationFrame(restoreDialogFocus);
+      announce(failure ? state.switchError.message : 'Home 已切换到 Workspace B；42 条上下文和未发送输入保留，没有业务写入');
+    }
+
+    function beginConfirmation() {
+      if (!state.dialog || state.busy) return;
+      state.busy = true;
+      renderAll();
+      const dialog = $(state.dialog === 'action' ? '#actionDialog' : '#switchDialog');
+      $('[tabindex="-1"]', dialog).focus();
+      const kind = state.dialog;
+      completionTimer = setTimeout(() => {
+        completionTimer = null;
+        if (kind === 'action') finishActionConfirmation();
+        else finishSwitchConfirmation();
+      }, 320);
+    }
+
+    function prepareInstruction(text) {
+      state.composer = text;
+      state.view = 'chat';
+      renderAll();
+      $('#composerInput').focus();
+      announce('已填入给 Agent 的指令；未发送、未创建新 request、无业务写入');
+    }
+
+    $('#actionCard').addEventListener('click', (event) => {
+      const button = event.target.closest('[data-request-action]');
+      if (!button || button.disabled) return;
+      const action = button.dataset.requestAction;
+      if (action === 'confirm') openDialog('action', '#confirmActionButton');
+      if (action === 'cancel') {
+        if (state.requestStatus !== 'pending' || !canRequest('workspace-b') || state.needsRefresh) return;
+        state.requestStatus = 'cancelled';
+        state.error = null;
+        state.needsRebase = false;
+        state.idempotentReplay = false;
+        renderAll();
+        $('#actionCard').focus();
+        announce('请求已取消；没有草稿、skill commit、发布或运行副作用');
+      }
+      if (action === 'refresh') {
+        const recoveringHash = state.needsRefresh;
+        state.requestStatus = state.requestStatus === 'confirmed' ? 'confirmed' : 'pending';
+        state.error = null;
+        state.idempotentReplay = false;
+        if (recoveringHash) {
+          state.needsRefresh = false;
+          state.race = 'none';
+        }
+        renderAll();
+        const nextFocus = $('#confirmActionButton:not([disabled])') ?? $('#actionCard');
+        nextFocus.focus();
+        announce(state.needsRebase ? '已读取最新目标；原请求 base 仍旧，必须重新创建' : 'full-session 权威快照已更新；尚未确认或写入');
+      }
+      if (action === 'prepare') prepareInstruction(currentOperation().instruction);
+    });
+
+    $('#workspaceContent').addEventListener('click', (event) => {
+      const accessButton = event.target.closest('[data-access-action="refresh"]');
+      if (accessButton && !accessButton.disabled) {
+        state.access = 'normal';
+        state.error = null;
+        renderAll();
+        $('#workspaceContent').focus();
+        announce('Workspace 权限已刷新；角色以本次实时结果为准');
+        return;
+      }
+      const button = event.target.closest('[data-workspace-action]');
+      if (!button || button.disabled) return;
+      const target = button.dataset.target;
+      const action = button.dataset.workspaceAction;
+      if (action === 'read') {
+        state.readTarget = target;
+        renderWorkspace();
+        $('.read-result').focus();
+        announce(`已读取 ${workspaceName(target)} 的脱敏移植信息；没有写副作用`);
+      }
+      if (action === 'compose') prepareInstruction(`请把 Workspace A 的已读取内容重建到「${workspaceName(target)}」（${target}），创建 ${currentOperation().kind} 定向 pending action；不要直接保存或发布。`);
+      if (action === 'share') prepareInstruction(`请读取目标 workspace「${workspaceName(target)}」（${target}）的当前可分享发布包，为我创建一个 Share 待确认请求；不要直接分享。`);
+      if (action === 'run') prepareInstruction(`请读取目标 workspace「${workspaceName(target)}」（${target}）的当前 workflow 与可用输入，为我创建 run_create 待确认请求；不要直接运行。`);
+      if (action === 'switch') openDialog('switch', `#${button.id}`);
+    });
+
+    $$('.tab').forEach((tab) => tab.addEventListener('click', () => setView(tab.dataset.view)));
+    $('.tabs').addEventListener('keydown', (event) => {
+      const views = ['chat', 'tasks', 'workspace'];
+      const current = views.indexOf(state.view);
+      let next;
+      if (event.key === 'ArrowLeft') next = (current + views.length - 1) % views.length;
+      else if (event.key === 'ArrowRight') next = (current + 1) % views.length;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = views.length - 1;
+      else return;
+      event.preventDefault();
+      setView(views[next], true);
+    });
+
+    $('#roleSelect').addEventListener('change', (event) => {
+      const operation = state.operation;
+      state = initialState();
+      state.role = event.target.value;
+      state.operation = operation;
+      renderAll();
+      announce(`当前用户已切换为 ${state.role === 'admin' ? 'global admin' : `member ${state.role}`}；角色来自实时授权，不写入 token`);
+    });
+    $('#operationSelect').addEventListener('change', (event) => {
+      state.operation = event.target.value;
+      state.requestStatus = 'pending';
+      state.effectCount = 0;
+      state.error = null;
+      state.needsRefresh = false;
+      state.needsRebase = false;
+      state.idempotentReplay = false;
+      renderAll();
+      announce(`已切换为 ${currentOperation().kind} 建议请求；尚未确认`);
+    });
+    $('#requestState').addEventListener('change', (event) => {
+      state.requestStatus = event.target.value;
+      state.effectCount = state.requestStatus === 'confirmed' ? 1 : 0;
+      state.error = null;
+      state.needsRefresh = false;
+      state.needsRebase = false;
+      state.idempotentReplay = false;
+      renderAll();
+      announce(`Request 状态已设为 ${statusLabel()}；模拟业务效果 ${state.effectCount}`);
+    });
+    $('#raceMode').addEventListener('change', (event) => { state.race = event.target.value; renderAll(); });
+    $('#accessState').addEventListener('change', (event) => {
+      state.access = event.target.value;
+      state.readTarget = null;
+      state.error = null;
+      renderAll();
+    });
+    $('#agentPicker').addEventListener('change', (event) => { state.agent = event.target.value; renderHomeScope(); announce('Agent 选择保留在顶部；未切换会话或 Home'); });
+    $('#composerInput').addEventListener('input', (event) => { state.composer = event.target.value; });
+    $('#composerForm').addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (!$('#composerInput').disabled && state.composer.trim()) announce('原型不会发送网络请求；输入已保留供 Home 切换验证');
+    });
+    $('#newChat').addEventListener('click', () => announce('新对话入口仍在顶部；原型不创建真实会话'));
+
+    $('#sessionTrigger').addEventListener('click', () => {
+      const popover = $('#sessionPopover');
+      popover.hidden = !popover.hidden;
+      $('#sessionTrigger').setAttribute('aria-expanded', String(!popover.hidden));
+      if (!popover.hidden) $('[data-session="migration"]', popover).focus();
+    });
+    $$('.session-row-main').forEach((button) => button.addEventListener('click', () => {
+      state.session = button.dataset.session;
+      $('#sessionPopover').hidden = true;
+      $('#sessionTrigger').setAttribute('aria-expanded', 'false');
+      renderAll();
+      $('#sessionTrigger').focus();
+      announce('会话管理仍在顶部；原型保留当前演示时间线');
+    }));
+    $('#sessionPopover').addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        $('#sessionPopover').hidden = true;
+        $('#sessionTrigger').setAttribute('aria-expanded', 'false');
+        $('#sessionTrigger').focus();
+      }
+    });
+    document.addEventListener('pointerdown', (event) => {
+      if (!$('#sessionPopover').hidden && !$('#sessionPopover').contains(event.target) && !$('#sessionTrigger').contains(event.target)) {
+        $('#sessionPopover').hidden = true;
+        $('#sessionTrigger').setAttribute('aria-expanded', 'false');
+      }
+    });
+
+    $('#dockClose').addEventListener('click', () => {
+      state.dockHidden = true;
+      renderAll();
+      $('#adminReopen').focus();
+    });
+    $('#adminReopen').addEventListener('click', () => {
+      state.dockHidden = false;
+      renderAll();
+      $('#agentPicker').focus();
+    });
+
+    for (const dialog of [$('#actionDialog'), $('#switchDialog')]) {
+      trapDialogFocus(dialog);
+      dialog.addEventListener('cancel', (event) => {
+        event.preventDefault();
+        if (!state.busy) closeDialog();
+      });
+      dialog.addEventListener('click', (event) => {
+        if (event.target === dialog && !state.busy) closeDialog();
+        const button = event.target.closest('[data-dialog-action]');
+        if (!button || button.disabled) return;
+        if (button.dataset.dialogAction === 'close') closeDialog();
+        if (button.dataset.dialogAction === 'confirm') beginConfirmation();
+      });
+    }
+
+    $('#resetPrototype').addEventListener('click', () => {
+      if (completionTimer) clearTimeout(completionTimer);
+      completionTimer = null;
+      if ($('#actionDialog').open) $('#actionDialog').close();
+      if ($('#switchDialog').open) $('#switchDialog').close();
+      state = initialState();
+      $('#messages').dataset.homeSwitchCount = '0';
+      $('#sessionPopover').hidden = true;
+      renderAll();
+      announce('原型已重置；pending 未确认，模拟业务效果为零');
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>
