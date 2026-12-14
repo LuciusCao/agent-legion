@@ -1,11 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import CheckCircleOutlineOutlinedIcon from '@mui/icons-material/CheckCircleOutlineOutlined'
 import ErrorOutlineOutlinedIcon from '@mui/icons-material/ErrorOutlineOutlined'
-import LockOutlinedIcon from '@mui/icons-material/LockOutlined'
-import PlayArrowOutlinedIcon from '@mui/icons-material/PlayArrowOutlined'
 import RefreshOutlinedIcon from '@mui/icons-material/RefreshOutlined'
-import ShareOutlinedIcon from '@mui/icons-material/ShareOutlined'
 import {
   fetchStudioActionRequest,
   type StudioActionRequest,
@@ -14,14 +10,14 @@ import {
 import {
   actionConfirmationLabel,
   actionKindLabel,
-  actionStatusLabel,
-  actionStatusSubtitle,
+  actionStatusPresentation,
   requestPreview,
 } from './studioAgentActionRequests'
 import { useStudioActionConfirmation } from './useStudioActionConfirmation'
 import { useStudioActionCancellation } from './useStudioActionCancellation'
 import { failureMessage } from './studioActionConfirmationErrors'
 import { StudioAgentActionRequestDetails } from './StudioAgentActionRequestDetails'
+import { StudioAgentActionRequestHeading } from './StudioAgentActionRequestHeading'
 import { StudioAgentConfirmationDialog } from './StudioAgentConfirmationDialog'
 import { useStudioAuthoringReview } from './useStudioAuthoringReview'
 import { StudioAgentRunItemsPreview } from './StudioAgentRunItemsPreview'
@@ -69,6 +65,13 @@ export function StudioAgentActionRequestCard({
   const preview = requestPreview(request)
   const hasAuthoritativeSnapshot =
     query.isSuccess && query.isFetchedAfterMount && !query.isError
+  const completionVisible =
+    request.status !== 'confirmed' || hasAuthoritativeSnapshot
+  const statusView = actionStatusPresentation(
+    request,
+    hasAuthoritativeSnapshot,
+    query.isError
+  )
   const canRequest =
     access.canRequest(request.target_workspace_id) &&
     hasAuthoritativeSnapshot &&
@@ -128,19 +131,13 @@ export function StudioAgentActionRequestCard({
     request.status === 'cancelled' || request.status === 'expired'
   const tone = terminal
     ? 'neutral'
-    : request.status === 'confirmed'
-      ? 'success'
-      : request.action.kind === 'run_expansion_resume'
-        ? 'waiting'
-        : 'pending'
-  const HeadingIcon =
-    request.status === 'confirmed'
-      ? CheckCircleOutlineOutlinedIcon
-      : request.action.kind === 'package_share_create'
-        ? ShareOutlinedIcon
-        : request.action.kind.includes('run')
-          ? PlayArrowOutlinedIcon
-          : LockOutlinedIcon
+    : !completionVisible
+      ? 'neutral'
+      : request.status === 'confirmed'
+        ? 'success'
+        : request.action.kind === 'run_expansion_resume'
+          ? 'waiting'
+          : 'pending'
   return (
     <article
       className={`${styles.card} ${styles[tone]}`}
@@ -148,23 +145,18 @@ export function StudioAgentActionRequestCard({
       data-request-id={request.id}
       data-request-status={request.status}
     >
-      <div className={styles.heading}>
-        <HeadingIcon fontSize="small" aria-hidden="true" />
-        <div className={styles.headingMain}>
-          <div className={styles.titleLine}>
-            <span className={styles.title}>{actionKindLabel(request)}</span>
-            <span className={`${styles.statusBadge} ${styles[tone]}`}>
-              {actionStatusLabel(request)}
-            </span>
-          </div>
-          <p className={styles.subtitle}>{actionStatusSubtitle(request)}</p>
-        </div>
-      </div>
+      <StudioAgentActionRequestHeading
+        request={request}
+        completionVisible={completionVisible}
+        statusView={statusView}
+        tone={tone}
+      />
       <StudioAgentActionRequestDetails
         request={request}
         homeWorkspaceId={homeWorkspaceId}
       />
       {preview &&
+        completionVisible &&
         (request.action.kind === 'run_expansion_resume' ||
           preview.awaitingResume) && (
           <StudioAgentRunItemsPreview

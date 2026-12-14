@@ -76,6 +76,23 @@ export function actionStatusSubtitle(request: StudioActionRequest): string {
   return '这条建议已过期，请让 Agent 根据最新内容重新提出。'
 }
 
+export function actionStatusPresentation(
+  request: StudioActionRequest,
+  authoritative: boolean,
+  readFailed: boolean
+): { label: string; subtitle: string } {
+  if (request.status === 'confirmed' && !authoritative) {
+    return {
+      label: readFailed ? '读取失败' : '正在核对',
+      subtitle: '尚未读取到权威完成状态；不会根据工具回执显示保存或操作成功。',
+    }
+  }
+  return {
+    label: actionStatusLabel(request),
+    subtitle: actionStatusSubtitle(request),
+  }
+}
+
 export function actionSummary(
   request: StudioActionRequest,
   sourceName: string,

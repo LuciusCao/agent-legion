@@ -18,13 +18,23 @@ import {
   makeStudioActionRequest,
 } from '../../../testing/studioAgentWorkspaceFixtures'
 import type { ToolCallView } from './studioChatMessages'
+import { actionToolName } from './studioAgentActionReceipt'
 import type { StudioActionRequest } from '../../../api/studioAgentWorkspace'
 
-function call(output: unknown): ToolCallView {
+function call(
+  output: unknown,
+  title?: string,
+  status = 'completed'
+): ToolCallView {
+  const kind = (output as { request?: { action?: { kind?: unknown } } } | null)
+    ?.request?.action?.kind
   return {
     toolCallId: 'call-1',
-    title: 'request_run_create',
-    status: 'completed',
+    title:
+      title ??
+      (typeof kind === 'string' ? actionToolName(kind) : undefined) ??
+      'request_run_create',
+    status,
     rawInput: null,
     outputText: typeof output === 'string' ? output : JSON.stringify(output),
   }
@@ -222,6 +232,73 @@ describe('studio agent action request model', () => {
       action as StudioActionRequest['action']
     )
     expect(actionRequestFromToolCall(call({ request }))).toBeNull()
+  })
+
+  it('rejects a valid receipt from the wrong tool identity', () => {
+    const request = makeRunCreateRequest()
+    expect(
+      actionRequestFromToolCall(call({ request }, 'request_package_share'))
+    ).toBeNull()
+  })
+
+  it.each(['failed', 'pending', 'in_progress'])(
+    'rejects a receipt from a %s tool call',
+    (status) => {
+      const request = makeRunCreateRequest()
+      expect(
+        actionRequestFromToolCall(call({ request }, undefined, status))
+      ).toBeNull()
+    }
+  )
+
+  it('rejects unknown record fields and unknown authoring payload fields', () => {
+    const request = makeRunCreateRequest() as unknown as Record<string, unknown>
+    request.unexpected = 'not-in-the-contract'
+    expect(actionRequestFromToolCall(call({ request }))).toBeNull()
+
+    const actions: StudioActionRequest['action'][] = [
+      {
+        kind: 'workflow_draft_save',
+        definition_yaml: 'key: flow',
+        expected_base_generation: 0,
+      },
+      {
+        kind: 'node_code_draft_save',
+        node_key: 'review',
+        code: '',
+        expected_draft_hash: null,
+      },
+      {
+        kind: 'node_prompt_save',
+        node_key: 'review',
+        prompt: 'new',
+        expected_base_generation: 0,
+      },
+      {
+        kind: 'skill_version_save',
+        skill_key: 'target/review',
+        files: [{ path: 'SKILL.md', content: '# Review' }],
+        new_tag: 'v2',
+        message: 'message',
+        expected_head: 'c'.repeat(40),
+      },
+      {
+        kind: 'shared_materials_save',
+        files: [{ path: 'map.json', content: '{}' }],
+        expected_snapshot_hash: 'd'.repeat(64),
+        expected_snapshot_generation: 0,
+      },
+    ]
+    for (const action of actions) {
+      const authoring = makeStudioActionRequest({}, action)
+      const toolCall = call({
+        request: {
+          ...authoring,
+          action: { ...action, unexpected: true },
+        },
+      })
+      expect(actionRequestFromToolCall(toolCall)).toBeNull()
+    }
   })
 
   it('derives planning from the server receipt rather than a timer', () => {

@@ -5,15 +5,14 @@ import {
   parseFirstJson,
   type ToolCallView,
 } from './studioChatMessages'
-import {
-  STUDIO_AUTHORING_KINDS,
-  validStudioAuthoringAction,
-} from './studioAgentAuthoringChanges'
+import { STUDIO_AUTHORING_KINDS } from './studioAgentAuthoringChanges'
+import { validActionReceipt } from './studioAgentActionReceipt'
 
 export {
   actionConfirmationLabel,
   actionKindLabel,
   actionStatusLabel,
+  actionStatusPresentation,
   actionStatusSubtitle,
 } from './studioAgentActionPresentation'
 
@@ -51,9 +50,7 @@ export function actionRequestFromToolCall(
   ) {
     return null
   }
-  if (STUDIO_AUTHORING_KINDS.has(kind) && !validStudioAuthoringAction(action)) {
-    return null
-  }
+  if (!validActionReceipt(call, parsed, action)) return null
   return parsed as unknown as StudioActionRequest
 }
 

@@ -10,12 +10,13 @@ vi.mock('./StudioAgentActionRequestCard', () => ({
 
 function actionToolCall(
   request = makeStudioActionRequest(),
-  title = 'request_package_share'
+  title = 'request_package_share',
+  status = 'completed'
 ): ToolCallView {
   return {
     toolCallId: 'call-action',
     title,
-    status: 'completed',
+    status,
     rawInput: { target_workspace_id: request.target_workspace_id },
     outputText: JSON.stringify({ request }),
   }
@@ -70,6 +71,38 @@ describe('StudioToolCallMessage action requests', () => {
       screen.queryByText(/payload_hash|expected_base_generation/)
     ).toBeNull()
   })
+
+  it.each([
+    ['failed', 'request_workflow_draft_save'],
+    ['completed', 'request_node_code_draft_save'],
+  ])(
+    'keeps %s or mismatched receipts on the generic tool card',
+    (status, title) => {
+      const request = makeStudioActionRequest(
+        {},
+        {
+          kind: 'workflow_draft_save',
+          definition_yaml: 'key: flow\nnodes: {}\nedges: []\n',
+          expected_base_generation: 0,
+        }
+      )
+      render(
+        <StudioToolCallMessage
+          toolCall={actionToolCall(request, title, status)}
+          draftAnchorId={null}
+          workflowDraft={null}
+          nodeDrafts={[]}
+          allowAuthoring
+          workspaceId="home"
+          sessionId="s1"
+          onApplyWorkflowDraft={vi.fn()}
+        />
+      )
+
+      expect(screen.getByText(title)).toBeInTheDocument()
+      expect(screen.queryByText('业务操作卡')).toBeNull()
+    }
+  )
 
   it('keeps the existing tool card for non-action calls', () => {
     render(

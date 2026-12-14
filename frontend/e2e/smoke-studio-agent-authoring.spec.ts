@@ -1,4 +1,10 @@
-import { expect, test, type Browser, type Page } from '@playwright/test'
+import {
+  expect,
+  test,
+  type Browser,
+  type Page,
+  type Request,
+} from '@playwright/test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { components } from '../src/generated/api'
@@ -152,6 +158,14 @@ async function confirm(
   const dialog = page.getByRole('dialog')
   await expect(dialog).toBeVisible()
   await expect(dialog).toContainText('Agent 不能代替你执行')
+  await page.keyboard.press('Tab')
+  expect(
+    await dialog.evaluate((node) => node.contains(document.activeElement))
+  ).toBe(true)
+  await page.keyboard.press('Shift+Tab')
+  expect(
+    await dialog.evaluate((node) => node.contains(document.activeElement))
+  ).toBe(true)
   await expect(dialog).not.toContainText(
     /payload_hash|expected_base|confirmation_key|effective_role/
   )
@@ -161,6 +175,19 @@ async function confirm(
     requestId
   )
   expect(confirmationKey).toBeTruthy()
+  let confirmPosts = 0
+  const countConfirmPosts = (candidate: Request) => {
+    if (
+      candidate
+        .url()
+        .endsWith(`/api/studio-agent/action-requests/${requestId}/confirm`) &&
+      candidate.method() === 'POST'
+    ) {
+      confirmPosts += 1
+    }
+  }
+  page.on('request', countConfirmPosts)
+  const confirmButton = dialog.getByRole('button', { name: label, exact: true })
   const [response] = await Promise.all([
     page.waitForResponse(
       (candidate) =>
@@ -169,8 +196,12 @@ async function confirm(
           .endsWith(`/api/studio-agent/action-requests/${requestId}/confirm`) &&
         candidate.request().method() === 'POST'
     ),
-    dialog.getByRole('button', { name: label, exact: true }).click(),
+    key === 'workflow'
+      ? confirmButton.dblclick({ delay: 20 })
+      : confirmButton.click(),
   ])
+  page.off('request', countConfirmPosts)
+  expect(confirmPosts).toBe(1)
   if (!response.ok()) {
     throw new Error(
       `${key} confirm failed (${response.status()}): ${await response.text()}`
@@ -266,7 +297,7 @@ function writeEvidenceNotes() {
   mkdirSync(directory, { recursive: true })
   writeFileSync(
     `${directory}/NOTES.md`,
-    `# #1636 五类定向创作 UI\n\n状态：已验证（真实 backend/frontend/PostgreSQL、真实 scoped token、fake ACP 回执、真实 Git/共享文件写入）。\n\n- 00：五类建议与独立 409 建议在同一真实会话中逐项呈现，没有整组写入入口。\n- 01：390px Workflow 真实 diff、44px 操作区与 elementFromPoint 命中。\n- 02：长代码行在 390px 下换行、无页面横向溢出，查看/返回焦点恢复。\n- 03：editor 降为 viewer 后可查看但不能保存；04：撤权后读取与写入均失败关闭。\n- 05–09：Workflow、代码、Prompt、Skill、共享材料的统一确认；Skill latest 与共享删除风险可见。\n- 10：409 后旧建议禁用并展示最新权威内容；11：取消后无新增效果。\n- 12：五类真实保存结果；草稿/本地版本与发布保持分离。\n\n桌面 1440×900、移动 390×844，deviceScaleFactor=2。本会话另有新对话往返与确认幂等回放检查。\n`,
+    `# #1636 五类定向创作 UI\n\n状态：已验证（真实 backend/frontend/PostgreSQL、真实 scoped token、fake ACP 回执、真实 Git/共享文件写入）。\n\n- 00：五类建议与独立 409 建议在同一真实会话中逐项呈现，没有整组写入入口。\n- 01：390px Workflow 真实 diff、44px 操作区与 elementFromPoint 命中。\n- 02：长代码行在 390px 下换行、无页面横向溢出，查看/返回焦点恢复。\n- 03：editor 降为 viewer 后可查看但不能保存；04：撤权后读取与写入均失败关闭。\n- 05–09：Workflow、代码、Prompt、Skill、共享材料的统一确认；Skill latest 与共享删除风险可见。\n- 10：409 后旧建议禁用并展示最新权威内容；11：取消后无新增效果。\n- 05b：Workflow 在 Chromium 中真实 dblclick 后完成，confirm POST 恰好一次；所有确认框均执行 Tab/Shift+Tab 圈定。\n- 12：五类真实保存结果；草稿/本地版本与发布保持分离。\n\n桌面 1440×900、移动 390×844，deviceScaleFactor=2。本会话另有新对话往返与确认幂等回放检查。\n`,
     { encoding: 'utf8', flag: 'wx' }
   )
   writeFileSync(
@@ -390,6 +421,13 @@ test('五类定向创作通过真实消息流、查看变更与统一确认', as
     await page.keyboard.press('Escape')
     await expect(dialog).toBeHidden()
     await confirm(page, key, label)
+    if (key === 'workflow') {
+      await capture(
+        page,
+        '05b-workflow-double-click-result',
+        `[data-request-id="${authoring!.requests.workflow}"]`
+      )
+    }
   }
   await verifySavedResources(page)
   await capture(page, '12-five-save-results', '[aria-label="对话消息"]')
