@@ -105,30 +105,6 @@ exemptions:
   remove_when: issues/open/github.com/LuciusCao/agent-legion/issues/998
   ceiling: 220
 - check: architecture.file_budget
-  path: server/app/agent_runtime/velites.py
-  reason: '#476 wires the velites static tool-catalog mirror (the `velites tools list --json`
-    reflection pinned by the cross-binary contract test) into the adapter declaration — one
-    dataclass field. The mirror itself lives in tool_catalog.py; this file only carries the
-    reference. Remove together with the mirror if velites ever self-describes over the wire
-    instead of via static declaration. Re-anchored from #1001 (closed) to #1467: the overage above
-    is the shipped feature itself and the removal condition above stands; #1467 owns runtime
-    tool discovery, which satisfies that removal condition.'
-  owner: workspace-executor
-  remove_when: issues/open/github.com/LuciusCao/agent-legion/issues/1467
-  ceiling: 16
-- check: architecture.file_budget
-  path: server/app/agent_runtime/tool_catalog.py
-  reason: '#518 adds the json tool''s entry to the velites static mirror — the file is the declared
-    mirror of `velites tools list --json`, pinned equal by the cross-binary contract test; its
-    size is the catalog''s size plus the pi triple. The entry must live here in full (description/parameters
-    verbatim) or the parity test fails by design. Remove if the mirror is replaced by runtime
-    probing. Re-anchored from #1001 (closed) to #1467: the overage above is the shipped feature
-    itself and the removal condition above stands; #1467 owns runtime tool discovery, which
-    satisfies that removal condition.'
-  owner: workspace-executor
-  remove_when: issues/open/github.com/LuciusCao/agent-legion/issues/1467
-  ceiling: 192
-- check: architecture.file_budget
   path: worker/execution/execution_lane.py
   reason: '#647 PR #648 复审加固（codex round 2 + subagent 双审）：退休交接 re-check（_retire_if_idle，防 idle
     超时窗口提交的任务永久滞留）、spawn 判定与插入合并为临界区原子裁决（_spawn/_spawn_locked，防并发突破 max_workers）、take→finish
