@@ -154,6 +154,7 @@ export function StudioAgentActionRequestCard({
       <StudioAgentActionRequestDetails
         request={request}
         homeWorkspaceId={homeWorkspaceId}
+        completionVisible={completionVisible}
       />
       {preview &&
         completionVisible &&
