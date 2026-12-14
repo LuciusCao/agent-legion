@@ -26,7 +26,7 @@ export function agentChatAccessState(
     disabledReason: locked
       ? (props.inputLockReason ?? '当前操作完成后即可发送')
       : mode === 'viewer'
-        ? '当前 effective_role=viewer，仅可读取会话'
+        ? '当前仅可查看会话'
         : !chat.session
           ? props.noSessionReason
           : chat.closed

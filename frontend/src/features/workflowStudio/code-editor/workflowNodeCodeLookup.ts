@@ -10,3 +10,8 @@ type NodeCodeTemplateResponse =
 export function fetchNodeCodeTemplate(): Promise<NodeCodeTemplateResponse> {
   return api('/api/workflow-node-code-template')
 }
+
+export function nodeCodeUrl(workspaceId: string, nodeKey: string): string {
+  // Workspace id 即 workflow key；旧 workflows/{key} 路径段已退役。
+  return `/api/workspaces/${encodeURIComponent(workspaceId)}/nodes/${encodeURIComponent(nodeKey)}/code`
+}

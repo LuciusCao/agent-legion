@@ -8,6 +8,7 @@ import {
 } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkflowDraftCard } from './WorkflowDraftCard'
+import { useAgentPublishNoticeStore } from '../shared/agentPublishNoticeStore'
 import { compareWorkflowDraft } from '../../../api/workflowDraftCompare'
 import {
   makeStudioView,
@@ -84,6 +85,10 @@ function compareResponseWithNodeChange() {
 describe('WorkflowDraftCard 发布入口（#667 B1）', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    useAgentPublishNoticeStore.setState({
+      pendingRequestId: null,
+      reviewRequestId: null,
+    })
   })
 
   it('无 Studio Provider 时不渲染发布按钮（测试直渲染降级）', () => {
@@ -104,6 +109,20 @@ describe('WorkflowDraftCard 发布入口（#667 B1）', () => {
     expect(publish).toBeEnabled()
     fireEvent.click(publish)
     expect(studio.requestPublish).toHaveBeenCalledTimes(1)
+  })
+
+  it('pending Agent 发布从对话卡进入审阅，不另走人工发布', () => {
+    useAgentPublishNoticeStore.setState({
+      pendingRequestId: 'req-1',
+      reviewRequestId: null,
+    })
+    const studio = makeStudio()
+    renderCard(studio)
+
+    fireEvent.click(screen.getByRole('button', { name: '发布 Agent 建议' }))
+
+    expect(useAgentPublishNoticeStore.getState().reviewRequestId).toBe('req-1')
+    expect(studio.requestPublish).not.toHaveBeenCalled()
   })
 
   it('createsRevision 为 false 时文案为「保存运行配置」（对齐命令条）', () => {
@@ -157,10 +176,10 @@ describe('WorkflowDraftCard 发布入口（#667 B1）', () => {
     ).not.toBeInTheDocument()
   })
 
-  // #1143（方案 B）：hash 身份核对——修复「应用到编辑器后画布规范化重排
+  // #1143（方案 B）：hash 身份核对——修复「保存 Workflow 草稿后画布规范化重排
   // 导致的字节不同」误报；hash 缺失时降级回字符串全等的既有行为。
   describe('草稿卡一致性 hash 身份核对（#1143）', () => {
-    // 复现流：agent 保存草稿（hash H）→ 用户「应用到编辑器」→ 画布按自身
+    // 复现流：agent 保存草稿（hash H）→ 用户「保存 Workflow 草稿」→ 画布按自身
     // 序列化规范重写 YAML（字节不同、语义相同、hash 相同）→ 不再误报。
     it('hash 相同：编辑器重排后的 YAML 字节不同也不提示', () => {
       const studio = makeStudio({
@@ -452,7 +471,7 @@ describe('WorkflowDraftCard diff 变更节点定位（#667 B2）', () => {
   })
 
   it('变更节点不在当前画布时不可定位：不选中、不关闭 dialog 并提示', async () => {
-    // 草稿未「应用到编辑器」（或新增节点）时节点不在 studio.nodes 中：
+    // 草稿未「保存 Workflow 草稿」（或新增节点）时节点不在 studio.nodes 中：
     // 选中会被 useStudioNodeSelection 立即清掉，必须提前拦住并说明。
     const studio = makeStudio({ nodes: [] })
     renderCard(studio)

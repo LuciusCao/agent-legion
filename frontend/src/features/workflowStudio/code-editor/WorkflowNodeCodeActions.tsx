@@ -1,11 +1,15 @@
 import { Button } from '@mui/material'
+import { DestructiveActionConfirmation } from '../../../components/DestructiveActionConfirmation'
+import { NodeCodePublishControl } from './NodeCodePublishControl'
 import styles from './WorkflowNodeCodeSection.module.css'
 
 // Action row for the node code card: fork (builtin) or edit/publish/reset
 // (custom), plus「从模板新建」(no custom draft yet) and the version-history
-// toggle. A pathless node with a draft gets a plain 编辑 entry. The reset to
-// builtin is a two-step inline confirm.
+// toggle. A pathless node with a draft gets a plain 编辑 entry. Publishing and
+// reset use the shared confirmation dialogs.
 export function WorkflowNodeCodeActions(props: {
+  nodeKey: string
+  draftCode?: string | null
   isCustom: boolean
   hasBuiltin: boolean
   hasDraft: boolean
@@ -17,11 +21,11 @@ export function WorkflowNodeCodeActions(props: {
   confirmingReset: boolean
   onEdit: () => void
   onCreateFromTemplate: () => void
-  onPublish: () => void
+  onPublish: () => Promise<void>
   onToggleVersions: () => void
   onRequestReset: () => void
   onCancelReset: () => void
-  onConfirmReset: () => void
+  onConfirmReset: () => Promise<void>
 }) {
   return (
     <div className={styles.actions}>
@@ -46,20 +50,14 @@ export function WorkflowNodeCodeActions(props: {
         </Button>
       )}
       {props.hasDraft && (
-        <span
-          title={
-            props.publishDisabled ? props.publishDisabledReason : undefined
-          }
-        >
-          <Button
-            variant="outlined"
-            size="small"
-            onClick={props.onPublish}
-            disabled={props.busy || props.publishDisabled}
-          >
-            发布
-          </Button>
-        </span>
+        <NodeCodePublishControl
+          nodeKey={props.nodeKey}
+          codePreview={props.draftCode}
+          busy={props.busy}
+          disabled={props.publishDisabled}
+          disabledReason={props.publishDisabledReason}
+          onPublish={props.onPublish}
+        />
       )}
       <Button
         variant="text"
@@ -69,38 +67,27 @@ export function WorkflowNodeCodeActions(props: {
       >
         版本历史
       </Button>
-      {props.isCustom &&
-        (props.confirmingReset ? (
-          <>
-            <Button
-              variant="outlined"
-              size="small"
-              color="error"
-              onClick={props.onConfirmReset}
-              disabled={props.busy}
-            >
-              确认回落内置
-            </Button>
-            <Button
-              variant="text"
-              size="small"
-              onClick={props.onCancelReset}
-              disabled={props.busy}
-            >
-              取消
-            </Button>
-          </>
-        ) : (
-          <Button
-            variant="text"
-            size="small"
-            color="error"
-            onClick={props.onRequestReset}
-            disabled={props.busy}
-          >
-            回落内置
-          </Button>
-        ))}
+      {props.isCustom && (
+        <Button
+          variant="text"
+          size="small"
+          color="error"
+          onClick={props.onRequestReset}
+          disabled={props.busy}
+        >
+          回落内置
+        </Button>
+      )}
+      <DestructiveActionConfirmation
+        open={props.confirmingReset}
+        title="恢复内置节点代码"
+        description={`将停用「${props.nodeKey}」的当前自定义实现并恢复内置实现；未发布草稿会被丢弃，历史版本保留。`}
+        acknowledgement="我确认丢弃当前未发布代码，并恢复内置实现。"
+        confirmLabel="回落内置"
+        busy={props.busy}
+        onClose={props.onCancelReset}
+        onConfirm={props.onConfirmReset}
+      />
     </div>
   )
 }

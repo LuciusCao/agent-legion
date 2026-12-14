@@ -32,7 +32,7 @@ export function StudioToolCallMessage({
   const actionRequest = actionRequestFromToolCall(toolCall)
   return (
     <div className={styles.toolCallGroup}>
-      <StudioChatToolCallCard call={toolCall} />
+      {!actionRequest && <StudioChatToolCallCard call={toolCall} />}
       {actionRequest && (
         <StudioAgentActionRequestCard
           key={actionRequest.id}

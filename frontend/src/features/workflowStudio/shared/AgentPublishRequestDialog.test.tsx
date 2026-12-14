@@ -137,6 +137,7 @@ describe('AgentPublishRequestDialog', () => {
     useAgentPublishNoticeStore.setState({
       resolvedNotice: null,
       pendingRequestId: null,
+      reviewRequestId: 'req-1',
       lastResolvedRequestId: null,
     })
     mocks.fetchPendingPublishRequest.mockResolvedValue(null)
@@ -149,17 +150,33 @@ describe('AgentPublishRequestDialog', () => {
       expect(mocks.fetchPendingPublishRequest).toHaveBeenCalled()
     )
     expect(
-      screen.queryByRole('dialog', { name: '发布 workflow revision' })
+      screen.queryByRole('dialog', { name: '发布 Workflow 新版本' })
     ).toBeNull()
   })
 
-  it('opens the shared publish review dialog when a request is pending', async () => {
+  it('does not open a newly arrived request without the conversation action', async () => {
+    useAgentPublishNoticeStore.setState({
+      pendingRequestId: null,
+      reviewRequestId: null,
+    })
+    mocks.fetchPendingPublishRequest.mockResolvedValue(pendingRecord())
+    renderDialog()
+
+    await waitFor(() =>
+      expect(useAgentPublishNoticeStore.getState().pendingRequestId).toBe(
+        'req-1'
+      )
+    )
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('opens the shared publish review dialog after the request is selected', async () => {
     mocks.fetchPendingPublishRequest.mockResolvedValue(pendingRecord())
     renderDialog()
 
     await waitFor(() =>
       expect(
-        screen.getByRole('dialog', { name: '发布 workflow revision' })
+        screen.getByRole('dialog', { name: '发布 Workflow 新版本' })
       ).toBeInTheDocument()
     )
   })
@@ -188,7 +205,7 @@ describe('AgentPublishRequestDialog', () => {
     renderDialog({ compareSummary: null, dirty: false, canSubmit: false })
 
     const confirmButton = await screen.findByRole('button', {
-      name: '确认发布',
+      name: '发布新版本',
     })
     expect(confirmButton).toBeEnabled()
     await userEvent.click(confirmButton)
@@ -222,7 +239,7 @@ describe('AgentPublishRequestDialog', () => {
     renderDialog({ compareSummary: null, dirty: false, canSubmit: false })
 
     await userEvent.click(
-      await screen.findByRole('button', { name: '确认发布' })
+      await screen.findByRole('button', { name: '发布新版本' })
     )
 
     await waitFor(() =>
@@ -276,7 +293,7 @@ describe('AgentPublishRequestDialog', () => {
     expect(advisories).toHaveTextContent('group/legacy')
     expect(advisories).toHaveTextContent('existence-only')
     expect(
-      await screen.findByRole('button', { name: '确认发布' })
+      await screen.findByRole('button', { name: '发布新版本' })
     ).toBeEnabled()
   })
 
@@ -286,7 +303,7 @@ describe('AgentPublishRequestDialog', () => {
 
     await waitFor(() =>
       expect(
-        screen.getByRole('dialog', { name: '发布 workflow revision' })
+        screen.getByRole('dialog', { name: '发布 Workflow 新版本' })
       ).toBeInTheDocument()
     )
     expect(screen.queryByTestId('publish-advisories')).toBeNull()
@@ -300,7 +317,7 @@ describe('AgentPublishRequestDialog', () => {
       expect(mocks.fetchPendingPublishRequest).toHaveBeenCalled()
     )
     expect(
-      screen.queryByRole('dialog', { name: '发布 workflow revision' })
+      screen.queryByRole('dialog', { name: '发布 Workflow 新版本' })
     ).toBeNull()
   })
 
@@ -320,7 +337,7 @@ describe('AgentPublishRequestDialog', () => {
     renderDialog()
 
     await userEvent.click(
-      await screen.findByRole('button', { name: '确认发布' })
+      await screen.findByRole('button', { name: '发布新版本' })
     )
 
     await waitFor(() =>
@@ -364,7 +381,7 @@ describe('AgentPublishRequestDialog', () => {
     renderDialog()
 
     await userEvent.click(
-      await screen.findByRole('button', { name: '确认发布' })
+      await screen.findByRole('button', { name: '发布新版本' })
     )
 
     // PUT 在途：read-draft 尚未发出（完成序，不是先发优势）。
@@ -405,7 +422,7 @@ describe('AgentPublishRequestDialog', () => {
     renderDialog()
 
     await userEvent.click(
-      await screen.findByRole('button', { name: '确认发布' })
+      await screen.findByRole('button', { name: '发布新版本' })
     )
 
     await waitFor(() =>
@@ -432,7 +449,7 @@ describe('AgentPublishRequestDialog', () => {
     renderDialog({ draftSave: { status: 'error', savedAt: null } })
 
     await userEvent.click(
-      await screen.findByRole('button', { name: '确认发布' })
+      await screen.findByRole('button', { name: '发布新版本' })
     )
 
     await waitFor(() =>
@@ -460,7 +477,7 @@ describe('AgentPublishRequestDialog', () => {
     renderDialog({ draftSave: { status: 'saved', savedAt: null } })
 
     await userEvent.click(
-      await screen.findByRole('button', { name: '确认发布' })
+      await screen.findByRole('button', { name: '发布新版本' })
     )
 
     await waitFor(() =>
@@ -488,7 +505,7 @@ describe('AgentPublishRequestDialog', () => {
     renderDialog()
 
     await userEvent.click(
-      await screen.findByRole('button', { name: '确认发布' })
+      await screen.findByRole('button', { name: '发布新版本' })
     )
 
     await waitFor(() =>
@@ -511,10 +528,10 @@ describe('AgentPublishRequestDialog', () => {
     renderDialog()
 
     const confirmButton = await screen.findByRole('button', {
-      name: '确认发布',
+      name: '发布中…',
     })
     expect(
-      screen.getByRole('dialog', { name: '发布 workflow revision' })
+      screen.getByRole('dialog', { name: '发布 Workflow 新版本' })
     ).toBeInTheDocument()
     // confirming 状态下按钮禁用（发布进行中，不可重复触发）。
     await waitFor(() => expect(confirmButton).toBeDisabled())
@@ -542,7 +559,7 @@ describe('AgentPublishRequestDialog', () => {
     renderDialog()
 
     await userEvent.click(
-      await screen.findByRole('button', { name: '确认发布' })
+      await screen.findByRole('button', { name: '发布新版本' })
     )
 
     await waitFor(() =>
@@ -571,7 +588,7 @@ describe('AgentPublishRequestDialog', () => {
     renderDialog({ definitionYaml: 'key: canvas\n' })
 
     await userEvent.click(
-      await screen.findByRole('button', { name: '确认发布' })
+      await screen.findByRole('button', { name: '发布新版本' })
     )
 
     await waitFor(() =>
@@ -616,7 +633,7 @@ describe('AgentPublishRequestDialog', () => {
     })
 
     const confirmButton = await screen.findByRole('button', {
-      name: '确认保存',
+      name: '保存并生效',
     })
     expect(
       screen.getByRole('dialog', { name: '保存节点运行配置' })
@@ -669,12 +686,11 @@ describe('AgentPublishRequestDialog', () => {
       await screen.findByRole('button', { name: '返回编辑' })
     )
 
-    const confirmButton = screen.getByRole('button', { name: '确认发布' })
+    const confirmButton = screen.getByRole('button', { name: '发布中…' })
     await waitFor(() => expect(confirmButton).toBeDisabled())
-    // cancel 落地后按钮恢复可用。
     await act(async () => {
       releaseCancel?.()
     })
-    await waitFor(() => expect(confirmButton).toBeEnabled())
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 })

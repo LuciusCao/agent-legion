@@ -10,31 +10,17 @@ import { WorkflowNodeCodePreview } from './WorkflowNodeCodePreview'
 import { WorkflowNodeCodeVersions } from './WorkflowNodeCodeVersions'
 import inspectorStyles from '../inspector/WorkflowNodeInspector.module.css'
 import styles from './WorkflowNodeCodeSection.module.css'
-import { fetchNodeCodeTemplate } from './workflowNodeCodeLookup'
+import {
+  isConflictError,
+  NO_DRAFT_HASH_HINT,
+  nodeCodeErrorMessage,
+  nodeCodePublishErrorMessage,
+} from './nodeCodeErrors'
+import { fetchNodeCodeTemplate, nodeCodeUrl } from './workflowNodeCodeLookup'
 import { useWorkflowNodeCodeLoader } from './workflowNodeCodeLoader'
 
 type NodeCodeVersionResponse =
   components['schemas']['WorkflowNodeCodeVersionResponse']
-
-// #749：发布 CAS（expected_hash）被服务端拒绝的专用文案——草稿在加载后被
-// 其他会话/编辑器覆盖。与聊天草稿卡的 409 文案同一交互模式：内联提示 +
-// 引导重新加载，不发明新 UI。
-const DRAFT_OVERRIDDEN_HINT =
-  '草稿已被其他会话或编辑器更新，请重新加载后再保存发布'
-
-// #749：详情 GET 不带草稿 hash 的兜底提示（版本偏斜：旧后端不回
-// draft_code_hash）——对齐 EntityDraftPublishButton 的 null-hash 立场：
-// 无 CAS 令牌的发布会退回无核对语义，静默发出可能已被覆盖的旧草稿。
-const NO_DRAFT_HASH_HINT =
-  '草稿缺少可核对的版本标识（后端版本偏斜），请升级后端再发布'
-
-const statusOf = (err: unknown) => (err as { status?: number } | null)?.status
-
-function codeUrl(workspaceId: string, nodeKey: string) {
-  // workflows/{key} 路径段已退役（#211 M3 删除旧别名）：key 与 workspace
-  // id 自 schema v62 起恒等，节点代码路由只挂 workspace 下。
-  return `/api/workspaces/${encodeURIComponent(workspaceId)}/nodes/${encodeURIComponent(nodeKey)}/code`
-}
 
 export function WorkflowNodeCodeSection(props: {
   node: WorkflowNodeRecord
@@ -52,33 +38,18 @@ export function WorkflowNodeCodeSection(props: {
   const [versionsToken, setVersionsToken] = useState(0)
   const [confirmingReset, setConfirmingReset] = useState(false)
 
-  const url = workspaceId ? codeUrl(workspaceId, props.node.key) : null
+  const url = workspaceId ? nodeCodeUrl(workspaceId, props.node.key) : null
   const { loadState, data, setData, error, setError, reload } =
     useWorkflowNodeCodeLoader(url, codeBound)
 
   if (!url || !codeBound) return null
 
   const toast = useUiStore.getState().showToast
-  // #749：错误展示区分 CAS 拒绝（409）——保存→发布之间草稿被其他会话/
-  // 编辑器覆盖，正是 expected_hash 要抓的竞态；专用文案引导重新加载。
-  const errorFor = (err: unknown) =>
-    statusOf(err) === 409
-      ? DRAFT_OVERRIDDEN_HINT
-      : err instanceof Error
-        ? err.message
-        : '操作失败'
-  // #749 修：404 分支只挂发布路径——无草稿可发（刚在别处发布过），与
-  // 聊天草稿卡同款可行动文案（EntityDraftPublishButton）；保存/回滚的
-  // 404（版本不存在）仍直显后端 detail。
-  // （start node 拒绝同样走 404 且同样命中发布路径——publish_node_code
-  // 也先跑 _reject_start_node——该形态下此文案不精确，但发布仍被拦；
-  // 低概率路径，不为它拆分支，对齐 EntityDraftPublishButton 的明文承认。）
-  const publishErrorFor = (err: unknown) =>
-    statusOf(err) === 404 ? '没有待发布的草稿（可能刚已发布过）' : errorFor(err)
   const run = async (
     action: () => Promise<unknown>,
     success: string,
-    errorForFn: (err: unknown) => string = errorFor
+    errorForFn: (err: unknown) => string = nodeCodeErrorMessage,
+    reloadOnConflict = false
   ) => {
     setBusy(true)
     setError('')
@@ -91,6 +62,7 @@ export function WorkflowNodeCodeSection(props: {
       reload()
     } catch (err) {
       setError(errorForFn(err))
+      if (reloadOnConflict && isConflictError(err)) reload()
     } finally {
       setBusy(false)
     }
@@ -141,7 +113,8 @@ export function WorkflowNodeCodeSection(props: {
           body: JSON.stringify({ expected_hash: data?.draft_code_hash }),
         }),
       '已发布，新执行立即生效',
-      publishErrorFor
+      nodeCodePublishErrorMessage,
+      true
     )
   const rollback = (version: number) =>
     run(
@@ -188,10 +161,11 @@ export function WorkflowNodeCodeSection(props: {
             <WorkflowNodeCodeEditor
               // An unpublished draft wins over the effective code, so
               // re-editing never clobbers it blindly.
+              nodeKey={props.node.key}
               initialCode={data.draft_code ?? data.code}
               busy={busy}
               maxCodeBytes={data.max_code_bytes}
-              onSave={(code, note) => void saveDraft(code, note)}
+              onSave={(code, note) => saveDraft(code, note)}
               onCancel={() => setEditing(false)}
             />
           ) : (
@@ -204,6 +178,8 @@ export function WorkflowNodeCodeSection(props: {
           )}
           {writable && !editing && (
             <WorkflowNodeCodeActions
+              nodeKey={props.node.key}
+              draftCode={data.draft_code}
               isCustom={isCustom}
               hasBuiltin={data?.origin === 'builtin'}
               hasDraft={data.has_draft}
@@ -216,11 +192,14 @@ export function WorkflowNodeCodeSection(props: {
               confirmingReset={confirmingReset}
               onEdit={() => setEditing(true)}
               onCreateFromTemplate={() => void createFromTemplate()}
-              onPublish={() => void publish()}
+              onPublish={publish}
               onToggleVersions={() => setShowVersions((value) => !value)}
               onRequestReset={() => setConfirmingReset(true)}
               onCancelReset={() => setConfirmingReset(false)}
-              onConfirmReset={() => void resetToBuiltin()}
+              onConfirmReset={async () => {
+                await resetToBuiltin()
+                setConfirmingReset(false)
+              }}
             />
           )}
           {showVersions && (

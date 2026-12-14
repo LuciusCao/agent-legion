@@ -204,7 +204,7 @@ describe('WorkflowStudioPage', () => {
     renderPage()
 
     expect(screen.getByText('chat panel stub')).toBeInTheDocument()
-    expect(screen.getByText('member · 无 Home authoring')).toBeInTheDocument()
+    expect(screen.getByText('成员 · 按 Workspace 权限操作')).toBeInTheDocument()
     expect(screen.queryByTestId('route-navigate')).not.toBeInTheDocument()
   })
 
@@ -366,18 +366,32 @@ describe('WorkflowStudioPage', () => {
 
     expect(within(identityIsland()).getByText(/未发布变更/)).toBeInTheDocument()
 
-    // #770 顶栏减法：重置不再外露按钮，收进版本菜单；轮 6 H5 的
-    // window.confirm 确认保留（jsdom 未实现 confirm，桩成通过）。
+    // #770 顶栏减法：重置收进版本菜单，破坏性确认使用共享 Dialog。
     expect(
       within(identityIsland()).queryByRole('button', { name: '重置' })
     ).toBeNull()
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
     await user.click(
       within(identityIsland()).getByRole('button', { name: /版本 v1/ })
     )
     await user.click(screen.getByRole('menuitem', { name: '重置为已发布版本' }))
-    expect(confirmSpy).toHaveBeenCalledOnce()
-    confirmSpy.mockRestore()
+    const resetDialog = await screen.findByRole('dialog', {
+      name: '重置未发布草稿',
+    })
+    await user.click(
+      within(resetDialog).getByRole('checkbox', {
+        name: '我确认丢弃当前未发布修改，并恢复已发布内容。',
+      })
+    )
+    const resetButton = within(resetDialog).getByRole('button', {
+      name: '重置草稿',
+    })
+    await waitFor(() => expect(resetButton).toBeEnabled())
+    await user.click(resetButton)
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: '重置未发布草稿' })
+      ).toBeNull()
+    )
 
     // 干净态：状态 chip 消失。
     await waitFor(() =>
@@ -408,10 +422,8 @@ describe('WorkflowStudioPage', () => {
     await waitFor(() => expect(publishButton).not.toBeDisabled())
     await user.click(publishButton)
 
-    expect(
-      await screen.findByText('发布 workflow revision')
-    ).toBeInTheDocument()
-    expect(screen.getByText('确认发布')).toBeInTheDocument()
+    expect(await screen.findByText('发布 Workflow 新版本')).toBeInTheDocument()
+    expect(screen.getByText('发布新版本')).toBeInTheDocument()
   })
 
   it('publishes after confirming the review dialog', async () => {
@@ -430,20 +442,20 @@ describe('WorkflowStudioPage', () => {
     })
     await waitFor(() => expect(publishButton).not.toBeDisabled())
     await user.click(publishButton)
-    await screen.findByText('发布 workflow revision')
+    await screen.findByText('发布 Workflow 新版本')
 
     // CI 慢机加固：确认按钮等 enabled 再点（dialog 进场过渡期间 userEvent
     // 的点击可能被吞）；对话框退场证明 onConfirm 已起跑；toast 直读
     // uiStore（DOM toast 3s 自动消失，慢机上 DOM 轮询会错过窗口）。
     const confirmButton = await screen.findByRole('button', {
-      name: '确认发布',
+      name: '发布新版本',
     })
     await waitFor(() => expect(confirmButton).toBeEnabled())
     await user.click(confirmButton)
     await waitFor(
       () =>
         expect(
-          screen.queryByRole('dialog', { name: /发布 workflow revision/ })
+          screen.queryByRole('dialog', { name: /发布 Workflow 新版本/ })
         ).toBeNull(),
       { timeout: 10000 }
     )

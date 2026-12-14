@@ -5,18 +5,17 @@ import { useStudioStateOptional } from '../shared/studioStateContext'
 import { useAgentPublishNoticeStore } from '../shared/agentPublishNoticeStore'
 import { StudioDraftCardHeader } from './StudioDraftCardHeader'
 import { useWorkflowDraftDiffDialog } from './WorkflowDraftDiffDialog'
-import {
-  WorkflowDraftPublishButton,
-  WorkflowDraftStaleHint,
-} from './WorkflowDraftPublishAction'
+import { WorkflowDraftStaleHint } from './WorkflowDraftPublishAction'
+import { WorkflowDraftPublishButton } from './WorkflowDraftPublishButton'
+import { WorkflowDraftSaveButton } from './WorkflowDraftSaveButton'
 import type { DraftChannels } from './draftChannelSplit'
 import type { WorkflowDraftView } from './studioChatMessages'
 import styles from './StudioChatPanel.module.css'
 import splitStyles from './draftChannelSplit.module.css'
 
 /* M65 拆卡（用户确认原型）：「Workflow 草稿」卡的结构形态——只承载结构变更：
- * 查看 diff / 应用到编辑器（结构切片进编辑器草稿，保留当前 runtime 切片，
- * 即 M48「存为草稿」与「应用到编辑器」合并后的单一主按钮）/ 发布新版本。
+ * 查看 diff / 保存 Workflow 草稿（结构切片进编辑器草稿，保留当前 runtime
+ * 切片）/ 发布新版本；保存与发布分别确认。
  * 发布请求挂起时顶部给引导条：复核框只含结构、运行配置卡无需先处理
  * （两卡操作对象不相交，发布不等待 runtime 卡）。 */
 export function WorkflowStructureCard(props: {
@@ -59,8 +58,9 @@ export function WorkflowStructureCard(props: {
         <div className={splitStyles.pendingBanner} role="note">
           <CampaignOutlinedIcon />
           <div>
-            <b>Agent 已请求发布本次结构变更。</b>
-            复核在发布复核框中进行，只包含结构变更；上方「运行配置变更」卡无需先处理——发布只发结构，运行配置可随时独立应用。
+            <b>Agent 已准备好本次结构变更。</b>
+            点击下方「发布 Agent
+            建议」核对并发布；上方「运行配置变更」卡无需先处理，运行配置可独立保存生效。
           </div>
         </div>
       )}
@@ -84,7 +84,7 @@ export function WorkflowStructureCard(props: {
         )}
       </div>
       <div className={splitStyles.hint}>
-        应用到编辑器后随顶栏「发布」生成新版本生效；不影响当前生效的运行配置。
+        保存草稿只更新未发布内容；点击「发布」后才生成新版本，不影响当前生效的运行配置。
       </div>
       <div className={`${styles.draftActions} ${splitStyles.actions}`}>
         <button
@@ -94,18 +94,14 @@ export function WorkflowStructureCard(props: {
         >
           查看 diff
         </button>
-        <button
-          type="button"
-          className={`${styles.draftButton} ${styles.draftPrimary}`}
-          onClick={() =>
-            studio &&
-            props.onApply(
-              combineYamlStructureRuntime(props.draft.yaml, studio.draftYaml)
-            )
-          }
-        >
-          应用到编辑器
-        </button>
+        <WorkflowDraftSaveButton
+          onApply={() => {
+            if (studio)
+              props.onApply(
+                combineYamlStructureRuntime(props.draft.yaml, studio.draftYaml)
+              )
+          }}
+        />
         <WorkflowDraftPublishButton />
       </div>
       <WorkflowDraftStaleHint

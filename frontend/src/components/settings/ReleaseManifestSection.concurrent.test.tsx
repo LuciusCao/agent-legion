@@ -63,6 +63,11 @@ function renderSection() {
   )
 }
 
+function saveManifest() {
+  fireEvent.click(screen.getByRole('button', { name: '保存发布清单' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存清单' }))
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   mockAccess.mockReturnValue({
@@ -100,14 +105,17 @@ describe('ReleaseManifestSection concurrency', () => {
     renderSection()
     await screen.findByTestId('release-manifest-artifact-a.json')
     fireEvent.click(screen.getByRole('button', { name: '清空' }))
-    fireEvent.click(screen.getByRole('button', { name: '保存发布清单' }))
+    saveManifest()
 
-    const dialog = await screen.findByRole('dialog')
+    const dialog = await screen.findByRole('dialog', {
+      name: '发布清单已被其他修改更新',
+    })
     expect(dialog).toHaveTextContent('发布清单已被其他修改更新')
-    expect(dialog).toHaveTextContent('revision 2')
+    expect(dialog).toHaveTextContent('第 2 版')
+    expect(dialog).toHaveTextContent('other.json')
     expect(mockUpdate).toHaveBeenCalledTimes(1)
 
-    fireEvent.click(screen.getByRole('button', { name: '刷新最新清单' }))
+    fireEvent.click(screen.getByRole('button', { name: '采用最新清单' }))
     expect(
       await screen.findByTestId('release-manifest-artifact-other.json')
     ).toBeInTheDocument()
@@ -122,7 +130,7 @@ describe('ReleaseManifestSection concurrency', () => {
     fireEvent.click(
       screen.getByRole('button', { name: '从发布清单删除 other.json' })
     )
-    fireEvent.click(screen.getByRole('button', { name: '保存发布清单' }))
+    saveManifest()
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(2))
     expect(mockUpdate).toHaveBeenLastCalledWith('ws1', {
       artifact_names: [],
@@ -140,7 +148,7 @@ describe('ReleaseManifestSection concurrency', () => {
     renderSection()
     await screen.findByTestId('release-manifest-artifact-a.json')
     fireEvent.click(screen.getByRole('button', { name: '清空' }))
-    fireEvent.click(screen.getByRole('button', { name: '保存发布清单' }))
+    saveManifest()
     expect(await screen.findByRole('alert')).toHaveTextContent('HTTP 409')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
@@ -206,7 +214,7 @@ describe('ReleaseManifestSection concurrency', () => {
       screen.queryByTestId('release-manifest-artifact-server.json')
     ).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: '保存发布清单' }))
+    saveManifest()
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1))
     expect(mockUpdate).toHaveBeenCalledWith('ws1', {
       artifact_names: [],
@@ -222,10 +230,12 @@ describe('ReleaseManifestSection concurrency', () => {
     fireEvent.click(screen.getByRole('button', { name: '清空' }))
     const save = screen.getByRole('button', { name: '保存发布清单' })
     fireEvent.click(save)
-    expect(
-      await screen.findByRole('button', { name: '保存中…' })
-    ).toBeDisabled()
-    fireEvent.click(screen.getByRole('button', { name: '保存中…' }))
+    const confirm = screen.getByRole('button', { name: '保存清单' })
+    fireEvent.click(confirm)
+    fireEvent.click(confirm)
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1))
+    fireEvent.click(confirm)
+    expect(confirm).toBeDisabled()
     expect(mockUpdate).toHaveBeenCalledTimes(1)
 
     await act(async () => {

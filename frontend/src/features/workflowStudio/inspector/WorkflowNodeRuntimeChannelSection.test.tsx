@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Route, Routes } from 'react-router-dom'
@@ -154,18 +154,21 @@ describe('WorkflowNodeRuntimeChannelSection（M48 运行通道专区）', () => 
     ).not.toBeInTheDocument()
   })
 
-  it('saves through the runtime channel on click', () => {
+  it('saves through the runtime channel after confirmation', async () => {
     const studio = makeStudio({
       runtimeChangedKeys: ['nodes.generate_key_info.model'],
     })
     renderSection({}, studio)
 
     fireEvent.click(screen.getByRole('button', { name: '保存运行配置' }))
+    expect(studio.saveRuntimeConfig).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '保存并生效' }))
 
-    expect(studio.saveRuntimeConfig).toHaveBeenCalledWith()
+    await waitFor(() => expect(studio.saveRuntimeConfig).toHaveBeenCalledWith())
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
-  it('keeps native Enter and Space keyboard activation', async () => {
+  it('keeps native Enter activation for both entry and confirmation', async () => {
     const user = userEvent.setup()
     const studio = makeStudio({
       runtimeChangedKeys: ['nodes.generate_key_info.model'],
@@ -176,9 +179,10 @@ describe('WorkflowNodeRuntimeChannelSection（M48 运行通道专区）', () => 
     act(() => saveButton.focus())
     expect(saveButton).toHaveFocus()
     await user.keyboard('{Enter}')
-    await user.keyboard(' ')
+    expect(studio.saveRuntimeConfig).not.toHaveBeenCalled()
+    await user.keyboard('{Enter}')
 
-    expect(studio.saveRuntimeConfig).toHaveBeenCalledTimes(2)
+    expect(studio.saveRuntimeConfig).toHaveBeenCalledTimes(1)
   })
 
   it('marks fields differing from the active baseline as 已修改 · 待保存', () => {

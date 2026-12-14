@@ -2,7 +2,6 @@ import { useState } from 'react'
 import CheckCircleOutlinedIcon from '@mui/icons-material/CheckCircleOutlined'
 import HistoryOutlinedIcon from '@mui/icons-material/HistoryOutlined'
 import TuneOutlinedIcon from '@mui/icons-material/TuneOutlined'
-import { fetchWorkflowRuntimeVersions } from '../../../api'
 import { WorkflowStudioErrorDetails } from '../shared/WorkflowStudioErrorDetails'
 import { WorkflowRuntimeVersionsDialog } from '../inspector/WorkflowRuntimeVersionsDialog'
 import { useStudioStateOptional } from '../shared/studioStateContext'
@@ -12,10 +11,8 @@ import {
   runtimeCardSettlementKey,
   runtimeValueAt,
 } from './draftChannelSplit'
-import {
-  useRuntimeCardSettlement,
-  useRuntimeCardSettlementStore,
-} from './runtimeCardSettlement'
+import { useRuntimeCardSettlement } from './runtimeCardSettlement'
+import { RuntimeConfigApplyControl } from './RuntimeConfigApplyControl'
 import type { WorkflowDraftView } from './studioChatMessages'
 import { StudioDraftCardHeader } from './StudioDraftCardHeader'
 import { WorkflowDraftCard } from './WorkflowDraftCard'
@@ -46,28 +43,6 @@ function formatSavedAt(ms: number): string {
   return new Date(ms).toLocaleTimeString('zh-CN', { hour12: false })
 }
 
-/** 落定登记（事件上下文）：版本号取生效后最新一条配置版本（本次保存追加的
- * 那条）；版本查询失败不阻塞落定态，仅不标版本号。 */
-async function recordSettlement(
-  workspaceId: string,
-  cardKey: string,
-  savedKeys: string[]
-) {
-  let version: number | null
-  try {
-    const result = await fetchWorkflowRuntimeVersions(workspaceId)
-    version =
-      Math.max(0, ...(result.versions ?? []).map((v) => v.version)) || null
-  } catch {
-    version = null
-  }
-  useRuntimeCardSettlementStore.getState().settleRuntimeCard(cardKey, {
-    version,
-    savedKeys,
-    savedAt: Date.now(),
-  })
-}
-
 /**
  * M65 拆卡（用户确认原型）：「运行配置变更」卡——agent 建议的 runtime 键
  * diff（相对最新生效基线）+「应用并生效」（即改即存、追加配置版本、不进
@@ -91,18 +66,6 @@ export function RuntimeConfigCard(props: {
   })
   if (!studio || !channels) return null
   if (!settlement && channels.runtimeKeys.length === 0) return null
-
-  async function apply() {
-    if (!studio || settlement) return
-    const ok = await studio.saveRuntimeConfig(props.draft.yaml)
-    if (ok) {
-      await recordSettlement(
-        props.workspaceId,
-        cardKey,
-        channels?.runtimeKeys ?? []
-      )
-    }
-  }
 
   const historyButton = (
     <button
@@ -180,14 +143,13 @@ export function RuntimeConfigCard(props: {
       <WorkflowStudioErrorDetails runtimeError={studio.runtimeError} />
       <div className={`${styles.draftActions} ${splitStyles.actions}`}>
         {!settlement && (
-          <button
-            type="button"
-            className={`${styles.draftButton} ${styles.draftPrimary}`}
-            disabled={studio.runtimeSaving}
-            onClick={() => void apply()}
-          >
-            应用并生效
-          </button>
+          <RuntimeConfigApplyControl
+            studio={studio}
+            draftYaml={props.draft.yaml}
+            workspaceId={props.workspaceId}
+            cardKey={cardKey}
+            savedKeys={channels.runtimeKeys}
+          />
         )}
         {historyButton}
       </div>

@@ -1,14 +1,9 @@
-import { useState } from 'react'
 import type { ReactNode } from 'react'
-import {
-  Button,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-} from '@mui/material'
+import { Dialog, DialogContent, DialogTitle } from '@mui/material'
+import { ConfirmDialogActions } from './ConfirmDialogActions'
+import { useConfirmDialogSubmit } from './useConfirmDialogSubmit'
 
-interface ConfirmDialogProps {
+export interface ConfirmDialogProps {
   open: boolean
   title: string
   children: ReactNode
@@ -16,8 +11,12 @@ interface ConfirmDialogProps {
   confirmColor?: 'primary' | 'error'
   /** 提交在途时确认按钮的文案（默认「删除中...」）。 */
   busyLabel?: string
+  busy?: boolean
+  confirmDisabled?: boolean
+  cancelLabel?: string
   onClose: () => void
-  onConfirm: () => Promise<void>
+  onConfirm: () => void | Promise<void>
+  onExited?: () => void
 }
 
 /**
@@ -31,48 +30,45 @@ export function ConfirmDialog({
   confirmLabel = '删除',
   confirmColor = 'error',
   busyLabel = '删除中...',
+  busy = false,
+  confirmDisabled = false,
+  cancelLabel = '取消',
   onClose,
   onConfirm,
+  onExited,
 }: ConfirmDialogProps) {
-  const [isSubmitting, setIsSubmitting] = useState(false)
-
-  if (!open) return null
-
-  const handleClose = () => {
-    if (!isSubmitting) onClose()
-  }
-
-  const handleConfirm = async () => {
-    if (isSubmitting) return
-    setIsSubmitting(true)
-    try {
-      await onConfirm()
-    } catch (err) {
-      // onConfirm 负责把自己的错误呈现给用户（两个调用方都 setError 后
-      // 关闭弹窗）；这里只兜底记录，避免 unhandled rejection 静默丢失。
-      console.error('ConfirmDialog onConfirm failed:', err)
-    } finally {
-      setIsSubmitting(false)
-    }
-  }
+  const { resolving, handleClose, handleConfirm } = useConfirmDialogSubmit({
+    busy,
+    confirmDisabled,
+    onClose,
+    onConfirm,
+  })
 
   return (
-    <Dialog open={open} onClose={handleClose}>
-      <DialogTitle>{title}</DialogTitle>
-      <DialogContent>{children}</DialogContent>
-      <DialogActions>
-        <Button variant="text" onClick={handleClose} disabled={isSubmitting}>
-          取消
-        </Button>
-        <Button
-          variant="contained"
-          color={confirmColor}
-          onClick={() => void handleConfirm()}
-          disabled={isSubmitting}
-        >
-          {isSubmitting ? busyLabel : confirmLabel}
-        </Button>
-      </DialogActions>
+    <Dialog
+      open={open}
+      onClose={handleClose}
+      disableEscapeKeyDown={resolving}
+      TransitionProps={{ onExited }}
+      fullWidth
+      maxWidth="sm"
+      aria-labelledby="confirm-dialog-title"
+    >
+      <DialogTitle id="confirm-dialog-title" sx={{ overflowWrap: 'anywhere' }}>
+        {title}
+      </DialogTitle>
+      <DialogContent sx={{ overflowWrap: 'anywhere' }}>
+        {children}
+      </DialogContent>
+      <ConfirmDialogActions
+        busy={resolving}
+        cancelLabel={cancelLabel}
+        confirmColor={confirmColor}
+        confirmDisabled={confirmDisabled}
+        confirmLabel={resolving ? busyLabel : confirmLabel}
+        onClose={handleClose}
+        onConfirm={() => void handleConfirm()}
+      />
     </Dialog>
   )
 }

@@ -56,19 +56,13 @@ export function StudioAgentRunItemsPreview({
   return (
     <section className={styles.preview} aria-label="条目预览">
       <div className={styles.heading}>
-        <strong>Items 预览</strong>
+        <strong>条目预览</strong>
         <span>
           {query.data
-            ? `items_total=${query.data.total} · 翻页不改变冻结内容`
-            : '正在读取冻结条目'}
+            ? `共 ${query.data.total} 条 · 翻页不会更改本次确认的内容`
+            : '正在读取本次确认的条目'}
         </span>
       </div>
-      {query.data && (
-        <div className={styles.hash} data-testid="preview-content-hash">
-          Preview content SHA-256：
-          <code>{query.data.planning_content_hash}</code>
-        </div>
-      )}
       {query.isLoading && <p className={styles.status}>正在加载条目…</p>}
       {query.error && (
         <div className={styles.error} role="alert">
@@ -80,15 +74,13 @@ export function StudioAgentRunItemsPreview({
       )}
       {query.data && !totalMatches && (
         <p className={styles.error} role="alert">
-          服务端条目总数已变化（期望 {expectedTotal}，实际 {query.data.total}
-          ）。确认已锁定，请让 Agent 重新创建第二道请求。
+          条目总数已变化（原先 {expectedTotal} 条，最新 {query.data.total}
+          条）。请让 Agent 按最新内容重新提出继续运行的建议。
         </p>
       )}
       {query.data && !hashMatches && (
         <p className={styles.error} role="alert">
-          服务端 preview hash 已变化（期望 {expectedPlanningHash}，实际{' '}
-          {query.data.planning_content_hash}）。确认已锁定，请让 Agent
-          重新创建第二道请求。
+          预览内容已变化。请让 Agent 按最新内容重新提出继续运行的建议。
         </p>
       )}
       {query.data && (

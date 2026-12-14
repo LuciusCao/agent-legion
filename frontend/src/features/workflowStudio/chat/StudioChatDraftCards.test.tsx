@@ -1,5 +1,13 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import userEvent from '@testing-library/user-event'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { NodeCodeDraftCard } from './StudioChatDraftCards'
 import type { NodeCodeDraftView } from './studioChatMessages'
@@ -28,6 +36,14 @@ vi.mock('../../../api/core', async (importOriginal) => ({
 }))
 
 const mockApi = vi.mocked(api)
+
+async function publishNodeCode() {
+  await userEvent.click(screen.getByRole('button', { name: '发布节点代码' }))
+  const dialog = await screen.findByRole('dialog')
+  await userEvent.click(
+    within(dialog).getByRole('button', { name: '发布代码' })
+  )
+}
 
 function renderWithStudio(
   ui: React.ReactNode,
@@ -93,9 +109,7 @@ describe('节点代码卡的发布门控（#692）', () => {
     mockApi.mockResolvedValue({} as never)
     renderCard()
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '发布节点代码' }))
-    })
+    await publishNodeCode()
     const done = await screen.findByRole('button', { name: '已发布' })
     expect(done).toBeDisabled()
     fireEvent.click(done)
@@ -109,9 +123,7 @@ describe('节点代码卡的发布门控（#692）', () => {
     mockApi.mockRejectedValue(notFound as never)
     renderCard()
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '发布节点代码' }))
-    })
+    await publishNodeCode()
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent(
         '没有待发布的草稿（可能刚已发布过）'
@@ -158,33 +170,55 @@ describe('节点代码卡的发布门控（#692）', () => {
     )
 
     mockApi.mockResolvedValue({} as never)
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '发布节点代码' }))
-    })
+    await publishNodeCode()
     await waitFor(() => expect(spy).toHaveBeenCalled())
     const keys = spy.mock.calls.map((call) => JSON.stringify(call[0]?.queryKey))
     expect(keys.some((key) => key.includes('workflowStudioDraft'))).toBe(true)
     spy.mockRestore()
   })
 
-  it('服务端 409（草稿被覆盖）：内联提示刷新，无成功 toast，按钮可重试', async () => {
+  it('服务端 409 展示最新草稿，重新确认时使用最新 expected_hash', async () => {
     const conflict = Object.assign(
       new Error('draft hash mismatch for node fetch_url'),
       { status: 409 }
     )
-    mockApi.mockRejectedValue(conflict as never)
+    mockApi.mockImplementation((_path, init) => {
+      if (init?.method === 'POST') {
+        const hash = JSON.parse(String(init.body)).expected_hash
+        return hash === 'code-hash-a'
+          ? Promise.reject(conflict)
+          : Promise.resolve({})
+      }
+      return Promise.resolve({
+        origin: 'custom',
+        code: "return 'published'",
+        version: 1,
+        has_draft: true,
+        draft_code: "return 'latest'",
+        draft_version: 2,
+        draft_code_hash: 'code-hash-latest',
+      } as never)
+    })
     renderCard()
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '发布节点代码' }))
-    })
-    await waitFor(() =>
-      expect(screen.getByRole('alert')).toHaveTextContent(
-        '草稿已被其他会话或编辑器更新，请在检查器面板中从最新草稿发布'
-      )
+    await publishNodeCode()
+    const dialog = screen.getByRole('dialog')
+    expect(
+      await within(dialog).findByText(/这份草稿刚被其他会话或编辑器更新/)
+    ).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('最新代码草稿')).toHaveTextContent(
+      "return 'latest'"
     )
     expect(useUiStore.getState().toast).toBeNull()
-    expect(screen.getByRole('button', { name: '发布节点代码' })).toBeEnabled()
+
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: '发布代码' }))
+    })
+    expect(await screen.findByRole('button', { name: '已发布' })).toBeDisabled()
+    const hashes = mockApi.mock.calls
+      .filter(([, init]) => init?.method === 'POST')
+      .map(([, init]) => JSON.parse(String(init?.body)).expected_hash)
+    expect(hashes).toEqual(['code-hash-a', 'code-hash-latest'])
   })
 
   // codex P1 第四轮：draftHash null 的旧转录卡不渲染发布入口——无法
@@ -205,9 +239,7 @@ describe('节点代码卡的发布门控（#692）', () => {
     useSettingStore.setState({ workspaceId: 'ws-store' })
     renderCard({}, 'ws-job-context')
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '发布节点代码' }))
-    })
+    await publishNodeCode()
     await waitFor(() =>
       expect(mockApi).toHaveBeenCalledWith(
         '/api/workspaces/ws-job-context/nodes/fetch_url/code/publish',
@@ -282,9 +314,7 @@ describe('NodeCodeDraftCard（#692）', () => {
       makeStudio()
     )
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '发布节点代码' }))
-    })
+    await publishNodeCode()
     await waitFor(() =>
       expect(mockApi).toHaveBeenCalledWith(
         '/api/workspaces/ws1/nodes/fetch_url/code/publish',
@@ -310,9 +340,7 @@ describe('NodeCodeDraftCard（#692）', () => {
       makeStudio()
     )
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '发布节点代码' }))
-    })
+    await publishNodeCode()
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent('网络错误')
     )

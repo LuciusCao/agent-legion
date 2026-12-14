@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Button } from '@mui/material'
+import { NodeCodeConfirmationDialog } from './NodeCodeConfirmationDialog'
 import styles from './WorkflowNodeCodeSection.module.css'
 
 // 上限展示单位：KB（1024 字节），与后端 node_code_max_bytes 计量一致。
@@ -12,14 +13,16 @@ export function formatCodeBudget(maxCodeBytes: number): string {
 // ceiling is instance-configured (#628) and shown here so an oversized
 // draft is visible before the save round-trip rejects it.
 export function WorkflowNodeCodeEditor(props: {
+  nodeKey: string
   initialCode: string
   busy: boolean
   maxCodeBytes?: number
-  onSave: (code: string, changeNote: string) => void
+  onSave: (code: string, changeNote: string) => Promise<void>
   onCancel: () => void
 }) {
   const [draft, setDraft] = useState(props.initialCode)
   const [changeNote, setChangeNote] = useState('')
+  const [confirmOpen, setConfirmOpen] = useState(false)
   return (
     <>
       <textarea
@@ -41,7 +44,7 @@ export function WorkflowNodeCodeEditor(props: {
         <Button
           variant="outlined"
           size="small"
-          onClick={() => props.onSave(draft, changeNote)}
+          onClick={() => setConfirmOpen(true)}
           disabled={props.busy}
         >
           {props.busy ? '保存中...' : '保存草稿'}
@@ -60,6 +63,17 @@ export function WorkflowNodeCodeEditor(props: {
         {props.maxCodeBytes != null &&
           ` 代码体积上限 ${formatCodeBudget(props.maxCodeBytes)}（实例配置）。`}
       </div>
+      <NodeCodeConfirmationDialog
+        action="save"
+        nodeKey={props.nodeKey}
+        open={confirmOpen}
+        busy={props.busy}
+        onClose={() => setConfirmOpen(false)}
+        onConfirm={async () => {
+          await props.onSave(draft, changeNote)
+          setConfirmOpen(false)
+        }}
+      />
     </>
   )
 }

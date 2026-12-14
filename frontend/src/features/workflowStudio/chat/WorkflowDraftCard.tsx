@@ -8,10 +8,9 @@ import {
 import { useRuntimeCardSettlement } from './runtimeCardSettlement'
 import { useWorkflowDraftDiffDialog } from './WorkflowDraftDiffDialog'
 import { WorkflowStructureCard } from './WorkflowStructureCard'
-import {
-  WorkflowDraftPublishButton,
-  WorkflowDraftStaleHint,
-} from './WorkflowDraftPublishAction'
+import { WorkflowDraftStaleHint } from './WorkflowDraftPublishAction'
+import { WorkflowDraftPublishButton } from './WorkflowDraftPublishButton'
+import { WorkflowDraftSaveButton } from './WorkflowDraftSaveButton'
 import type { WorkflowDraftView } from './studioChatMessages'
 import styles from './StudioChatPanel.module.css'
 
@@ -74,13 +73,9 @@ export function WorkflowDraftCard(props: WorkflowProps) {
         >
           查看 diff
         </button>
-        <button
-          type="button"
-          className={`${styles.draftButton} ${styles.draftPrimary}`}
-          onClick={() => props.onApply(props.draft.yaml)}
-        >
-          应用到编辑器
-        </button>
+        <WorkflowDraftSaveButton
+          onApply={() => props.onApply(props.draft.yaml)}
+        />
         <WorkflowDraftPublishButton />
       </div>
       <WorkflowDraftStaleHint

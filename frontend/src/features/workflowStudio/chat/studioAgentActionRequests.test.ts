@@ -124,7 +124,7 @@ describe('studio agent action request model', () => {
       },
     })
     expect(requestPreview(request)?.awaitingResume).toBe(true)
-    expect(actionStatusLabel(request)).toBe('awaiting_confirmation')
+    expect(actionStatusLabel(request)).toBe('待确认下一步')
     expect(makeStudioActionRequest().result).toBeNull()
   })
 

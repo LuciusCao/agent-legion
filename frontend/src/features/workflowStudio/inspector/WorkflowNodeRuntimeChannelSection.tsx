@@ -1,12 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import {
-  Alert,
-  Button,
-  Chip,
-  ToggleButton,
-  ToggleButtonGroup,
-} from '@mui/material'
+import { Alert, Chip, ToggleButton, ToggleButtonGroup } from '@mui/material'
 import type { WorkflowNodeRecord } from '../../../types'
 import { MaterialIcon } from '../../../components/MaterialIcon'
 import { useStudioStateOptional } from '../shared/studioStateContext'
@@ -21,6 +15,7 @@ import {
 } from '../shared/workflowStudioYamlDraft.execution'
 import { normalizeStringList } from '../shared/workflowStudioYamlDraft.parse'
 import { useWorkspaceRuntimeModels } from '../shared/useWorkspaceRuntimeModels'
+import { RuntimeConfigSaveButton } from './RuntimeConfigSaveButton'
 import { useRuntimeModelOptions } from './runtimeModelOptions'
 import { useRuntimeToolEntries } from './useAgentRuntimes'
 import { useNodeRuntimeInfo } from './WorkflowNodeProfileBody'
@@ -489,16 +484,12 @@ export function WorkflowNodeRuntimeChannelSection(props: {
               />
               <span>{saveHint}</span>
             </div>
-            <Button
+            <RuntimeConfigSaveButton
               className={styles.saveButton}
-              variant="contained"
-              size="small"
               disabled={saveDisabled}
-              onClick={() => void studio.saveRuntimeConfig()}
-              sx={{ borderRadius: '8px', ml: 'auto', whiteSpace: 'nowrap' }}
-            >
-              {studio.runtimeSaving ? '保存中…' : '保存运行配置'}
-            </Button>
+              saving={studio.runtimeSaving}
+              onSave={() => studio.saveRuntimeConfig()}
+            />
           </div>
         )}
         <div className={styles.topNote}>

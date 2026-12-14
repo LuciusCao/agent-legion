@@ -105,6 +105,11 @@ function renderBothCards(
   )
 }
 
+function applyRuntimeCard() {
+  fireEvent.click(screen.getByRole('button', { name: '应用并生效' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存并生效' }))
+}
+
 describe('M65 拆卡：运行配置变更卡 / Workflow 草稿卡', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -142,19 +147,23 @@ describe('M65 拆卡：运行配置变更卡 / Workflow 草稿卡', () => {
     ).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: /版本历史/ })).toHaveLength(1)
     expect(
-      screen.getByRole('button', { name: '应用到编辑器' })
+      screen.getByRole('button', { name: '保存 Workflow 草稿' })
     ).toBeInTheDocument()
-    // 「存为草稿」已并入「应用到编辑器」
+    // 「存为草稿」已并入「保存 Workflow 草稿」
     expect(
       screen.queryByRole('button', { name: '存为草稿' })
     ).not.toBeInTheDocument()
   })
 
-  it('结构卡「应用到编辑器」只应用结构切片、保留当前草稿 runtime', () => {
+  it('结构卡「保存 Workflow 草稿」只应用结构切片、保留当前草稿 runtime', async () => {
     const onApply = vi.fn()
     renderBothCards(makeDraft(PROPOSAL_MIXED), makeStudio(), onApply)
 
-    fireEvent.click(screen.getByRole('button', { name: '应用到编辑器' }))
+    fireEvent.click(screen.getByRole('button', { name: '保存 Workflow 草稿' }))
+    expect(onApply).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+    await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
     const applied = onApply.mock.calls[0][0] as string
     expect(applied).toContain('精修版')
@@ -184,7 +193,7 @@ describe('M65 拆卡：运行配置变更卡 / Workflow 草稿卡', () => {
     expect(screen.queryByText('运行通道 · 立即生效')).not.toBeInTheDocument()
     expect(screen.queryByText('结构通道 · 发布生效')).not.toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: '应用到编辑器' })
+      screen.getByRole('button', { name: '保存 Workflow 草稿' })
     ).toBeInTheDocument()
   })
 
@@ -192,12 +201,13 @@ describe('M65 拆卡：运行配置变更卡 / Workflow 草稿卡', () => {
     const studio = makeStudio()
     renderBothCards(makeDraft(PROPOSAL_RUNTIME_ONLY), studio)
 
-    fireEvent.click(screen.getByRole('button', { name: '应用并生效' }))
+    applyRuntimeCard()
     expect(studio.saveRuntimeConfig).toHaveBeenCalledWith(PROPOSAL_RUNTIME_ONLY)
 
     await waitFor(() =>
       expect(screen.getByText('已生效 · v3')).toBeInTheDocument()
     )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     // 落定态：建议原文保留备查、操作区只剩版本历史；结构卡不回落经典卡。
     expect(screen.getByText('write_script.model')).toBeInTheDocument()
     expect(
@@ -275,7 +285,7 @@ describe('M65 拆卡：运行配置变更卡 / Workflow 草稿卡', () => {
     mockVersions.mockRejectedValue(new Error('versions read failed'))
     renderBothCards(makeDraft(PROPOSAL_RUNTIME_ONLY), makeStudio())
 
-    fireEvent.click(screen.getByRole('button', { name: '应用并生效' }))
+    applyRuntimeCard()
 
     await waitFor(() => expect(screen.getByText('已生效')).toBeInTheDocument())
     expect(screen.queryByText(/已生效 · v/)).not.toBeInTheDocument()
@@ -289,8 +299,8 @@ describe('M65 拆卡：运行配置变更卡 / Workflow 草稿卡', () => {
     useAgentPublishNoticeStore.setState({ pendingRequestId: 'req-1' })
     renderBothCards(makeDraft(PROPOSAL_MIXED), makeStudio())
 
-    expect(screen.getByText(/Agent 已请求发布本次结构变更/)).toBeInTheDocument()
-    expect(screen.getByText(/运行配置可随时独立应用/)).toBeInTheDocument()
+    expect(screen.getByText(/Agent 已准备好本次结构变更/)).toBeInTheDocument()
+    expect(screen.getByText(/运行配置可独立保存生效/)).toBeInTheDocument()
   })
 
   it('无 studio 上下文：运行配置卡不渲染，草稿卡回落经典形态', () => {
@@ -298,7 +308,7 @@ describe('M65 拆卡：运行配置变更卡 / Workflow 草稿卡', () => {
 
     expect(screen.queryByText('运行配置变更')).not.toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: '应用到编辑器' })
+      screen.getByRole('button', { name: '保存 Workflow 草稿' })
     ).toBeInTheDocument()
   })
 })

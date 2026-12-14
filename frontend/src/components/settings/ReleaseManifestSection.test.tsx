@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { ReleaseManifestSection } from './ReleaseManifestSection'
 import {
   fetchWorkspaceDag,
@@ -64,6 +65,11 @@ function renderSection() {
       />
     </TestQueryProvider>
   )
+}
+
+function saveManifest() {
+  fireEvent.click(screen.getByRole('button', { name: '保存发布清单' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存清单' }))
 }
 
 beforeEach(() => {
@@ -207,7 +213,7 @@ describe('ReleaseManifestSection', () => {
     expect(
       screen.getByTestId('release-manifest-artifact-c.json')
     ).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '保存发布清单' }))
+    saveManifest()
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1))
     expect(mockUpdate).toHaveBeenCalledWith('ws1', {
       artifact_names: ['a.json', 'b.json', 'c.json'],
@@ -231,7 +237,7 @@ describe('ReleaseManifestSection', () => {
       screen.getByRole('checkbox', { name: '选择 artifact b.json' })
     )
     fireEvent.click(screen.getByRole('button', { name: '加入清单（1）' }))
-    fireEvent.click(screen.getByRole('button', { name: '保存发布清单' }))
+    saveManifest()
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1))
     expect(mockUpdate).toHaveBeenCalledWith('ws1', {
       artifact_names: ['b.json'],
@@ -250,7 +256,7 @@ describe('ReleaseManifestSection', () => {
       target: { value: 'reports/generic.json' },
     })
     fireEvent.click(screen.getByRole('button', { name: '加入清单（1）' }))
-    fireEvent.click(screen.getByRole('button', { name: '保存发布清单' }))
+    saveManifest()
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1))
     expect(mockUpdate).toHaveBeenCalledWith('ws1', {
       artifact_names: ['reports/generic.json'],
@@ -269,7 +275,7 @@ describe('ReleaseManifestSection', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('将保存空清单')).toBeInTheDocument()
     expect(screen.queryByText('当前为空清单')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '保存发布清单' }))
+    saveManifest()
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1))
     expect(mockUpdate).toHaveBeenCalledWith('ws1', {
       artifact_names: [],
@@ -298,10 +304,27 @@ describe('ReleaseManifestSection', () => {
     renderSection()
     await screen.findByTestId('release-manifest-artifact-a.json')
     fireEvent.click(screen.getByRole('button', { name: '清空' }))
-    fireEvent.click(screen.getByRole('button', { name: '保存发布清单' }))
+    saveManifest()
     expect(await screen.findByRole('alert')).toHaveTextContent('save failed')
     expect(screen.getByTestId('release-manifest-empty')).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('Escape cancels without writing and preserves the edited manifest', async () => {
+    const user = userEvent.setup()
+    renderSection()
+    await screen.findByTestId('release-manifest-artifact-a.json')
+    fireEvent.click(screen.getByRole('button', { name: '清空' }))
+    fireEvent.click(screen.getByRole('button', { name: '保存发布清单' }))
+    expect(mockUpdate).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog', { name: '保存发布清单' })).toBeVisible()
+
+    await user.keyboard('{Escape}')
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(mockUpdate).not.toHaveBeenCalled()
+    expect(screen.getByTestId('release-manifest-empty')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '保存发布清单' })).toBeEnabled()
   })
 
   it('makes a viewer read-only on the first loaded view', async () => {

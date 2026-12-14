@@ -288,10 +288,18 @@ describe('StudioChatPanel', () => {
     const onApplyWorkflowDraft = vi.fn()
     renderPanel({ onApplyWorkflowDraft })
 
-    const apply = await screen.findByRole('button', { name: '应用到编辑器' })
+    const apply = await screen.findByRole('button', {
+      name: '保存 Workflow 草稿',
+    })
     expect(screen.getByText(/校验通过/)).toBeInTheDocument()
     fireEvent.click(apply)
-    expect(onApplyWorkflowDraft).toHaveBeenCalledWith(yaml)
+    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+    await waitFor(() => expect(onApplyWorkflowDraft).toHaveBeenCalledWith(yaml))
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: '保存 Workflow 草稿' })
+      ).toBeNull()
+    )
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '查看 diff' }))
@@ -372,11 +380,19 @@ describe('StudioChatPanel', () => {
     const onApplyWorkflowDraft = vi.fn()
     renderPanel({ onApplyWorkflowDraft })
 
-    const apply = await screen.findByRole('button', { name: '应用到编辑器' })
+    const apply = await screen.findByRole('button', {
+      name: '保存 Workflow 草稿',
+    })
     // 未经 validate 的合成事件如实标注「未通过校验」。
     expect(screen.getByText(/未通过校验/)).toBeInTheDocument()
     fireEvent.click(apply)
-    expect(onApplyWorkflowDraft).toHaveBeenCalledWith(yaml)
+    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+    await waitFor(() => expect(onApplyWorkflowDraft).toHaveBeenCalledWith(yaml))
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: '保存 Workflow 草稿' })
+      ).toBeNull()
+    )
   })
 
   it('pushes the Studio node selection to the active session context', async () => {

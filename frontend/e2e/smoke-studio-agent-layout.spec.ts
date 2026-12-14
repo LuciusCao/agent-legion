@@ -116,9 +116,10 @@ test('新布局保留下双门卡片与 viewer 控制', async ({ browser }) => {
   )
   await expect(share).toHaveAttribute('data-request-status', 'confirmed')
   await expect(resume).toHaveAttribute('data-request-status', 'confirmed')
-  await expect(resume.getByTestId('preview-content-hash')).toContainText(
-    runtime.studio.planning_content_hash
-  )
+  await expect(resume.getByText(/共 6 条/).first()).toBeVisible()
+  await expect(
+    resume.getByText(runtime.studio.planning_content_hash)
+  ).toHaveCount(0)
   await resume.scrollIntoViewIfNeeded()
   await capture(editorPage, '09-editor-confirmed-cards-layout')
   await capture(

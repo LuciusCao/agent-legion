@@ -2,6 +2,7 @@ import { Button, Divider, Menu, MenuItem, Tooltip } from '@mui/material'
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown'
 import { useState } from 'react'
 import type { WorkflowRevisionSummary } from '../../../types'
+import { useWorkflowRevisionReset } from './useWorkflowRevisionReset'
 import styles from './WorkflowRevisionSelect.module.css'
 
 type Props = {
@@ -14,7 +15,7 @@ type Props = {
   error?: string | null
   onSelectRevision: (revisionId: string) => void
   /** 重置出口（#804 轮 4 P2-D 窄屏起步；#770 顶栏减法推广到全宽度）：
-   * 低频破坏性动作不再外露为按钮，收进本菜单（window.confirm 确认）。 */
+   * 低频破坏性动作收进本菜单，再在共享 Dialog 内显式确认。 */
   onResetDraft?: () => void
 }
 
@@ -39,6 +40,10 @@ export function WorkflowRevisionSelect({
   function close() {
     setAnchorEl(null)
   }
+  const { resetMenuItem, resetDialog } = useWorkflowRevisionReset(
+    onResetDraft,
+    close
+  )
 
   return (
     <div className={styles.revisionSelect}>
@@ -68,20 +73,7 @@ export function WorkflowRevisionSelect({
         MenuListProps={{ 'aria-label': 'Workflow revisions' }}
       >
         {error && <MenuItem disabled>加载失败：{error}</MenuItem>}
-        {onResetDraft ? (
-          <MenuItem
-            onClick={() => {
-              close()
-              // 破坏性操作必须确认（轮 4 P2-D）：丢弃未发布变更。
-              if (
-                window.confirm('丢弃当前草稿的未发布变更，重置为已发布版本？')
-              )
-                onResetDraft()
-            }}
-          >
-            重置为已发布版本
-          </MenuItem>
-        ) : null}
+        {onResetDraft ? resetMenuItem : null}
         {onResetDraft && revisions.length > 0 ? <Divider /> : null}
         {revisions.map((revision) => {
           const active = revision.id === activeRevisionId
@@ -106,6 +98,7 @@ export function WorkflowRevisionSelect({
           )
         })}
       </Menu>
+      {resetDialog}
     </div>
   )
 }
