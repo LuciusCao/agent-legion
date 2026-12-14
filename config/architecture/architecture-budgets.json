@@ -1395,6 +1395,7 @@
     "server/app/agent_runtime/pi.py": 56,
     "server/app/agent_runtime/tool_catalog.py": 169,
     "server/app/agent_runtime/tool_catalog_pi.py": 17,
+    "server/app/agent_runtime/tool_catalog_read.py": 42,
     "server/app/agent_runtime/tool_catalog_read_media.py": 38,
     "server/app/agent_runtime/tool_catalog_selection.py": 16,
     "server/app/agent_runtime/tools_validation.py": 31,

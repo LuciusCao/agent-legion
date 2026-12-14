@@ -35,6 +35,7 @@ from scripts.quality.exemptions import (
 )
 from scripts.ratchet_architecture_budgets import ratchet_budgets
 from tests.architecture_budget_helpers import (
+    git_repo,
     governed_repo,
     rewrite_exemption_ceiling,
     write_baseline,
@@ -93,6 +94,18 @@ class TestGrowthAllowanceCeilingCheck:
         write_baseline(root, {"server/app/example.py": 25})
 
         assert check_file_budgets(root, replace(policy, growth_allowance=15), ()) == []
+
+    def test_retired_exemption_uses_normal_ceiling_and_band(self, tmp_path: Path) -> None:
+        root, policy = git_repo(tmp_path, files={"server/app/example.py": 15}, exemption_ceiling=16)
+        (root / "server/app/example.py").write_text("\n".join(["line"] * 16), encoding="utf-8")
+        policy = replace(policy, growth_allowance=15)
+        assert check_file_budgets(root, policy, load_exemptions(root)) == []
+
+        (root / "config/architecture/architecture-exemptions.yaml").write_text(
+            "exemptions: []\n", encoding="utf-8"
+        )
+
+        assert check_file_budgets(root, policy, load_exemptions(root)) == []
 
     def test_one_line_beyond_band_errors(self, tmp_path: Path) -> None:
         root, policy = governed_repo(tmp_path, "server/app/example.py", lines=41)
