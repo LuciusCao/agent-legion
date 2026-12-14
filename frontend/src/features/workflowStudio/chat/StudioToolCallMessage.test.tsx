@@ -29,6 +29,7 @@ describe('StudioToolCallMessage action requests', () => {
         nodeDrafts={[]}
         allowAuthoring
         workspaceId="home"
+        sessionId="s1"
         onApplyWorkflowDraft={vi.fn()}
       />
     )
@@ -52,6 +53,7 @@ describe('StudioToolCallMessage action requests', () => {
         nodeDrafts={[]}
         allowAuthoring
         workspaceId="home"
+        sessionId="s1"
         onApplyWorkflowDraft={vi.fn()}
       />
     )

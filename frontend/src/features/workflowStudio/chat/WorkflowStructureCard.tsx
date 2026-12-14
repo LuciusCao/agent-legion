@@ -9,7 +9,7 @@ import { WorkflowDraftStaleHint } from './WorkflowDraftPublishAction'
 import { WorkflowDraftPublishButton } from './WorkflowDraftPublishButton'
 import { WorkflowDraftSaveButton } from './WorkflowDraftSaveButton'
 import type { DraftChannels } from './draftChannelSplit'
-import type { WorkflowDraftView } from './studioChatMessages'
+import type { MergedWorkflowDraft } from './studioChatDraftEvents'
 import styles from './StudioChatPanel.module.css'
 import splitStyles from './draftChannelSplit.module.css'
 
@@ -19,9 +19,10 @@ import splitStyles from './draftChannelSplit.module.css'
  * 发布请求挂起时顶部给引导条：复核框只含结构、运行配置卡无需先处理
  * （两卡操作对象不相交，发布不等待 runtime 卡）。 */
 export function WorkflowStructureCard(props: {
-  draft: WorkflowDraftView
+  draft: MergedWorkflowDraft
   workspaceId: string
   channels: DraftChannels
+  sessionId: string
   onApply: (yaml: string) => void
 }) {
   const studio = useStudioStateOptional()
@@ -101,6 +102,13 @@ export function WorkflowStructureCard(props: {
                 combineYamlStructureRuntime(props.draft.yaml, studio.draftYaml)
               )
           }}
+          identity={JSON.stringify([
+            props.sessionId,
+            props.workspaceId,
+            props.draft.anchorToolCallId ?? props.draft.anchorMessageId,
+            props.draft.draftHash,
+            props.draft.yaml,
+          ])}
         />
         <WorkflowDraftPublishButton />
       </div>

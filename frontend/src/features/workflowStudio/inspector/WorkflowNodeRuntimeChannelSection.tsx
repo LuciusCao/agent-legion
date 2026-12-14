@@ -488,6 +488,11 @@ export function WorkflowNodeRuntimeChannelSection(props: {
               className={styles.saveButton}
               disabled={saveDisabled}
               saving={studio.runtimeSaving}
+              identity={JSON.stringify([
+                workspaceId ?? '',
+                props.node.key,
+                studio.definitionYaml,
+              ])}
               onSave={() => studio.saveRuntimeConfig()}
             />
           </div>

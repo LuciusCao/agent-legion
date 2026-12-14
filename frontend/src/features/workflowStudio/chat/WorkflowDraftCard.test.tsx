@@ -25,6 +25,8 @@ const draft = {
   validated: true,
   compareMeta: null,
   draftHash: null,
+  anchorToolCallId: null,
+  anchorMessageId: null,
 }
 
 function makeStudio(overrides: Record<string, unknown> = {}) {
@@ -48,7 +50,12 @@ function makeStudio(overrides: Record<string, unknown> = {}) {
 
 function renderCard(studio: Record<string, unknown> | null) {
   const card = (
-    <WorkflowDraftCard draft={draft} workspaceId="ws1" onApply={vi.fn()} />
+    <WorkflowDraftCard
+      draft={draft}
+      workspaceId="ws1"
+      sessionId="s1"
+      onApply={vi.fn()}
+    />
   )
   return render(
     studio ? withStudioProviders(studio, makeStudioView(), card) : card
@@ -198,6 +205,7 @@ describe('WorkflowDraftCard 发布入口（#667 B1）', () => {
           <WorkflowDraftCard
             draft={{ ...draft, draftHash: 'h1' }}
             workspaceId="ws1"
+            sessionId="s1"
             onApply={vi.fn()}
           />
         )
@@ -223,6 +231,7 @@ describe('WorkflowDraftCard 发布入口（#667 B1）', () => {
           <WorkflowDraftCard
             draft={{ ...draft, draftHash: 'h1' }}
             workspaceId="ws1"
+            sessionId="s1"
             onApply={vi.fn()}
           />
         )
@@ -248,6 +257,7 @@ describe('WorkflowDraftCard 发布入口（#667 B1）', () => {
           <WorkflowDraftCard
             draft={draft}
             workspaceId="ws1"
+            sessionId="s1"
             onApply={vi.fn()}
           />
         )
@@ -269,6 +279,7 @@ describe('WorkflowDraftCard 发布入口（#667 B1）', () => {
           <WorkflowDraftCard
             draft={{ ...draft, draftHash: 'h1' }}
             workspaceId="ws1"
+            sessionId="s1"
             onApply={vi.fn()}
           />
         )
@@ -300,6 +311,7 @@ describe('WorkflowDraftCard 发布入口（#667 B1）', () => {
             <WorkflowDraftCard
               draft={{ ...draft, draftHash: 'h1' }}
               workspaceId="ws1"
+              sessionId="s1"
               onApply={vi.fn()}
             />
           )
@@ -332,6 +344,7 @@ describe('WorkflowDraftCard 发布入口（#667 B1）', () => {
             <WorkflowDraftCard
               draft={{ ...draft, draftHash: 'h1' }}
               workspaceId="ws1"
+              sessionId="s1"
               onApply={vi.fn()}
             />
           )
@@ -360,6 +373,7 @@ describe('WorkflowDraftCard 发布入口（#667 B1）', () => {
           <WorkflowDraftCard
             draft={{ ...draft, draftHash: 'h1' }}
             workspaceId="ws1"
+            sessionId="s1"
             onApply={vi.fn()}
           />
         )
@@ -389,6 +403,7 @@ describe('WorkflowDraftCard 发布入口（#667 B1）', () => {
           <WorkflowDraftCard
             draft={{ ...draft, draftHash: 'h1' }}
             workspaceId="ws1"
+            sessionId="s1"
             onApply={vi.fn()}
           />
         )
@@ -432,6 +447,7 @@ describe('WorkflowDraftCard 发布入口（#667 B1）', () => {
           <WorkflowDraftCard
             draft={{ ...draft, draftHash: 'h1' }}
             workspaceId="ws1"
+            sessionId="s1"
             onApply={vi.fn()}
           />
         )

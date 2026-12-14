@@ -807,6 +807,7 @@
     "frontend/src/features/workflowStudio/shared/useDraftUnloadGuard.ts": 43,
     "frontend/src/features/workflowStudio/shared/useDrawerEscape.ts": 55,
     "frontend/src/features/workflowStudio/shared/useFetchWorkflowRevisionDetail.ts": 20,
+    "frontend/src/features/workflowStudio/shared/useFrozenActionConfirmation.ts": 66,
     "frontend/src/features/workflowStudio/shared/useIslandExclusiveWidth.ts": 41,
     "frontend/src/features/workflowStudio/shared/usePublishError.ts": 16,
     "frontend/src/features/workflowStudio/shared/useServerDraftApply.ts": 40,

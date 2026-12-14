@@ -92,6 +92,7 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
         nodeDrafts={nodeDrafts}
         allowAuthoring={allowAuthoring}
         workspaceId={workspaceId}
+        sessionId={message.session_id}
         onApplyWorkflowDraft={onApplyWorkflowDraft}
         onSelectNode={onSelectNode}
       />
@@ -106,6 +107,7 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
         workflowDraft={workflowDraft}
         nodeDrafts={nodeDrafts}
         workspaceId={workspaceId}
+        sessionId={message.session_id}
         onApplyWorkflowDraft={onApplyWorkflowDraft}
         onSelectNode={onSelectNode}
       />

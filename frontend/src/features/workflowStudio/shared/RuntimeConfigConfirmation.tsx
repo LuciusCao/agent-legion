@@ -4,11 +4,13 @@ import { ConfirmDialog } from '../../../components/ConfirmDialog'
 export function RuntimeConfigConfirmation({
   open,
   busy,
+  stale = false,
   onClose,
   onConfirm,
 }: {
   open: boolean
   busy: boolean
+  stale?: boolean
   onClose: () => void
   onConfirm: () => Promise<void>
 }) {
@@ -20,6 +22,7 @@ export function RuntimeConfigConfirmation({
       busyLabel="保存中…"
       confirmColor="primary"
       busy={busy}
+      confirmDisabled={stale}
       onClose={onClose}
       onConfirm={onConfirm}
     >
@@ -27,6 +30,11 @@ export function RuntimeConfigConfirmation({
         保存后，之后的新执行会立即使用这份配置并留下配置记录；不会创建 Workflow
         新版本，正在运行的任务不受影响。
       </DialogContentText>
+      {stale && (
+        <DialogContentText color="warning.main" role="alert" sx={{ mt: 1.5 }}>
+          建议或当前内容已更新，本次确认已失效。请关闭后重新审阅。
+        </DialogContentText>
+      )}
     </ConfirmDialog>
   )
 }

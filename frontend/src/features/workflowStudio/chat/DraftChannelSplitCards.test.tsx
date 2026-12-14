@@ -13,11 +13,8 @@ import {
 } from '../shared/testStudioProviders'
 import { TestQueryProvider } from '../../../testing/testQueryClient'
 import { fetchWorkflowRuntimeVersions } from '../../../api'
-import type {
-  ChatMessage,
-  ToolCallView,
-  WorkflowDraftView,
-} from './studioChatMessages'
+import type { ChatMessage, ToolCallView } from './studioChatMessages'
+import type { MergedWorkflowDraft } from './studioChatDraftEvents'
 
 vi.mock('../../../api/workflowDraftCompare', () => ({
   compareWorkflowDraft: vi.fn(),
@@ -59,8 +56,15 @@ const PROPOSAL_STRUCT_ONLY = ACTIVE_YAML.replace(
   'label: 撰写脚本（精修版）'
 )
 
-function makeDraft(yaml: string): WorkflowDraftView {
-  return { yaml, validated: true, compareMeta: null, draftHash: null }
+function makeDraft(yaml: string): MergedWorkflowDraft {
+  return {
+    yaml,
+    validated: true,
+    compareMeta: null,
+    draftHash: null,
+    anchorToolCallId: null,
+    anchorMessageId: null,
+  }
 }
 
 function makeStudio(overrides: Record<string, unknown> = {}) {
@@ -88,14 +92,19 @@ function makeStudio(overrides: Record<string, unknown> = {}) {
 
 /** 按 DraftMessageCards 的固定顺序渲染两张卡（运行配置卡在前）。 */
 function renderBothCards(
-  draft: WorkflowDraftView,
+  draft: MergedWorkflowDraft,
   studio: Record<string, unknown> | null,
   onApply = vi.fn()
 ) {
   const cards = (
     <>
-      <RuntimeConfigCard draft={draft} workspaceId="ws1" />
-      <WorkflowDraftCard draft={draft} workspaceId="ws1" onApply={onApply} />
+      <RuntimeConfigCard draft={draft} workspaceId="ws1" sessionId="s1" />
+      <WorkflowDraftCard
+        draft={draft}
+        workspaceId="ws1"
+        sessionId="s1"
+        onApply={onApply}
+      />
     </>
   )
   return render(
@@ -272,7 +281,7 @@ describe('M65 拆卡：运行配置变更卡 / Workflow 草稿卡', () => {
         {withStudioProviders(
           studio,
           makeStudioView(),
-          <RuntimeConfigCard draft={draft} workspaceId="ws2" />
+          <RuntimeConfigCard draft={draft} workspaceId="ws2" sessionId="s1" />
         )}
       </TestQueryProvider>
     )
@@ -335,6 +344,7 @@ describe('DraftMessageCards 拆卡渲染顺序（M65）', () => {
             }}
             nodeDrafts={[]}
             workspaceId="ws1"
+            sessionId="s1"
             onApplyWorkflowDraft={vi.fn()}
           />
         )}

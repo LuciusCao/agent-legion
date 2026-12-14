@@ -13,7 +13,7 @@ import {
 } from './draftChannelSplit'
 import { useRuntimeCardSettlement } from './runtimeCardSettlement'
 import { RuntimeConfigApplyControl } from './RuntimeConfigApplyControl'
-import type { WorkflowDraftView } from './studioChatMessages'
+import type { MergedWorkflowDraft } from './studioChatDraftEvents'
 import { StudioDraftCardHeader } from './StudioDraftCardHeader'
 import { WorkflowDraftCard } from './WorkflowDraftCard'
 import styles from './StudioChatPanel.module.css'
@@ -23,16 +23,22 @@ import splitStyles from './draftChannelSplit.module.css'
  * 在前、Workflow 草稿卡在后；卡间距对齐消息流节奏（.messages gap 10px）。
  * 两卡各自内部判空（无差异/无上下文时返回 null），栈随之自然塌缩。 */
 export function WorkflowProposalCards(props: {
-  draft: WorkflowDraftView
+  draft: MergedWorkflowDraft
   workspaceId: string
+  sessionId: string
   onApply: (yaml: string) => void
 }) {
   return (
     <div className={splitStyles.cardStack}>
-      <RuntimeConfigCard draft={props.draft} workspaceId={props.workspaceId} />
+      <RuntimeConfigCard
+        draft={props.draft}
+        workspaceId={props.workspaceId}
+        sessionId={props.sessionId}
+      />
       <WorkflowDraftCard
         draft={props.draft}
         workspaceId={props.workspaceId}
+        sessionId={props.sessionId}
         onApply={props.onApply}
       />
     </div>
@@ -52,8 +58,9 @@ function formatSavedAt(ms: number): string {
  * 时不渲染（由 Workflow 草稿卡回落经典形态）。
  */
 export function RuntimeConfigCard(props: {
-  draft: WorkflowDraftView
+  draft: MergedWorkflowDraft
   workspaceId: string
+  sessionId: string
 }) {
   const studio = useStudioStateOptional()
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -149,6 +156,12 @@ export function RuntimeConfigCard(props: {
             workspaceId={props.workspaceId}
             cardKey={cardKey}
             savedKeys={channels.runtimeKeys}
+            identity={JSON.stringify([
+              props.sessionId,
+              props.workspaceId,
+              cardKey,
+              props.draft.yaml,
+            ])}
           />
         )}
         {historyButton}

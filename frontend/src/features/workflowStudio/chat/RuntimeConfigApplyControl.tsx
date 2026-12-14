@@ -1,5 +1,5 @@
-import { useState } from 'react'
 import { fetchWorkflowRuntimeVersions } from '../../../api'
+import { useFrozenActionConfirmation } from '../shared/useFrozenActionConfirmation'
 import type { StudioState } from '../shared/studioStateContext'
 import { RuntimeConfigConfirmation } from '../shared/RuntimeConfigConfirmation'
 import { useRuntimeCardSettlementStore } from './runtimeCardSettlement'
@@ -32,20 +32,22 @@ export function RuntimeConfigApplyControl({
   workspaceId,
   cardKey,
   savedKeys,
+  identity,
 }: {
   studio: StudioState
   draftYaml: string
   workspaceId: string
   cardKey: string
   savedKeys: string[]
+  identity: string
 }) {
-  const [confirmOpen, setConfirmOpen] = useState(false)
-
-  async function apply() {
-    const ok = await studio.saveRuntimeConfig(draftYaml)
-    setConfirmOpen(false)
-    if (ok) await recordSettlement(workspaceId, cardKey, savedKeys)
-  }
+  const confirmation = useFrozenActionConfirmation<{
+    studio: StudioState
+    draftYaml: string
+    workspaceId: string
+    cardKey: string
+    savedKeys: string[]
+  }>(identity, studio.runtimeSaving)
 
   return (
     <>
@@ -53,15 +55,36 @@ export function RuntimeConfigApplyControl({
         type="button"
         className={`${styles.draftButton} ${styles.draftPrimary}`}
         disabled={studio.runtimeSaving}
-        onClick={() => setConfirmOpen(true)}
+        onClick={() =>
+          confirmation.openConfirmation({
+            studio,
+            draftYaml,
+            workspaceId,
+            cardKey,
+            savedKeys,
+          })
+        }
       >
         应用并生效
       </button>
       <RuntimeConfigConfirmation
-        open={confirmOpen}
+        open={confirmation.open}
         busy={studio.runtimeSaving}
-        onClose={() => setConfirmOpen(false)}
-        onConfirm={apply}
+        stale={confirmation.stale}
+        onClose={confirmation.closeConfirmation}
+        onConfirm={async () => {
+          await confirmation.confirm(
+            (frozen) => frozen.studio.saveRuntimeConfig(frozen.draftYaml),
+            async (ok, frozen) => {
+              if (ok)
+                await recordSettlement(
+                  frozen.workspaceId,
+                  frozen.cardKey,
+                  frozen.savedKeys
+                )
+            }
+          )
+        }}
       />
     </>
   )

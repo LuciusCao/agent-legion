@@ -11,12 +11,13 @@ import { WorkflowStructureCard } from './WorkflowStructureCard'
 import { WorkflowDraftStaleHint } from './WorkflowDraftPublishAction'
 import { WorkflowDraftPublishButton } from './WorkflowDraftPublishButton'
 import { WorkflowDraftSaveButton } from './WorkflowDraftSaveButton'
-import type { WorkflowDraftView } from './studioChatMessages'
+import type { MergedWorkflowDraft } from './studioChatDraftEvents'
 import styles from './StudioChatPanel.module.css'
 
 type WorkflowProps = {
-  draft: WorkflowDraftView
+  draft: MergedWorkflowDraft
   workspaceId: string
+  sessionId: string
   onApply: (yaml: string) => void
 }
 
@@ -46,6 +47,7 @@ export function WorkflowDraftCard(props: WorkflowProps) {
         draft={props.draft}
         workspaceId={props.workspaceId}
         channels={channels}
+        sessionId={props.sessionId}
         onApply={props.onApply}
       />
     )
@@ -75,6 +77,13 @@ export function WorkflowDraftCard(props: WorkflowProps) {
         </button>
         <WorkflowDraftSaveButton
           onApply={() => props.onApply(props.draft.yaml)}
+          identity={JSON.stringify([
+            props.sessionId,
+            props.workspaceId,
+            props.draft.anchorToolCallId ?? props.draft.anchorMessageId,
+            props.draft.draftHash,
+            props.draft.yaml,
+          ])}
         />
         <WorkflowDraftPublishButton />
       </div>
