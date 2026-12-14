@@ -6,6 +6,7 @@ from typing import Any
 from server.app.db.dialect import ConnectSource
 from server.app.fs_safety import PathEscapeError, resolve_within
 from server.app.services import skill_detail, skill_repo
+from server.app.services.input_validation import require_valid_skill_key, require_valid_skill_read
 from server.app.services.job_errors import NotFoundError
 from server.app.services.skill_edit_detail import editing_detail
 from server.app.services.skill_edit_snapshot import text_file
@@ -43,6 +44,7 @@ class SkillCatalogService:
         for_edit: bool = False,
         runs_dir: Path | None = None,
     ) -> dict[str, Any]:
+        require_valid_skill_read(skill_key, ref)
         # The skill's repo is the in-place directory at <base_dir>/<key>
         # (#322); _skill_dir always runs first: it doubles as the skill-key
         # format/escape guard.
@@ -65,6 +67,7 @@ class SkillCatalogService:
             return False
 
     def _skill_dir(self, skill_key: str) -> Path:
+        require_valid_skill_key(skill_key)
         parts = skill_key.split("/")
         if len(parts) != 2 or not all(parts) or ".." in parts:
             raise NotFoundError("Invalid skill key")

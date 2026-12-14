@@ -1436,6 +1436,23 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/studio-agent/tools/target-workspaces/{target_workspace_id}/skills/{skill_key}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Target Skill */
+    get: operations['get_target_skill_api_studio_agent_tools_target_workspaces__target_workspace_id__skills__skill_key__get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/studio-agent/tools/target-workspaces/{target_workspace_id}/workflow/active': {
     parameters: {
       query?: never
@@ -9351,16 +9368,20 @@ export interface components {
     }
     /**
      * StudioAgentTargetActiveWorkflowResponse
-     * @description Target active workflow without the home authoring YAML or workflow key.
+     * @description Published target content with vault values and reference names masked.
      */
     StudioAgentTargetActiveWorkflowResponse: {
+      /** Definition Yaml */
+      definition_yaml?: string | null
       revision?: components['schemas']['WorkflowRevisionSummary'] | null
       /**
        * State
        * @enum {string}
        */
       state: 'active' | 'empty'
-      workflow?: components['schemas']['WorkflowDefinitionResponse'] | null
+      workflow?:
+        | components['schemas']['StudioAgentTargetWorkflowDefinitionResponse']
+        | null
     }
     /**
      * StudioAgentTargetJobDetail
@@ -9402,6 +9423,61 @@ export interface components {
       origin: 'builtin' | 'custom' | 'none'
       /** Version */
       version?: number | null
+    }
+    /** StudioAgentTargetWorkflowDefinitionResponse */
+    StudioAgentTargetWorkflowDefinitionResponse: {
+      /** Edges */
+      edges: components['schemas']['WorkflowEdgeResponse'][]
+      intake: components['schemas']['WorkflowIntakeResponse']
+      /** Key */
+      key: string
+      /** Label */
+      label: string
+      /** Nodes */
+      nodes: components['schemas']['StudioAgentTargetWorkflowNodeResponse'][]
+    }
+    /** StudioAgentTargetWorkflowNodeResponse */
+    StudioAgentTargetWorkflowNodeResponse: {
+      /** Accepted Item Types */
+      accepted_item_types?: string[]
+      /** After */
+      after: string[]
+      /** Capability */
+      capability: string
+      /** Config */
+      config?: {
+        [key: string]: unknown
+      }
+      /** Config Schema */
+      config_schema?: {
+        [key: string]: unknown
+      }
+      execution?: components['schemas']['WorkflowNodeExecutionResponse']
+      /** Failure Default */
+      failure_default?: string
+      /** Inputs */
+      inputs: string[]
+      /** Key */
+      key: string
+      /** Label */
+      label: string
+      /** Node Type */
+      node_type?: string
+      /** On Failure */
+      on_failure?: {
+        [key: string]: string
+      }
+      /** Outputs */
+      outputs: string[]
+      /** Requires Labels */
+      requires_labels?: {
+        [key: string]: string
+      }
+      skill?: components['schemas']['WorkflowNodeSkillResponse'] | null
+      terminal?: components['schemas']['WorkflowTerminalResponse'] | null
+      text_input?: components['schemas']['WorkflowTextInputResponse'] | null
+      /** Tools */
+      tools?: string[]
     }
     /**
      * StudioAgentTokenEntry
@@ -13819,6 +13895,40 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['StudioAgentRunExpansionItemsResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  get_target_skill_api_studio_agent_tools_target_workspaces__target_workspace_id__skills__skill_key__get: {
+    parameters: {
+      query?: {
+        ref?: string | null
+      }
+      header?: never
+      path: {
+        target_workspace_id: string
+        skill_key: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['SkillDetailResponse']
         }
       }
       /** @description Validation Error */

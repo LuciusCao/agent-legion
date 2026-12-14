@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from server.app.auth.skill_access import require_skill_key_in_workspace, resolve_skill_key_owner
 from server.app.db.dialect import ConnectSource
 from server.app.routes.skill_contracts import SkillDetailResponse
+from server.app.services.input_validation import require_valid_skill_read
 from server.app.services.skill_catalog import SkillCatalogService
 from server.app.settings import Settings
 
@@ -31,6 +32,7 @@ def create_skill_catalog_router(
         ref: str | None = None,
     ) -> SkillDetailResponse:
         # The router-level guard owns query-scope membership and binding.
+        require_valid_skill_read(skill_key, ref)
         job_db = request.app.state.job_db
         require_skill_key_in_workspace(job_db, skill_key, workspace_id)
         # Missing group and foreign workspace-owned keys share one 404 shape.

@@ -21,6 +21,7 @@ from pathlib import Path
 from fastapi.exceptions import HTTPException
 
 from server.app.jobs import JobQueries
+from server.app.services.input_validation import has_control_characters, require_valid_skill_key
 from server.app.services.job_errors import NotFoundError
 
 
@@ -31,6 +32,7 @@ def _skill_not_found() -> HTTPException:
 
 def resolve_skill_key_owner(job_db: JobQueries, skill_key: str) -> str | None:
     """Return an exact workspace owner; refuse case variants and pass groups through."""
+    require_valid_skill_key(skill_key)
     key_workspace = skill_key.partition("/")[0]
     if job_db.get_workspace(key_workspace) is not None:
         return key_workspace
@@ -52,6 +54,8 @@ def require_skill_path_in_workspace(
     job_db: JobQueries, raw_path: str, base_dir: Path, workspace_id: str
 ) -> None:
     """Extract a two-segment key from an absolute path, then apply key ownership."""
+    if has_control_characters(raw_path):
+        return
     try:
         resolved_base = base_dir.expanduser().resolve()
         relative = Path(raw_path.strip()).expanduser().resolve().relative_to(resolved_base)

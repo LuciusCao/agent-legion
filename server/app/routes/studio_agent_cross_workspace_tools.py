@@ -18,6 +18,7 @@ from server.app.auth.dependencies import require_studio_agent_scope
 from server.app.auth.studio_agent_workspace_access import current_workspace_role
 from server.app.jobs import JobQueries
 from server.app.routes.job_list_contracts import JobCursor
+from server.app.routes.skill_contracts import SkillDetailResponse
 from server.app.routes.studio_agent_cross_workspace_contracts import (
     StudioAgentAccessibleWorkspacesResponse,
     StudioAgentTargetActiveWorkflowResponse,
@@ -84,6 +85,16 @@ def create_studio_agent_cross_workspace_tools_router(
     ) -> StudioAgentTargetActiveWorkflowResponse:
         result = _service().get_active_workflow(target_workspace_id)
         return StudioAgentTargetActiveWorkflowResponse.model_validate(result)
+
+    @target.get(
+        "/studio-agent/tools/target-workspaces/{target_workspace_id}/skills/{skill_key:path}",
+        response_model=SkillDetailResponse,
+    )
+    def get_target_skill(
+        target_workspace_id: str, skill_key: str, ref: str | None = None
+    ) -> SkillDetailResponse:
+        result = _service().get_skill(target_workspace_id, skill_key, ref=ref)
+        return SkillDetailResponse.model_validate(result)
 
     @target.get(
         "/studio-agent/tools/target-workspaces/{target_workspace_id}/nodes/{node_key}/code",

@@ -23,14 +23,22 @@ def node_secret_name(workflow_key: str, node_key: str, field: str) -> str:
     return f"node:{workflow_key}:{node_key}:{field}"
 
 
-def secret_config_fields(config_schema: dict[str, Any]) -> tuple[str, ...]:
-    """Config fields marked ``secret: true`` by a capability config_schema."""
+def _marked_config_fields(
+    config_schema: dict[str, Any], markers: tuple[str, ...]
+) -> tuple[str, ...]:
     properties = config_schema.get("properties")
     if not isinstance(properties, dict):
         return ()
     return tuple(
-        name for name, prop in properties.items() if isinstance(prop, dict) and prop.get("secret")
+        name
+        for name, prop in properties.items()
+        if isinstance(prop, dict) and any(prop.get(marker) for marker in markers)
     )
+
+
+def secret_config_fields(config_schema: dict[str, Any]) -> tuple[str, ...]:
+    """Config fields marked ``secret: true`` by a capability config_schema."""
+    return _marked_config_fields(config_schema, ("secret",))
 
 
 def strip_secret_fields(config_schema: dict[str, Any], values: Any) -> Any:
@@ -107,7 +115,7 @@ def mask_node_config_secrets(
     node_overrides: dict[str, Any],
     schemas: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
-    """Replace secret node config values with a write-only ``secret_set`` marker.
+    """Replace secret/secret_ref config values with write-only ``secret_set`` markers.
 
     Secret values never leave the server in the settings payload
     (VAULT-SECRET-001); the frontend only learns whether a value is set and
@@ -118,7 +126,7 @@ def mask_node_config_secrets(
         if not isinstance(raw_values, dict):
             masked[node_key] = raw_values
             continue
-        fields = secret_config_fields(schemas.get(node_key) or {})
+        fields = _marked_config_fields(schemas.get(node_key) or {}, ("secret", "secret_ref"))
         if not fields:
             masked[node_key] = raw_values
             continue

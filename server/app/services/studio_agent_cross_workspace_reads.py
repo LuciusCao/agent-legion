@@ -1,8 +1,8 @@
 """Explicit target-workspace reads for studio agents (#1569).
 
 The route layer authorizes every target with the initiating user's current
-membership. This service only composes the existing workflow/job read services
-and their agent-safe payload trimming; it adds no persistence or SQL access.
+membership. This service only composes the existing workflow/skill/job read
+services and their agent-safe payload trimming; it adds no persistence or SQL access.
 """
 
 from __future__ import annotations
@@ -11,14 +11,11 @@ from typing import Any
 
 from server.app.jobs import JobQueries
 from server.app.services import job_artifact_names
+from server.app.services.input_validation import has_control_characters
 from server.app.services.job_errors import NotFoundError
 from server.app.services.studio_agent_job_tools import StudioAgentJobToolsService
-from server.app.services.studio_agent_tools import StudioAgentToolsService
+from server.app.services.studio_agent_target_content_reads import StudioAgentTargetContentReads
 from server.app.settings import Settings
-
-
-def has_control_characters(value: str) -> bool:
-    return any(ord(character) < 0x20 or character == "\x7f" for character in value)
 
 
 def _require_node_key(node_key: str) -> None:
@@ -31,15 +28,14 @@ def _require_job_id(job_id: str) -> None:
         raise NotFoundError("Job not found")
 
 
-class StudioAgentCrossWorkspaceReads:
+class StudioAgentCrossWorkspaceReads(StudioAgentTargetContentReads):
     def __init__(
         self,
         job_db: JobQueries,
         settings: Settings,
         object_store: Any | None = None,
     ) -> None:
-        self._job_db = job_db
-        self._workflow = StudioAgentToolsService(job_db, settings)
+        super().__init__(job_db, settings)
         self._jobs = StudioAgentJobToolsService(job_db, settings, object_store=object_store)
 
     def list_accessible_workspaces(self, user: dict[str, Any]) -> dict[str, Any]:
@@ -55,14 +51,6 @@ class StudioAgentCrossWorkspaceReads:
                 }
                 for row in rows
             ],
-        }
-
-    def get_active_workflow(self, target_workspace_id: str) -> dict[str, Any]:
-        payload = self._workflow.get_active_revision(target_workspace_id)
-        return {
-            "state": payload["state"],
-            "revision": payload.get("revision"),
-            "workflow": payload.get("workflow"),
         }
 
     def get_node_code(self, target_workspace_id: str, node_key: str) -> dict[str, Any]:
