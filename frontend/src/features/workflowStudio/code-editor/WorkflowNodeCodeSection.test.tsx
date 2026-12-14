@@ -128,6 +128,20 @@ function mockPendingReloadSaves() {
   return gets
 }
 
+function saveCodeDraft() {
+  fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+  fireEvent.click(
+    within(screen.getByRole('dialog')).getByRole('button', { name: '保存草稿' })
+  )
+}
+
+function publishCodeDraft() {
+  fireEvent.click(screen.getByRole('button', { name: '发布' }))
+  fireEvent.click(
+    within(screen.getByRole('dialog')).getByRole('button', { name: '发布代码' })
+  )
+}
+
 describe('WorkflowNodeCodeSection', () => {
   beforeEach(() => {
     mockApi.mockReset()
@@ -203,7 +217,7 @@ describe('WorkflowNodeCodeSection', () => {
     })
     mockApi.mockResolvedValueOnce(versionRow(1, 'draft', '初版'))
     mockApi.mockResolvedValueOnce({ ...customResponse, has_draft: true })
-    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+    saveCodeDraft()
 
     await waitFor(() =>
       expect(useUiStore.getState().toast?.message).toBe('草稿已保存')
@@ -228,7 +242,7 @@ describe('WorkflowNodeCodeSection', () => {
 
     mockApi.mockResolvedValueOnce(versionRow(1, 'published'))
     mockApi.mockResolvedValueOnce(customResponse)
-    fireEvent.click(screen.getByRole('button', { name: '发布' }))
+    publishCodeDraft()
 
     await waitFor(() =>
       expect(useUiStore.getState().toast?.message).toBe(
@@ -261,15 +275,48 @@ describe('WorkflowNodeCodeSection', () => {
         }
       )
     )
-    fireEvent.click(screen.getByRole('button', { name: '发布' }))
+    mockApi.mockResolvedValueOnce({
+      ...customResponse,
+      has_draft: true,
+      draft_code: "return 'latest draft'",
+      draft_version: 2,
+      draft_code_hash: 'h2',
+    })
+    publishCodeDraft()
 
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent(
-        '草稿已被其他会话或编辑器更新，请重新加载后再保存发布'
+        '草稿刚被其他会话或编辑器更新；已重新读取最新内容，请核对后再发布'
       )
     )
     expect(useUiStore.getState().toast).toBeNull()
-    expect(screen.getByRole('button', { name: '发布' })).toBeEnabled()
+    const publishButton = screen.getByRole('button', { name: '发布' })
+    expect(publishButton).toBeEnabled()
+    fireEvent.click(publishButton)
+    const latestDialog = await screen.findByRole('dialog')
+    expect(
+      await within(latestDialog).findByLabelText('待发布代码草稿')
+    ).toHaveTextContent("return 'latest draft'")
+
+    mockApi.mockResolvedValueOnce(versionRow(2, 'published'))
+    mockApi.mockResolvedValueOnce({ ...customResponse, version: 2 })
+    fireEvent.click(
+      within(latestDialog).getByRole('button', { name: '发布代码' })
+    )
+    await waitFor(() =>
+      expect(useUiStore.getState().toast?.message).toBe(
+        '已发布，新执行立即生效'
+      )
+    )
+    const publishCalls = mockApi.mock.calls.filter(
+      ([path]) => path === `${BASE}/publish`
+    )
+    expect(JSON.parse(String(publishCalls[0][1]?.body))).toEqual({
+      expected_hash: 'h1',
+    })
+    expect(JSON.parse(String(publishCalls[1][1]?.body))).toEqual({
+      expected_hash: 'h2',
+    })
   })
 
   // #749 修（review P3-3）：404 = 无草稿可发（刚在别处发布过），对齐
@@ -288,7 +335,7 @@ describe('WorkflowNodeCodeSection', () => {
         status: 404,
       })
     )
-    fireEvent.click(screen.getByRole('button', { name: '发布' }))
+    publishCodeDraft()
 
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent(
@@ -339,12 +386,12 @@ describe('WorkflowNodeCodeSection', () => {
       }
       return customResponse
     })
-    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+    saveCodeDraft()
 
     await waitFor(() =>
       expect(useUiStore.getState().toast?.message).toBe('草稿已保存')
     )
-    fireEvent.click(screen.getByRole('button', { name: '发布' }))
+    publishCodeDraft()
 
     await waitFor(() =>
       expect(useUiStore.getState().toast?.message).toBe(
@@ -378,13 +425,13 @@ describe('WorkflowNodeCodeSection', () => {
 
     // 保存 #1（gen 2 的 reload 挂起不放行）→ 保存响应回填 h1。
     fireEvent.click(screen.getByRole('button', { name: '编辑' }))
-    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+    saveCodeDraft()
     await waitFor(() =>
       expect(useUiStore.getState().toast?.message).toBe('草稿已保存')
     )
     // 保存 #2（gen 3 的 reload 挂起）→ 回填 h2。
     fireEvent.click(screen.getByRole('button', { name: '编辑' }))
-    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+    saveCodeDraft()
     await waitFor(() =>
       expect(useUiStore.getState().toast?.message).toBe('草稿已保存')
     )
@@ -395,7 +442,7 @@ describe('WorkflowNodeCodeSection', () => {
     gets[1].resolve({ ...existingDraft, draft_code_hash: 'h1' })
     await act(async () => {}) // 冲刷微任务：旧响应的 .then 先于发布执行
 
-    fireEvent.click(screen.getByRole('button', { name: '发布' }))
+    publishCodeDraft()
     await waitFor(() =>
       expect(useUiStore.getState().toast?.message).toBe(
         '已发布，新执行立即生效'
@@ -423,12 +470,12 @@ describe('WorkflowNodeCodeSection', () => {
     await screen.findByText(/有未发布草稿/)
 
     fireEvent.click(screen.getByRole('button', { name: '编辑' }))
-    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+    saveCodeDraft()
     await waitFor(() =>
       expect(useUiStore.getState().toast?.message).toBe('草稿已保存')
     )
     fireEvent.click(screen.getByRole('button', { name: '编辑' }))
-    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+    saveCodeDraft()
     await waitFor(() =>
       expect(useUiStore.getState().toast?.message).toBe('草稿已保存')
     )
@@ -506,9 +553,16 @@ describe('WorkflowNodeCodeSection', () => {
     await screen.findByText(/自定义 v1/)
 
     fireEvent.click(screen.getByRole('button', { name: '回落内置' }))
+    expect(mockApi).toHaveBeenCalledTimes(1)
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(
+      screen.getByRole('checkbox', {
+        name: '我确认丢弃当前未发布代码，并恢复内置实现。',
+      })
+    )
     mockApi.mockResolvedValueOnce({ archived: 2 })
     mockApi.mockResolvedValueOnce(builtinResponse)
-    fireEvent.click(screen.getByRole('button', { name: '确认回落内置' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '回落内置' }))
 
     await waitFor(() =>
       expect(useUiStore.getState().toast?.message).toBe('已回落到内置实现')
@@ -531,7 +585,7 @@ describe('WorkflowNodeCodeSection', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'fork 为自定义节点' }))
     mockApi.mockRejectedValueOnce(new Error('Insufficient workspace role'))
-    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+    saveCodeDraft()
 
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent(
@@ -549,6 +603,11 @@ describe('WorkflowNodeCodeSection', () => {
     mockApi.mockResolvedValueOnce(versionRow(1, 'published'))
     mockApi.mockResolvedValueOnce(customResponse)
     fireEvent.click(publishButton)
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: '发布代码',
+      })
+    )
 
     await waitFor(() =>
       expect(useUiStore.getState().toast?.message).toBe(

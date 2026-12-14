@@ -9,11 +9,11 @@ import { AgentPublishRequestDialogView } from './AgentPublishRequestDialogView'
 
 export { reviewDialogProps } from './AgentPublishRequestDialogView'
 
-/** #416：agent 发起的 workflow 发布请求确认对话框。复用手动发布的
+/** Agent 发布请求经对话卡的明确入口打开，复用手动发布的
  * WorkflowPublishReviewDialog（同一份 compare summary 数据流）：
- * - pending 请求存在且手动对话框未开时弹出（手动流程优先，不叠加）；
+ * - 手动对话框优先，不与 Agent 审阅叠加；
  * - 确认 → 后端确认端点（与手动发布同门禁，非前端直接 publishDraft）；
- * - 取消 → 后端取消端点，agent 可继续修改草稿再发起。
+ * - 取消 → 后端取消端点，Agent 可继续修改草稿再发起。
  * agent 的 scoped token 在后端被 reject_studio_agent_scope 挡在门外，
  * 确认/取消只可能来自用户会话。 */
 export function AgentPublishRequestDialog() {

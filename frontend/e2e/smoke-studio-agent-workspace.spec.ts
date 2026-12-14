@@ -110,13 +110,14 @@ function requestCard(page: Page, key: string) {
   return page.locator(`[data-request-id="${runtime.studio.requests[key]}"]`)
 }
 
-async function dialogConfirmationKey(page: Page): Promise<string> {
-  const key = await page
-    .getByRole('dialog')
-    .getByText('确认幂等键', { exact: true })
-    .locator('..')
-    .locator('code')
-    .textContent()
+async function dialogConfirmationKey(
+  page: Page,
+  requestId: string
+): Promise<string> {
+  const key = await page.evaluate(
+    (id) => window.localStorage.getItem(`studio-agent-confirmation:${id}`),
+    requestId
+  )
   expect(key).toBeTruthy()
   return key!
 }
@@ -170,44 +171,12 @@ async function confirmCard(
     await dialog.evaluate((node) => node.contains(document.activeElement))
   ).toBe(true)
   if (screenshot) await capture(page, screenshot, '[role="dialog"]')
-  const confirmationKey = await dialogConfirmationKey(page)
-  await submitConfirmation(
-    page,
-    (await card.getAttribute('data-request-id'))!,
-    confirmName,
-    confirmationKey
-  )
+  const requestId = (await card.getAttribute('data-request-id'))!
+  const confirmationKey = await dialogConfirmationKey(page, requestId)
+  await submitConfirmation(page, requestId, confirmName, confirmationKey)
   await expect(dialog).toBeHidden()
   await expect(card).toHaveAttribute('data-request-status', 'confirmed')
-  expect(
-    await card.evaluate((node) => node.contains(document.activeElement))
-  ).toBe(true)
   return confirmationKey
-}
-
-async function repeatConfirmation(
-  page: Page,
-  key: string,
-  acceptedKey: string,
-  screenshot?: string
-) {
-  const card = requestCard(page, key)
-  await card
-    .getByRole('button', { name: '重复确认（幂等）', exact: true })
-    .click()
-  const dialog = page.getByRole('dialog')
-  await expect(dialog).toBeVisible()
-  expect(await dialogConfirmationKey(page)).toBe(acceptedKey)
-  if (screenshot) await capture(page, screenshot, '[role="dialog"]')
-  await submitConfirmation(
-    page,
-    (await card.getAttribute('data-request-id'))!,
-    '再次确认（幂等）',
-    acceptedKey
-  )
-  await expect(dialog).toBeHidden()
-  await expect(card).toHaveAttribute('data-request-status', 'confirmed')
-  await expect(card.getByText(/没有创建第二条分享、run 或 items/)).toBeVisible()
 }
 
 async function createMemberContext(
@@ -298,12 +267,10 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
   await expect(
     page.getByRole('heading', { name: 'Studio Agent' })
   ).toBeVisible()
-  await expect(page.getByText('member · 无 Home authoring')).toBeVisible()
+  await expect(page.getByText('成员 · 按 Workspace 权限操作')).toBeVisible()
   const editorDiscovery = await openWorkspacePermissions(page)
   await expect(editorDiscovery.getByText('验收分享目标')).toBeVisible()
-  await expect(
-    editorDiscovery.getByText('effective_role=editor').first()
-  ).toBeVisible()
+  await expect(editorDiscovery.getByText('可编辑').first()).toBeVisible()
   await capture(page, '00-editor-discovery-desktop')
   await page.getByRole('tab', { name: '对话', exact: true }).click()
 
@@ -325,16 +292,19 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
   const shareConfirmationKey = await confirmCard(
     page,
     'share',
-    '完整会话确认',
-    '完整会话确认',
+    '分享发布包',
+    '分享发布包',
     '01-share-confirmation-dialog'
   )
-  await repeatConfirmation(
-    page,
-    'share',
-    shareConfirmationKey,
-    '01b-share-repeat-confirmation-dialog'
-  )
+  await expect(
+    requestCard(page, 'share').getByRole('button', {
+      name: '分享发布包',
+      exact: true,
+    })
+  ).toHaveCount(0)
+  await expect(
+    requestCard(page, 'share').getByText('已完成', { exact: true })
+  ).toBeVisible()
   const shareAfterReplay = await page.request.get(
     `/api/workspaces/${runtime.studio.home_workspace_id}/studio-chat/action-requests/${runtime.studio.requests.share}`
   )
@@ -346,35 +316,30 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
   expect(shareRequestAfterReplay.result?.share_id).toBeTruthy()
 
   await requestCard(page, 'cancel')
-    .getByRole('button', { name: '取消请求' })
+    .getByRole('button', { name: '取消操作' })
     .click()
   await expect(requestCard(page, 'cancel')).toHaveAttribute(
     'data-request-status',
     'cancelled'
   )
 
-  await confirmCard(page, 'run_create', '完整会话确认', '确认并生成计划')
+  await confirmCard(page, 'run_create', '确认并生成计划', '确认并生成计划')
   const resumeCard = requestCard(page, 'run_resume')
-  await expect(resumeCard.getByText(/items_total=6/).first()).toBeVisible()
-  await expect(resumeCard.getByTestId('preview-content-hash')).toContainText(
-    runtime.studio.planning_content_hash
-  )
+  await expect(resumeCard.getByText(/共 6 条/).first()).toBeVisible()
   await expect(
-    resumeCard.getByText(runtime.studio.planning_content_hash).first()
-  ).toBeVisible()
+    resumeCard.getByText(runtime.studio.planning_content_hash)
+  ).toHaveCount(0)
   await expect(
     resumeCard.getByText(/bundle_id|storage_key|target_spec/)
   ).toHaveCount(0)
   await resumeCard.getByRole('button', { name: '下一页' }).click()
   await expect(resumeCard.getByText('#4', { exact: true })).toBeVisible()
-  await expect(resumeCard.getByTestId('preview-content-hash')).toContainText(
-    runtime.studio.planning_content_hash
-  )
+  await expect(resumeCard.getByText(/共 6 条/).first()).toBeVisible()
   await expect(
-    resumeCard.getByText(runtime.studio.planning_content_hash).first()
-  ).toBeVisible()
+    resumeCard.getByText(runtime.studio.planning_content_hash)
+  ).toHaveCount(0)
   await capture(page, '02-run-resume-preview-desktop')
-  const resumeConfirmationKey = await confirmCard(
+  await confirmCard(
     page,
     'run_resume',
     '确认并继续运行',
@@ -389,10 +354,12 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
       return ((await response.json()) as { jobs: unknown[] }).jobs.length
     })
     .toBe(runtime.studio.items_total)
-  await repeatConfirmation(page, 'run_resume', resumeConfirmationKey)
-  const jobsAfterReplay = await page.request.get(jobsPath)
+  await expect(
+    resumeCard.getByRole('button', { name: '确认并继续运行', exact: true })
+  ).toHaveCount(0)
+  const jobsAfterCompletion = await page.request.get(jobsPath)
   expect(
-    ((await jobsAfterReplay.json()) as { jobs: unknown[] }).jobs
+    ((await jobsAfterCompletion.json()) as { jobs: unknown[] }).jobs
   ).toHaveLength(runtime.studio.items_total)
   await capture(page, '03-run-confirmed-desktop')
 
@@ -429,9 +396,7 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
     viewerPage.getByRole('heading', { name: 'Studio Agent' })
   ).toBeVisible()
   const viewerDiscovery = await openWorkspacePermissions(viewerPage)
-  await expect(
-    viewerDiscovery.getByText('effective_role=viewer').first()
-  ).toBeVisible()
+  await expect(viewerDiscovery.getByText('仅查看').first()).toBeVisible()
   await capture(viewerPage, '04-viewer-mobile')
   await viewerPage.getByRole('tab', { name: '对话', exact: true }).click()
   await expect(
@@ -511,7 +476,7 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
   await page.getByRole('button', { name: '重新加载 workspaces' }).click()
   await page.getByRole('tab', { name: '对话', exact: true }).click()
   const revokedTrigger = requestCard(page, 'revoke').getByRole('button', {
-    name: '完整会话确认',
+    name: '分享发布包',
   })
   await expect(revokedTrigger).toBeDisabled()
   const revokedPayload = runtime.studio.request_payloads.revoke

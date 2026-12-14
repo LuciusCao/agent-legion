@@ -5,14 +5,12 @@ type Props = {
   activeRevision: WorkflowRevisionSummary | null
   nextVersion: number
   createsRevision?: boolean
-  definitionHash: string | null
 }
 
 export function WorkflowPublishReviewDialogMeta({
   activeRevision,
   nextVersion,
   createsRevision = true,
-  definitionHash,
 }: Props) {
   return (
     <div className={styles.metaGrid}>
@@ -20,14 +18,8 @@ export function WorkflowPublishReviewDialogMeta({
         <span className={styles.metaLabel}>版本</span>
         <span className={styles.metaValue}>
           {createsRevision
-            ? `当前 active v${activeRevision?.version ?? '-'} → 新 revision v${nextVersion}`
-            : `保持 active v${activeRevision?.version ?? '-'}（不创建新 revision）`}
-        </span>
-      </div>
-      <div className={styles.metaRow}>
-        <span className={styles.metaLabel}>Definition Hash</span>
-        <span className={styles.metaValue}>
-          {definitionHash?.slice(0, 8) ?? '--------'}
+            ? `当前已发布 v${activeRevision?.version ?? '-'} → 发布后 v${nextVersion}`
+            : `继续使用当前已发布 v${activeRevision?.version ?? '-'}（不创建 Workflow 新版本）`}
         </span>
       </div>
     </div>

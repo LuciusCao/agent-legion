@@ -17,6 +17,7 @@ export function StudioToolCallMessage({
   nodeDrafts,
   allowAuthoring,
   workspaceId,
+  sessionId,
   onApplyWorkflowDraft,
   onSelectNode,
 }: {
@@ -26,13 +27,14 @@ export function StudioToolCallMessage({
   nodeDrafts: MergedNodeCodeDraft[]
   allowAuthoring: boolean
   workspaceId: string
+  sessionId: string
   onApplyWorkflowDraft: (yaml: string) => void
   onSelectNode?: (nodeKey: string) => void
 }) {
   const actionRequest = actionRequestFromToolCall(toolCall)
   return (
     <div className={styles.toolCallGroup}>
-      <StudioChatToolCallCard call={toolCall} />
+      {!actionRequest && <StudioChatToolCallCard call={toolCall} />}
       {actionRequest && (
         <StudioAgentActionRequestCard
           key={actionRequest.id}
@@ -46,6 +48,7 @@ export function StudioToolCallMessage({
           <WorkflowProposalCards
             draft={workflowDraft}
             workspaceId={workspaceId}
+            sessionId={sessionId}
             onApply={onApplyWorkflowDraft}
           />
         )}

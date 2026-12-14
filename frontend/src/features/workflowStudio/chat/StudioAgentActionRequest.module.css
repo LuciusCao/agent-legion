@@ -304,6 +304,6 @@
   .secondaryButton,
   .dangerButton {
     width: 100%;
-    min-height: 36px;
+    min-height: 44px;
   }
 }

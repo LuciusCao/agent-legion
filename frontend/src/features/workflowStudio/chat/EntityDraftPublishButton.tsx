@@ -1,12 +1,6 @@
-import { useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
-import { useUiStore } from '../../../stores/uiStore'
-import { invalidateStudioTurnEndQueries } from './studioChatInvalidation'
-import {
-  entityDraftPublishErrorMessage,
-  publishEntityDraft,
-} from './EntityDraftPublishButtonActions'
 import { EntityDraftPublishButtonView } from './EntityDraftPublishButtonView'
+import { useEntityDraftPublish } from './useEntityDraftPublish'
+import { NodeCodeConfirmationDialog } from '../code-editor/NodeCodeConfirmationDialog'
 
 /* #692 codex P1：节点代码草稿卡的发布入口。节点代码是独立实体（有自己
  * 的 publish 端点），不能复用 WorkflowDraftPublishButton——那个按钮发布的
@@ -46,34 +40,35 @@ export function EntityDraftPublishButton({
   draftHash: string
   workspaceId: string
 }) {
-  const showToast = useUiStore((s) => s.showToast)
-  const queryClient = useQueryClient()
-  const [busy, setBusy] = useState(false)
-  const [published, setPublished] = useState(false)
-  const [error, setError] = useState('')
-
-  async function publish() {
-    if (busy || published) return
-    setError('')
-    setBusy(true)
-    try {
-      await publishEntityDraft({ workspaceId, entityId, draftHash })
-      showToast(`节点代码「${entityId}」已发布，新执行立即生效`, 'success')
-      setPublished(true)
-      invalidateStudioTurnEndQueries(queryClient, workspaceId)
-    } catch (err) {
-      setError(entityDraftPublishErrorMessage(err))
-    } finally {
-      setBusy(false)
-    }
-  }
+  const {
+    busy,
+    published,
+    error,
+    confirmOpen,
+    latestCode,
+    publish,
+    openConfirm,
+    closeConfirm,
+  } = useEntityDraftPublish({ entityId, draftHash, workspaceId })
 
   return (
-    <EntityDraftPublishButtonView
-      busy={busy}
-      published={published}
-      error={error}
-      onPublish={() => void publish()}
-    />
+    <>
+      <EntityDraftPublishButtonView
+        busy={busy}
+        published={published}
+        error={error}
+        onPublish={openConfirm}
+      />
+      <NodeCodeConfirmationDialog
+        action="publish"
+        nodeKey={entityId}
+        open={confirmOpen}
+        busy={busy}
+        codePreview={latestCode}
+        latest={latestCode !== null}
+        onClose={closeConfirm}
+        onConfirm={publish}
+      />
+    </>
   )
 }

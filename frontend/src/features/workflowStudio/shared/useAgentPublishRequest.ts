@@ -41,8 +41,8 @@ export type AgentPublishRequestState = {
 }
 
 /** Agent 发起的 workflow 发布请求（#416）：轮询 workspace 的 pending 请求，
- * 有则由 AgentPublishRequestDialog 弹出发布确认对话框（复用 compare
- * summary 数据流）。确认/取消只由用户会话触发——agent 的 scoped token 在
+ * 有则供对话卡显示发布入口；用户选择该入口后由 AgentPublishRequestDialog
+ * 打开确认对话框（复用 compare summary 数据流）。确认/取消只由用户会话触发——agent 的 scoped token 在
  * 后端被 reject_studio_agent_scope 挡在门外。多个组件（对话框/对话栏）各自
  * 调用本 hook：相同 queryKey 的 useQuery 自动合并为一次轮询；落定回执与
  * resolve 归属（#429 复审）都走 agentPublishNoticeStore（zustand store，

@@ -2,6 +2,7 @@
 
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
+  actionConfirmationLabel,
   actionKindLabel,
   actionRequestFromToolCall,
   actionStatusLabel,
@@ -124,6 +125,7 @@ describe('studio agent action request model', () => {
       }
     )
     expect(actionKindLabel(request)).toBe('定向创作保存请求')
+    expect(actionConfirmationLabel(request)).toBe('确认保存')
     expect(actionRequestFromToolCall(call({ request }))).toBeNull()
   })
 
@@ -138,7 +140,7 @@ describe('studio agent action request model', () => {
       },
     })
     expect(requestPreview(request)?.awaitingResume).toBe(true)
-    expect(actionStatusLabel(request)).toBe('awaiting_confirmation')
+    expect(actionStatusLabel(request)).toBe('待确认下一步')
     expect(makeStudioActionRequest().result).toBeNull()
   })
 

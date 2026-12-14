@@ -34,8 +34,8 @@ export function StudioWorkspaceDiscovery({
     if (!access.canRequest(targetId)) return
     const instruction =
       kind === 'share'
-        ? `请读取目标 workspace「${name}」（${targetId}）的当前可分享发布包，为我创建一个 Share 待确认请求；不要直接分享。`
-        : `请读取目标 workspace「${name}」（${targetId}）的当前 workflow 与可用输入，为我创建 run_create 待确认请求；不要直接运行。`
+        ? `请读取 Workspace「${name}」当前可分享的发布包，并建议如何分享；先不要执行。`
+        : `请读取 Workspace「${name}」的当前 Workflow 与可用输入，提出运行计划；先不要执行。`
     requestStudioCompose(instruction)
     onCompose?.()
   }
@@ -58,8 +58,8 @@ export function StudioWorkspaceDiscovery({
       </div>
       <div className={styles.content} data-testid="workspace-discovery-scroll">
         <p className={styles.intro}>
-          Home 是当前对话范围；target
-          每次显式授权。角色与权限在请求和确认时重新检查。
+          当前 Workspace 是对话起点；读取或操作其他 Workspace
+          时会看到明确目标，权限在每次操作前重新检查。
         </p>
         {access.isLoading && (
           <div aria-label="正在加载 workspaces">
@@ -73,7 +73,7 @@ export function StudioWorkspaceDiscovery({
             <div>
               <strong>无法获取可访问 workspace</strong>
               <p>{toErrorMessage(access.error)}</p>
-              <p>旧角色已失效；重新加载成功前不能创建请求或发送对话。</p>
+              <p>旧权限已失效；重新加载成功前不能操作或发送对话。</p>
             </div>
             <button
               type="button"
@@ -92,17 +92,17 @@ export function StudioWorkspaceDiscovery({
               <div className={styles.workspaceTitle}>
                 <HomeOutlinedIcon fontSize="inherit" />
                 <h3>{access.homeWorkspaceName}</h3>
-                <span className={styles.homeBadge}>Home</span>
+                <span className={styles.homeBadge}>当前 Workspace</span>
               </div>
               {access.homeRole && (
                 <span className={styles.role}>
-                  effective_role={access.homeRole}
+                  {access.homeRole === 'viewer' ? '仅查看' : '可编辑'}
                 </span>
               )}
-              <p>现有 Home 草稿与发布流程不因 target 发现而扩大。</p>
+              <p>读取其他 Workspace 不会改变这里的草稿与已发布内容。</p>
             </article>
             {access.targets.length === 0 && access.discoveryReady && (
-              <p className={styles.empty}>没有可访问的 target workspace。</p>
+              <p className={styles.empty}>没有其他可访问的 Workspace。</p>
             )}
             {access.targets.map((target) => {
               const canRequest = access.canRequest(target.id)
@@ -111,15 +111,15 @@ export function StudioWorkspaceDiscovery({
                   <div className={styles.workspaceTitle}>
                     <WorkspacesOutlinedIcon fontSize="inherit" />
                     <h3>{target.name}</h3>
-                    <span className={styles.targetBadge}>Target</span>
+                    <span className={styles.targetBadge}>其他 Workspace</span>
                   </div>
                   <span className={styles.role}>
-                    effective_role={target.effective_role}
+                    {target.effective_role === 'viewer' ? '仅查看' : '可编辑'}
                   </span>
                   <p>
                     {target.effective_role === 'viewer'
-                      ? '只读 workflow、job、日志与文本产物。'
-                      : '只读 + 可发起待确认请求；无直接 target authoring。'}
+                      ? '可查看 Workflow、任务、日志与文本产物。'
+                      : '可读取，并让 Agent 提出分享或运行建议；确认后才执行。'}
                   </p>
                   <div className={styles.cardActions}>
                     <button
@@ -135,21 +135,23 @@ export function StudioWorkspaceDiscovery({
                       type="button"
                       className={styles.secondaryButton}
                       disabled={!canRequest}
-                      title={canRequest ? undefined : '需要 target editor 权限'}
+                      title={
+                        canRequest ? undefined : '需要该 Workspace 的可编辑权限'
+                      }
                       onClick={() => request('share', target.id, target.name)}
                     >
-                      <ShareOutlinedIcon fontSize="inherit" />
-                      Share 请求
+                      <ShareOutlinedIcon fontSize="inherit" />让 Agent 分享
                     </button>
                     <button
                       type="button"
                       className={styles.primaryButton}
                       disabled={!canRequest}
-                      title={canRequest ? undefined : '需要 target editor 权限'}
+                      title={
+                        canRequest ? undefined : '需要该 Workspace 的可编辑权限'
+                      }
                       onClick={() => request('run', target.id, target.name)}
                     >
-                      <PlayArrowOutlinedIcon fontSize="inherit" />
-                      Run 请求
+                      <PlayArrowOutlinedIcon fontSize="inherit" />让 Agent 运行
                     </button>
                   </div>
                 </article>
@@ -158,8 +160,11 @@ export function StudioWorkspaceDiscovery({
           </div>
         )}
         {readTargetId && access.discoveryReady && (
-          <section className={styles.readResult} aria-label="Target 只读结果">
-            {workflow.isLoading && <p>正在读取 active workflow…</p>}
+          <section
+            className={styles.readResult}
+            aria-label="Workspace 只读内容"
+          >
+            {workflow.isLoading && <p>正在读取已发布 Workflow…</p>}
             {workflow.error && (
               <p role="alert">读取失败：{toErrorMessage(workflow.error)}</p>
             )}
@@ -173,8 +178,8 @@ export function StudioWorkspaceDiscovery({
                 </strong>
                 <p>
                   {workflow.data.state === 'active'
-                    ? `Active revision v${workflow.data.revision?.version ?? '—'} · ${workflow.data.workflow?.label ?? readTargetId}`
-                    : '尚未发布 active workflow。'}
+                    ? `已发布 Workflow v${workflow.data.revision?.version ?? '—'} · ${workflow.data.workflow?.label ?? readTargetId}`
+                    : '尚未发布 Workflow。'}
                 </p>
                 <span>只读回执 · 不含授权元数据或下载凭据</span>
               </>

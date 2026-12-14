@@ -18,9 +18,9 @@ export function StudioMemberChatPage({ workspaceId }: { workspaceId: string }) {
         <header className={styles.header}>
           <div>
             <h1>Studio Agent</h1>
-            <p>对话、跨 Workspace 只读与完整会话人工确认</p>
+            <p>对话、跨 Workspace 读取与操作确认</p>
           </div>
-          <span>member · 无 Home authoring</span>
+          <span>成员 · 按 Workspace 权限操作</span>
         </header>
         <div className={styles.chat}>
           <StudioChatPanel memberMode onApplyWorkflowDraft={ignoreDraft} />

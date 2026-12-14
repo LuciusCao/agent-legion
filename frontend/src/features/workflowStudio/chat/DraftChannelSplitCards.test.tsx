@@ -6,6 +6,7 @@ import { DraftMessageCards } from './DraftMessageCards'
 import { MessageItem } from './StudioChatMessageItem'
 import { runtimeCardSettlementKey } from './draftChannelSplit'
 import { useRuntimeCardSettlementStore } from './runtimeCardSettlement'
+import { AgentPublishRequestDialog } from '../shared/AgentPublishRequestDialog'
 import { useAgentPublishNoticeStore } from '../shared/agentPublishNoticeStore'
 import {
   makeStudioView,
@@ -13,12 +14,24 @@ import {
 } from '../shared/testStudioProviders'
 import { TestQueryProvider } from '../../../testing/testQueryClient'
 import { fetchWorkflowRuntimeVersions } from '../../../api'
-import type {
-  ChatMessage,
-  ToolCallView,
-  WorkflowDraftView,
-} from './studioChatMessages'
+import { useSettingStore } from '../../../stores/settingStore'
+import type { ChatMessage, ToolCallView } from './studioChatMessages'
+import type { MergedWorkflowDraft } from './studioChatDraftEvents'
 
+const publishRequestMocks = vi.hoisted(() => ({
+  pending: vi.fn(),
+  confirm: vi.fn(),
+  cancel: vi.fn(),
+  fetchDraft: vi.fn(),
+}))
+vi.mock('../../../api/studioPublishRequestApi', () => ({
+  fetchPendingPublishRequest: publishRequestMocks.pending,
+  confirmPublishRequest: publishRequestMocks.confirm,
+  cancelPublishRequest: publishRequestMocks.cancel,
+}))
+vi.mock('../../../api/workflowDraft', () => ({
+  fetchWorkflowDraft: publishRequestMocks.fetchDraft,
+}))
 vi.mock('../../../api/workflowDraftCompare', () => ({
   compareWorkflowDraft: vi.fn(),
 }))
@@ -58,9 +71,29 @@ const PROPOSAL_STRUCT_ONLY = ACTIVE_YAML.replace(
   'label: 撰写脚本',
   'label: 撰写脚本（精修版）'
 )
+const PENDING_REQUEST = {
+  id: 'req-1',
+  workspace_id: 'ws1',
+  chat_session_id: 's1',
+  status: 'pending',
+  created_by: 'studio-agent:u1',
+  result_revision_id: null,
+  draft_hash: '9f8a'.repeat(16),
+  created_at: '2026-09-03T10:00:00Z',
+  expires_at: '2026-09-03T10:10:00Z',
+  resolved_at: null,
+  claimed_at: null,
+}
 
-function makeDraft(yaml: string): WorkflowDraftView {
-  return { yaml, validated: true, compareMeta: null, draftHash: null }
+function makeDraft(yaml: string): MergedWorkflowDraft {
+  return {
+    yaml,
+    validated: true,
+    compareMeta: null,
+    draftHash: null,
+    anchorToolCallId: null,
+    anchorMessageId: null,
+  }
 }
 
 function makeStudio(overrides: Record<string, unknown> = {}) {
@@ -74,7 +107,17 @@ function makeStudio(overrides: Record<string, unknown> = {}) {
     compareSummary: null,
     originalYaml: ACTIVE_YAML,
     draftYaml: ACTIVE_YAML,
+    definitionYaml: ACTIVE_YAML,
+    draftSave: { status: 'saved', savedAt: null },
+    flushDraftSave: vi.fn().mockResolvedValue({ ok: true, state: null }),
+    markDraftPublished: vi.fn(),
+    publishDraft: vi.fn(),
+    reviewDialogOpen: false,
+    closeReviewDialog: vi.fn(),
+    runtimeChangedKeys: [],
+    lastRuntimeSavedKeys: [],
     runtimeSaving: false,
+    runtimeError: null,
     saveRuntimeConfig: vi.fn(() => Promise.resolve(true)),
     nodes: [{ key: 'write_script' }],
     focusNonce: 0,
@@ -88,14 +131,21 @@ function makeStudio(overrides: Record<string, unknown> = {}) {
 
 /** 按 DraftMessageCards 的固定顺序渲染两张卡（运行配置卡在前）。 */
 function renderBothCards(
-  draft: WorkflowDraftView,
+  draft: MergedWorkflowDraft,
   studio: Record<string, unknown> | null,
-  onApply = vi.fn()
+  onApply = vi.fn(),
+  includeAgentDialog = false
 ) {
   const cards = (
     <>
-      <RuntimeConfigCard draft={draft} workspaceId="ws1" />
-      <WorkflowDraftCard draft={draft} workspaceId="ws1" onApply={onApply} />
+      <RuntimeConfigCard draft={draft} workspaceId="ws1" sessionId="s1" />
+      <WorkflowDraftCard
+        draft={draft}
+        workspaceId="ws1"
+        sessionId="s1"
+        onApply={onApply}
+      />
+      {includeAgentDialog && <AgentPublishRequestDialog />}
     </>
   )
   return render(
@@ -105,11 +155,47 @@ function renderBothCards(
   )
 }
 
+function applyRuntimeCard() {
+  fireEvent.click(screen.getByRole('button', { name: '应用并生效' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存并生效' }))
+}
+
+function renderPendingRuntimeRequest() {
+  publishRequestMocks.pending.mockResolvedValue(PENDING_REQUEST)
+  const studio = makeStudio({
+    canPublish: false,
+    createsRevision: false,
+    runtimeChangedKeys: ['nodes.write_script.model'],
+  })
+  renderBothCards(makeDraft(PROPOSAL_RUNTIME_ONLY), studio, vi.fn(), true)
+  return studio
+}
+
+async function openRuntimeReview() {
+  const entry = await screen.findByRole('button', {
+    name: '保存 Agent 运行配置',
+  })
+  expect(entry).toBeEnabled()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.click(entry)
+  await screen.findByRole('dialog', { name: '保存节点运行配置' })
+}
+
 describe('M65 拆卡：运行配置变更卡 / Workflow 草稿卡', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    useSettingStore.setState({ workspaceId: 'ws1' })
     useRuntimeCardSettlementStore.setState({ settled: {} })
-    useAgentPublishNoticeStore.setState({ pendingRequestId: null })
+    useAgentPublishNoticeStore.setState({
+      resolvedNotice: null,
+      pendingRequestId: null,
+      reviewRequestId: null,
+      lastResolvedRequestId: null,
+    })
+    publishRequestMocks.pending.mockResolvedValue(null)
+    publishRequestMocks.fetchDraft.mockResolvedValue({
+      definition_yaml: PROPOSAL_RUNTIME_ONLY,
+    })
     mockVersions.mockResolvedValue({
       versions: [
         {
@@ -142,19 +228,23 @@ describe('M65 拆卡：运行配置变更卡 / Workflow 草稿卡', () => {
     ).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: /版本历史/ })).toHaveLength(1)
     expect(
-      screen.getByRole('button', { name: '应用到编辑器' })
+      screen.getByRole('button', { name: '保存 Workflow 草稿' })
     ).toBeInTheDocument()
-    // 「存为草稿」已并入「应用到编辑器」
+    // 「存为草稿」已并入「保存 Workflow 草稿」
     expect(
       screen.queryByRole('button', { name: '存为草稿' })
     ).not.toBeInTheDocument()
   })
 
-  it('结构卡「应用到编辑器」只应用结构切片、保留当前草稿 runtime', () => {
+  it('结构卡「保存 Workflow 草稿」只应用结构切片、保留当前草稿 runtime', async () => {
     const onApply = vi.fn()
     renderBothCards(makeDraft(PROPOSAL_MIXED), makeStudio(), onApply)
 
-    fireEvent.click(screen.getByRole('button', { name: '应用到编辑器' }))
+    fireEvent.click(screen.getByRole('button', { name: '保存 Workflow 草稿' }))
+    expect(onApply).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+    await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
     const applied = onApply.mock.calls[0][0] as string
     expect(applied).toContain('精修版')
@@ -167,6 +257,107 @@ describe('M65 拆卡：运行配置变更卡 / Workflow 草稿卡', () => {
 
     expect(screen.getByText('运行配置变更')).toBeInTheDocument()
     expect(screen.queryByText('Workflow 草稿')).not.toBeInTheDocument()
+  })
+
+  it('M49 纯 runtime pending 请求可从运行配置卡确认，不受人工 canPublish 门控', async () => {
+    publishRequestMocks.confirm.mockResolvedValue({
+      ...PENDING_REQUEST,
+      status: 'confirmed',
+      resolved_at: '2026-09-03T10:02:00Z',
+    })
+    const studio = renderPendingRuntimeRequest()
+    await openRuntimeReview()
+
+    fireEvent.click(screen.getByRole('button', { name: '保存并生效' }))
+
+    await waitFor(() =>
+      expect(publishRequestMocks.confirm).toHaveBeenCalledWith('ws1', 'req-1')
+    )
+    expect(publishRequestMocks.confirm).toHaveBeenCalledTimes(1)
+    expect(studio.flushDraftSave).toHaveBeenCalledTimes(1)
+    expect(studio.requestPublish).not.toHaveBeenCalled()
+    expect(studio.publishDraft).not.toHaveBeenCalled()
+  })
+
+  it('人工发布在途时 pending runtime 不能 open/confirm，释放后可正常确认', async () => {
+    publishRequestMocks.pending.mockResolvedValue(PENDING_REQUEST)
+    publishRequestMocks.confirm.mockResolvedValue({
+      ...PENDING_REQUEST,
+      status: 'confirmed',
+      resolved_at: '2026-09-03T10:02:00Z',
+    })
+    const studio = makeStudio({
+      canPublish: false,
+      createsRevision: false,
+      publishing: true,
+      runtimeChangedKeys: ['nodes.write_script.model'],
+    })
+    const draft = makeDraft(PROPOSAL_RUNTIME_ONLY)
+    const onApply = vi.fn()
+    const tree = (currentStudio: Record<string, unknown>) => (
+      <TestQueryProvider>
+        {withStudioProviders(
+          currentStudio,
+          makeStudioView(),
+          <>
+            <RuntimeConfigCard draft={draft} workspaceId="ws1" sessionId="s1" />
+            <WorkflowDraftCard
+              draft={draft}
+              workspaceId="ws1"
+              sessionId="s1"
+              onApply={onApply}
+            />
+            <AgentPublishRequestDialog />
+          </>
+        )}
+      </TestQueryProvider>
+    )
+    const view = render(tree(studio))
+    const entry = await screen.findByRole('button', {
+      name: '保存 Agent 运行配置',
+    })
+
+    expect(entry).toBeDisabled()
+    fireEvent.click(entry)
+    expect(useAgentPublishNoticeStore.getState().reviewRequestId).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(publishRequestMocks.confirm).not.toHaveBeenCalled()
+
+    view.rerender(tree({ ...studio, publishing: false }))
+    const releasedEntry = screen.getByRole('button', {
+      name: '保存 Agent 运行配置',
+    })
+    expect(releasedEntry).toBeEnabled()
+    fireEvent.click(releasedEntry)
+    await screen.findByRole('dialog', { name: '保存节点运行配置' })
+    fireEvent.click(screen.getByRole('button', { name: '保存并生效' }))
+
+    await waitFor(() =>
+      expect(publishRequestMocks.confirm).toHaveBeenCalledWith('ws1', 'req-1')
+    )
+    expect(publishRequestMocks.confirm).toHaveBeenCalledTimes(1)
+    expect(studio.requestPublish).not.toHaveBeenCalled()
+    expect(studio.publishDraft).not.toHaveBeenCalled()
+  })
+
+  it('M49 纯 runtime pending 请求可从运行配置卡取消', async () => {
+    publishRequestMocks.cancel.mockResolvedValue({
+      ...PENDING_REQUEST,
+      status: 'rejected',
+      resolved_at: '2026-09-03T10:02:00Z',
+    })
+    const studio = renderPendingRuntimeRequest()
+    await openRuntimeReview()
+
+    fireEvent.click(screen.getByRole('button', { name: '返回编辑' }))
+
+    await waitFor(() =>
+      expect(publishRequestMocks.cancel).toHaveBeenCalledWith('ws1', 'req-1')
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(publishRequestMocks.confirm).not.toHaveBeenCalled()
+    expect(studio.requestPublish).not.toHaveBeenCalled()
+    expect(studio.publishDraft).not.toHaveBeenCalled()
   })
 
   it('纯结构建议：只渲染 Workflow 草稿卡', () => {
@@ -184,7 +375,7 @@ describe('M65 拆卡：运行配置变更卡 / Workflow 草稿卡', () => {
     expect(screen.queryByText('运行通道 · 立即生效')).not.toBeInTheDocument()
     expect(screen.queryByText('结构通道 · 发布生效')).not.toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: '应用到编辑器' })
+      screen.getByRole('button', { name: '保存 Workflow 草稿' })
     ).toBeInTheDocument()
   })
 
@@ -192,12 +383,13 @@ describe('M65 拆卡：运行配置变更卡 / Workflow 草稿卡', () => {
     const studio = makeStudio()
     renderBothCards(makeDraft(PROPOSAL_RUNTIME_ONLY), studio)
 
-    fireEvent.click(screen.getByRole('button', { name: '应用并生效' }))
+    applyRuntimeCard()
     expect(studio.saveRuntimeConfig).toHaveBeenCalledWith(PROPOSAL_RUNTIME_ONLY)
 
     await waitFor(() =>
       expect(screen.getByText('已生效 · v3')).toBeInTheDocument()
     )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     // 落定态：建议原文保留备查、操作区只剩版本历史；结构卡不回落经典卡。
     expect(screen.getByText('write_script.model')).toBeInTheDocument()
     expect(
@@ -262,7 +454,7 @@ describe('M65 拆卡：运行配置变更卡 / Workflow 草稿卡', () => {
         {withStudioProviders(
           studio,
           makeStudioView(),
-          <RuntimeConfigCard draft={draft} workspaceId="ws2" />
+          <RuntimeConfigCard draft={draft} workspaceId="ws2" sessionId="s1" />
         )}
       </TestQueryProvider>
     )
@@ -275,7 +467,7 @@ describe('M65 拆卡：运行配置变更卡 / Workflow 草稿卡', () => {
     mockVersions.mockRejectedValue(new Error('versions read failed'))
     renderBothCards(makeDraft(PROPOSAL_RUNTIME_ONLY), makeStudio())
 
-    fireEvent.click(screen.getByRole('button', { name: '应用并生效' }))
+    applyRuntimeCard()
 
     await waitFor(() => expect(screen.getByText('已生效')).toBeInTheDocument())
     expect(screen.queryByText(/已生效 · v/)).not.toBeInTheDocument()
@@ -285,12 +477,22 @@ describe('M65 拆卡：运行配置变更卡 / Workflow 草稿卡', () => {
     expect(screen.getByText('write_script.model')).toBeInTheDocument()
   })
 
-  it('发布请求挂起时结构卡展示引导条，runtime 卡不展示', () => {
-    useAgentPublishNoticeStore.setState({ pendingRequestId: 'req-1' })
-    renderBothCards(makeDraft(PROPOSAL_MIXED), makeStudio())
+  it('混合建议 pending 请求只在结构卡提供一个审阅入口，不受人工门控', () => {
+    useAgentPublishNoticeStore.setState({
+      pendingRequestId: 'req-1',
+      reviewRequestId: null,
+    })
+    const studio = makeStudio({ canPublish: false })
+    renderBothCards(makeDraft(PROPOSAL_MIXED), studio)
 
-    expect(screen.getByText(/Agent 已请求发布本次结构变更/)).toBeInTheDocument()
-    expect(screen.getByText(/运行配置可随时独立应用/)).toBeInTheDocument()
+    expect(screen.getByText(/Agent 已准备好本次结构变更/)).toBeInTheDocument()
+    expect(screen.getByText(/运行配置可独立保存生效/)).toBeInTheDocument()
+    const entries = screen.getAllByRole('button', { name: '发布 Agent 建议' })
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toBeEnabled()
+    fireEvent.click(entries[0])
+    expect(useAgentPublishNoticeStore.getState().reviewRequestId).toBe('req-1')
+    expect(studio.requestPublish).not.toHaveBeenCalled()
   })
 
   it('无 studio 上下文：运行配置卡不渲染，草稿卡回落经典形态', () => {
@@ -298,7 +500,7 @@ describe('M65 拆卡：运行配置变更卡 / Workflow 草稿卡', () => {
 
     expect(screen.queryByText('运行配置变更')).not.toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: '应用到编辑器' })
+      screen.getByRole('button', { name: '保存 Workflow 草稿' })
     ).toBeInTheDocument()
   })
 })
@@ -307,7 +509,10 @@ describe('DraftMessageCards 拆卡渲染顺序（M65）', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     useRuntimeCardSettlementStore.setState({ settled: {} })
-    useAgentPublishNoticeStore.setState({ pendingRequestId: null })
+    useAgentPublishNoticeStore.setState({
+      pendingRequestId: null,
+      reviewRequestId: null,
+    })
   })
 
   it('同一草稿消息上运行配置卡在前、Workflow 草稿卡在后', () => {
@@ -325,6 +530,7 @@ describe('DraftMessageCards 拆卡渲染顺序（M65）', () => {
             }}
             nodeDrafts={[]}
             workspaceId="ws1"
+            sessionId="s1"
             onApplyWorkflowDraft={vi.fn()}
           />
         )}
@@ -344,7 +550,10 @@ describe('StudioChatMessageItem 锚点路径拆卡顺序（M65 评审 P2-3 钉�
   beforeEach(() => {
     vi.clearAllMocks()
     useRuntimeCardSettlementStore.setState({ settled: {} })
-    useAgentPublishNoticeStore.setState({ pendingRequestId: null })
+    useAgentPublishNoticeStore.setState({
+      pendingRequestId: null,
+      reviewRequestId: null,
+    })
   })
 
   it('tool_call 锚点路径同样运行配置卡在前、Workflow 草稿卡在后', () => {

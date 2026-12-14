@@ -15,8 +15,8 @@ import styles from './StudioChatPanel.module.css'
  * （#797 codex P1：composer 文本与发送队列在子树本地 state、SSE 在 hook
  * 里——卸载即静默丢失，队列里已提交的消息不会再发送）。折叠态已随 #795
  * 收尾移除：开/关两态，Esc = 关闭（同 toggleAgent 路径）。
- * 沿用侧栏时代的两条既有逻辑：应用 agent 的 workflow 草稿前若编辑器有未
- * 发布修改需先确认（否则静默覆盖用户草稿）；#416/#429：agent 发布请求落地
+ * Agent 的 Workflow 草稿经对话卡内一次确认后写入编辑器草稿，覆盖风险在
+ * 同一 Dialog 中说明；#416/#429：Agent 发布请求落地
  * （确认/取消/被顶替）后在 Dock 内顶部显示一轮回执（zustand store 共享，
  * 对话框实例写入这里即可见），agent 下一轮工具调用同样能从
  * get_publish_request_status 拿到结果。 */
@@ -73,13 +73,6 @@ export function StudioChatDock({ hidden }: { hidden: boolean }) {
         selectedNodeKey={studio.selectedNodeKey}
         definitionYaml={studio.definitionYaml}
         onApplyWorkflowDraft={(yaml) => {
-          if (
-            studio.dirty &&
-            !window.confirm(
-              '当前编辑器里有未发布的修改，应用此草稿将覆盖它们。确定继续吗？'
-            )
-          )
-            return
           studio.backToDraft()
           studio.setDefinitionYaml(yaml)
         }}

@@ -77,7 +77,7 @@ describe('WorkflowPublishReviewDialog', () => {
     )
 
     expect(screen.getByText(/草稿内容在你审阅期间已被更新/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '确认发布' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '发布新版本' })).toBeDisabled()
   })
 
   it('renders version and workflow metadata', () => {
@@ -93,10 +93,10 @@ describe('WorkflowPublishReviewDialog', () => {
       />
     )
 
-    expect(screen.getByText('发布 workflow revision')).toBeInTheDocument()
-    expect(screen.getByText(/当前 active v1/)).toBeInTheDocument()
-    expect(screen.getByText(/新 revision v2/)).toBeInTheDocument()
-    expect(screen.getByText('abcdef12')).toBeInTheDocument()
+    expect(screen.getByText('发布 Workflow 新版本')).toBeInTheDocument()
+    expect(screen.getByText(/当前已发布 v1/)).toBeInTheDocument()
+    expect(screen.getByText(/发布后 v2/)).toBeInTheDocument()
+    expect(screen.queryByText('abcdef12')).not.toBeInTheDocument()
     // #1127：「Workflow Key」概念已退役（DB-WORKSPACE-KEY-BINDING-001，
     // workspace id 即 workflow 身份），meta 网格不再展示该行。
     expect(screen.queryByText('Workflow Key')).not.toBeInTheDocument()
@@ -134,8 +134,8 @@ describe('WorkflowPublishReviewDialog', () => {
     )
 
     expect(screen.getByText('保存节点运行配置')).toBeInTheDocument()
-    expect(screen.getByText(/不创建新 revision/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '确认保存' })).toBeEnabled()
+    expect(screen.getByText(/不创建 Workflow 新版本/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '保存并生效' })).toBeEnabled()
   })
 
   it('does not call confirm without changes', async () => {
@@ -152,11 +152,11 @@ describe('WorkflowPublishReviewDialog', () => {
       />
     )
 
-    expect(screen.getByRole('button', { name: '确认发布' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '发布新版本' })).toBeDisabled()
     expect(onConfirm).not.toHaveBeenCalled()
   })
 
-  it('M49 runtime-only 确认（compare 无条目 + 有 runtime 键）：确认可用，文案按不创建新 revision 口径', () => {
+  it('M49 runtime-only 确认（compare 无条目 + 有 runtime 键）：确认可用，文案按不创建 Workflow 新版本 口径', () => {
     // agent 发布请求的 tools/requires_labels-only 变更：M47 起它们不进
     // compare，summary 恒空——旧门禁（只看 compare 摘要）把确认永久禁用，
     // 是双通道死端。现在 runtime 键存在即可确认（确认端点按 runtime-only
@@ -183,7 +183,7 @@ describe('WorkflowPublishReviewDialog', () => {
       screen.getByText(/确认后立即对新执行生效并追加一条配置版本/)
     ).toBeInTheDocument()
     expect(screen.queryByText('没有可发布的变更')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '确认保存' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '保存并生效' })).toBeEnabled()
   })
 
   it('M49 结构发布 + 未保存 runtime 键：保持「随发布写入新版本」口径且确认可用', () => {
@@ -228,7 +228,7 @@ describe('WorkflowPublishReviewDialog', () => {
     expect(
       screen.getByText(/尚未通过运行通道保存——将随本次发布一并写入新版本/)
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '确认发布' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '发布新版本' })).toBeEnabled()
   })
 
   it('#1369/#1381: uses the filtered structural risk for mixed execution and label changes', () => {
@@ -308,7 +308,7 @@ describe('WorkflowPublishReviewDialog', () => {
       />
     )
 
-    await userEvent.click(screen.getByRole('button', { name: '确认发布' }))
+    await userEvent.click(screen.getByRole('button', { name: '发布新版本' }))
 
     expect(onConfirm).toHaveBeenCalledTimes(1)
   })
@@ -501,7 +501,7 @@ describe('WorkflowPublishReviewDialog', () => {
 
     expect(screen.getByText('删除节点会导致下游路径断开。')).toBeInTheDocument()
 
-    await userEvent.click(screen.getByRole('button', { name: '确认发布' }))
+    await userEvent.click(screen.getByRole('button', { name: '发布新版本' }))
 
     expect(onConfirm).toHaveBeenCalledTimes(1)
   })

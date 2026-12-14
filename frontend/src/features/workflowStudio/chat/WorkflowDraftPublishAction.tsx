@@ -9,10 +9,10 @@ import styles from './StudioChatPanel.module.css'
 /* #667 B1：聊天草稿卡内的发布入口。发布对象永远是编辑器当前 YAML——
  * requestPublish 走既有 canPublish 门控（dirty + compare 有变更 + 无
  * yaml/schema 阻断）并打开 WorkflowPublishReviewDialog，与顶栏命令条共用
- * 同一发布管道，无需跳画布。卡片里的草稿文本只是 agent 产出物，应用进
- * 编辑器后才参与发布。 */
+ * 同一发布管道，无需跳画布。卡片里的草稿文本只是 Agent 产出物，确认保存进
+ * 编辑器草稿后才参与发布。 */
 
-function publishDisabledReason(studio: StudioState): string | null {
+export function publishDisabledReason(studio: StudioState): string | null {
   // canPublish 不含在途态：确认框关闭后首个 publish POST 仍在途时，按钮
   // 必须保持禁用，否则可再开确认框发起第二个 POST（重复 revision / 版本
   // 冲突）。codex 轮 5 P1：发布/校验是独立在途维度，分别给原因。
@@ -54,28 +54,6 @@ function publishDisabledReason(studio: StudioState): string | null {
     return '校验失败，请修复后再发布'
   if (studio.validationMessage !== '校验通过') return '草稿校验通过后才能发布'
   return '编辑器当前内容不可提交'
-}
-
-/** 发布按钮：发布/校验在途或 canPublish 为假时禁用并在 title 里说
- * 明原因（禁用按钮不触发自身 hover 事件，title 挂在外层 span 上）。无
- * Studio Provider（测试直渲染卡片）时不渲染。 */
-export function WorkflowDraftPublishButton() {
-  const studio = useStudioStateOptional()
-  if (!studio) return null
-  const disabledReason = publishDisabledReason(studio)
-  const label = studio.createsRevision === false ? '保存运行配置' : '发布新版本'
-  return (
-    <span title={disabledReason ?? undefined}>
-      <button
-        type="button"
-        className={styles.draftButton}
-        disabled={disabledReason !== null}
-        onClick={() => studio.requestPublish()}
-      >
-        {label}
-      </button>
-    </span>
-  )
 }
 
 /** 冲突提示：草稿卡 YAML 与编辑器当前内容不一致时（用户有未保存的本地

@@ -1,14 +1,6 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import {
-  Alert,
-  Button,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  IconButton,
-} from '@mui/material'
+import { Alert, Button, IconButton } from '@mui/material'
 import {
   releaseManifestConflict,
   updateWorkspaceReleaseManifest,
@@ -20,6 +12,10 @@ import { toErrorMessage } from '../../lib/queryError'
 import { useUiStore } from '../../stores/uiStore'
 import { MaterialIcon } from '../MaterialIcon'
 import { ReleaseManifestAddDialog } from './ReleaseManifestAddDialog'
+import {
+  ReleaseManifestConflictDialog,
+  ReleaseManifestSaveConfirmation,
+} from './ReleaseManifestConfirmationDialogs'
 import {
   groupReleaseManifestArtifacts,
   normalizeArtifactNames,
@@ -50,6 +46,7 @@ export function ReleaseManifestEditor({
     names: string[]
   } | null>(null)
   const [saving, setSaving] = useState(false)
+  const [saveOpen, setSaveOpen] = useState(false)
   const [error, setError] = useState('')
   const [addOpen, setAddOpen] = useState(false)
   const [conflict, setConflict] = useState<WorkspaceReleaseManifest | null>(
@@ -89,7 +86,12 @@ export function ReleaseManifestEditor({
   }
 
   async function handleSave() {
-    if (readOnly || !isDirty || saving || isFetching) return
+    if (readOnly) {
+      setSaveOpen(false)
+      setError('当前仅可查看，未保存任何修改')
+      return
+    }
+    if (!isDirty || saving || isFetching) return
     const payload = {
       artifact_names: normalizeArtifactNames(draftNames),
       expected_revision: savedManifest.revision,
@@ -103,9 +105,11 @@ export function ReleaseManifestEditor({
       queryClient.setQueryData(queryKey, result)
       setDraft(null)
       setConflict(null)
+      setSaveOpen(false)
       useUiStore.getState().showToast('发布清单已保存', 'success')
     } catch (cause) {
       const current = releaseManifestConflict(cause)
+      setSaveOpen(false)
       if (current) setConflict(current)
       else setError(toErrorMessage(cause))
     } finally {
@@ -259,7 +263,7 @@ export function ReleaseManifestEditor({
               variant="contained"
               startIcon={<MaterialIcon name="save" />}
               disabled={!isDirty || saving || isFetching}
-              onClick={() => void handleSave()}
+              onClick={() => setSaveOpen(true)}
             >
               {saving ? '保存中…' : '保存发布清单'}
             </Button>
@@ -276,27 +280,18 @@ export function ReleaseManifestEditor({
         />
       )}
 
-      <Dialog
-        open={conflict !== null}
+      <ReleaseManifestSaveConfirmation
+        open={saveOpen}
+        saving={saving}
+        names={draftNames}
+        onClose={() => setSaveOpen(false)}
+        onConfirm={handleSave}
+      />
+      <ReleaseManifestConflictDialog
+        conflict={conflict}
         onClose={() => setConflict(null)}
-        aria-labelledby="release-manifest-conflict-title"
-      >
-        <DialogTitle id="release-manifest-conflict-title">
-          发布清单已被其他修改更新
-        </DialogTitle>
-        <DialogContent>
-          保存期间清单更新到 revision {conflict?.revision}。为避免覆盖其他修改，
-          请刷新后基于最新内容重试；刷新将丢弃当前未保存的编辑。
-        </DialogContent>
-        <DialogActions>
-          <Button variant="text" onClick={() => setConflict(null)}>
-            继续编辑
-          </Button>
-          <Button variant="contained" onClick={adoptConflict}>
-            刷新最新清单
-          </Button>
-        </DialogActions>
-      </Dialog>
+        onAdopt={adoptConflict}
+      />
     </>
   )
 }

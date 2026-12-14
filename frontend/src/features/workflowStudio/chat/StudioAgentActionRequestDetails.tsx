@@ -20,68 +20,43 @@ function Detail({
       }
     >
       <span className={styles.detailLabel}>{label}</span>
-      <span className={styles.detailValue}>
-        <code>{value}</code>
-      </span>
+      <span className={styles.detailValue}>{value}</span>
     </div>
   )
 }
 
 export function actionDetails(request: StudioActionRequest) {
   const action = request.action
-  const details: { label: string; value: string; full?: boolean }[] = [
-    { label: 'Request ID', value: request.id },
-    { label: 'Payload SHA-256', value: request.payload_hash, full: true },
-  ]
+  const details: { label: string; value: string; full?: boolean }[] = []
   if (action.kind === 'package_share_create') {
-    details.push(
-      { label: '源发布包', value: `#${action.source_package_id}` },
-      {
-        label: 'Package manifest SHA-256',
-        value: action.expected_package_manifest_hash,
-        full: true,
-      }
-    )
+    details.push({ label: '发布包', value: `#${action.source_package_id}` })
   } else if (action.kind === 'run_expansion_resume') {
-    details.push(
-      { label: 'Run ID', value: action.run_id },
-      { label: 'items_total', value: String(action.items_total) },
-      {
-        label: 'Preview content SHA-256',
-        value: action.planning_content_hash,
-        full: true,
-      }
-    )
+    details.push({ label: '本次继续', value: `${action.items_total} 个条目` })
   } else if (action.kind === 'run_create') {
-    details.push({ label: '输入条目数', value: String(action.items.length) })
-    if (request.result?.run_id) {
-      details.push(
-        { label: 'Run ID', value: request.result.run_id },
-        {
-          label: 'Planning 状态 / items_total',
-          value: `${request.result.batch_status ?? 'unknown'} / ${request.result.items_total ?? '—'}`,
-        }
-      )
+    details.push({ label: '输入条目', value: `${action.items.length} 个` })
+    if (request.result?.items_total != null) {
+      details.push({
+        label: '已生成计划',
+        value: `${request.result.items_total} 个待确认条目`,
+      })
     }
   } else if (action.kind === 'release_manifest_update') {
-    details.push(
-      { label: '期望 revision', value: String(action.expected_revision) },
-      {
-        label: 'Manifest SHA-256',
-        value: action.expected_manifest_hash,
-        full: true,
-      }
-    )
+    details.push({
+      label: `发布输出（${action.artifact_names.length} 个）`,
+      value: action.artifact_names.join('、') || '空清单',
+      full: true,
+    })
   } else if (action.kind === 'release_package_create') {
     details.push(
       {
-        label: '期望发布清单 revision',
-        value: String(action.expected_release_manifest_revision),
+        label: '任务范围',
+        value: action.job_ids?.length
+          ? `${action.job_ids.length} 个指定任务`
+          : '按当前筛选条件',
       },
       {
-        label: 'Manifest SHA-256',
-        value: action.expected_release_manifest_hash,
-        full: true,
+        label: '基于发布清单',
+        value: `第 ${action.expected_release_manifest_revision} 版`,
       }
     )
   }
@@ -91,13 +66,9 @@ export function actionDetails(request: StudioActionRequest) {
 export function StudioAgentActionRequestDetails({
   request,
   homeWorkspaceId,
-  includeConfirmationKey = false,
-  confirmationKey,
 }: {
   request: StudioActionRequest
   homeWorkspaceId: string
-  includeConfirmationKey?: boolean
-  confirmationKey?: string
 }) {
   const access = useStudioWorkspaceAccess()
   const action = request.action
@@ -105,34 +76,37 @@ export function StudioAgentActionRequestDetails({
     action.kind === 'package_share_create'
       ? action.source_workspace_id
       : homeWorkspaceId
-  const sourceRole = access.roleFor(sourceId) ?? '不可访问'
-  const targetRole = access.roleFor(request.target_workspace_id) ?? '不可访问'
-  const details = actionDetails(request)
-  if (includeConfirmationKey && confirmationKey) {
-    details.push({
-      label: '确认幂等键',
-      value: confirmationKey,
-      full: true,
-    })
+  const roleLabel = (workspaceId: string) => {
+    const role = access.roleFor(workspaceId)
+    if (role === null) return '无法访问'
+    return role === 'viewer' ? '仅查看' : '可编辑'
   }
+  const details = actionDetails(request)
+  const sharing = action.kind === 'package_share_create'
   return (
     <>
       <div className={styles.routeSummary}>
-        <div className={styles.routeEndpoint}>
-          <span className={styles.endpointLabel}>
-            <HomeOutlinedIcon fontSize="inherit" />源 ·{' '}
-            {sourceId === homeWorkspaceId ? 'Home' : 'Source'}
-          </span>
-          <strong>{access.nameFor(sourceId)}</strong>
-          <p>当前 effective_role={sourceRole} · 确认时重新检查</p>
-        </div>
+        {sharing && (
+          <div className={styles.routeEndpoint}>
+            <span className={styles.endpointLabel}>
+              <HomeOutlinedIcon fontSize="inherit" />
+              分享自
+            </span>
+            <strong>{access.nameFor(sourceId)}</strong>
+            <p>{roleLabel(sourceId)}</p>
+          </div>
+        )}
         <div className={styles.routeEndpoint}>
           <span className={styles.endpointLabel}>
             <WorkspacesOutlinedIcon fontSize="inherit" />
-            目标 · Target
+            {sharing
+              ? '分享到'
+              : action.kind.startsWith('run_')
+                ? '运行于'
+                : '保存到'}
           </span>
           <strong>{access.nameFor(request.target_workspace_id)}</strong>
-          <p>当前 effective_role={targetRole} · 确认时重新检查</p>
+          <p>{roleLabel(request.target_workspace_id)}</p>
         </div>
       </div>
       <div className={styles.detailGrid}>

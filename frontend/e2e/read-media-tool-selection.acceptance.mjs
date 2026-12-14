@@ -159,7 +159,15 @@ try {
           .endsWith(`/api/workspaces/${workspaceId}/workflow-runtime`) &&
         response.request().method() === 'PATCH'
     ),
-    runtime.getByRole('button', { name: '保存运行配置', exact: true }).click(),
+    (async () => {
+      await runtime
+        .getByRole('button', { name: '保存运行配置', exact: true })
+        .click()
+      await page
+        .getByRole('dialog')
+        .getByRole('button', { name: '保存并生效', exact: true })
+        .click()
+    })(),
   ])
   const saved = await responseOk(saveResponse, 'save runtime tools')
   expect(saved.runtime_version.changed_keys).toEqual(['nodes.inspect.tools'])

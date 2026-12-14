@@ -1,4 +1,10 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { WorkflowStudioCommandBarActions } from './WorkflowStudioCommandBarActions'
 
@@ -37,22 +43,31 @@ it('轮 4 P2-E：只读态「返回」用 text 变体（窄屏 outlined 隐藏�
   expect(back).toHaveClass('MuiButton-text')
 })
 
-it('轮 4 P2-E：「设为草稿」在草稿有变更时需确认（confirmAdoptDraft）', () => {
+it('轮 4 P2-E：「设为草稿」在草稿有变更时需确认（confirmAdoptDraft）', async () => {
   const props = renderActions({
     readOnly: true,
     canPublish: false,
     confirmAdoptDraft: true,
   })
-  const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
   fireEvent.click(screen.getByRole('button', { name: '设为草稿' }))
-  expect(confirmSpy).toHaveBeenCalledOnce()
-  // 取消 → 不覆盖草稿。
+  let dialog = screen.getByRole('dialog')
+  expect(
+    within(dialog).getByRole('button', { name: '设为草稿' })
+  ).toBeDisabled()
+  fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(props.useViewedRevisionAsDraft).not.toHaveBeenCalled()
 
-  confirmSpy.mockReturnValue(true)
   fireEvent.click(screen.getByRole('button', { name: '设为草稿' }))
+  dialog = screen.getByRole('dialog')
+  fireEvent.click(
+    within(dialog).getByRole('checkbox', {
+      name: '我确认用这份历史内容覆盖当前未发布修改。',
+    })
+  )
+  fireEvent.click(within(dialog).getByRole('button', { name: '设为草稿' }))
   expect(props.useViewedRevisionAsDraft).toHaveBeenCalledOnce()
-  confirmSpy.mockRestore()
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 })
 
 it('轮 4 P2-E：草稿干净时「设为草稿」无需确认', () => {
@@ -61,11 +76,9 @@ it('轮 4 P2-E：草稿干净时「设为草稿」无需确认', () => {
     canPublish: false,
     confirmAdoptDraft: false,
   })
-  const confirmSpy = vi.spyOn(window, 'confirm')
   fireEvent.click(screen.getByRole('button', { name: '设为草稿' }))
-  expect(confirmSpy).not.toHaveBeenCalled()
+  expect(screen.queryByRole('dialog')).toBeNull()
   expect(props.useViewedRevisionAsDraft).toHaveBeenCalledOnce()
-  confirmSpy.mockRestore()
 })
 
 it('labels runtime-only changes as a save without a new version', () => {
