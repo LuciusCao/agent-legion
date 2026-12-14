@@ -257,6 +257,8 @@ server/app/
 | GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/action-requests/{request_id}` | `get_target_action_request` | routes/studio_agent_action_requests.py |
 | POST | `/studio-agent/action-requests/{request_id}/confirm` | `confirm_action_request` | routes/studio_agent_action_requests.py |
 | POST | `/studio-agent/action-requests/{request_id}/cancel` | `cancel_action_request` | routes/studio_agent_action_requests.py |
+| GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/workflow/draft` | `get_target_workflow_draft` | routes/studio_agent_authoring_reads.py |
+| GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/skills-shared` | `get_target_shared_materials` | routes/studio_agent_authoring_reads.py |
 | GET | `/studio-agent/tools/workspaces/{workspace_id}/agent-definitions` | `list_agent_definitions` | routes/studio_agent_catalog_read_tools.py |
 | GET | `/studio-agent/tools/workspaces/{workspace_id}/runtime-models` | `get_runtime_models` | routes/studio_agent_catalog_read_tools.py |
 | GET | `/studio-agent/tools/workspaces/{workspace_id}/agent-runtimes` | `get_agent_runtimes` | routes/studio_agent_catalog_read_tools.py |
@@ -647,6 +649,8 @@ server/app/
 | SkillTagsResponse | BaseModel | path: str, tags: list[str], latest_tag: str | None | app/routes/skill_contracts.py |
 | SkillDirectoriesResponse | BaseModel | workspace_id: str, directories: list[str] | app/routes/skill_directories_contracts.py |
 | _StrictModel | BaseModel | — | app/routes/studio_agent_action_request_contracts.py |
+| _StrictModel | BaseModel | — | app/routes/studio_agent_authoring_action_contracts.py |
+| StudioAgentTargetSharedMaterialsResponse | BaseModel | workspace_id: str, map: dict[str, Any] | None, files: list[SharedMaterialFile... | app/routes/studio_agent_authoring_reads.py |
 | StudioContextNode | BaseModel | key: str, capability: str | app/routes/studio_agent_context_contracts.py |
 | StudioContextEdge | BaseModel | source: str, target: str | app/routes/studio_agent_context_contracts.py |
 | StudioContextWorkflow | BaseModel | workflow_key: str, version: int, nodes: list[StudioContextNode], edges: list[... | app/routes/studio_agent_context_contracts.py |
@@ -1027,11 +1031,11 @@ loader 校验、旧 snapshot、lease/no-lease PostgreSQL、declared/已知规则
   校验）、`enforce_scoped_workspace_binding`（读面：绑定 token 只读自己的
   workspace）。不经此模块的面：Worker token 鉴权（`routes/agent_workers.py` 的
   `authorize_worker`）与 Studio MCP mount（ASGI 级 scoped-token 检查，Mount 绕过
-  路由层依赖，STUDIO-AGENT-001）。显式 target 跨 workspace 只读面是独立
+  路由层依赖，STUDIO-AGENT-001）。显式 target 跨 workspace 只读与 pending-action 面是独立
   例外：`studio_agent_cross_workspace_tools` 不经过 home binding，每次按 target
   实时检查当前用户的 viewer membership；直接业务写仍不存在，editor/admin 只能经
   `studio_agent_action_requests` 落 pending intent，full-session confirm/cancel 才重查权限并复用业务
-  service（STUDIO-AGENT-003/004，详见 studio-agent-cross-workspace-access.md）。legacy home 工具绑定不变；非 admin member 的无状态工具豁免按 HTTP 方法与路径共同判定，editor 仅可 `POST` workflow validate/compare 与 node-prompt 预览，同路径 `PUT node-prompt` 及其他写方法 fail-closed，不得修改草稿。
+  service；五类创作 kind 由 schema v114 放行（STUDIO-AGENT-003/004，详见 studio-agent-cross-workspace-access.md）。legacy home 工具绑定不变；非 admin member 的无状态工具豁免按 HTTP 方法与路径共同判定，editor 仅可 `POST` workflow validate/compare 与 node-prompt 预览，同路径 `PUT node-prompt` 及其他写方法 fail-closed，不得修改草稿。
 - `server.app.auth.workspace_access` 负责 generic/job 路由入口；两者在 API-scope
   与绑定裁决后共用 `dependencies.require_workspace_role`，但保留各自的 403/404
   防枚举形状。`server.app.auth.skill_access` 统一 skill key/绝对路径归属与 group

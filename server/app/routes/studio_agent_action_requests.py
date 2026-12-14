@@ -28,6 +28,9 @@ from server.app.routes.studio_agent_action_request_contracts import (
     StudioAgentReleasePackageRecord,
     StudioAgentRunExpansionItemsResponse,
 )
+from server.app.routes.studio_agent_authoring_reads import (
+    create_studio_agent_authoring_reads_router,
+)
 from server.app.routes.studio_agent_cross_workspace_tools import (
     create_studio_agent_cross_workspace_tools_router,
     require_studio_agent_target_workspace,
@@ -123,6 +126,7 @@ def create_studio_agent_action_requests_router(
         run_service,
         shares,
         TypeAdapter(StudioAgentAction).validate_python,
+        settings,
     )
     release_reads = StudioAgentReleaseReads(job_db, job_packages, run_service)
 
@@ -281,6 +285,7 @@ def create_studio_agent_action_requests_router(
 
     router.include_router(reads)
     router.include_router(writes)
+    router.include_router(create_studio_agent_authoring_reads_router(job_db, settings))
     return router
 
 

@@ -53,6 +53,8 @@ export function actionKindLabel(request: StudioActionRequest): string {
       return '发布清单更新请求'
     case 'release_package_create':
       return '不可变发布包创建请求'
+    default:
+      return '定向创作保存请求'
   }
 }
 

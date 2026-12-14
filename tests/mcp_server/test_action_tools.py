@@ -121,6 +121,65 @@ def _run_tool(server, name: str, args: dict) -> str:
                 "items_total": 4,
             },
         ),
+        (
+            "request_workflow_draft_save",
+            {"definition_yaml": "key: flow", "expected_base_generation": 7},
+            {
+                "kind": "workflow_draft_save",
+                "definition_yaml": "key: flow",
+                "expected_base_generation": 7,
+            },
+        ),
+        (
+            "request_node_code_draft_save",
+            {"node_key": "n", "code": "def run(ctx): pass", "expected_draft_hash": None},
+            {
+                "kind": "node_code_draft_save",
+                "node_key": "n",
+                "code": "def run(ctx): pass",
+                "expected_draft_hash": None,
+            },
+        ),
+        (
+            "request_node_prompt_save",
+            {"node_key": "n", "prompt": "p", "expected_base_generation": 8},
+            {
+                "kind": "node_prompt_save",
+                "node_key": "n",
+                "prompt": "p",
+                "expected_base_generation": 8,
+            },
+        ),
+        (
+            "request_skill_version_save",
+            {
+                "skill_key": "target-ws/skill",
+                "files": [{"path": "SKILL.md", "content": "# S"}],
+                "new_tag": "v2",
+                "message": "m",
+                "expected_head": "e" * 40,
+            },
+            {
+                "kind": "skill_version_save",
+                "skill_key": "target-ws/skill",
+                "files": [{"path": "SKILL.md", "content": "# S"}],
+                "new_tag": "v2",
+                "message": "m",
+                "expected_head": "e" * 40,
+            },
+        ),
+        (
+            "request_shared_materials_save",
+            {
+                "files": [{"path": "map.json", "content": "{}"}],
+                "expected_snapshot_hash": "f" * 64,
+            },
+            {
+                "kind": "shared_materials_save",
+                "files": [{"path": "map.json", "content": "{}"}],
+                "expected_snapshot_hash": "f" * 64,
+            },
+        ),
     ],
 )
 def test_action_request_tools_forward_strict_action_payloads(

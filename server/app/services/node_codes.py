@@ -34,6 +34,7 @@ from server.app.services.node_code_validation import (
     validate_node_code,
 )
 from server.app.services.versioned_entities import EntityType, VersionedEntity, VersionedEntityStore
+from server.app.services.versioned_entity_draft_cas import UNSET_DRAFT_HASH
 
 logger = logging.getLogger(__name__)
 
@@ -169,8 +170,9 @@ class NodeCodeService:
         code: str,
         created_by: str,
         change_note: str | None = None,
+        expected_draft_hash: str | None | object = UNSET_DRAFT_HASH,
     ) -> dict[str, Any]:
-        """Create a draft version, overwriting the existing draft when present."""
+        """Create a draft version, optionally CAS-bound to its current hash."""
         self._require_enabled()
         validate_node_code(code, self._max_code_bytes)
         entity = self._store.save_draft(
@@ -179,6 +181,7 @@ class NodeCodeService:
             code_hash(code),
             workspace_id,
             created_by,
+            expected_hash=expected_draft_hash,
         )
         return _to_row(entity)
 

@@ -2,6 +2,7 @@
 
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
+  actionKindLabel,
   actionRequestFromToolCall,
   actionStatusLabel,
   requestPreview,
@@ -111,6 +112,19 @@ describe('studio agent action request model', () => {
       planningHash: 'b'.repeat(64),
       awaitingResume: true,
     })
+  })
+
+  it('keeps target authoring out of the tool-card surface in the server slice', () => {
+    const request = makeStudioActionRequest(
+      {},
+      {
+        kind: 'workflow_draft_save',
+        definition_yaml: 'key: flow',
+        expected_base_generation: 0,
+      }
+    )
+    expect(actionKindLabel(request)).toBe('定向创作保存请求')
+    expect(actionRequestFromToolCall(call({ request }))).toBeNull()
   })
 
   it('derives planning from the server receipt rather than a timer', () => {

@@ -30,6 +30,8 @@ from server.app.db.dialect import ConnectSource
 from server.app.db.transaction import read_connection, write_transaction
 from server.app.jobs.queries.upgrade_impl_identity import acquire_implementation_publication_lock
 from server.app.services.job_errors import ConflictError, NotFoundError
+from server.app.services.versioned_entity_draft_cas import UNSET_DRAFT_HASH, draft_hash_cas
+from server.app.services.versioned_entity_draft_cas import integrity_conflict as _integrity_conflict
 
 EntityType = Literal["node_code", "agent", "executor", "preview_panel"]
 EntityStatus = Literal["draft", "published", "archived"]
@@ -78,22 +80,6 @@ def _to_entity(row: dict[str, Any]) -> VersionedEntity:
 
 def _serialize_definition(definition: dict[str, Any]) -> str:
     return json.dumps(definition, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-
-
-# Partial unique index guarding one published Agent per capability per workspace.
-_CAPABILITY_INDEX = "versioned_entities_published_capability"
-
-
-def _integrity_conflict(exc: IntegrityError, entity_type: EntityType) -> ConflictError:
-    """Map index violations to ConflictError with a capability-aware message."""
-    diag = getattr(exc, "diag", None)
-    constraint = getattr(diag, "constraint_name", None) if diag is not None else None
-    if constraint == _CAPABILITY_INDEX:
-        return ConflictError(
-            f"capability is already published by another {entity_type};"
-            " exactly one published entity per capability in the workspace"
-        )
-    return ConflictError("entity version allocated concurrently; retry")
 
 
 class VersionedEntityStore:
@@ -191,6 +177,7 @@ class VersionedEntityStore:
         definition_hash: str,
         workspace_id: str | None,
         created_by: str,
+        expected_hash: str | None | object = UNSET_DRAFT_HASH,
     ) -> VersionedEntity:
         """Create a draft version, overwriting the existing draft when present.
 
@@ -200,15 +187,24 @@ class VersionedEntityStore:
         """
         with write_transaction(self._dsn) as conn:
             draft = _latest_status_row(conn, self._entity_type, workspace_id, entity_key, "draft")
+            if draft is None and expected_hash not in (UNSET_DRAFT_HASH, None):
+                raise ConflictError("entity draft appeared concurrently; reload and retry")
             if draft is not None:
                 # Guard the status transition: a concurrent publish between the
                 # select above and this update must not let the write land on
                 # an already-published (immutable) row.
+                hash_cas, hash_params = draft_hash_cas(expected_hash)
                 cursor = conn.execute(
                     "update versioned_entities set definition_json=%s, definition_hash=%s,"
                     " created_by=%s, created_at=current_timestamp"
-                    " where id=%s and status='draft'",
-                    (_serialize_definition(definition), definition_hash, created_by, draft["id"]),
+                    f" where id=%s and status='draft'{hash_cas}",
+                    (
+                        _serialize_definition(definition),
+                        definition_hash,
+                        created_by,
+                        draft["id"],
+                        *hash_params,
+                    ),
                 )
                 if cursor.rowcount == 0:
                     raise ConflictError("entity draft changed concurrently; reload and retry")

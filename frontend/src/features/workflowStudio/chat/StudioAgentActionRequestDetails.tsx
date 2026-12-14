@@ -72,7 +72,7 @@ export function actionDetails(request: StudioActionRequest) {
         full: true,
       }
     )
-  } else {
+  } else if (action.kind === 'release_package_create') {
     details.push(
       {
         label: '期望发布清单 revision',

@@ -8,6 +8,9 @@ from typing import Any
 import anyio
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from server.app.mcp_server.cross_workspace_authoring_tool_names import (
+    TARGET_AUTHORING_REQUEST_TOOL_NAMES,
+)
 from server.app.mcp_server.tool_names import AGENT_LEGION_MCP_TOOL_NAMES
 
 _MEMBER_REQUEST_TOOLS = frozenset(
@@ -18,7 +21,7 @@ _MEMBER_REQUEST_TOOLS = frozenset(
         "request_run_create",
         "request_run_expansion_resume",
     }
-)
+).union(TARGET_AUTHORING_REQUEST_TOOL_NAMES)
 _MEMBER_AUTHORING_TOOLS = frozenset(
     {
         "save_node_code_draft",

@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from server.app import fs_dir_moves, fs_safety
-from server.app.services import skill_shared_swap
+from server.app.services import skill_shared_swap, skill_shared_swap_cleanup
 from server.app.services.skill_shared_store import SharedMaterialWriteError
 from server.app.services.skill_shared_swap import write_shared_materials
 
@@ -298,7 +298,7 @@ def test_target_appearing_before_promote_fails_closed_and_keeps_previous(
         else:
             layout["shared"].symlink_to(layout["other"], target_is_directory=True)
 
-    _swap_after(monkeypatch, skill_shared_swap, "retire_dir_at", create_target)
+    _swap_after(monkeypatch, skill_shared_swap_cleanup, "retire_dir_at", create_target)
     with pytest.raises(SharedMaterialWriteError, match="manual recovery") as caught:
         write_shared_materials(layout["shared"], _PAYLOAD, layout["ws"])
     retired = _entry(layout["ws"], "_shared.old-")
@@ -320,7 +320,7 @@ def test_cleanup_never_empties_a_directory_swapped_in_after_promote(
     _tree(layout["shared"], "live")
     other_before = _snapshot(layout["other"])
     names: dict[str, str] = {}
-    real_promote = skill_shared_swap.promote_dir_at
+    real_promote = skill_shared_swap_cleanup.promote_dir_at
 
     def promote(parent: int, source: str, expected, target: str) -> None:
         real_promote(parent, source, expected, target)
@@ -332,7 +332,7 @@ def test_cleanup_never_empties_a_directory_swapped_in_after_promote(
             os.rename(retired, layout["moved"])
             os.rename(layout["other"], retired)
 
-    monkeypatch.setattr(skill_shared_swap, "promote_dir_at", promote)
+    monkeypatch.setattr(skill_shared_swap_cleanup, "promote_dir_at", promote)
     write_shared_materials(layout["shared"], _PAYLOAD, layout["ws"])
     assert (layout["shared"] / "scripts" / "common.py").read_text(encoding="utf-8") == "X = 2\n"
     prefix = "_shared.tmp-" if swapped == "staging-name" else "_shared.old-"
