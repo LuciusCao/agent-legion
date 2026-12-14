@@ -27,8 +27,7 @@ from server.app.services.studio_agent_action_support import (
 )
 from server.app.services.studio_agent_authoring_requests import (
     AUTHORING_ACTION_KINDS,
-    AuthoringExecutionConflictError,
-    AuthoringExecutionValidationError,
+    AUTHORING_PRE_EFFECT_ERRORS,
     StudioAgentAuthoringRequests,
 )
 from server.app.services.studio_agent_cross_workspace_reads import has_control_characters
@@ -430,17 +429,14 @@ class StudioAgentActionRequestsService:
             # marker recovery, mark_accepting, execution and receipt resolution
             # stay confirming for fail-closed lease recovery. EmptyJobSelectionError
             # and the authoring execute wrapper's proven pre-effect CAS conflict
-            # or fully rolled-back validation failure also reset to pending.
+            # or fully rolled-back validation failure also reset to pending;
+            # retired workflow payloads likewise have no domain effect.
             # The original exception is always re-raised.
             if not isinstance(exc, UnknownRunAcceptanceError) and (
                 not effect_started
                 or isinstance(
                     exc,
-                    (
-                        EmptyJobSelectionError,
-                        AuthoringExecutionConflictError,
-                        AuthoringExecutionValidationError,
-                    ),
+                    (EmptyJobSelectionError, *AUTHORING_PRE_EFFECT_ERRORS),
                 )
             ):
                 self._job_db.rollback_studio_agent_action_request(

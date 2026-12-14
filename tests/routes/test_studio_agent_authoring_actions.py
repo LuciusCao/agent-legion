@@ -564,3 +564,93 @@ def test_code_receipt_crash_then_third_party_transitions_never_reexecute(
         (row["version"], row["status"], row["code_hash"], row["created_by"])
         for row in NodeCodeService(job_db).list_versions(TARGET, TARGET, "intake_knowledge_points")
     ] == before_recovery
+
+
+def _retired_workflow_action() -> dict:
+    action = _workflow_action("Retired execution")
+    action["definition_yaml"] = (
+        "execution:\n  provider: legacy-provider\n" + action["definition_yaml"]
+    )
+    return action
+
+
+def test_retired_workflow_payload_is_rejected_at_create_without_effects(client, job_db) -> None:
+    _workspace(job_db)
+    admin_id = str(job_db.get_user_credentials("admin")["id"])
+    active = _active_id(job_db)
+
+    response = _create(_scoped(client, job_db, admin_id), _retired_workflow_action(), "retired")
+
+    assert response.status_code == 422, response.text
+    assert "top-level execution is retired" in response.text
+    with job_db.read() as conn:
+        assert (
+            conn.execute("select count(*) as n from studio_agent_action_requests").fetchone()["n"]
+            == 0
+        )
+    assert job_db.get_workspace_workflow_draft(TARGET) is None
+    assert _active_id(job_db) == active
+
+
+def test_retired_workflow_pending_retry_recovery_and_cancel_never_stick(client, job_db) -> None:
+    _workspace(job_db)
+    admin_id = str(job_db.get_user_credentials("admin")["id"])
+    scoped = _scoped(client, job_db, admin_id)
+    action = _retired_workflow_action()
+    row, created = job_db.create_studio_agent_action_request(
+        target_workspace_id=TARGET,
+        kind=action["kind"],
+        requested_by=admin_id,
+        idempotency_key="retired-pending",
+        payload_json=json.dumps(action, sort_keys=True, separators=(",", ":")),
+        payload_hash=_payload_hash(TARGET, action),
+        ttl_seconds=3600,
+    )
+    assert created
+    request = scoped.get(
+        f"/api/studio-agent/tools/target-workspaces/{TARGET}/action-requests/{row['id']}"
+    ).json()["request"]
+
+    first = _confirm(client, request)
+    assert first.status_code == 422, first.text
+    current = job_db.get_studio_agent_action_request(row["id"])
+    assert current["status"] == "pending"
+    assert current["last_error"] == "RetiredWorkflowExecutionError"
+    assert job_db.get_workspace_workflow_draft(TARGET) is None
+
+    retry = _confirm(client, current)
+    assert retry.status_code == 422, retry.text
+    current = job_db.get_studio_agent_action_request(row["id"])
+    assert current["status"] == "pending"
+
+    external_yaml = _workflow_yaml("External draft")
+    save_workflow_draft_if_unchanged(job_db, TARGET, external_yaml, 0)
+
+    # 模拟旧实现已写入 accepting、但领域写入从未发生的恢复行。
+    with job_db.write() as conn:
+        conn.execute(
+            "update studio_agent_action_requests set status='confirming',"
+            " confirmed_by=%s, confirmation_key='human-1', claim_token='',"
+            " claim_expires_at=current_timestamp - interval '1 second',"
+            " result_json='{\"accepting\":true}' where id=%s",
+            (admin_id, row["id"]),
+        )
+    recovered = _confirm(client, current)
+    assert recovered.status_code == 422, recovered.text
+    current = job_db.get_studio_agent_action_request(row["id"])
+    assert current["status"] == "pending"
+    assert current["last_error"] == "RetiredWorkflowExecutionError"
+    current_draft = job_db.get_workspace_workflow_draft_state(TARGET)
+    assert current_draft["definition_yaml"] == external_yaml
+    assert current_draft["generation"] == 1
+
+    cancelled = client.post(
+        f"/api/studio-agent/action-requests/{row['id']}/cancel",
+        json={
+            "expected_payload_hash": current["payload_hash"],
+            "expected_version": current["version"],
+        },
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["request"]["status"] == "cancelled"
+    assert job_db.get_workspace_workflow_draft_state(TARGET)["definition_yaml"] == external_yaml

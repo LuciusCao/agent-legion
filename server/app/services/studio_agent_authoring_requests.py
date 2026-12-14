@@ -12,7 +12,12 @@ from typing import Any
 
 from server.app.auth.skill_access import require_skill_writable_in_workspace
 from server.app.services.input_validation import has_control_characters
-from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
+from server.app.services.job_errors import (
+    ConflictError,
+    InvalidOperationError,
+    NotFoundError,
+    RetiredWorkflowExecutionError,
+)
 from server.app.services.node_code_action_save import StudioAgentNodeCodeVersions
 from server.app.services.node_code_validation import code_hash, validate_node_code
 from server.app.services.node_prompt_preview import preview_node_prompt, save_node_prompt
@@ -29,6 +34,7 @@ from server.app.services.studio_agent_node_codes import StudioAgentNodeCodeTools
 from server.app.services.workflow_draft_cas import save_workflow_draft_if_unchanged
 from server.app.services.workflow_draft_store import get_workflow_draft_state
 from server.app.services.workflow_drafts import workflow_definition_from_stored_yaml_string
+from server.app.workflows.definition import reject_retired_workflow_execution_yaml
 
 
 def _contains_nul(value: Any) -> bool:
@@ -47,6 +53,13 @@ class AuthoringExecutionConflictError(ConflictError):
 
 class AuthoringExecutionValidationError(SkillEditValidationError):
     """Validation rejected the write or the existing service rolled it back."""
+
+
+AUTHORING_PRE_EFFECT_ERRORS = (
+    AuthoringExecutionConflictError,
+    AuthoringExecutionValidationError,
+    RetiredWorkflowExecutionError,
+)
 
 
 AUTHORING_ACTION_KINDS = frozenset(
@@ -114,6 +127,7 @@ class StudioAgentAuthoringRequests:
                 raise NotFoundError("Authoring target not found")
         kind = action["kind"]
         if kind == "workflow_draft_save":
+            reject_retired_workflow_execution_yaml(action["definition_yaml"])
             self._draft_at_base(target, action)
         elif kind == "node_code_draft_save":
             self._check_code_base(target, action)
@@ -137,6 +151,7 @@ class StudioAgentAuthoringRequests:
     def _recover_workflow(
         self, target: str, action: dict[str, Any]
     ) -> tuple[dict[str, Any] | None, bool]:
+        reject_retired_workflow_execution_yaml(action["definition_yaml"])
         state = get_workflow_draft_state(self._job_db, target)
         base = int(action["expected_base_generation"])
         generation = int(state["generation"])
