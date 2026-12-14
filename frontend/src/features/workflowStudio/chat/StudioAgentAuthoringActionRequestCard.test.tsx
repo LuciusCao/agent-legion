@@ -1,0 +1,360 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { StudioAgentActionRequestCard } from './StudioAgentActionRequestCard'
+import { StudioWorkspaceAccessProvider } from './studioWorkspaceAccess'
+import { TestQueryProvider } from '../../../testing/testQueryClient'
+import {
+  makeStudioActionRequest,
+  STUDIO_WORKSPACES,
+} from '../../../testing/studioAgentWorkspaceFixtures'
+import type { StudioAuthoringAction } from './studioAgentAuthoringChanges'
+
+const api = vi.hoisted(() => ({
+  accessible: vi.fn(),
+  request: vi.fn(),
+  confirm: vi.fn(),
+  cancel: vi.fn(),
+  snapshot: vi.fn(),
+}))
+
+vi.mock('../../../api/studioAgentWorkspace', async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchStudioAccessibleWorkspaces: api.accessible,
+  fetchStudioActionRequest: api.request,
+  confirmStudioActionRequest: api.confirm,
+  cancelStudioActionRequest: api.cancel,
+}))
+
+vi.mock('../../../api/studioAgentAuthoring', () => ({
+  fetchStudioTargetAuthoringSnapshot: api.snapshot,
+}))
+
+const WORKFLOW = `schema_version: 2
+key: demo
+label: Demo
+nodes:
+  review:
+    type: agent
+    label: 审核
+    execution:
+      runtime: velites
+      prompt: 原提示词
+edges: []
+`
+
+const CASES: {
+  action: StudioAuthoringAction
+  title: string
+  confirmation: string
+  risk: string
+}[] = [
+  {
+    action: {
+      kind: 'workflow_draft_save',
+      definition_yaml: WORKFLOW.replace('原提示词', 'Agent 建议提示词'),
+      expected_base_generation: 7,
+    },
+    title: '保存 Workflow 草稿',
+    confirmation: '保存草稿',
+    risk: '覆盖目标现有的未发布 Workflow',
+  },
+  {
+    action: {
+      kind: 'node_code_draft_save',
+      node_key: 'review',
+      code: 'def run(ctx):\n    return "new"\n',
+      expected_draft_hash: 'a'.repeat(64),
+    },
+    title: '保存节点代码草稿',
+    confirmation: '保存草稿',
+    risk: '已发布代码和运行任务不变',
+  },
+  {
+    action: {
+      kind: 'node_prompt_save',
+      node_key: 'review',
+      prompt: '新的自定义 Prompt',
+      prompt_mode: 'overwrite',
+      expected_base_generation: 7,
+    },
+    title: '保存节点 Prompt 草稿',
+    confirmation: '保存草稿',
+    risk: '仅使用自定义 Prompt',
+  },
+  {
+    action: {
+      kind: 'skill_version_save',
+      skill_key: 'target/review',
+      files: [{ path: 'SKILL.md', content: '# 新版本\n' }],
+      new_tag: 'v2',
+      message: '完善审核说明',
+      expected_head: 'c'.repeat(40),
+    },
+    title: '保存 Skill 本地版本',
+    confirmation: '保存本地版本',
+    risk: '跟随最新版本的节点',
+  },
+  {
+    action: {
+      kind: 'shared_materials_save',
+      files: [
+        { path: 'map.json', content: '{"materials":[]}' },
+        { path: 'references/new.md', content: '新参考' },
+      ],
+      expected_snapshot_hash: 'd'.repeat(64),
+      expected_snapshot_generation: 2,
+    },
+    title: '保存共享参考文件',
+    confirmation: '保存共享文件',
+    risk: '未包含的现有文件会删除',
+  },
+]
+
+function installConfirmationGlobals() {
+  const store = new Map<string, string>()
+  const storage: Storage = {
+    get length() {
+      return store.size
+    },
+    clear: () => store.clear(),
+    getItem: (key) => store.get(key) ?? null,
+    key: (index) => [...store.keys()][index] ?? null,
+    removeItem: (key) => void store.delete(key),
+    setItem: (key, value) => void store.set(key, String(value)),
+  }
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    value: storage,
+  })
+  Object.defineProperty(window.navigator, 'locks', {
+    configurable: true,
+    value: {
+      request: (_name: string, callback: () => unknown) =>
+        Promise.resolve().then(callback),
+    },
+  })
+}
+
+function renderCard(action: StudioAuthoringAction) {
+  const request = makeStudioActionRequest({}, action)
+  api.request.mockImplementation(() => Promise.resolve({ request }))
+  return render(
+    <TestQueryProvider>
+      <StudioWorkspaceAccessProvider workspaceId="home">
+        <StudioAgentActionRequestCard
+          initialRequest={request}
+          homeWorkspaceId="home"
+          sessionId="session-a"
+        />
+      </StudioWorkspaceAccessProvider>
+    </TestQueryProvider>
+  )
+}
+
+function workflowSnapshot(generation = 7, latest = WORKFLOW) {
+  return {
+    kind: 'workflow_draft_save',
+    draft: { definition_yaml: latest, generation },
+    active: { state: 'empty', definition_yaml: null },
+  }
+}
+
+describe('target-authoring action cards', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    installConfirmationGlobals()
+    window.sessionStorage.clear()
+    window.localStorage.clear()
+    api.accessible.mockResolvedValue(STUDIO_WORKSPACES)
+    api.confirm.mockImplementation((request, confirmationKey) =>
+      Promise.resolve({
+        request: {
+          ...request,
+          status: 'confirmed',
+          version: request.version + 1,
+          confirmation_key: confirmationKey,
+          result: {},
+        },
+      })
+    )
+    api.cancel.mockImplementation((request) =>
+      Promise.resolve({
+        request: {
+          ...request,
+          status: 'cancelled',
+          version: request.version + 1,
+        },
+      })
+    )
+    api.snapshot.mockImplementation(() => Promise.resolve(workflowSnapshot()))
+  })
+
+  it.each(CASES)(
+    'confirms one $title without exposing protocol fields or publishing',
+    async ({ action, title, confirmation, risk }) => {
+      const user = userEvent.setup()
+      renderCard(action)
+      const card = await screen.findByRole('article', { name: title })
+      const trigger = within(card).getByRole('button', { name: confirmation })
+      await waitFor(() => expect(trigger).toBeEnabled())
+      expect(card).not.toHaveTextContent('a'.repeat(64))
+      expect(card).not.toHaveTextContent(
+        /payload_hash|expected_base|confirmation_key/
+      )
+
+      await user.click(trigger)
+      const dialog = screen.getByRole('dialog')
+      expect(
+        within(dialog).getAllByText(new RegExp(risk)).length
+      ).toBeGreaterThan(0)
+      expect(within(dialog).getAllByText(/区域运营/).length).toBeGreaterThan(0)
+      expect(dialog).not.toHaveTextContent(
+        /request-1|payload_hash|expected_base|confirmation_key/
+      )
+      const confirm = within(dialog).getByRole('button', { name: confirmation })
+      fireEvent.click(confirm)
+      fireEvent.click(confirm)
+
+      expect(api.confirm).toHaveBeenCalledTimes(1)
+      expect(api.confirm.mock.calls[0][0].action).toEqual(action)
+      expect(await screen.findByText('已保存')).toBeInTheDocument()
+      expect(screen.getByText(/没有发布或运行/)).toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: /发布|运行|relock/ })
+      ).toBeNull()
+      expect(api.snapshot).not.toHaveBeenCalled()
+    }
+  )
+
+  it('lets a viewer inspect real changes and restores focus without enabling writes', async () => {
+    const user = userEvent.setup()
+    api.accessible.mockResolvedValue({
+      ...STUDIO_WORKSPACES,
+      workspaces: [
+        STUDIO_WORKSPACES.workspaces[0],
+        {
+          ...STUDIO_WORKSPACES.workspaces[1],
+          effective_role: 'viewer' as const,
+        },
+      ],
+    })
+    renderCard(CASES[0].action)
+    const trigger = await screen.findByRole('button', { name: '查看变更' })
+    await waitFor(() => expect(trigger).toBeEnabled())
+    expect(screen.getByRole('button', { name: '保存草稿' })).toBeDisabled()
+
+    await user.click(trigger)
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveTextContent('原提示词')
+    expect(dialog).toHaveTextContent('Agent 建议提示词')
+    expect(dialog).toHaveTextContent('覆盖当前未发布草稿')
+    expect(
+      within(dialog).queryByRole('button', { name: '保存草稿' })
+    ).toBeNull()
+    await user.click(within(dialog).getByRole('button', { name: '返回建议' }))
+    await waitFor(() => expect(trigger).toHaveFocus())
+  })
+
+  it('shows the latest content after 409 and refuses to reuse the old suggestion', async () => {
+    const user = userEvent.setup()
+    api.confirm.mockRejectedValue(
+      Object.assign(new Error('conflict'), { status: 409 })
+    )
+    api.snapshot.mockImplementation(() =>
+      Promise.resolve(
+        workflowSnapshot(8, WORKFLOW.replace('原提示词', '他人刚更新的提示词'))
+      )
+    )
+    renderCard(CASES[0].action)
+    const trigger = await screen.findByRole('button', { name: '保存草稿' })
+    await waitFor(() => expect(trigger).toBeEnabled())
+    await user.click(trigger)
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: '保存草稿',
+      })
+    )
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /内容或操作状态刚有更新/
+    )
+    await waitFor(() => expect(trigger).toBeDisabled())
+    expect(screen.getByText(/这份建议不能直接保存/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '取消操作' })).toBeEnabled()
+
+    await user.click(screen.getByRole('button', { name: '查看变更' }))
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveTextContent('他人刚更新的提示词')
+    expect(dialog).toHaveTextContent('Agent 建议提示词')
+    expect(dialog).toHaveTextContent('目标内容已更新')
+    expect(dialog).not.toHaveTextContent(
+      /expected_base_generation|payload_hash/
+    )
+  })
+
+  it('cancels a pending authoring action once despite double click', async () => {
+    let finish: (() => void) | undefined
+    api.cancel.mockImplementation(
+      (request) =>
+        new Promise((resolve) => {
+          finish = () =>
+            resolve({
+              request: {
+                ...request,
+                status: 'cancelled',
+                version: request.version + 1,
+              },
+            })
+        })
+    )
+    renderCard(CASES[1].action)
+    const cancel = await screen.findByRole('button', { name: '取消操作' })
+    await waitFor(() => expect(cancel).toBeEnabled())
+    fireEvent.click(cancel)
+    fireEvent.click(cancel)
+    expect(api.cancel).toHaveBeenCalledTimes(1)
+
+    await act(async () => finish?.())
+    expect(await screen.findByText('已取消')).toBeInTheDocument()
+    expect(api.cancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses the refreshed request version for a later confirmation', async () => {
+    const user = userEvent.setup()
+    const action = CASES[1].action
+    const current = makeStudioActionRequest({ version: 4 }, action)
+    api.request.mockResolvedValue({ request: current })
+    render(
+      <TestQueryProvider>
+        <StudioWorkspaceAccessProvider workspaceId="home">
+          <StudioAgentActionRequestCard
+            initialRequest={makeStudioActionRequest({}, action)}
+            homeWorkspaceId="home"
+            sessionId="session-a"
+          />
+        </StudioWorkspaceAccessProvider>
+      </TestQueryProvider>
+    )
+    const refresh = await screen.findByRole('button', { name: '重新读取' })
+    const trigger = screen.getByRole('button', { name: '保存草稿' })
+    await waitFor(() => expect(trigger).toBeEnabled())
+    await user.click(refresh)
+    await waitFor(() => expect(api.request).toHaveBeenCalledTimes(2))
+    await user.click(trigger)
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: '保存草稿',
+      })
+    )
+
+    expect(api.confirm.mock.calls[0][0].version).toBe(4)
+  })
+})

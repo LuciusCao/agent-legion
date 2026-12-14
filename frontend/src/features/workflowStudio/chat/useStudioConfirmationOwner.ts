@@ -3,25 +3,27 @@ import type { StudioWorkspaceAccess } from './studioWorkspaceAccess'
 
 export function useStudioConfirmationOwner({
   requestId,
+  currentnessKey,
   access,
   confirmTriggerRef,
   inFlight,
 }: {
   requestId: string
+  currentnessKey: string
   access: StudioWorkspaceAccess
   confirmTriggerRef: RefObject<HTMLButtonElement | null>
   inFlight: RefObject<boolean>
 }) {
-  const latestRequestId = useRef(requestId)
+  const latestCurrentnessKey = useRef(currentnessKey)
   const accessRef = useRef(access)
   useEffect(() => {
-    latestRequestId.current = requestId
+    latestCurrentnessKey.current = currentnessKey
     accessRef.current = access
-  }, [requestId, access])
+  }, [currentnessKey, access])
 
   function isCurrent() {
     return (
-      latestRequestId.current === requestId &&
+      latestCurrentnessKey.current === currentnessKey &&
       Boolean(confirmTriggerRef.current?.isConnected)
     )
   }

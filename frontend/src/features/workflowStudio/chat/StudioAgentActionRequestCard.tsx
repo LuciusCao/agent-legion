@@ -1,5 +1,5 @@
-import { useCallback, useRef, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import CheckCircleOutlineOutlinedIcon from '@mui/icons-material/CheckCircleOutlineOutlined'
 import ErrorOutlineOutlinedIcon from '@mui/icons-material/ErrorOutlineOutlined'
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined'
@@ -7,7 +7,6 @@ import PlayArrowOutlinedIcon from '@mui/icons-material/PlayArrowOutlined'
 import RefreshOutlinedIcon from '@mui/icons-material/RefreshOutlined'
 import ShareOutlinedIcon from '@mui/icons-material/ShareOutlined'
 import {
-  cancelStudioActionRequest,
   fetchStudioActionRequest,
   type StudioActionRequest,
   type StudioActionRequestResponse,
@@ -16,12 +15,15 @@ import {
   actionConfirmationLabel,
   actionKindLabel,
   actionStatusLabel,
+  actionStatusSubtitle,
   requestPreview,
 } from './studioAgentActionRequests'
 import { useStudioActionConfirmation } from './useStudioActionConfirmation'
+import { useStudioActionCancellation } from './useStudioActionCancellation'
 import { failureMessage } from './studioActionConfirmationErrors'
 import { StudioAgentActionRequestDetails } from './StudioAgentActionRequestDetails'
 import { StudioAgentConfirmationDialog } from './StudioAgentConfirmationDialog'
+import { useStudioAuthoringReview } from './useStudioAuthoringReview'
 import { StudioAgentRunItemsPreview } from './StudioAgentRunItemsPreview'
 import { useStudioWorkspaceAccess } from './studioWorkspaceAccess'
 import styles from './StudioAgentActionRequest.module.css'
@@ -29,13 +31,19 @@ import styles from './StudioAgentActionRequest.module.css'
 export function StudioAgentActionRequestCard({
   initialRequest,
   homeWorkspaceId,
+  sessionId,
 }: {
   initialRequest: StudioActionRequest
   homeWorkspaceId: string
+  sessionId: string
 }) {
-  const queryClient = useQueryClient()
   const access = useStudioWorkspaceAccess()
-  const queryKey = ['studio-action-request', homeWorkspaceId, initialRequest.id]
+  const queryKey = [
+    'studio-action-request',
+    sessionId,
+    homeWorkspaceId,
+    initialRequest.id,
+  ]
   const query = useQuery({
     queryKey,
     queryFn: ({ signal }) =>
@@ -50,8 +58,11 @@ export function StudioAgentActionRequestCard({
       query.state.data?.request.status === 'confirming' ? 1000 : false,
   })
   const request = query.data?.request ?? initialRequest
-  const [cancelling, setCancelling] = useState(false)
-  const cancelInFlight = useRef(false)
+  const authoringReview = useStudioAuthoringReview({
+    request,
+    homeWorkspaceId,
+    sessionId,
+  })
   const [previewValid, setPreviewValid] = useState(
     request.action.kind !== 'run_expansion_resume'
   )
@@ -63,7 +74,17 @@ export function StudioAgentActionRequestCard({
     hasAuthoritativeSnapshot &&
     !query.isError
   const canConfirm =
-    request.status === 'pending' || request.status === 'confirming'
+    (request.status === 'pending' || request.status === 'confirming') &&
+    !authoringReview.open
+  const requestErrorStatus = (query.error as { status?: unknown } | null)
+    ?.status
+  const refreshAccess = access.refresh
+  useEffect(() => {
+    if (requestErrorStatus === 403 || requestErrorStatus === 404) {
+      void refreshAccess()
+    }
+  }, [requestErrorStatus, refreshAccess])
+  const currentnessKey = `${sessionId}:${request.id}:${request.payload_hash}:${request.version}`
   const {
     busy: confirmBusy,
     closeDialog,
@@ -74,38 +95,33 @@ export function StudioAgentActionRequestCard({
     openDialog,
     restoreTriggerFocus,
     setError,
+    stale,
+    contentConflict,
   } = useStudioActionConfirmation({
     request,
+    sessionId,
+    currentnessKey,
     query,
     queryKey,
     access,
     canConfirm,
-    canRequest,
+    canRequest: canRequest && !authoringReview.outdated,
     previewValid,
     hasAuthoritativeSnapshot,
   })
+  const { cancel, cancelling } = useStudioActionCancellation({
+    request,
+    query,
+    queryKey,
+    access,
+    canRequest,
+    setError,
+  })
   const busy = confirmBusy || cancelling
+  const authoringOutdated = contentConflict || authoringReview.outdated
   const onPreviewValidation = useCallback((valid: boolean) => {
     setPreviewValid(valid)
   }, [])
-
-  async function cancel() {
-    if (cancelInFlight.current || request.status !== 'pending' || !canRequest)
-      return
-    cancelInFlight.current = true
-    setCancelling(true)
-    setError(null)
-    try {
-      const response = await cancelStudioActionRequest(request)
-      queryClient.setQueryData(queryKey, response)
-    } catch (cause) {
-      setError(failureMessage(cause))
-      await query.refetch()
-    } finally {
-      cancelInFlight.current = false
-      setCancelling(false)
-    }
-  }
 
   const shownError = error ?? (query.error ? failureMessage(query.error) : null)
   const terminal =
@@ -141,19 +157,7 @@ export function StudioAgentActionRequestCard({
               {actionStatusLabel(request)}
             </span>
           </div>
-          <p className={styles.subtitle}>
-            {request.status === 'pending' &&
-              'Agent 已整理好具体内容。请核对后确认，确认前不会执行。'}
-            {request.status === 'confirming' &&
-              '操作已提交，结果会继续在这里更新；重复打开不会创建第二份效果。'}
-            {request.status === 'confirmed' &&
-              (request.action.kind === 'run_create'
-                ? '运行计划已创建，请在下方核对条目并决定是否继续。'
-                : '操作已完成；相关进展会继续在这里和任务中心更新。')}
-            {request.status === 'cancelled' && '操作已取消，没有执行。'}
-            {request.status === 'expired' &&
-              '这条建议已过期，请让 Agent 根据最新内容重新提出。'}
-          </p>
+          <p className={styles.subtitle}>{actionStatusSubtitle(request)}</p>
         </div>
       </div>
       <StudioAgentActionRequestDetails
@@ -178,6 +182,12 @@ export function StudioAgentActionRequestCard({
           正在读取最新内容与权限；读取完成前不能确认或取消。
         </div>
       )}
+      {authoringOutdated && !terminal && (
+        <div className={styles.inlineWarning} role="note">
+          目标内容已更新，这份建议不能直接保存。请查看变更，并让 Agent
+          根据最新内容重新提出。
+        </div>
+      )}
       {!canRequest && !terminal && (
         <div className={styles.inlineWarning} role="note">
           {access.roleFor(request.target_workspace_id) === 'viewer'
@@ -195,8 +205,15 @@ export function StudioAgentActionRequestCard({
         <span className={styles.actionNote}>
           {terminal
             ? '如需继续，请让 Agent 根据最新内容重新提出操作建议。'
-            : '确认前会重新核对具体内容与当前权限。'}
+            : authoringReview.isAuthoring
+              ? '每项建议分别确认；保存与发布是分开的操作。'
+              : '确认前会重新核对具体内容与当前权限。'}
         </span>
+        {authoringReview.button({
+          busy,
+          disabled: access.activeConfirmationId !== null,
+          onOpen: () => setError(null),
+        })}
         <button
           type="button"
           className={styles.secondaryButton}
@@ -228,6 +245,7 @@ export function StudioAgentActionRequestCard({
             className={styles.primaryButton}
             disabled={
               !canRequest ||
+              authoringOutdated ||
               busy ||
               access.activeConfirmationId !== null ||
               (request.action.kind === 'run_expansion_resume' && !previewValid)
@@ -246,7 +264,9 @@ export function StudioAgentActionRequestCard({
         onClose={closeDialog}
         onConfirm={confirm}
         onRestoreFocus={restoreTriggerFocus}
+        stale={stale}
       />
+      {authoringReview.dialog}
     </article>
   )
 }

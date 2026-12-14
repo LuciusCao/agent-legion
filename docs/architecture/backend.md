@@ -314,6 +314,10 @@ server/app/
 | POST | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/messages` | `send_message` | routes/studio_chat.py |
 | POST | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/cancel` | `cancel_turn` | routes/studio_chat.py |
 | POST | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/permissions/{request_id}` | `answer_permission` | routes/studio_chat.py |
+| GET | `/workspaces/{workspace_id}/studio-chat/target-workspaces/{target_workspace_id}/workflow/draft` | `read_target_workflow_draft` | routes/studio_chat_authoring.py |
+| GET | `/workspaces/{workspace_id}/studio-chat/target-workspaces/{target_workspace_id}/nodes/{node_key}/code` | `read_target_node_code` | routes/studio_chat_authoring.py |
+| GET | `/workspaces/{workspace_id}/studio-chat/target-workspaces/{target_workspace_id}/skills/{skill_key:path}` | `read_target_skill` | routes/studio_chat_authoring.py |
+| GET | `/workspaces/{workspace_id}/studio-chat/target-workspaces/{target_workspace_id}/skills-shared` | `read_target_shared_materials` | routes/studio_chat_authoring.py |
 | POST | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/permissions/allow-all` | `set_allow_all` | routes/studio_chat_config.py |
 | POST | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/mode` | `set_mode` | routes/studio_chat_config.py |
 | POST | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/config-options` | `set_config_option` | routes/studio_chat_config.py |

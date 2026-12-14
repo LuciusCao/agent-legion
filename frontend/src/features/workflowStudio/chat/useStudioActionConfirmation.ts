@@ -5,17 +5,19 @@ import {
   type UseQueryResult,
 } from '@tanstack/react-query'
 import {
-  confirmStudioActionRequest,
   type StudioActionRequest,
   type StudioActionRequestResponse,
 } from '../../../api/studioAgentWorkspace'
 import type { StudioWorkspaceAccess } from './studioWorkspaceAccess'
-import {
-  ConfirmationIdentity,
-  ConfirmationIdentityUnavailableError,
-} from './studioAgentConfirmationIdentity'
+import { ConfirmationIdentityUnavailableError } from './studioAgentConfirmationIdentity'
+import { useStudioActionConfirmationPreparation } from './useStudioActionConfirmationPreparation'
 import { useStudioConfirmationOwner } from './useStudioConfirmationOwner'
 import { failureMessage } from './studioActionConfirmationErrors'
+import {
+  completeStudioActionConfirmation,
+  recoverStudioActionConfirmation,
+  studioActionConflictIdentity,
+} from './studioActionConfirmationRecovery'
 
 export function useStudioActionConfirmation({
   request,
@@ -26,6 +28,8 @@ export function useStudioActionConfirmation({
   canRequest,
   previewValid,
   hasAuthoritativeSnapshot,
+  sessionId,
+  currentnessKey,
 }: {
   request: StudioActionRequest
   query: UseQueryResult<StudioActionRequestResponse, Error>
@@ -35,63 +39,51 @@ export function useStudioActionConfirmation({
   canRequest: boolean
   previewValid: boolean
   hasAuthoritativeSnapshot: boolean
+  sessionId: string
+  currentnessKey: string
 }) {
   const queryClient = useQueryClient()
   const [dialogOpen, setDialogOpen] = useState(false)
   const [confirming, setConfirming] = useState(false)
-  const [preparing, setPreparing] = useState(false)
-  const [confirmationKey, setConfirmationKey] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [conflictIdentity, setConflictIdentity] = useState<string | null>(null)
   const inFlight = useRef(false)
-  const confirmationIdentity = useRef(new ConfirmationIdentity())
+  const [reviewedIdentity, setReviewedIdentity] = useState<string | null>(null)
   const confirmTriggerRef = useRef<HTMLButtonElement>(null)
   const { isCurrent, releaseActiveConfirmation } = useStudioConfirmationOwner({
     requestId: request.id,
+    currentnessKey,
     access,
     confirmTriggerRef,
     inFlight,
   })
+  const { confirmationKey, openDialog, preparing } =
+    useStudioActionConfirmationPreparation({
+      request,
+      sessionId,
+      currentnessKey,
+      access,
+      canConfirm,
+      canRequest,
+      previewValid,
+      confirming,
+      conflictIdentity,
+      isCurrent,
+      setReviewedIdentity,
+      setError,
+      setDialogOpen,
+    })
   const busy = confirming || preparing
-
-  function restoreTriggerFocus() {
-    confirmTriggerRef.current?.focus()
-  }
+  const stale =
+    dialogOpen &&
+    reviewedIdentity !== null &&
+    reviewedIdentity !== currentnessKey
 
   function closeDialog() {
     if (inFlight.current) return
+    setReviewedIdentity(null)
     setDialogOpen(false)
     releaseActiveConfirmation()
-  }
-
-  async function openDialog() {
-    if (!isCurrent()) return
-    if (
-      !canConfirm ||
-      !canRequest ||
-      busy ||
-      access.activeConfirmationId !== null ||
-      (request.action.kind === 'run_expansion_resume' && !previewValid)
-    ) {
-      return
-    }
-    setPreparing(true)
-    setError(null)
-    const requestId = request.id
-    try {
-      const key = await confirmationIdentity.current.forRequest(
-        requestId,
-        request.confirmation_key,
-        request.status
-      )
-      if (!isCurrent()) return
-      setConfirmationKey(key)
-      access.setActiveConfirmationId(requestId)
-      setDialogOpen(true)
-    } catch (cause) {
-      setError(failureMessage(cause))
-    } finally {
-      setPreparing(false)
-    }
   }
 
   async function confirm() {
@@ -102,6 +94,7 @@ export function useStudioActionConfirmation({
       !canConfirm ||
       !canRequest ||
       !isCurrent() ||
+      reviewedIdentity !== currentnessKey ||
       (request.action.kind === 'run_expansion_resume' && !previewValid)
     )
       return
@@ -113,18 +106,31 @@ export function useStudioActionConfirmation({
     setConfirming(true)
     setError(null)
     try {
-      const response = await confirmStudioActionRequest(
+      await completeStudioActionConfirmation(
         request,
-        confirmationKey
+        confirmationKey,
+        queryClient,
+        queryKey,
+        sessionId
       )
-      queryClient.setQueryData(queryKey, response)
+      setReviewedIdentity(null)
       setDialogOpen(false)
       releaseActiveConfirmation()
     } catch (cause) {
       setError(failureMessage(cause))
+      setReviewedIdentity(null)
       setDialogOpen(false)
       releaseActiveConfirmation()
-      await query.refetch()
+      const conflict = studioActionConflictIdentity(cause, sessionId, request)
+      if (conflict) setConflictIdentity(conflict)
+      await recoverStudioActionConfirmation({
+        cause,
+        request,
+        sessionId,
+        queryClient,
+        query,
+        access,
+      })
     } finally {
       inFlight.current = false
       setConfirming(false)
@@ -135,12 +141,14 @@ export function useStudioActionConfirmation({
     busy,
     closeDialog,
     confirm,
-    confirmationKey,
     confirmTriggerRef,
     dialogOpen,
     error,
     openDialog,
-    restoreTriggerFocus,
+    restoreTriggerFocus: () => confirmTriggerRef.current?.focus(),
     setError,
+    stale,
+    contentConflict:
+      conflictIdentity === `${sessionId}:${request.id}:${request.payload_hash}`,
   }
 }

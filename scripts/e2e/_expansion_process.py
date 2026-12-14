@@ -85,6 +85,8 @@ def backend_env(db_name: str, vault_key: str, storage_env: dict[str, str]) -> di
 
 
 def isolated_storage(*, container_name: str = "", bucket: str = "") -> TemporaryObjectStorage:
+    if os.environ.get("AGENT_LEGION_S3_BUCKET", "").strip():
+        return TemporaryObjectStorage({})
     keys = (
         "AGENT_LEGION_S3_ENDPOINT",
         "AGENT_LEGION_S3_PUBLIC_ENDPOINT",

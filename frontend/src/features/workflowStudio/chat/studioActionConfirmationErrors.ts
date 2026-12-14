@@ -11,6 +11,6 @@ export function failureMessage(error: unknown): string {
   if (status === 404)
     return '目标 Workspace 已无法访问或不存在；没有执行任何内容。'
   if (status === 409)
-    return '内容或操作状态刚有更新；请根据重新读取的最新内容再次确认。'
+    return '内容或操作状态刚有更新；请重新读取最新内容，再核对新的建议或操作状态。'
   return toErrorMessage(error)
 }

@@ -1,7 +1,14 @@
 import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined'
 import WorkspacesOutlinedIcon from '@mui/icons-material/WorkspacesOutlined'
 import type { StudioActionRequest } from '../../../api/studioAgentWorkspace'
-import { useStudioWorkspaceAccess } from './studioWorkspaceAccess'
+import {
+  useStudioWorkspaceAccess,
+  type StudioWorkspaceAccess,
+} from './studioWorkspaceAccess'
+import {
+  authoringActionDetails,
+  isStudioAuthoringRequest,
+} from './studioAgentAuthoringChanges'
 import styles from './StudioAgentActionRequest.module.css'
 
 function Detail({
@@ -25,8 +32,18 @@ function Detail({
   )
 }
 
+export function actionWorkspaceName(
+  access: StudioWorkspaceAccess,
+  workspaceId: string
+): string {
+  const name = access.nameFor(workspaceId)
+  return name === workspaceId ? '该 Workspace' : name
+}
+
 export function actionDetails(request: StudioActionRequest) {
   const action = request.action
+  if (isStudioAuthoringRequest(request))
+    return authoringActionDetails(request.action)
   const details: { label: string; value: string; full?: boolean }[] = []
   if (action.kind === 'package_share_create') {
     details.push({ label: '发布包', value: `#${action.source_package_id}` })
@@ -85,14 +102,16 @@ export function StudioAgentActionRequestDetails({
   const sharing = action.kind === 'package_share_create'
   return (
     <>
-      <div className={styles.routeSummary}>
+      <div
+        className={`${styles.routeSummary} ${sharing ? styles.routeSummaryPair : ''}`}
+      >
         {sharing && (
           <div className={styles.routeEndpoint}>
             <span className={styles.endpointLabel}>
               <HomeOutlinedIcon fontSize="inherit" />
               分享自
             </span>
-            <strong>{access.nameFor(sourceId)}</strong>
+            <strong>{actionWorkspaceName(access, sourceId)}</strong>
             <p>{roleLabel(sourceId)}</p>
           </div>
         )}
@@ -105,7 +124,9 @@ export function StudioAgentActionRequestDetails({
                 ? '运行于'
                 : '保存到'}
           </span>
-          <strong>{access.nameFor(request.target_workspace_id)}</strong>
+          <strong>
+            {actionWorkspaceName(access, request.target_workspace_id)}
+          </strong>
           <p>{roleLabel(request.target_workspace_id)}</p>
         </div>
       </div>

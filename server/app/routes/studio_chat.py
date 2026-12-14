@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from server.app.auth.dependencies import enforce_scoped_workspace_binding, reject_studio_agent_scope
 from server.app.auth.workspace_access import require_workspace_access
 from server.app.events import JobEventManager
+from server.app.routes.studio_chat_authoring import create_studio_chat_authoring_router
 from server.app.routes.studio_chat_config import create_studio_chat_config_router
 from server.app.routes.studio_chat_context import create_studio_chat_context_router
 from server.app.routes.studio_chat_contracts import (
@@ -185,6 +186,7 @@ def create_studio_chat_router(
     # test_allow_all_route_registers_before_permission_answer).
     router.include_router(create_studio_chat_session_list_router(service))
     router.include_router(create_studio_chat_workspace_router(service))
+    router.include_router(create_studio_chat_authoring_router(service))
     router.include_router(create_studio_chat_config_router(service))
     router.include_router(create_studio_chat_context_router(service))
     router.include_router(create_studio_chat_session_manage_router(service))

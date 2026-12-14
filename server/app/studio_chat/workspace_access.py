@@ -15,6 +15,7 @@ from server.app.services.studio_agent_cross_workspace_reads import (
     has_control_characters,
 )
 from server.app.services.studio_agent_release_reads import StudioAgentReleaseReads
+from server.app.studio_chat.authoring_access import StudioChatTargetAuthoringReads
 
 
 class StudioChatWorkspaceAccess:
@@ -60,6 +61,12 @@ class StudioChatWorkspaceAccess:
     def active_workflow(self, target_workspace_id: str, user: dict[str, Any]) -> dict[str, Any]:
         self._require_target(target_workspace_id, user)
         return self._reads.get_active_workflow(target_workspace_id)
+
+    def authoring_target(
+        self, target_workspace_id: str, user: dict[str, Any]
+    ) -> StudioChatTargetAuthoringReads:
+        self._require_target(target_workspace_id, user)
+        return StudioChatTargetAuthoringReads(target_workspace_id, self._job_db, self._reads)
 
     def action_request(self, request_id: str, user: dict[str, Any]) -> dict[str, Any]:
         if has_control_characters(request_id):
