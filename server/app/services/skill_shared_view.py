@@ -195,8 +195,8 @@ def read_shared_file_content(
 ) -> tuple[str, int, bool]:
     """One shared file's text for the on-demand viewer.
 
-    The reserved snapshot marker is always a 404. Path shape is validated
-    against the shared-file rule first (422 for escapes/``.git`` components);
+    The reserved snapshot marker and its normalized aliases are a 404 after
+    lexical validation. Malformed paths keep their existing 422 response;
     a missing, non-text or symlinked target is a 404 — it is not part of the readable surface the listing
     advertises. The target is then RESOLVED and required to stay inside
     the resolved ``_shared`` dir: a symlinked intermediate directory
@@ -205,13 +205,13 @@ def read_shared_file_content(
     the containment check such a link would read supported-extension files
     anywhere on the host (codex review P1).
     """
-    if path == SHARED_SNAPSHOT_METADATA:
-        raise NotFoundError("Shared material not found")
     if not is_shared_file_path(path) or PurePosixPath(path).suffix.lower() not in TEXT_EXTENSIONS:
         raise SkillEditValidationError(
             "Invalid shared material path",
             [{"path": path, "error": "path must stay inside _shared (no '..'/absolute/.git)"}],
         )
+    if PurePosixPath(path).as_posix() == SHARED_SNAPSHOT_METADATA:
+        raise NotFoundError("Shared material not found")
     base = base_dir or skills_root()
     shared_dir = workspace_skill_dir(workspace_id, base_dir=base) / SHARED_DIR_NAME
     if shared_dir.is_symlink() or shared_dir.parent.is_symlink():

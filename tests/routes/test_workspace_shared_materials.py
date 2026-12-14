@@ -414,8 +414,21 @@ def test_internal_snapshot_metadata_is_not_in_user_file_surfaces(client, shared_
     listing = client.get(_BASE)
     assert listing.status_code == 200, listing.text
     paths = {item["path"] for item in listing.json()["files"]}
-    metadata = client.get(f"{_BASE}/file", params={"path": SHARED_SNAPSHOT_METADATA})
-    assert {"listed": SHARED_SNAPSHOT_METADATA in paths, "status": metadata.status_code} == {
+    reserved = [
+        SHARED_SNAPSHOT_METADATA,
+        f"./{SHARED_SNAPSHOT_METADATA}",
+        f"././{SHARED_SNAPSHOT_METADATA}",
+    ]
+    statuses = [client.get(f"{_BASE}/file", params={"path": path}).status_code for path in reserved]
+    visible = client.get(f"{_BASE}/file", params={"path": "references/style.md"})
+    assert {
+        "listed": SHARED_SNAPSHOT_METADATA in paths,
+        "reserved_statuses": statuses,
+        "normal_status": visible.status_code,
+        "normal_content": visible.json()["content"],
+    } == {
         "listed": False,
-        "status": 404,
+        "reserved_statuses": [404, 404, 404],
+        "normal_status": 200,
+        "normal_content": "visible\n",
     }
