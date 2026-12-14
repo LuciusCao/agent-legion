@@ -380,6 +380,55 @@ nodes:
         assert "vault:cms-api-key" in str(stored["definition_json"])
 
 
+def test_target_draft_base_read_masks_secrets_without_mutating_stored_yaml(
+    client_factory, job_db
+) -> None:
+    with client_factory(fresh=True) as client:
+        for workspace_id in (HOME, TARGET):
+            job_db.create_workspace(workspace_id, workspace_id=workspace_id)
+        raw = f"""
+key: {TARGET}
+label: Target
+nodes:
+  review:
+    type: code
+    config_schema:
+      type: object
+      properties:
+        credential:
+          type: string
+          secret_ref: true
+          default: node:legacy-secret
+          enum: [node:legacy-secret]
+    config:
+      credential: vault:cms-api-key
+      nested: [{{secret_ref: conn:legacy-token, other: hidden}}]
+"""
+        job_db.upsert_workspace_workflow_draft(TARGET, raw)
+        user_id = _user(job_db, "target-draft-secret")
+        job_db.upsert_workspace_member(HOME, user_id, "viewer")
+        job_db.upsert_workspace_member(TARGET, user_id, "viewer")
+        scoped = _scoped(client, job_db, user_id)
+
+        response = scoped.get(f"/api/studio-agent/tools/target-workspaces/{TARGET}/workflow/draft")
+
+        assert response.status_code == 200, response.text
+        assert response.json()["generation"] == 1
+        assert "vault:cms-api-key" not in response.text
+        assert "node:legacy-secret" not in response.text
+        assert "conn:legacy-token" not in response.text
+        node = yaml.safe_load(response.json()["definition_yaml"])["nodes"]["review"]
+        assert node["config"] == {
+            "credential": {"secret_set": True},
+            "nested": [{"secret_set": True}],
+        }
+        assert node["config_schema"]["properties"]["credential"] == {
+            "type": "string",
+            "secret_ref": True,
+        }
+        assert job_db.get_workspace_workflow_draft_state(TARGET)["definition_yaml"] == raw
+
+
 def test_mcp_target_skill_calls_real_api_and_rechecks_revocation(
     client_factory, job_db, skill_workspaces, monkeypatch
 ) -> None:

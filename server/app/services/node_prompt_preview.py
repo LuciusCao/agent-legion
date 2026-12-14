@@ -19,7 +19,7 @@ from typing import Any
 from server.app.jobs import JobQueries
 from server.app.services.agent_node_profile import resolve_agent_node_profile
 from server.app.services.agent_node_profile_catalog import legacy_agent_catalog
-from server.app.services.job_errors import InvalidOperationError, NotFoundError
+from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
 from server.app.services.workflow_draft_cas import save_workflow_draft_if_unchanged
 from server.app.services.workflow_drafts import (
     workflow_definition_from_stored_yaml_string,
@@ -151,6 +151,8 @@ def save_node_prompt(
     node_key: str,
     prompt: str,
     prompt_mode: str | None = None,
+    *,
+    expected_base_generation: int | None = None,
 ) -> dict[str, Any]:
     """Write ``execution.prompt`` (and optionally ``prompt_mode``) into the draft.
 
@@ -160,17 +162,21 @@ def save_node_prompt(
     ``prompt_mode`` (append/overwrite) may be set alongside; ``None`` leaves
     the stored mode untouched. The new draft is fully built and validated
     before the single upsert applies it. The save is compare-and-set on the
-    read-time draft generation (#1226 五轮收口): a publish (or another save)
+    read-time draft generation (#1226 五轮收口), or the caller's explicitly
+    frozen ``expected_base_generation``: a publish (or another save)
     advancing the generation between the read and the write refuses this
     stale-base write with a conflict instead of resurrecting the deleted
     content or overwriting a newer draft.
     """
     draft = job_db.get_workspace_workflow_draft_state(workspace_id)
-    # CAS base = 读取时刻的草稿代次——与内容读同一快照（#1226 六轮 codex
-    # P1：拆分读会让并发保存后的新代次配给 null 内容，本次写入会 CAS 成功、
-    # 静默覆盖从未看到的草稿）。读-判-写之间发布删行推进代次 → 本次写入
-    # 409 而不是重建旧内容（#1226 五轮收口）。
-    base_generation = int(draft["generation"])
+    # 默认 base 与内容来自同一原子快照；显式 expected base 只作冻结断言，
+    # 不会被刚读到的较新代次替换。读-判-写之间推进代次仍由落库 CAS 拒绝。
+    current_generation = int(draft["generation"])
+    base_generation = (
+        current_generation if expected_base_generation is None else expected_base_generation
+    )
+    if current_generation != base_generation:
+        raise ConflictError("Workflow draft base generation changed; reload and retry")
     base_yaml = draft["definition_yaml"]
     if base_yaml is not None:
         base_yaml = str(base_yaml)
@@ -212,5 +218,7 @@ def save_node_prompt(
         "is_default": not prompt.strip(),
         "prompt_mode": updated_execution.prompt_mode or "append",
         "definition_yaml": saved["definition_yaml"],
+        "definition_hash": saved.get("definition_hash"),
+        "generation": int(saved["generation"]),
         "updated_at": saved.get("updated_at"),
     }

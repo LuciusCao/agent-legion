@@ -19,7 +19,10 @@ from pathlib import Path
 import pytest
 
 from server.app import fs_dir_moves, fs_safety
-from server.app.services import skill_shared_swap
+from server.app.services import skill_shared_swap, skill_shared_swap_cleanup
+from server.app.services.skill_repo_edit import SkillEditValidationError
+from server.app.services.skill_shared_generation import SHARED_SNAPSHOT_METADATA
+from server.app.services.skill_shared_snapshot import shared_materials_snapshot_unlocked
 from server.app.services.skill_shared_store import SharedMaterialWriteError
 from server.app.services.skill_shared_swap import write_shared_materials
 
@@ -42,7 +45,7 @@ def _snapshot(root: Path) -> dict[str, bytes]:
     return {
         path.relative_to(root).as_posix(): path.read_bytes()
         for path in sorted(root.rglob("*"))
-        if path.is_file()
+        if path.is_file() and path.name != SHARED_SNAPSHOT_METADATA
     }
 
 
@@ -85,6 +88,22 @@ def test_normal_directory_swaps_and_carries_residue(layout: dict[str, Path]) -> 
 def test_absent_directory_is_a_first_write(layout: dict[str, Path]) -> None:
     write_shared_materials(layout["shared"], _PAYLOAD, layout["ws"])
     assert sorted(_snapshot(layout["shared"])) == ["map.json", "scripts/common.py"]
+    _no_leftovers(layout["ws"])
+
+
+def test_unconditional_overwrite_does_not_validate_legacy_tree_against_new_payload(
+    layout: dict[str, Path],
+) -> None:
+    shared = _tree(layout["shared"], "live")
+    (shared / "notes.md").write_text("legacy root note\n", encoding="utf-8")
+    (shared / "docs").mkdir()
+    (shared / "docs" / "guide.md").write_text("legacy guide\n", encoding="utf-8")
+
+    write_shared_materials(shared, _PAYLOAD, layout["ws"])
+
+    assert (shared / "scripts" / "common.py").read_text(encoding="utf-8") == "X = 2\n"
+    assert not (shared / "notes.md").exists()
+    assert not (shared / "docs").exists()
     _no_leftovers(layout["ws"])
 
 
@@ -298,7 +317,7 @@ def test_target_appearing_before_promote_fails_closed_and_keeps_previous(
         else:
             layout["shared"].symlink_to(layout["other"], target_is_directory=True)
 
-    _swap_after(monkeypatch, skill_shared_swap, "retire_dir_at", create_target)
+    _swap_after(monkeypatch, skill_shared_swap_cleanup, "retire_dir_at", create_target)
     with pytest.raises(SharedMaterialWriteError, match="manual recovery") as caught:
         write_shared_materials(layout["shared"], _PAYLOAD, layout["ws"])
     retired = _entry(layout["ws"], "_shared.old-")
@@ -320,7 +339,7 @@ def test_cleanup_never_empties_a_directory_swapped_in_after_promote(
     _tree(layout["shared"], "live")
     other_before = _snapshot(layout["other"])
     names: dict[str, str] = {}
-    real_promote = skill_shared_swap.promote_dir_at
+    real_promote = skill_shared_swap_cleanup.promote_dir_at
 
     def promote(parent: int, source: str, expected, target: str) -> None:
         real_promote(parent, source, expected, target)
@@ -332,7 +351,7 @@ def test_cleanup_never_empties_a_directory_swapped_in_after_promote(
             os.rename(retired, layout["moved"])
             os.rename(layout["other"], retired)
 
-    monkeypatch.setattr(skill_shared_swap, "promote_dir_at", promote)
+    monkeypatch.setattr(skill_shared_swap_cleanup, "promote_dir_at", promote)
     write_shared_materials(layout["shared"], _PAYLOAD, layout["ws"])
     assert (layout["shared"] / "scripts" / "common.py").read_text(encoding="utf-8") == "X = 2\n"
     prefix = "_shared.tmp-" if swapped == "staging-name" else "_shared.old-"
@@ -415,3 +434,42 @@ def test_staging_subdir_swapped_for_symlink_fails_closed(
     else:
         assert _snapshot(layout["shared"]) == original  # live dir untouched
     _no_leftovers(layout["ws"])
+
+
+def test_symlinked_workspace_anchor_supports_repeated_versioned_writes(
+    layout: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = tmp_path / "real-ws"
+    real.mkdir()
+    _tree(real / "_shared", "live")
+    link = tmp_path / "linked-ws"
+    link.symlink_to(real, target_is_directory=True)
+    from server.app.services import skill_shared_snapshot as snapshot_module
+
+    real_metadata = snapshot_module.read_shared_snapshot_metadata
+    pinned_reads = 0
+
+    def checked_metadata(shared_dir: Path, *, root_fd: int | None = None):
+        nonlocal pinned_reads
+        assert root_fd is not None
+        assert os.fstat(root_fd).st_ino == shared_dir.stat().st_ino
+        pinned_reads += 1
+        return real_metadata(shared_dir, root_fd=root_fd)
+
+    monkeypatch.setattr(snapshot_module, "read_shared_snapshot_metadata", checked_metadata)
+    write_shared_materials(link / "_shared", _PAYLOAD, tmp_path)
+    write_shared_materials(
+        link / "_shared",
+        [("map.json", _MAP), ("scripts/common.py", "X = 3\n")],
+        tmp_path,
+    )
+    assert pinned_reads == 2
+    assert (real / "_shared" / "scripts" / "common.py").read_text() == "X = 3\n"
+
+
+def test_dangling_metadata_symlink_fails_closed(layout: dict[str, Path]) -> None:
+    shared = _tree(layout["shared"], "live")
+    (shared / SHARED_SNAPSHOT_METADATA).symlink_to(layout["moved"])
+    with pytest.raises(SkillEditValidationError):
+        shared_materials_snapshot_unlocked(shared)
+    assert not os.path.lexists(layout["moved"])

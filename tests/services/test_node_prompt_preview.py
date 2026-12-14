@@ -346,6 +346,42 @@ def test_save_node_prompt_empty_branch_bases_on_the_read_snapshot(job_db, monkey
     assert job_db.get_workspace_workflow_draft(workspace_id)["definition_yaml"] == _DRAFT_YAML
 
 
+def test_save_node_prompt_explicit_base_seven_to_eight_never_follows_newer(
+    job_db, monkeypatch
+) -> None:
+    from server.app.services import node_prompt_preview as prompt_module
+    from server.app.services.job_errors import ConflictError
+
+    workspace_id = _workspace(job_db, "ws-prompt-explicit-base")
+    for generation in range(7):
+        save_node_prompt(
+            job_db,
+            workspace_id,
+            "write_script",
+            f"v{generation}",
+            expected_base_generation=generation,
+        )
+    seen = []
+    real_save = prompt_module.save_workflow_draft_if_unchanged
+
+    def checked_save(db, ws_id, yaml, base):
+        seen.append(base)
+        return real_save(db, ws_id, yaml, base)
+
+    monkeypatch.setattr(prompt_module, "save_workflow_draft_if_unchanged", checked_save)
+    saved = save_node_prompt(job_db, workspace_id, "write_script", "v7", expected_base_generation=7)
+    assert saved["generation"] == 8
+    assert seen == [7]
+
+    with pytest.raises(ConflictError, match="base generation changed"):
+        save_node_prompt(job_db, workspace_id, "write_script", "stale", expected_base_generation=7)
+    assert seen == [7]
+    current = job_db.get_workspace_workflow_draft_state(workspace_id)
+    assert int(current["generation"]) == 8
+    assert "v7" in current["definition_yaml"]
+    assert "stale" not in current["definition_yaml"]
+
+
 def test_save_node_prompt_unknown_targets_raise_not_found(job_db) -> None:
     workspace_id = _workspace(job_db, "ws-prompt-save-404")
     job_db.create_workspace("ws-prompt-bare")

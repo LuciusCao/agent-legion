@@ -52,8 +52,8 @@ def _restore_v62_workspace_shape(conn) -> None:
 
 
 def test_fresh_terminal_shape_drops_default_entity() -> None:
-    assert SCHEMA_VERSION == 113
-    assert MIGRATIONS[-1].name == "workspace_default_entity_retirement"
+    assert SCHEMA_VERSION == 116
+    assert any(migration.name == "workspace_default_entity_retirement" for migration in MIGRATIONS)
     with read_connection(TEST_DATABASE_URL) as conn:
         assert not _has_legacy_column(conn)
 
@@ -100,7 +100,7 @@ def test_v112_upgrade_is_repeatable_and_preserves_frozen_execution_history() -> 
             " values ('legacy-job', 'legacy-ws', 'knowledge', 'K-1', 'legacy-run', %s)",
             (input_snapshot,),
         )
-        conn.execute("delete from schema_migrations where version=113")
+        conn.execute("delete from schema_migrations where version>=113")
 
     init_db(TEST_DATABASE_URL)
     init_db(TEST_DATABASE_URL)

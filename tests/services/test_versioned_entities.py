@@ -118,6 +118,9 @@ def test_publish_expected_hash_cas_blocks_read_committed_interleave(
 ) -> None:
     import server.app.services.versioned_entities as ve
 
+    # 本用例刻意绕过新增的串行锁，直接验证数据库 CAS backstop；锁的真实
+    # 并发覆盖由 test_node_code_draft_cas.py 的首创竞争用例承担。
+    monkeypatch.setattr(ve, "acquire_implementation_publication_lock", lambda *args: None)
     store.save_draft("wf:node", DEFINITION_V1, "hash1", workspace_id, "user:u1")
 
     original = ve._latest_status_row

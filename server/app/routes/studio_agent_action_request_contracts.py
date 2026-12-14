@@ -12,6 +12,10 @@ from server.app.routes.run_expansion_contracts import (
     JobInputSourcesResponse,
     RunExpansionItemsResponse,
 )
+from server.app.routes.studio_agent_authoring_action_contracts import (
+    StudioAgentAuthoringAction,
+    StudioAgentAuthoringActionResult,
+)
 from server.app.routes.workspace_release_manifest_contracts import (
     WorkspaceReleaseManifestHistoryResponse,
     WorkspaceReleaseManifestRecord,
@@ -87,7 +91,8 @@ StudioAgentAction = Annotated[
     | StudioAgentReleasePackageCreateAction
     | StudioAgentPackageShareCreateAction
     | StudioAgentRunCreateAction
-    | StudioAgentRunExpansionResumeAction,
+    | StudioAgentRunExpansionResumeAction
+    | StudioAgentAuthoringAction,
     Field(discriminator="kind"),
 ]
 
@@ -109,7 +114,7 @@ class StudioAgentActionRequestCancel(_StrictModel):
     expected_version: int = Field(ge=1)
 
 
-class StudioAgentActionResult(_StrictModel):
+class StudioAgentActionResult(StudioAgentAuthoringActionResult):
     manifest_revision: int | None = Field(default=None, ge=0)
     manifest_hash: str | None = Field(default=None, pattern=_SHA256)
     package_id: int | None = Field(default=None, ge=1)

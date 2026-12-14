@@ -45,28 +45,27 @@ import uuid
 from collections.abc import Sequence
 from pathlib import Path
 
-from server.app.fs_dir_identity import (
-    create_dir_identity,
-    dir_identity_at,
-    open_dir_identity_at,
-)
-from server.app.fs_dir_moves import (
-    promote_dir_at,
-    remove_tree_at,
-    require_no_symlink_entries,
-    retire_dir_at,
-)
+from server.app.fs_dir_identity import create_dir_identity, dir_identity_at, open_dir_identity_at
 from server.app.fs_safety import write_tree_at
 from server.app.services.skill_build_residue_io import carry_build_residue
-from server.app.services.skill_shared_store import (
-    SHARED_DIR_NAME,
-    SharedMaterialWriteError,
-    shared_edit_lock,
+from server.app.services.skill_shared_generation import finalize_snapshot
+from server.app.services.skill_shared_snapshot import require_shared_materials_base
+from server.app.services.skill_shared_store import SHARED_DIR_NAME, shared_edit_lock
+from server.app.services.skill_shared_swap_cleanup import (
+    apply_shared_swap,
+    cleanup_shared_swap,
+    shared_swap_error,
 )
 
 
 def write_shared_materials(
-    shared_dir: Path, files: Sequence[tuple[str, str]], base_dir: Path
+    shared_dir: Path,
+    files: Sequence[tuple[str, str]],
+    base_dir: Path,
+    *,
+    expected_snapshot_hash: str | None = None,
+    expected_snapshot_generation: int | None = None,
+    action_request_id: str | None = None,
 ) -> None:
     """Apply the full-state write atomically: stage every file (relative
     posix path + content) in a sibling temp dir — any failure there
@@ -103,44 +102,40 @@ def write_shared_materials(
             write_tree_at(staging_fd, files)
             with shared_edit_lock(shared_dir, base_dir):
                 live = dir_identity_at(parent_fd, SHARED_DIR_NAME)  # symlink → fail closed
+                metadata = require_shared_materials_base(
+                    parent_fd=parent_fd,
+                    shared_dir=shared_dir,
+                    live=live,
+                    expected=expected_snapshot_hash,
+                    expected_generation=expected_snapshot_generation,
+                )
                 if live is not None:
                     # #1038: carried under the lock, BEFORE the live dir moves —
                     # a copy failure aborts the write with the live dir untouched.
                     with open_dir_identity_at(parent_fd, SHARED_DIR_NAME, live) as shared_fd:
                         carry_build_residue(shared_fd, staging_fd)
-                # #1254: refuse to promote a tree an out-of-band writer
-                # placed a symlink inside of.
-                require_no_symlink_entries(staging_fd)
-                if live is not None:
-                    retire_dir_at(parent_fd, SHARED_DIR_NAME, live, retired_name)
-                    retired_owned = True
-                try:
-                    promote_dir_at(parent_fd, staging_name, staged, SHARED_DIR_NAME)
-                except OSError:
-                    if retired_owned and live is not None:
-                        # Restore; on a second failure `retired` is the ONLY copy
-                        # of the previous state — keep it (see docstring) instead
-                        # of turning a recoverable write into data loss.
-                        try:
-                            promote_dir_at(parent_fd, retired_name, live, SHARED_DIR_NAME)
-                        except OSError:
-                            keep_retired = True
-                            raise
-                    raise
+                # Metadata is inside the staged tree, so content and generation
+                # become visible in the same atomic rename.
+                finalize_snapshot(staging_fd, metadata.generation + 1, action_request_id)
+                retired_owned, keep_retired, apply_error = apply_shared_swap(
+                    parent_fd,
+                    staging_name,
+                    staged,
+                    retired_name,
+                    live,
+                    SHARED_DIR_NAME,
+                )
+                if apply_error is not None:
+                    raise apply_error
     except OSError as exc:
-        detail = f"shared materials write failed: {exc}"
-        if keep_retired:
-            retired = shared_dir.parent / retired_name
-            detail += f"; the previous state is preserved at {retired} for manual recovery"
-        raise SharedMaterialWriteError(detail) from exc
+        raise shared_swap_error(shared_dir, retired_name, keep_retired, exc) from exc
     finally:
-        # Removal is by IDENTITY, never by name (codex R1): staging only if it
-        # is still the dir created above, retired only if proven to be the
-        # previous live dir (``retire_dir_at``) and not kept for recovery.
-        retired_id = live if retired_owned and not keep_retired else None
-        removable = [(staging_name, staged), (retired_name, retired_id)]
-        if parent_fd is not None:  # None: failed creating staging, nothing to remove
-            for name, identity in removable:  # gone/restored/foreign: left as is
-                if identity is not None:
-                    remove_tree_at(parent_fd, name, identity)
-            os.close(parent_fd)
+        # Removal remains identity-checked; a failed double restore keeps the
+        # retired copy rather than deleting the only previous state.
+        cleanup_shared_swap(
+            parent_fd,
+            staging_name,
+            staged,
+            retired_name,
+            live if retired_owned and not keep_retired else None,
+        )

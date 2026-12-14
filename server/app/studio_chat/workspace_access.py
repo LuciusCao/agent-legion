@@ -30,6 +30,7 @@ class StudioChatWorkspaceAccess:
             None,
             None,
             TypeAdapter(StudioAgentAction).validate_python,
+            settings,
         )
 
     def list_workspaces(self, home_workspace_id: str, user: dict[str, Any]) -> dict[str, Any]:

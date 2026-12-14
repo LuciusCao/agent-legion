@@ -46,7 +46,7 @@ export function actionDetails(request: StudioActionRequest) {
       value: action.artifact_names.join('、') || '空清单',
       full: true,
     })
-  } else {
+  } else if (action.kind === 'release_package_create') {
     details.push(
       {
         label: '任务范围',

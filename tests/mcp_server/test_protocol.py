@@ -124,7 +124,9 @@ def test_mcp_stdio_handshake_and_tool_call(stub_backend: str) -> None:
                 "get_target_node_logs",
                 "get_target_release_manifest",
                 "get_target_release_package",
+                "get_target_shared_materials",
                 "get_target_skill",
+                "get_target_workflow_draft",
                 "get_workflow_draft",
                 "list_accessible_workspaces",
                 "list_jobs",
@@ -135,11 +137,16 @@ def test_mcp_stdio_handshake_and_tool_call(stub_backend: str) -> None:
                 "preview_target_run_expansion",
                 "read_artifact",
                 "read_target_artifact",
+                "request_node_code_draft_save",
+                "request_node_prompt_save",
                 "request_package_share",
                 "request_release_manifest_update",
                 "request_release_package_create",
                 "request_run_create",
                 "request_run_expansion_resume",
+                "request_shared_materials_save",
+                "request_skill_version_save",
+                "request_workflow_draft_save",
                 "request_workflow_publish",
                 "save_node_code_draft",
                 "save_node_prompt",
@@ -184,7 +191,7 @@ def test_mcp_stdio_handshake_and_tool_call(stub_backend: str) -> None:
     asyncio.run(asyncio.wait_for(run(), timeout=60))
 
 
-def test_mcp_stdio_without_session_lists_53_tools(stub_backend: str) -> None:
+def test_mcp_stdio_without_session_lists_60_tools(stub_backend: str) -> None:
     # #660 phase C: a static config without AGENT_LEGION_MCP_SESSION_ID never
     # registers the two session-bound tools (external self-service setups).
     async def run() -> None:
@@ -204,7 +211,7 @@ def test_mcp_stdio_without_session_lists_53_tools(stub_backend: str) -> None:
             await session.initialize()
             tools = await session.list_tools()
             names = {tool.name for tool in tools.tools}
-            assert len(names) == 53
+            assert len(names) == 60
             assert "get_studio_context" not in names
             assert "get_job_context" not in names
 

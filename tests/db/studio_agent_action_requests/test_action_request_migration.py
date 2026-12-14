@@ -19,13 +19,15 @@ def _workspace(job_db) -> str:
     return str(job_db.create_workspace("action-request-migration")["id"])
 
 
-def _create(job_db, workspace_id: str, key: str = "idem-1", ttl_seconds: int = 3600):
+def _create(
+    job_db, workspace_id: str, key: str = "idem-1", ttl_seconds: int = 3600, kind="run_create"
+):
     return job_db.create_studio_agent_action_request(
         target_workspace_id=workspace_id,
-        kind="run_create",
+        kind=kind,
         requested_by="user-1",
         idempotency_key=key,
-        payload_json=json.dumps({"kind": "run_create", "items": []}),
+        payload_json=json.dumps({"kind": kind, "items": []}),
         payload_hash="a" * 64,
         ttl_seconds=ttl_seconds,
     )
@@ -53,8 +55,12 @@ def test_latest_migration_registers_action_request_schema(job_db) -> None:
         acceptance_table = conn.execute(
             "select to_regclass('studio_agent_action_run_acceptances') as name"
         ).fetchone()
+        node_acceptance_table = conn.execute(
+            "select to_regclass('studio_agent_action_node_code_acceptances') as name"
+        ).fetchone()
     assert migration["name"] == "studio_agent_action_requests"
     assert acceptance_table["name"] is not None
+    assert node_acceptance_table["name"] is not None
     assert trigger is not None
     assert {
         "workspace_id",
@@ -212,6 +218,7 @@ def test_pending_ttl_and_cancel_are_terminal(job_db) -> None:
 def test_action_request_migration_replays_after_later_rewind(job_db) -> None:
     with job_db.write() as conn:
         conn.execute("drop table studio_agent_action_run_acceptances")
+        conn.execute("drop table studio_agent_action_node_code_acceptances")
         conn.execute("drop table studio_agent_action_requests")
         conn.execute("drop function studio_agent_action_request_intent_immutable()")
         conn.execute(
@@ -234,4 +241,38 @@ def test_action_request_migration_replays_after_later_rewind(job_db) -> None:
         ).fetchone()
     assert table is not None
     assert migration["name"] == "studio_agent_action_requests"
-    assert latest["name"] == "workspace_default_entity_retirement"
+    assert latest["name"] == "studio_agent_node_code_acceptance_cascade"
+
+
+@pytest.mark.fresh_schema
+def test_authoring_kind_check_upgrades_from_v113(job_db) -> None:
+    workspace_id = _workspace(job_db)
+    with job_db.write() as conn:
+        conn.execute(
+            "alter table studio_agent_action_requests"
+            " drop constraint studio_agent_action_requests_kind_check"
+        )
+        conn.execute(
+            "alter table studio_agent_action_requests add constraint"
+            " studio_agent_action_requests_kind_check check(kind in"
+            " ('release_manifest_update', 'release_package_create', 'package_share_create',"
+            " 'run_create', 'run_expansion_resume'))"
+        )
+        conn.execute("drop table studio_agent_action_node_code_acceptances")
+        conn.execute("delete from schema_migrations where version>=114")
+    with pytest.raises(psycopg.errors.CheckViolation):
+        _create(job_db, workspace_id, "before-upgrade", kind="workflow_draft_save")
+
+    init_db(job_db.dsn_identity)
+
+    row, created = job_db.create_studio_agent_action_request(
+        target_workspace_id=workspace_id,
+        kind="workflow_draft_save",
+        requested_by="user-1",
+        idempotency_key="after-upgrade",
+        payload_json=json.dumps({"kind": "workflow_draft_save"}),
+        payload_hash="b" * 64,
+        ttl_seconds=3600,
+    )
+    assert created is True
+    assert row["kind"] == "workflow_draft_save"

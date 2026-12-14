@@ -46,6 +46,7 @@ from server.app.services.skill_repo import (
     run_git,
 )
 from server.app.services.skill_repo_edit import SkillEditValidationError
+from server.app.services.skill_shared_generation import SHARED_SNAPSHOT_METADATA
 from server.app.services.skill_shared_store import (
     MAP_PATH,
     SHARED_DIR_NAME,
@@ -104,15 +105,15 @@ def is_shared_file_path(path: str) -> bool:
 
 
 def _list_file_entries(shared_dir: Path) -> tuple[SharedFileEntry, ...]:
-    """All readable files under ``_shared`` except ``map.json`` itself
-    (the map is already visualized by the drift badges). Root files and
+    """All readable files under ``_shared`` except ``map.json`` itself and
+    the reserved internal snapshot marker. Root files and
     files outside references//scripts/ included — the UI groups them into
     an 「其他」 section. Same readability rules as the two-dir walk."""
     entries: list[SharedFileEntry] = []
     for path in sorted(shared_dir.rglob("*")):
         relative = path.relative_to(shared_dir).as_posix()
         if (
-            relative == MAP_PATH
+            relative in (MAP_PATH, SHARED_SNAPSHOT_METADATA)
             or not is_shared_file_path(relative)
             or not path.is_file()
             or path.is_symlink()
@@ -194,9 +195,9 @@ def read_shared_file_content(
 ) -> tuple[str, int, bool]:
     """One shared file's text for the on-demand viewer.
 
-    Path shape is validated against the shared-file rule first (422 for
-    escapes/``.git`` components); a missing, non-text or symlinked target
-    is a 404 — it is not part of the readable surface the listing
+    The reserved snapshot marker and its normalized aliases are a 404 after
+    lexical validation. Malformed paths keep their existing 422 response;
+    a missing, non-text or symlinked target is a 404 — it is not part of the readable surface the listing
     advertises. The target is then RESOLVED and required to stay inside
     the resolved ``_shared`` dir: a symlinked intermediate directory
     (``_shared/docs -> /srv/private``) passes the lexical check and
@@ -209,6 +210,8 @@ def read_shared_file_content(
             "Invalid shared material path",
             [{"path": path, "error": "path must stay inside _shared (no '..'/absolute/.git)"}],
         )
+    if PurePosixPath(path).as_posix() == SHARED_SNAPSHOT_METADATA:
+        raise NotFoundError("Shared material not found")
     base = base_dir or skills_root()
     shared_dir = workspace_skill_dir(workspace_id, base_dir=base) / SHARED_DIR_NAME
     if shared_dir.is_symlink() or shared_dir.parent.is_symlink():

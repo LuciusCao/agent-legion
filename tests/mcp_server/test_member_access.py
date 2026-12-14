@@ -162,7 +162,9 @@ def test_admin_and_non_tool_fast_paths_skip_member_queries(user, payload, monkey
     [
         ("viewer", "get_active_workflow", None),
         ("viewer", "request_run_create", (403, "Insufficient workspace role")),
+        ("viewer", "request_node_prompt_save", (403, "Insufficient workspace role")),
         ("editor", "request_run_create", None),
+        ("editor", "request_shared_materials_save", None),
         ("editor", "save_workflow_draft", (403, "Insufficient workspace role")),
     ],
 )

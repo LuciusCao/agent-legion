@@ -171,6 +171,16 @@ editing and re-read before submitting.
   materials (section 6.1). Draft-only: `_shared` is not a git repo; the
   audit trail is the commits the sync lands in each mapped skill.
 
+For an explicit target workspace, use `get_target_workflow_draft`,
+`get_target_node_code`, `get_target_skill`, and `get_target_shared_materials`
+to obtain the real base and content. Then park one of
+`request_workflow_draft_save`, `request_node_code_draft_save`,
+`request_node_prompt_save`, `request_skill_version_save`, or
+`request_shared_materials_save`. Carry the returned generation/draft hash/HEAD/
+snapshot generation/hash into the immutable action. These calls have no business effect;
+the request owner's full-session confirmation performs the write once. Skill
+pins are not relocked and shared materials are not propagated automatically.
+
 There is NO tool to create workspaces, and no workflow registry anymore
 (schema v50): a workflow is simply the DAG inside one workspace. The human
 creates the workspace in Studio (blank canvas, or initialized from the sample

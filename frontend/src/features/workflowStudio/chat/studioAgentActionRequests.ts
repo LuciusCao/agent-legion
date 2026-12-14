@@ -53,6 +53,8 @@ export function actionKindLabel(request: StudioActionRequest): string {
       return '保存发布清单'
     case 'release_package_create':
       return '创建发布包'
+    default:
+      return '定向创作保存请求'
   }
 }
 
@@ -71,18 +73,15 @@ export function actionStatusLabel(request: StudioActionRequest): string {
 
 export function actionConfirmationLabel(request: StudioActionRequest): string {
   if (request.status === 'confirming') return '继续执行'
-  switch (request.action.kind) {
-    case 'package_share_create':
-      return '分享发布包'
-    case 'run_create':
-      return '确认并生成计划'
-    case 'run_expansion_resume':
-      return '确认并继续运行'
-    case 'release_manifest_update':
-      return '保存清单'
-    case 'release_package_create':
-      return '创建发布包'
-  }
+  const labels: Partial<Record<StudioActionRequest['action']['kind'], string>> =
+    {
+      package_share_create: '分享发布包',
+      run_create: '确认并生成计划',
+      run_expansion_resume: '确认并继续运行',
+      release_manifest_update: '保存清单',
+      release_package_create: '创建发布包',
+    }
+  return labels[request.action.kind] ?? '确认保存'
 }
 
 export function requestPreview(request: StudioActionRequest): {

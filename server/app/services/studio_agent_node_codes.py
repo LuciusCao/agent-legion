@@ -103,6 +103,7 @@ class StudioAgentNodeCodeTools:
             "has_draft": draft is not None,
             "draft_code": str(draft["code"]) if draft is not None else None,
             "draft_version": int(draft["version"]) if draft is not None else None,
+            "draft_code_hash": str(draft["code_hash"]) if draft is not None else None,
         }
         if published is not None:
             if published["created_by"] == "system":

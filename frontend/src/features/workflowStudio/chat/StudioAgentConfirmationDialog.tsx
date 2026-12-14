@@ -25,6 +25,8 @@ function actionSummary(
       return `将把 Agent 建议的 ${action.artifact_names.length} 个发布输出完整保存到「${targetName}」，供之后发布使用；不会直接发布 Workflow 或代码。`
     case 'release_package_create':
       return `将按当前发布清单在「${targetName}」创建不可变发布包；不会改动历史任务产物。`
+    default:
+      return `将把 Agent 建议的创作草稿保存到「${targetName}」；不会直接发布或运行。`
   }
 }
 

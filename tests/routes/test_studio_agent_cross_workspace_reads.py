@@ -740,7 +740,7 @@ def test_target_route_inventory_scopes_reads_and_pending_request(client) -> None
         for route in client.app.routes
         if getattr(route, "path", "").startswith("/api/studio-agent/tools/target-workspaces/")
     ]
-    assert len(target_routes) == 17
+    assert len(target_routes) == 19
     for route in target_routes:
         names = []
         stack = [route.dependant]

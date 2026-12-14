@@ -1436,6 +1436,23 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/studio-agent/tools/target-workspaces/{target_workspace_id}/skills-shared': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Target Shared Materials */
+    get: operations['get_target_shared_materials_api_studio_agent_tools_target_workspaces__target_workspace_id__skills_shared_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/studio-agent/tools/target-workspaces/{target_workspace_id}/skills/{skill_key}': {
     parameters: {
       query?: never
@@ -1462,6 +1479,23 @@ export interface paths {
     }
     /** Get Target Active Workflow */
     get: operations['get_target_active_workflow_api_studio_agent_tools_target_workspaces__target_workspace_id__workflow_active_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/studio-agent/tools/target-workspaces/{target_workspace_id}/workflow/draft': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Target Workflow Draft */
+    get: operations['get_target_workflow_draft_api_studio_agent_tools_target_workspaces__target_workspace_id__workflow_draft_get']
     put?: never
     post?: never
     delete?: never
@@ -8708,6 +8742,11 @@ export interface components {
         | components['schemas']['StudioAgentPackageShareCreateAction']
         | components['schemas']['StudioAgentRunCreateAction']
         | components['schemas']['StudioAgentRunExpansionResumeAction']
+        | components['schemas']['StudioAgentWorkflowDraftSaveAction']
+        | components['schemas']['StudioAgentNodeCodeDraftSaveAction']
+        | components['schemas']['StudioAgentNodePromptSaveAction']
+        | components['schemas']['StudioAgentSkillVersionSaveAction']
+        | components['schemas']['StudioAgentSharedMaterialsSaveAction']
       /** Idempotency Key */
       idempotency_key: string
       /**
@@ -8725,6 +8764,11 @@ export interface components {
         | components['schemas']['StudioAgentPackageShareCreateAction']
         | components['schemas']['StudioAgentRunCreateAction']
         | components['schemas']['StudioAgentRunExpansionResumeAction']
+        | components['schemas']['StudioAgentWorkflowDraftSaveAction']
+        | components['schemas']['StudioAgentNodeCodeDraftSaveAction']
+        | components['schemas']['StudioAgentNodePromptSaveAction']
+        | components['schemas']['StudioAgentSkillVersionSaveAction']
+        | components['schemas']['StudioAgentSharedMaterialsSaveAction']
       /** Confirmation Key */
       confirmation_key?: string | null
       /** Confirmed By */
@@ -8766,6 +8810,14 @@ export interface components {
       manifest_hash?: string | null
       /** Manifest Revision */
       manifest_revision?: number | null
+      /** Node Code Hash */
+      node_code_hash?: string | null
+      /** Node Code Previous Hash */
+      node_code_previous_hash?: string | null
+      /** Node Code Version */
+      node_code_version?: number | null
+      /** Node Key */
+      node_key?: string | null
       /** Operation Id */
       operation_id?: string | null
       /** Package Id */
@@ -8782,6 +8834,24 @@ export interface components {
       share_id?: string | null
       /** Share Status */
       share_status?: string | null
+      /** Shared Previous Snapshot Hash */
+      shared_previous_snapshot_hash?: string | null
+      /** Shared Snapshot Generation */
+      shared_snapshot_generation?: number | null
+      /** Shared Snapshot Hash */
+      shared_snapshot_hash?: string | null
+      /** Skill Commit */
+      skill_commit?: string | null
+      /** Skill Key */
+      skill_key?: string | null
+      /** Skill Previous Head */
+      skill_previous_head?: string | null
+      /** Skill Tag */
+      skill_tag?: string | null
+      /** Workflow Definition Hash */
+      workflow_definition_hash?: string | null
+      /** Workflow Generation */
+      workflow_generation?: number | null
     }
     /**
      * StudioAgentActiveWorkflowResponse
@@ -8819,6 +8889,13 @@ export interface components {
       name: string
       /** Truncated */
       truncated: boolean
+    }
+    /** StudioAgentAuthoringFile */
+    StudioAgentAuthoringFile: {
+      /** Content */
+      content: string
+      /** Path */
+      path: string
     }
     /**
      * StudioAgentDetection
@@ -9037,6 +9114,38 @@ export interface components {
       code: string
       /** Expected Capability */
       expected_capability?: string | null
+    }
+    /** StudioAgentNodeCodeDraftSaveAction */
+    StudioAgentNodeCodeDraftSaveAction: {
+      /** Change Note */
+      change_note?: string | null
+      /** Code */
+      code: string
+      /** Expected Draft Hash */
+      expected_draft_hash?: string | null
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'node_code_draft_save'
+      /** Node Key */
+      node_key: string
+    }
+    /** StudioAgentNodePromptSaveAction */
+    StudioAgentNodePromptSaveAction: {
+      /** Expected Base Generation */
+      expected_base_generation: number
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'node_prompt_save'
+      /** Node Key */
+      node_key: string
+      /** Prompt */
+      prompt: string
+      /** Prompt Mode */
+      prompt_mode?: ('append' | 'overwrite') | null
     }
     /** StudioAgentPackageShareCreateAction */
     StudioAgentPackageShareCreateAction: {
@@ -9349,6 +9458,38 @@ export interface components {
       /** Run Id */
       run_id: string
     }
+    /** StudioAgentSharedMaterialsSaveAction */
+    StudioAgentSharedMaterialsSaveAction: {
+      /** Expected Snapshot Generation */
+      expected_snapshot_generation: number
+      /** Expected Snapshot Hash */
+      expected_snapshot_hash: string
+      /** Files */
+      files: components['schemas']['StudioAgentAuthoringFile'][]
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'shared_materials_save'
+    }
+    /** StudioAgentSkillVersionSaveAction */
+    StudioAgentSkillVersionSaveAction: {
+      /** Expected Head */
+      expected_head: string
+      /** Files */
+      files: components['schemas']['StudioAgentAuthoringFile'][]
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'skill_version_save'
+      /** Message */
+      message: string
+      /** New Tag */
+      new_tag: string
+      /** Skill Key */
+      skill_key: string
+    }
     /**
      * StudioAgentSuggestedAction
      * @description A suggestion payload the UI turns into a human-confirmation card; the
@@ -9423,6 +9564,21 @@ export interface components {
       origin: 'builtin' | 'custom' | 'none'
       /** Version */
       version?: number | null
+    }
+    /** StudioAgentTargetSharedMaterialsResponse */
+    StudioAgentTargetSharedMaterialsResponse: {
+      /** Files */
+      files?: components['schemas']['SharedMaterialFile'][]
+      /** Map */
+      map?: {
+        [key: string]: unknown
+      } | null
+      /** Snapshot Generation */
+      snapshot_generation: number
+      /** Snapshot Hash */
+      snapshot_hash: string
+      /** Workspace Id */
+      workspace_id: string
     }
     /** StudioAgentTargetWorkflowDefinitionResponse */
     StudioAgentTargetWorkflowDefinitionResponse: {
@@ -9542,6 +9698,18 @@ export interface components {
       generation: number
       /** Updated At */
       updated_at?: string | null
+    }
+    /** StudioAgentWorkflowDraftSaveAction */
+    StudioAgentWorkflowDraftSaveAction: {
+      /** Definition Yaml */
+      definition_yaml: string
+      /** Expected Base Generation */
+      expected_base_generation: number
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'workflow_draft_save'
     }
     /** StudioAgentWorkflowDraftSaveRequest */
     StudioAgentWorkflowDraftSaveRequest: {
@@ -13908,6 +14076,37 @@ export interface operations {
       }
     }
   }
+  get_target_shared_materials_api_studio_agent_tools_target_workspaces__target_workspace_id__skills_shared_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        target_workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentTargetSharedMaterialsResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
   get_target_skill_api_studio_agent_tools_target_workspaces__target_workspace_id__skills__skill_key__get: {
     parameters: {
       query?: {
@@ -13960,6 +14159,37 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['StudioAgentTargetActiveWorkflowResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  get_target_workflow_draft_api_studio_agent_tools_target_workspaces__target_workspace_id__workflow_draft_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        target_workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentWorkflowDraftResponse']
         }
       }
       /** @description Validation Error */

@@ -16,6 +16,8 @@ on purpose.
 
 from __future__ import annotations
 
+from server.app.mcp_server.cross_workspace_authoring_tool_names import TARGET_AUTHORING_TOOL_NAMES
+
 # Grouped by registering module, in create_mcp_server's registration order.
 AGENT_LEGION_MCP_TOOL_NAMES: frozenset[str] = frozenset(
     {
@@ -95,4 +97,4 @@ AGENT_LEGION_MCP_TOOL_NAMES: frozenset[str] = frozenset(
         "request_run_expansion_resume",
         "get_target_action_request",
     }
-)
+).union(TARGET_AUTHORING_TOOL_NAMES)
