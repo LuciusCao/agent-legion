@@ -8,6 +8,7 @@ from urllib.parse import quote, urlencode
 from mcp.server.fastmcp import FastMCP
 
 from server.app.mcp_server.config import McpServerConfig
+from server.app.mcp_server.skill_tool_common import _skill_key_path
 from server.app.mcp_server.tool_client import ToolClient
 
 ClientFactory = Callable[[], Awaitable[tuple[McpServerConfig, ToolClient]]]
@@ -33,11 +34,24 @@ def register_cross_workspace_tools(mcp: FastMCP, client_factory: ClientFactory) 
 
     @mcp.tool(structured_output=False)
     async def get_target_active_workflow(target_workspace_id: str) -> str:
-        """Read the explicit target workspace's active revision and structured
-        workflow without the home authoring YAML or workflow key. Requires the
-        initiating user's current viewer access on that target."""
+        """Read the explicit target workspace's active revision, structured
+        workflow and sanitized definition YAML. Node config/config_schema are
+        included; vault values and reference names become secret_set markers.
+        Requires the initiating user's current viewer access on that target."""
         _, client = await client_factory()
         return await client.call("GET", f"{_target(target_workspace_id)}/workflow/active")
+
+    @mcp.tool(structured_output=False)
+    async def get_target_skill(
+        target_workspace_id: str, skill_key: str, ref: str | None = None
+    ) -> str:
+        """Read display content for a skill visible in the explicit target.
+        The key keeps its workspace/group ownership checks. No ref reads the
+        working tree at HEAD; a tag previews immutable committed content.
+        This never exports an editing snapshot, saves a version or moves a lock."""
+        _, client = await client_factory()
+        path = f"{_target(target_workspace_id)}/skills/{_skill_key_path(skill_key)}"
+        return await client.call("GET", path + _query({"ref": ref}))
 
     @mcp.tool(structured_output=False)
     async def get_target_node_code(target_workspace_id: str, node_key: str) -> str:

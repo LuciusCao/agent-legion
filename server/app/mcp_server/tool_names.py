@@ -74,6 +74,7 @@ AGENT_LEGION_MCP_TOOL_NAMES: frozenset[str] = frozenset(
         # target discovery/reads and pending requests; confirmation is full-session.
         "list_accessible_workspaces",
         "get_target_active_workflow",
+        "get_target_skill",
         "get_target_node_code",
         "list_target_jobs",
         "get_target_job_detail",

@@ -6,14 +6,15 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-import server.app.routes.workflow_contracts as workflow_contracts
 from server.app.routes.studio_agent_job_tool_contracts import (
     StudioAgentJobNode,
     StudioAgentJobRun,
     StudioAgentJobView,
 )
+from server.app.routes.studio_agent_target_workflow_contracts import (
+    StudioAgentTargetActiveWorkflowResponse as StudioAgentTargetActiveWorkflowResponse,
+)
 from server.app.routes.workflow_node_code_contracts import WorkflowNodeCodeResponse
-from server.app.routes.workflow_revisions_contracts import WorkflowRevisionSummary
 
 
 class StudioAgentAccessibleWorkspace(BaseModel):
@@ -29,16 +30,6 @@ class StudioAgentAccessibleWorkspacesResponse(BaseModel):
 
     home_workspace_id: str | None
     workspaces: list[StudioAgentAccessibleWorkspace]
-
-
-class StudioAgentTargetActiveWorkflowResponse(BaseModel):
-    """Target active workflow without the home authoring YAML or workflow key."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    state: Literal["active", "empty"]
-    revision: WorkflowRevisionSummary | None = None
-    workflow: workflow_contracts.WorkflowDefinitionResponse | None = None
 
 
 class StudioAgentTargetNodeCodeResponse(WorkflowNodeCodeResponse):

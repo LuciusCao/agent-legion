@@ -263,6 +263,7 @@ server/app/
 | GET | `/studio-agent/tools/chat-sessions/{session_id}/context` | `get_chat_session_context` | routes/studio_agent_context.py |
 | GET | `/studio-agent/tools/accessible-workspaces` | `list_accessible_workspaces` | routes/studio_agent_cross_workspace_tools.py |
 | GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/workflow/active` | `get_target_active_workflow` | routes/studio_agent_cross_workspace_tools.py |
+| GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/skills/{skill_key:path}` | `get_target_skill` | routes/studio_agent_cross_workspace_tools.py |
 | GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/nodes/{node_key}/code` | `get_target_node_code` | routes/studio_agent_cross_workspace_tools.py |
 | GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/jobs` | `list_target_jobs` | routes/studio_agent_cross_workspace_tools.py |
 | GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/jobs/compare` | `compare_target_jobs` | routes/studio_agent_cross_workspace_tools.py |
@@ -652,7 +653,6 @@ server/app/
 | StudioChatContextResponse | BaseModel | workspace_id: str, selected_node_key: str | None, draft_yaml: str | None, wor... | app/routes/studio_agent_context_contracts.py |
 | StudioAgentAccessibleWorkspace | BaseModel | id: str, name: str, effective_role: Literal['viewer', 'editor', 'admin'] | app/routes/studio_agent_cross_workspace_contracts.py |
 | StudioAgentAccessibleWorkspacesResponse | BaseModel | home_workspace_id: str | None, workspaces: list[StudioAgentAccessibleWorkspace] | app/routes/studio_agent_cross_workspace_contracts.py |
-| StudioAgentTargetActiveWorkflowResponse | BaseModel | state: Literal['active', 'empty'], revision: WorkflowRevisionSummary | None, ... | app/routes/studio_agent_cross_workspace_contracts.py |
 | StudioAgentTargetJobDetail | BaseModel | job: StudioAgentJobView, nodes: list[StudioAgentJobNode], runs: list[StudioAg... | app/routes/studio_agent_cross_workspace_contracts.py |
 | StudioAgentWorkflowDraftSaveRequest | BaseModel | definition_yaml: str, base_generation: int | app/routes/studio_agent_draft_tools.py |
 | StudioAgentWorkflowDraftResponse | BaseModel | definition_yaml: str | None, updated_at: str | None, definition_hash: str | N... | app/routes/studio_agent_draft_tools.py |
@@ -689,6 +689,8 @@ server/app/
 | SkillCreateResponse | BaseModel | key: str, tag: str, commit: str | app/routes/studio_agent_skill_contracts.py |
 | SkillValidationIssue | BaseModel | path: str, error: str | app/routes/studio_agent_skill_validation_contracts.py |
 | SkillValidationWarning | BaseModel | path: str, error: str | app/routes/studio_agent_skill_validation_contracts.py |
+| StudioAgentTargetWorkflowDefinitionResponse | BaseModel | key: str, label: str, intake: WorkflowIntakeResponse, nodes: list[StudioAgent... | app/routes/studio_agent_target_workflow_contracts.py |
+| StudioAgentTargetActiveWorkflowResponse | BaseModel | state: Literal['active', 'empty'], revision: WorkflowRevisionSummary | None, ... | app/routes/studio_agent_target_workflow_contracts.py |
 | StudioAgentTokenMintRequest | BaseModel | ttl_hours: int | app/routes/studio_agent_token_contracts.py |
 | StudioAgentTokenMintResponse | BaseModel | id: str, token: str, expires_at: str | app/routes/studio_agent_token_contracts.py |
 | StudioAgentTokenEntry | BaseModel | id: str, created_at: str, expires_at: str, revoked_at: str | None | app/routes/studio_agent_token_contracts.py |

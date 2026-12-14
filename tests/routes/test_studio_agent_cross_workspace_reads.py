@@ -87,8 +87,12 @@ nodes:
           secret: true
         kept:
           type: string
+        connection:
+          type: string
     config:
       kept: visible
+      connection: cms-main
+      timeout_seconds: 120
       api_key: {{secret_ref: "node:{TARGET}:{NODE}:api_key"}}
     outputs: [knowledge_point.json]
 """
@@ -353,7 +357,7 @@ def test_bound_home_token_can_read_member_target_but_legacy_home_guard_is_unchan
     assert "bound" in legacy.json()["detail"]
 
 
-def test_target_active_workflow_omits_authoring_yaml_and_secret_metadata(
+def test_target_active_workflow_includes_definition_and_masks_private_references(
     client, job_db, workspaces
 ) -> None:
     del workspaces
@@ -366,18 +370,30 @@ def test_target_active_workflow_omits_authoring_yaml_and_secret_metadata(
 
     assert response.status_code == 200, response.text
     body = response.json()
+    assert set(body) == {"state", "revision", "workflow", "definition_yaml"}
     assert body["state"] == "active"
     assert body["revision"]["workspace_id"] == TARGET
     assert body["workflow"]["key"] == TARGET
+    assert "workflow_key" not in body
     public_node = next(node for node in body["workflow"]["nodes"] if node["key"] == NODE)
     assert public_node["label"] == NODE
-    assert "definition_yaml" not in body
-    assert "workflow_key" not in body
+    assert public_node["config"] == {
+        "kept": "visible",
+        "connection": "cms-main",
+        "timeout_seconds": 120,
+        "api_key": {"secret_set": True},
+    }
+    assert public_node["config_schema"]["properties"]["api_key"] == {
+        "type": "string",
+        "secret": True,
+    }
+    import yaml
+
+    raw_node = yaml.safe_load(body["definition_yaml"])["nodes"][NODE]
+    assert raw_node["config"] == public_node["config"]
+    assert raw_node["config_schema"] == public_node["config_schema"]
+    assert f"node:{TARGET}:{NODE}:api_key" not in response.text
     assert "secret_ref" not in response.text
-    assert "api_key" not in response.text
-    assert "secret" not in response.text.lower()
-    assert "config" not in public_node
-    assert "config_schema" not in public_node
 
 
 def test_explicit_target_read_surface_is_trimmed_and_sanitized(client, job_db, workspaces) -> None:
@@ -393,7 +409,7 @@ def test_explicit_target_read_surface_is_trimmed_and_sanitized(client, job_db, w
     assert active.json()["state"] == "active"
     assert active.json()["revision"]["workspace_id"] == TARGET
     assert active.json()["workflow"]["key"] == TARGET
-    assert "definition_yaml" not in active.json()
+    assert f"key: {TARGET}" in active.json()["definition_yaml"]
     assert "workflow_key" not in active.json()
 
     code = scoped.get(_target_url(TARGET, f"nodes/{NODE}/code"))
@@ -490,11 +506,15 @@ def test_mcp_tools_call_the_real_cross_workspace_api(
     active = json.loads(active_text)
     assert active["state"] == "active"
     assert active["revision"]["workspace_id"] == TARGET
-    assert "definition_yaml" not in active
+    assert f"key: {TARGET}" in active["definition_yaml"]
     assert "workflow_key" not in active
+    active_node = next(node for node in active["workflow"]["nodes"] if node["key"] == NODE)
+    assert active_node["config"]["connection"] == "cms-main"
+    assert active_node["config"]["timeout_seconds"] == 120
+    assert active_node["config"]["api_key"] == {"secret_set": True}
+    assert active_node["config_schema"]["properties"]["api_key"]["secret"] is True
+    assert f"node:{TARGET}:{NODE}:api_key" not in active_text
     assert "secret_ref" not in active_text
-    assert "api_key" not in active_text
-    assert "secret" not in active_text.lower()
     detail = call("get_target_job_detail", {"target_workspace_id": TARGET, "job_id": "job-a"})
     assert detail["job"]["id"] == "job-a"
     assert "suggested_actions" not in detail
@@ -578,6 +598,7 @@ def test_denied_targets_never_construct_the_read_service(
     )
     tails = (
         "workflow/active",
+        f"skills/{TARGET}/missing",
         f"nodes/{NODE}/code",
         "jobs",
         "jobs/compare?job_id_a=job-a&job_id_b=job-b",
@@ -610,7 +631,7 @@ def test_control_character_ids_fail_before_workspace_query_and_read_delegates(
         workspace_guard.setattr(app_db, "get_workspace", no_workspace_query)
         for control in ("\x00", "\n", "\x1f", "\x7f"):
             bad_target = quote(f"bad{control}target", safe="")
-            for tail in ("workflow/active", "jobs"):
+            for tail in ("workflow/active", f"skills/{TARGET}/read", "jobs"):
                 response = scoped.get(_target_url(bad_target, tail))
                 assert response.status_code == 404, (control, tail, response.text)
                 assert response.json() == {"detail": "Workspace not found"}
@@ -713,7 +734,7 @@ def test_target_route_inventory_scopes_reads_and_pending_request(client) -> None
         for route in client.app.routes
         if getattr(route, "path", "").startswith("/api/studio-agent/tools/target-workspaces/")
     ]
-    assert len(target_routes) == 16
+    assert len(target_routes) == 17
     for route in target_routes:
         names = []
         stack = [route.dependant]
@@ -740,7 +761,12 @@ def test_target_route_inventory_scopes_reads_and_pending_request(client) -> None
     active_schema = client.app.openapi()["components"]["schemas"][
         "StudioAgentTargetActiveWorkflowResponse"
     ]
-    assert set(active_schema["properties"]) == {"state", "revision", "workflow"}
+    assert set(active_schema["properties"]) == {
+        "state",
+        "revision",
+        "workflow",
+        "definition_yaml",
+    }
     # Legacy home authoring routes stay registered on their original paths.
     assert "put" in paths["/api/studio-agent/tools/workspaces/{workspace_id}/workflow/draft"]
     assert (

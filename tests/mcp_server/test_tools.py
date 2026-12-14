@@ -167,6 +167,7 @@ def test_loopback_tools_are_async() -> None:
         "compare_jobs",
         "list_accessible_workspaces",
         "get_target_active_workflow",
+        "get_target_skill",
         "get_target_node_code",
         "list_target_jobs",
         "get_target_job_detail",
@@ -369,6 +370,23 @@ def test_get_skill_without_ref(recorded) -> None:
     _run_tool(server, "get_skill", {"workspace_id": "wf", "skill_key": "wf/review"})
     assert calls[0]["method"] == "GET"
     assert calls[0]["url"].endswith("/workspaces/wf/skills/wf/review")
+
+
+def test_get_target_skill_encodes_target_key_and_ref(recorded) -> None:
+    server, calls = recorded
+    _run_tool(
+        server,
+        "get_target_skill",
+        {
+            "target_workspace_id": "ws 1",
+            "skill_key": "ws 1/re view",
+            "ref": "v1.2.0+exp",
+        },
+    )
+    assert calls[0]["method"] == "GET"
+    assert calls[0]["url"].endswith(
+        "/target-workspaces/ws%201/skills/ws%201/re%20view?ref=v1.2.0%2Bexp"
+    )
 
 
 def test_get_node_prompt_posts_node_key(recorded) -> None:
@@ -597,7 +615,7 @@ def test_static_config_without_session_skips_session_tools() -> None:
     # "unavailable"); the callable-resolver HTTP transport keeps them.
     server = create_mcp_server(_CONFIG)
     tools = server._tool_manager._tools  # pinned mcp==1.30 internals
-    assert len(tools) == 52
+    assert len(tools) == 53
     assert "get_studio_context" not in tools
     assert "get_job_context" not in tools
 
@@ -605,7 +623,7 @@ def test_static_config_without_session_skips_session_tools() -> None:
         McpServerConfig(api_base="http://backend.test:9000", token="t", session_id="sess-1")
     )
     bound_tools = bound._tool_manager._tools
-    assert len(bound_tools) == 54
+    assert len(bound_tools) == 55
 
 
 def test_listing_has_no_output_schema_and_slim_input_schema() -> None:

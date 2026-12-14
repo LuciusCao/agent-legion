@@ -144,6 +144,7 @@ def test_initialize_and_tool_listing(client, job_db) -> None:
         "get_target_node_logs",
         "get_target_release_manifest",
         "get_target_release_package",
+        "get_target_skill",
         "get_workflow_draft",
         "list_accessible_workspaces",
         "list_jobs",
