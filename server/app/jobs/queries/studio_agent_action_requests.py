@@ -6,6 +6,9 @@ import json
 import uuid
 from typing import Any
 
+from server.app.jobs.queries.studio_agent_node_code_acceptances import (
+    StudioAgentNodeCodeAcceptanceQueriesMixin,
+)
 from server.app.jobs.queries.studio_agent_run_acceptances import (
     StudioAgentRunAcceptanceQueriesMixin,
 )
@@ -40,7 +43,9 @@ def _expire_tx(conn: Any, row: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 class StudioAgentActionRequestQueriesMixin(
-    StudioAgentRunAcceptanceQueriesMixin, StudioAgentWorkspaceRoleQueriesMixin
+    StudioAgentNodeCodeAcceptanceQueriesMixin,
+    StudioAgentRunAcceptanceQueriesMixin,
+    StudioAgentWorkspaceRoleQueriesMixin,
 ):
     def _get_with_expiry(self, predicate: str, params: tuple[Any, ...]) -> dict[str, Any] | None:
         with self.write() as conn:

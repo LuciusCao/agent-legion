@@ -10,8 +10,10 @@ from pathlib import Path
 import pytest
 
 from server.app.auth import scoped_tokens
+from server.app.services.skill_action_versions import StudioAgentSkillVersions
 from server.app.services.skill_editing import SkillEditingService, SkillFileWrite
 from server.app.services.skill_lock_store import SkillLockStore
+from server.app.services.skill_repo import SkillGitError
 from server.app.services.skill_shared_swap import write_shared_materials
 from server.app.skills.config import LockedSkill, SkillsLock
 
@@ -244,6 +246,7 @@ def test_shared_material_action_swaps_once_without_propagation_and_recovers(
             "kind": "shared_materials_save",
             "files": _shared_files(),
             "expected_snapshot_hash": empty.json()["snapshot_hash"],
+            "expected_snapshot_generation": empty.json()["snapshot_generation"],
         }
         request = _create(scoped, action, "shared-crash").json()["request"]
         shared_dir = local_home.parent / "_shared"
@@ -295,6 +298,7 @@ def test_shared_material_base_race_keeps_external_full_state(
             "kind": "shared_materials_save",
             "files": _shared_files(),
             "expected_snapshot_hash": empty["snapshot_hash"],
+            "expected_snapshot_generation": empty["snapshot_generation"],
         }
         request = _create(scoped, action, "shared-race").json()["request"]
         shared_dir = local_home.parent / "_shared"
@@ -310,8 +314,177 @@ def test_shared_material_base_race_keeps_external_full_state(
         ).json()
         replacement = _create(
             scoped,
-            dict(action, expected_snapshot_hash=current["snapshot_hash"]),
+            dict(
+                action,
+                expected_snapshot_hash=current["snapshot_hash"],
+                expected_snapshot_generation=current["snapshot_generation"],
+            ),
             "shared-current",
         ).json()["request"]
         assert _confirm(client, replacement).status_code == 200
         assert (shared_dir / "references" / "style.md").read_text() == "# shared v2\n"
+
+
+def test_shared_execute_cas_miss_preserves_competing_full_state(
+    client_factory, job_db, local_home, monkeypatch
+) -> None:
+    with client_factory(fresh=True) as client:
+        scoped = _scoped(client, job_db)
+        empty = scoped.get(
+            f"/api/studio-agent/tools/target-workspaces/{TARGET}/skills-shared"
+        ).json()
+        action = {
+            "kind": "shared_materials_save",
+            "files": _shared_files(),
+            "expected_snapshot_hash": empty["snapshot_hash"],
+            "expected_snapshot_generation": empty["snapshot_generation"],
+        }
+        request = _create(scoped, action, "shared-execute-race").json()["request"]
+        from server.app.services import studio_agent_authoring_requests as authoring
+
+        original = authoring.write_shared_materials
+        external_files = [(item["path"], item["content"]) for item in _shared_files("# external\n")]
+
+        def interleave(
+            shared_dir,
+            files,
+            base_dir,
+            *,
+            expected_snapshot_hash=None,
+            expected_snapshot_generation=None,
+            action_request_id=None,
+        ):
+            original(shared_dir, external_files, base_dir)
+            return original(
+                shared_dir,
+                files,
+                base_dir,
+                expected_snapshot_hash=expected_snapshot_hash,
+                expected_snapshot_generation=expected_snapshot_generation,
+                action_request_id=action_request_id,
+            )
+
+        monkeypatch.setattr(authoring, "write_shared_materials", interleave)
+        rejected = _confirm(client, request)
+
+        assert rejected.status_code == 409, rejected.text
+        current = job_db.get_studio_agent_action_request(request["id"])
+        assert current["status"] == "pending"
+        shared_dir = local_home.parent / "_shared"
+        assert (shared_dir / "references" / "style.md").read_text() == "# external\n"
+
+
+def test_shared_receipt_crash_then_third_party_aba_never_reexecutes(
+    client_factory, job_db, local_home, monkeypatch
+) -> None:
+    old_head = _git(local_home, "rev-parse", "HEAD")
+    shared_dir = local_home.parent / "_shared"
+    original_files = [(item["path"], item["content"]) for item in _shared_files("# original\n")]
+    write_shared_materials(shared_dir, original_files, shared_dir.parent.parent)
+    with client_factory(fresh=True) as client:
+        scoped = _scoped(client, job_db)
+        base = scoped.get(
+            f"/api/studio-agent/tools/target-workspaces/{TARGET}/skills-shared"
+        ).json()
+        action = {
+            "kind": "shared_materials_save",
+            "files": _shared_files("# approved\n"),
+            "expected_snapshot_hash": base["snapshot_hash"],
+            "expected_snapshot_generation": base["snapshot_generation"],
+        }
+        request = _create(scoped, action, "shared-aba").json()["request"]
+        app_db = client.app.state.job_db
+        original_resolve = app_db.resolve_studio_agent_action_request
+
+        def crash_resolve(*args, **kwargs):
+            raise RuntimeError("shared ABA receipt crashed")
+
+        monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", crash_resolve)
+        with pytest.raises(RuntimeError, match="shared ABA receipt crashed"):
+            _confirm(client, request)
+        assert (shared_dir / "references" / "style.md").read_text() == "# approved\n"
+
+        monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", original_resolve)
+        write_shared_materials(shared_dir, original_files, shared_dir.parent.parent)
+        assert (shared_dir / "references" / "style.md").read_text() == "# original\n"
+        third_party_inode = shared_dir.stat().st_ino
+        _expire_lease(job_db, request["id"])
+
+        recovered = _confirm(client, request)
+
+        assert (shared_dir / "references" / "style.md").read_text() == "# original\n"
+        assert shared_dir.stat().st_ino == third_party_inode
+        assert recovered.status_code == 409, recovered.text
+        current = job_db.get_studio_agent_action_request(request["id"])
+        assert current["status"] == "confirming"
+        assert _git(local_home, "rev-parse", "HEAD") == old_head
+
+
+def test_skill_tag_outcome_unknown_after_rollback_never_claims_new_latest(
+    client_factory, job_db, local_home, monkeypatch
+) -> None:
+    old_head = _git(local_home, "rev-parse", "HEAD")
+    with client_factory(fresh=True) as client:
+        scoped = _scoped(client, job_db)
+        request = _create(scoped, _skill_action(old_head), "skill-tag-unknown").json()["request"]
+        real_git = StudioAgentSkillVersions._git
+
+        def tag_then_crash(repo_dir, args, *, check=True):
+            if args == ["tag", "v2.0.0"]:
+                real_git(repo_dir, args, check=check)
+                raise SkillGitError("tag outcome unknown after git completed")
+            return real_git(repo_dir, args, check=check)
+
+        monkeypatch.setattr(StudioAgentSkillVersions, "_git", staticmethod(tag_then_crash))
+        with pytest.raises(SkillGitError, match="tag outcome unknown"):
+            _confirm(client, request)
+        tagged_commit = _git(local_home, "rev-parse", "v2.0.0^{commit}")
+        assert tagged_commit != old_head
+        assert _git(local_home, "rev-parse", "HEAD") == old_head
+        assert job_db.get_studio_agent_action_request(request["id"])["status"] == "confirming"
+
+        monkeypatch.setattr(StudioAgentSkillVersions, "_git", staticmethod(real_git))
+        _expire_lease(job_db, request["id"])
+        recovered = _confirm(client, request)
+        current_head = _git(local_home, "rev-parse", "HEAD")
+
+        assert recovered.status_code == 409, recovered.text
+        assert current_head == old_head
+        assert job_db.get_studio_agent_action_request(request["id"])["status"] == "confirming"
+
+
+def test_skill_recovery_preserves_third_party_head_after_action_commit(
+    client_factory, job_db, local_home, monkeypatch
+) -> None:
+    old_head = _git(local_home, "rev-parse", "HEAD")
+    with client_factory(fresh=True) as client:
+        request = _create(
+            _scoped(client, job_db), _skill_action(old_head), "skill-later-head"
+        ).json()["request"]
+        app_db = client.app.state.job_db
+        original = app_db.resolve_studio_agent_action_request
+
+        def crash_resolve(*args, **kwargs):
+            raise RuntimeError("skill later-head receipt crashed")
+
+        monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", crash_resolve)
+        with pytest.raises(RuntimeError, match="skill later-head receipt crashed"):
+            _confirm(client, request)
+        action_commit = _git(local_home, "rev-parse", "HEAD")
+        external = SkillEditingService().save_version(
+            KEY,
+            [SkillFileWrite("SKILL.md", "# Third party\n")],
+            "v3.0.0",
+            "third party head",
+        )
+        assert external is not None
+        third_party_head = external["commit"]
+        monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", original)
+        _expire_lease(job_db, request["id"])
+
+        recovered = _confirm(client, request)
+
+        assert recovered.status_code == 200, recovered.text
+        assert recovered.json()["request"]["result"]["skill_commit"] == action_commit
+        assert _git(local_home, "rev-parse", "HEAD") == third_party_head
+        assert _git(local_home, "show", "v3.0.0:SKILL.md") == "# Third party"

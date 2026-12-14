@@ -20,6 +20,7 @@ import pytest
 
 from server.app import fs_dir_moves, fs_safety
 from server.app.services import skill_shared_swap, skill_shared_swap_cleanup
+from server.app.services.skill_shared_generation import SHARED_SNAPSHOT_METADATA
 from server.app.services.skill_shared_store import SharedMaterialWriteError
 from server.app.services.skill_shared_swap import write_shared_materials
 
@@ -42,7 +43,7 @@ def _snapshot(root: Path) -> dict[str, bytes]:
     return {
         path.relative_to(root).as_posix(): path.read_bytes()
         for path in sorted(root.rglob("*"))
-        if path.is_file()
+        if path.is_file() and path.name != SHARED_SNAPSHOT_METADATA
     }
 
 

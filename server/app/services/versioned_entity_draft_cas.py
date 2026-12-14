@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import cast
 
 from psycopg import IntegrityError
@@ -9,6 +10,10 @@ from psycopg import IntegrityError
 from server.app.services.job_errors import ConflictError
 
 UNSET_DRAFT_HASH = object()
+
+
+def serialize_definition(definition: dict) -> str:
+    return json.dumps(definition, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
 def draft_hash_cas(expected_hash: str | None | object) -> tuple[str, tuple[str | None, ...]]:

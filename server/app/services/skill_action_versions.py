@@ -60,6 +60,8 @@ class StudioAgentSkillVersions(SkillEditingService):
             return None
         if commit != candidate or parents.split() != [expected_head]:
             raise ConflictError("Skill action recovery binding changed")
+        if tagged is not None and head == expected_head:
+            raise ConflictError("Skill action tag exists but HEAD is still the expected base")
         if tagged is None:
             if new_tag.startswith("-"):
                 raise ConflictError("Skill action recovery tag is invalid")

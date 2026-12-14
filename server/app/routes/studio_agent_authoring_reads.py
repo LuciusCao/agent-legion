@@ -32,6 +32,7 @@ class StudioAgentTargetSharedMaterialsResponse(BaseModel):
     map: dict[str, Any] | None = None
     files: list[SharedMaterialFile] = Field(default_factory=list)
     snapshot_hash: str
+    snapshot_generation: int = Field(ge=0)
 
 
 def create_studio_agent_authoring_reads_router(job_db: JobQueries, settings: Settings) -> APIRouter:
@@ -52,13 +53,14 @@ def create_studio_agent_authoring_reads_router(job_db: JobQueries, settings: Set
     def get_target_shared_materials(
         target_workspace_id: str,
     ) -> StudioAgentTargetSharedMaterialsResponse:
-        files, digest = shared_materials_snapshot(target_workspace_id)
+        files, digest, metadata = shared_materials_snapshot(target_workspace_id)
         map_file = next((item for item in files if item["path"] == MAP_PATH), None)
         return StudioAgentTargetSharedMaterialsResponse(
             workspace_id=target_workspace_id,
             map=json.loads(map_file["content"]) if map_file is not None else None,
             files=[SharedMaterialFile(**item) for item in files],
             snapshot_hash=digest,
+            snapshot_generation=metadata.generation,
         )
 
     return router

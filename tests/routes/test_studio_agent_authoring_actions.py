@@ -137,6 +137,7 @@ def _expire_lease(job_db, request_id: str) -> None:
             "kind": "shared_materials_save",
             "files": [{"path": "map.json", "content": "{}"}],
             "expected_snapshot_hash": "b" * 64,
+            "expected_snapshot_generation": 0,
         },
     ],
 )
@@ -488,3 +489,78 @@ def test_authoring_ttl_expiry_and_concurrent_confirm_have_no_extra_effect(
         finish.set()
         assert first.result(timeout=10).status_code == 200
     assert _generation(job_db) == 1
+
+
+@pytest.mark.parametrize("transition", ["publish", "overwrite-publish", "archive", "rollback"])
+def test_code_receipt_crash_then_third_party_transitions_never_reexecute(
+    client, job_db, monkeypatch, transition
+) -> None:
+    _workspace(job_db)
+    admin_id = str(job_db.get_user_credentials("admin")["id"])
+    action = {
+        "kind": "node_code_draft_save",
+        "node_key": "intake_knowledge_points",
+        "code": CODE,
+        "expected_draft_hash": None,
+    }
+    request = _create(_scoped(client, job_db, admin_id), action, "code-publish-after-crash").json()[
+        "request"
+    ]
+    app_db = client.app.state.job_db
+    original = app_db.resolve_studio_agent_action_request
+
+    def crash_resolve(*args, **kwargs):
+        raise RuntimeError("code receipt crashed")
+
+    monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", crash_resolve)
+    with pytest.raises(RuntimeError, match="code receipt crashed"):
+        _confirm(client, request)
+    versions = NodeCodeService(job_db).list_versions(TARGET, TARGET, "intake_knowledge_points")
+    action_draft = next(row for row in versions if row["status"] == "draft")
+    assert action_draft["created_by"].endswith(request["id"])
+    seed = NodeCodeService(job_db).get_effective_code(TARGET, TARGET, "intake_knowledge_points")
+    assert seed is not None
+
+    monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", original)
+    if transition == "archive":
+        archived = client.delete(f"/api/workspaces/{TARGET}/nodes/intake_knowledge_points/code")
+        assert archived.status_code == 200, archived.text
+    else:
+        publish_hash = action_draft["code_hash"]
+        if transition == "overwrite-publish":
+            external = NodeCodeService(job_db).save_draft(
+                TARGET, TARGET, "intake_knowledge_points", OTHER_CODE, "user:external"
+            )
+            publish_hash = external["code_hash"]
+        published = client.post(
+            f"/api/workspaces/{TARGET}/nodes/intake_knowledge_points/code/publish",
+            json={"expected_hash": publish_hash},
+        )
+        assert published.status_code == 200, published.text
+        if transition == "rollback":
+            rolled_back = client.post(
+                f"/api/workspaces/{TARGET}/nodes/intake_knowledge_points/code/rollback",
+                json={"version": seed["version"]},
+            )
+            assert rolled_back.status_code == 200, rolled_back.text
+    before_recovery = [
+        (row["version"], row["status"], row["code_hash"], row["created_by"])
+        for row in NodeCodeService(job_db).list_versions(TARGET, TARGET, "intake_knowledge_points")
+    ]
+    _expire_lease(job_db, request["id"])
+
+    recovered = _confirm(client, request)
+
+    assert recovered.status_code in (200, 409), recovered.text
+    current = job_db.get_studio_agent_action_request(request["id"])
+    if recovered.status_code == 200:
+        result = recovered.json()["request"]["result"]
+        assert result["node_code_version"] == action_draft["version"]
+        assert result["node_code_hash"] == action_draft["code_hash"]
+        assert current["status"] == "confirmed"
+    else:
+        assert current["status"] == "confirming"
+    assert [
+        (row["version"], row["status"], row["code_hash"], row["created_by"])
+        for row in NodeCodeService(job_db).list_versions(TARGET, TARGET, "intake_knowledge_points")
+    ] == before_recovery

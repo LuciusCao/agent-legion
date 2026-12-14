@@ -20,9 +20,8 @@ from __future__ import annotations
 
 import json
 import uuid
-from dataclasses import dataclass
-from datetime import datetime
-from typing import Any, Literal
+from collections.abc import Callable
+from typing import Any
 
 from psycopg import IntegrityError
 
@@ -32,9 +31,16 @@ from server.app.jobs.queries.upgrade_impl_identity import acquire_implementation
 from server.app.services.job_errors import ConflictError, NotFoundError
 from server.app.services.versioned_entity_draft_cas import UNSET_DRAFT_HASH, draft_hash_cas
 from server.app.services.versioned_entity_draft_cas import integrity_conflict as _integrity_conflict
-
-EntityType = Literal["node_code", "agent", "executor", "preview_panel"]
-EntityStatus = Literal["draft", "published", "archived"]
+from server.app.services.versioned_entity_draft_cas import (
+    serialize_definition as _serialize_definition,
+)
+from server.app.services.versioned_entity_model import (
+    EntityType,
+    VersionedEntity,
+)
+from server.app.services.versioned_entity_model import (
+    to_entity as _to_entity,
+)
 
 _COLUMNS = (
     "id, entity_type, workspace_id, entity_key, version, status,"
@@ -43,43 +49,6 @@ _COLUMNS = (
 # workspace_id is NULL for global entities; IS NOT DISTINCT FROM matches
 # NULL-safe so the same filter serves scoped and global entities.
 _ENTITY_FILTER = "entity_type=%s and workspace_id is not distinct from %s and entity_key=%s"
-
-
-@dataclass(frozen=True)
-class VersionedEntity:
-    """One immutable version row of a versioned entity."""
-
-    id: str
-    entity_type: EntityType
-    workspace_id: str | None
-    entity_key: str
-    version: int
-    status: EntityStatus
-    definition: dict[str, Any]
-    definition_hash: str
-    created_by: str
-    created_at: datetime
-    published_at: datetime | None
-
-
-def _to_entity(row: dict[str, Any]) -> VersionedEntity:
-    return VersionedEntity(
-        id=str(row["id"]),
-        entity_type=row["entity_type"],
-        workspace_id=row["workspace_id"],
-        entity_key=str(row["entity_key"]),
-        version=int(row["version"]),
-        status=row["status"],
-        definition=json.loads(row["definition_json"]),
-        definition_hash=str(row["definition_hash"]),
-        created_by=str(row["created_by"]),
-        created_at=row["created_at"],
-        published_at=row["published_at"],
-    )
-
-
-def _serialize_definition(definition: dict[str, Any]) -> str:
-    return json.dumps(definition, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
 class VersionedEntityStore:
@@ -178,6 +147,7 @@ class VersionedEntityStore:
         workspace_id: str | None,
         created_by: str,
         expected_hash: str | None | object = UNSET_DRAFT_HASH,
+        after_save: Callable[[Any, VersionedEntity], None] | None = None,
     ) -> VersionedEntity:
         """Create a draft version, overwriting the existing draft when present.
 
@@ -186,6 +156,12 @@ class VersionedEntityStore:
         serializes concurrent writers.
         """
         with write_transaction(self._dsn) as conn:
+
+            def notify(entity: VersionedEntity) -> VersionedEntity:
+                if after_save is not None:
+                    after_save(conn, entity)
+                return entity
+
             draft = _latest_status_row(conn, self._entity_type, workspace_id, entity_key, "draft")
             if draft is None and expected_hash not in (UNSET_DRAFT_HASH, None):
                 raise ConflictError("entity draft appeared concurrently; reload and retry")
@@ -208,7 +184,7 @@ class VersionedEntityStore:
                 )
                 if cursor.rowcount == 0:
                     raise ConflictError("entity draft changed concurrently; reload and retry")
-                return _get_entity_by_id(conn, draft["id"])
+                return notify(_get_entity_by_id(conn, draft["id"]))
             version = _next_version(conn, self._entity_type, workspace_id, entity_key)
             row_id = uuid.uuid4().hex
             try:
@@ -229,7 +205,7 @@ class VersionedEntityStore:
                 )
             except IntegrityError as exc:
                 raise ConflictError("entity version allocated concurrently; retry") from exc
-            return _get_entity_by_id(conn, row_id)
+            return notify(_get_entity_by_id(conn, row_id))
 
     def publish(
         self,

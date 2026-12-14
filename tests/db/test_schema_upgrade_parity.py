@@ -43,21 +43,14 @@ from server.app.db.schema import SCHEMA_VERSION, init_db
 from server.app.db.transaction import read_connection, write_transaction
 from tests.postgres_support import BASE_DATABASE_URL, TEST_DATABASE_URL, TEST_SCHEMA
 
-# Effects the newest migration (v114, studio_agent_authoring_action_kinds)
-# must leave behind so the undo step rewinds a current-shape database to v113.
-_NEWEST_MIGRATION_TABLES: tuple[str, ...] = ()
+# Effects the newest migration (v115, studio_agent_node_code_acceptances)
+# must leave behind so the undo step rewinds a current-shape database to v114.
+_NEWEST_MIGRATION_TABLES: tuple[str, ...] = ("studio_agent_action_node_code_acceptances",)
 _NEWEST_MIGRATION_COLUMNS: tuple[tuple[str, str, str], ...] = ()
 _NEWEST_MIGRATION_INDEXES: tuple[str, ...] = ()
-_NEWEST_MIGRATION_NAME = "studio_agent_authoring_action_kinds"
+_NEWEST_MIGRATION_NAME = "studio_agent_node_code_acceptances"
 _NEWEST_MIGRATION_COLUMNS_RESTORE: tuple[tuple[str, str], ...] = ()
-_NEWEST_MIGRATION_UNDO_DDL: tuple[str, ...] = (
-    "alter table studio_agent_action_requests"
-    " drop constraint studio_agent_action_requests_kind_check",
-    "alter table studio_agent_action_requests add constraint"
-    " studio_agent_action_requests_kind_check check(kind in"
-    " ('release_manifest_update', 'release_package_create', 'package_share_create',"
-    " 'run_create', 'run_expansion_resume'))",
-)
+_NEWEST_MIGRATION_UNDO_DDL: tuple[str, ...] = ()
 
 # (table, column, data_type) and (table, index, indexdef) triples.
 _CatalogColumns = set[tuple[str, str, str]]

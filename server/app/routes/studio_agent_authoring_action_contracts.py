@@ -63,6 +63,7 @@ class StudioAgentSharedMaterialsSaveAction(_StrictModel):
     kind: Literal["shared_materials_save"]
     files: list[StudioAgentAuthoringFile] = Field(min_length=1, max_length=100)
     expected_snapshot_hash: str = Field(pattern=_SHA256)
+    expected_snapshot_generation: int = Field(ge=0)
 
 
 StudioAgentAuthoringAction = Annotated[
@@ -88,3 +89,4 @@ class StudioAgentAuthoringActionResult(_StrictModel):
     skill_previous_head: str | None = Field(default=None, pattern=_GIT_HEAD)
     shared_snapshot_hash: str | None = Field(default=None, pattern=_SHA256)
     shared_previous_snapshot_hash: str | None = Field(default=None, pattern=_SHA256)
+    shared_snapshot_generation: int | None = Field(default=None, ge=0)

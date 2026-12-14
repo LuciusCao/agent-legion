@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from server.app.fs_dir_moves import promote_dir_at, remove_tree_at, retire_dir_at
+from server.app.services.skill_shared_store import SharedMaterialWriteError
 
 
 def apply_shared_swap(
@@ -29,6 +31,16 @@ def apply_shared_swap(
                 return True, True, restore_exc
         return retired_owned, keep_retired, exc
     return retired_owned, keep_retired, None
+
+
+def shared_swap_error(
+    shared_dir: Path, retired_name: str, keep_retired: bool, exc: OSError
+) -> SharedMaterialWriteError:
+    detail = f"shared materials write failed: {exc}"
+    if keep_retired:
+        retired = shared_dir.parent / retired_name
+        detail += f"; the previous state is preserved at {retired} for manual recovery"
+    return SharedMaterialWriteError(detail)
 
 
 def cleanup_shared_swap(

@@ -130,6 +130,7 @@ def register_cross_workspace_authoring_tools(mcp: FastMCP, client_factory: Clien
         target_workspace_id: str,
         files: list[dict[str, str]],
         expected_snapshot_hash: str,
+        expected_snapshot_generation: int,
         idempotency_key: str,
         ttl_seconds: int = 3600,
     ) -> str:
@@ -139,5 +140,6 @@ def register_cross_workspace_authoring_tools(mcp: FastMCP, client_factory: Clien
             "kind": "shared_materials_save",
             "files": files,
             "expected_snapshot_hash": expected_snapshot_hash,
+            "expected_snapshot_generation": expected_snapshot_generation,
         }
         return await _post_action(client, target_workspace_id, action, idempotency_key, ttl_seconds)

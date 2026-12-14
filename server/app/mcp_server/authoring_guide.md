@@ -177,7 +177,7 @@ to obtain the real base and content. Then park one of
 `request_workflow_draft_save`, `request_node_code_draft_save`,
 `request_node_prompt_save`, `request_skill_version_save`, or
 `request_shared_materials_save`. Carry the returned generation/draft hash/HEAD/
-snapshot hash into the immutable action. These calls have no business effect;
+snapshot generation/hash into the immutable action. These calls have no business effect;
 the request owner's full-session confirmation performs the write once. Skill
 pins are not relocked and shared materials are not propagated automatically.
 

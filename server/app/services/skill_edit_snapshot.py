@@ -11,6 +11,7 @@ from typing import Any
 from server.app.services.skill_build_residue import binary_file_error, is_residue_name
 from server.app.services.skill_repo import MAX_FILE_BYTES
 from server.app.services.skill_repo_edit import SkillEditValidationError
+from server.app.services.skill_shared_generation import SHARED_SNAPSHOT_METADATA
 from server.app.services.skill_shared_put import validate_shared_put_payload
 
 MAX_TREE_ENTRIES = 10000
@@ -55,12 +56,14 @@ def edit_file(path: str, raw: bytes, *, max_bytes: int = MAX_FILE_BYTES) -> dict
 
 
 def shared_edit_snapshot(root: Path) -> list[dict[str, Any]]:
-    files = edit_tree(root)
+    files = edit_tree(root, excluded_root_names=frozenset({SHARED_SNAPSHOT_METADATA}))
     validate_shared_put_payload(root, [(item["path"], item["content"]) for item in files])
     return files
 
 
-def edit_tree(root: Path) -> list[dict[str, Any]]:
+def edit_tree(
+    root: Path, *, excluded_root_names: frozenset[str] = frozenset()
+) -> list[dict[str, Any]]:
     """Read every file, including raw map.json, under the caller's shared lock.
 
     Refuse unreadable/unsupported trees as a whole: omission from a FULL-state
@@ -87,7 +90,7 @@ def edit_tree(root: Path) -> list[dict[str, Any]]:
 
     def walk(directory: int, prefix: str = "") -> None:
         for name in names(directory):
-            if is_residue_name(name):
+            if is_residue_name(name) or (not prefix and name in excluded_root_names):
                 continue
             relative = prefix + name
             if len(relative) > 512:

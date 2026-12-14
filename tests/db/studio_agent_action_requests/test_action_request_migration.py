@@ -55,8 +55,12 @@ def test_latest_migration_registers_action_request_schema(job_db) -> None:
         acceptance_table = conn.execute(
             "select to_regclass('studio_agent_action_run_acceptances') as name"
         ).fetchone()
+        node_acceptance_table = conn.execute(
+            "select to_regclass('studio_agent_action_node_code_acceptances') as name"
+        ).fetchone()
     assert migration["name"] == "studio_agent_action_requests"
     assert acceptance_table["name"] is not None
+    assert node_acceptance_table["name"] is not None
     assert trigger is not None
     assert {
         "workspace_id",
@@ -214,6 +218,7 @@ def test_pending_ttl_and_cancel_are_terminal(job_db) -> None:
 def test_action_request_migration_replays_after_later_rewind(job_db) -> None:
     with job_db.write() as conn:
         conn.execute("drop table studio_agent_action_run_acceptances")
+        conn.execute("drop table studio_agent_action_node_code_acceptances")
         conn.execute("drop table studio_agent_action_requests")
         conn.execute("drop function studio_agent_action_request_intent_immutable()")
         conn.execute(
@@ -236,7 +241,7 @@ def test_action_request_migration_replays_after_later_rewind(job_db) -> None:
         ).fetchone()
     assert table is not None
     assert migration["name"] == "studio_agent_action_requests"
-    assert latest["name"] == "studio_agent_authoring_action_kinds"
+    assert latest["name"] == "studio_agent_node_code_acceptances"
 
 
 @pytest.mark.fresh_schema
@@ -253,7 +258,8 @@ def test_authoring_kind_check_upgrades_from_v113(job_db) -> None:
             " ('release_manifest_update', 'release_package_create', 'package_share_create',"
             " 'run_create', 'run_expansion_resume'))"
         )
-        conn.execute("delete from schema_migrations where version=114")
+        conn.execute("drop table studio_agent_action_node_code_acceptances")
+        conn.execute("delete from schema_migrations where version>=114")
     with pytest.raises(psycopg.errors.CheckViolation):
         _create(job_db, workspace_id, "before-upgrade", kind="workflow_draft_save")
 

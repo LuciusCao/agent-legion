@@ -13,24 +13,22 @@ from typing import Any
 from server.app.auth.skill_access import require_skill_writable_in_workspace
 from server.app.services.input_validation import has_control_characters
 from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
+from server.app.services.node_code_action_save import StudioAgentNodeCodeVersions
 from server.app.services.node_code_validation import code_hash, validate_node_code
-from server.app.services.node_codes import NodeCodeService
 from server.app.services.node_prompt_preview import preview_node_prompt, save_node_prompt
+from server.app.services.shared_material_action import SharedMaterialActions
 from server.app.services.skill_action_versions import StudioAgentSkillVersions
 from server.app.services.skill_editing import SkillFileWrite
 from server.app.services.skill_repo_edit import SkillEditValidationError
-from server.app.services.skill_shared_put import validate_shared_put_payload
 from server.app.services.skill_shared_snapshot import (
     shared_materials_hash,
     shared_materials_snapshot,
 )
-from server.app.services.skill_shared_store import SHARED_DIR_NAME
 from server.app.services.skill_shared_swap import write_shared_materials
 from server.app.services.studio_agent_node_codes import StudioAgentNodeCodeTools
 from server.app.services.workflow_draft_cas import save_workflow_draft_if_unchanged
 from server.app.services.workflow_draft_store import get_workflow_draft_state
 from server.app.services.workflow_drafts import workflow_definition_from_stored_yaml_string
-from server.app.skills.skill_roots import workspace_skill_dir
 
 
 def _contains_nul(value: Any) -> bool:
@@ -67,11 +65,12 @@ class StudioAgentAuthoringRequests:
         self._job_db = job_db
         self._settings = settings
         workflow_settings = settings.executor_runtime.workflows
-        self._node_codes = NodeCodeService(
+        self._node_codes = StudioAgentNodeCodeVersions(
             job_db, workflow_settings.custom_nodes_enabled, workflow_settings.node_code_max_bytes
         )
         self._node_reads = StudioAgentNodeCodeTools(job_db, settings)
         self._skills = StudioAgentSkillVersions(runs_dir=settings.skills_runs_dir)
+        self._shared = SharedMaterialActions()
 
     @staticmethod
     def _accepting(row: dict[str, Any]) -> bool:
@@ -106,22 +105,6 @@ class StudioAgentAuthoringRequests:
         if state.get("draft_code_hash") != action.get("expected_draft_hash"):
             raise ConflictError("Node code draft hash changed; reload and retry")
 
-    def _shared_dir(self, target: str):
-        return workspace_skill_dir(target) / SHARED_DIR_NAME
-
-    def _shared_targets(self, target: str, action: dict[str, Any]) -> list[tuple[str, str]]:
-        shared_dir = self._shared_dir(target)
-        targets = validate_shared_put_payload(
-            shared_dir, [(item["path"], item["content"]) for item in action["files"]]
-        )
-        return list(targets.items())
-
-    def _check_shared_base(self, target: str, action: dict[str, Any]) -> None:
-        self._shared_targets(target, action)
-        _files, current = shared_materials_snapshot(target)
-        if current != action["expected_snapshot_hash"]:
-            raise ConflictError("Shared materials changed; reload and retry")
-
     def validate_request(self, target: str, action: dict[str, Any]) -> None:
         if _contains_nul(action):
             raise InvalidOperationError("Authoring action contains a NUL character")
@@ -146,7 +129,7 @@ class StudioAgentAuthoringRequests:
                 action["skill_key"], action["new_tag"], action["expected_head"]
             )
         elif kind == "shared_materials_save":
-            self._check_shared_base(target, action)
+            self._shared.validate(target, action)
 
     def preflight(self, row: dict[str, Any], action: dict[str, Any]) -> None:
         self.validate_request(str(row["target_workspace_id"]), action)
@@ -191,20 +174,26 @@ class StudioAgentAuthoringRequests:
     def _recover_code(
         self, row: dict[str, Any], action: dict[str, Any]
     ) -> tuple[dict[str, Any] | None, bool]:
-        target = str(row["target_workspace_id"])
-        state = self._code_state(target, action)
-        current_hash = state.get("draft_code_hash")
-        if current_hash == code_hash(action["code"]):
-            versions = self._node_codes.list_versions(target, target, action["node_key"])
-            draft = next((item for item in versions if item["status"] == "draft"), None)
-            if draft is not None and draft["created_by"] == self._created_by(row):
-                return {
-                    "node_key": action["node_key"],
-                    "node_code_version": int(draft["version"]),
-                    "node_code_hash": str(draft["code_hash"]),
-                    "node_code_previous_hash": action.get("expected_draft_hash"),
-                }, True
-        if current_hash == action.get("expected_draft_hash"):
+        acceptance = self._job_db.get_studio_agent_node_code_acceptance(str(row["id"]))
+        if acceptance is not None:
+            try:
+                result = json.loads(str(acceptance["result_json"]))
+            except (TypeError, json.JSONDecodeError):
+                result = None
+            if (
+                not isinstance(result, dict)
+                or not isinstance(result.get("node_code_version"), int)
+                or result.get("node_code_hash") != code_hash(action["code"])
+            ):
+                raise ConflictError("Node code acceptance integrity check failed")
+            return {
+                "node_key": action["node_key"],
+                "node_code_version": result["node_code_version"],
+                "node_code_hash": result["node_code_hash"],
+                "node_code_previous_hash": action.get("expected_draft_hash"),
+            }, True
+        state = self._code_state(str(row["target_workspace_id"]), action)
+        if state.get("draft_code_hash") == action.get("expected_draft_hash"):
             return None, False
         raise ConflictError("Node code action outcome is uncertain; recovery is required")
 
@@ -226,17 +215,27 @@ class StudioAgentAuthoringRequests:
         raise ConflictError("Skill action outcome is uncertain; recovery is required")
 
     def _recover_shared(
-        self, target: str, action: dict[str, Any]
+        self, row: dict[str, Any], action: dict[str, Any]
     ) -> tuple[dict[str, Any] | None, bool]:
-        targets = self._shared_targets(target, action)
-        desired = shared_materials_hash(targets)
-        _files, current = shared_materials_snapshot(target)
-        if current == desired:
+        target = str(row["target_workspace_id"])
+        desired = shared_materials_hash(self._shared.targets(target, action))
+        base_generation = action["expected_snapshot_generation"]
+        _files, current, metadata = shared_materials_snapshot(target)
+        if (
+            metadata.request_id == str(row["id"])
+            and metadata.generation == base_generation + 1
+            and current == desired
+        ):
             return {
                 "shared_snapshot_hash": desired,
                 "shared_previous_snapshot_hash": action["expected_snapshot_hash"],
+                "shared_snapshot_generation": metadata.generation,
             }, True
-        if current == action["expected_snapshot_hash"]:
+        if (
+            metadata.request_id is None
+            and metadata.generation == base_generation
+            and current == action["expected_snapshot_hash"]
+        ):
             return None, False
         raise ConflictError("Shared materials action outcome is uncertain; recovery is required")
 
@@ -257,7 +256,7 @@ class StudioAgentAuthoringRequests:
             require_skill_writable_in_workspace(self._job_db, action["skill_key"], target)
             return self._recover_skill(row, action)
         if kind == "shared_materials_save":
-            return self._recover_shared(target, action)
+            return self._recover_shared(row, action)
         raise InvalidOperationError("Unsupported authoring action kind")
 
     def execute(self, row: dict[str, Any], action: dict[str, Any]) -> dict[str, Any]:
@@ -289,14 +288,14 @@ class StudioAgentAuthoringRequests:
             )
             return self._workflow_result(saved) | {"node_key": action["node_key"]}
         if kind == "node_code_draft_save":
-            saved = self._node_codes.save_draft(
-                target,
+            saved = self._node_codes.save_action_draft(
                 target,
                 action["node_key"],
                 action["code"],
                 self._created_by(row),
                 action.get("change_note"),
-                expected_draft_hash=action.get("expected_draft_hash"),
+                action.get("expected_draft_hash"),
+                str(row["id"]),
             )
             return {
                 "node_key": action["node_key"],
@@ -323,15 +322,19 @@ class StudioAgentAuthoringRequests:
                 "skill_previous_head": action["expected_head"],
             }
         if kind == "shared_materials_save":
-            targets = self._shared_targets(target, action)
+            targets = self._shared.targets(target, action)
+            shared_dir = self._shared.shared_dir(target)
             write_shared_materials(
-                self._shared_dir(target),
+                shared_dir,
                 targets,
-                self._shared_dir(target).parent.parent,
+                shared_dir.parent.parent,
                 expected_snapshot_hash=action["expected_snapshot_hash"],
+                expected_snapshot_generation=action["expected_snapshot_generation"],
+                action_request_id=str(row["id"]),
             )
             return {
                 "shared_snapshot_hash": shared_materials_hash(targets),
                 "shared_previous_snapshot_hash": action["expected_snapshot_hash"],
+                "shared_snapshot_generation": action["expected_snapshot_generation"] + 1,
             }
         raise InvalidOperationError("Unsupported authoring action kind")

@@ -173,11 +173,13 @@ def _run_tool(server, name: str, args: dict) -> str:
             {
                 "files": [{"path": "map.json", "content": "{}"}],
                 "expected_snapshot_hash": "f" * 64,
+                "expected_snapshot_generation": 4,
             },
             {
                 "kind": "shared_materials_save",
                 "files": [{"path": "map.json", "content": "{}"}],
                 "expected_snapshot_hash": "f" * 64,
+                "expected_snapshot_generation": 4,
             },
         ),
     ],

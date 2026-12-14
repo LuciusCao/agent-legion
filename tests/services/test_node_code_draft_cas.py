@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from server.app.services.job_errors import ConflictError
+from server.app.services.node_code_action_save import StudioAgentNodeCodeVersions
 from server.app.services.node_codes import NodeCodeService
 
 ORIGINAL = "def run(ctx):\n    return 'original'\n"
@@ -72,3 +73,28 @@ def test_absent_draft_hash_cas_allows_one_concurrent_creator(job_db) -> None:
     assert len(versions) == 1
     assert versions[0]["status"] == "draft"
     assert versions[0]["code"] in (FIRST, SECOND)
+
+
+def test_action_acceptance_failure_rolls_back_the_entity_in_one_transaction(
+    job_db, monkeypatch
+) -> None:
+    workspace_id = str(job_db.create_workspace("code-acceptance-rollback")["id"])
+    service = StudioAgentNodeCodeVersions(job_db)
+
+    def fail_acceptance(*args, **kwargs):
+        raise RuntimeError("acceptance insert failed")
+
+    monkeypatch.setattr(job_db, "record_studio_agent_node_code_acceptance_tx", fail_acceptance)
+    with pytest.raises(RuntimeError, match="acceptance insert failed"):
+        service.save_action_draft(
+            workspace_id,
+            "node",
+            FIRST,
+            "user:owner:studio-agent-action:request-1",
+            None,
+            None,
+            "request-1",
+        )
+
+    assert service.list_versions(workspace_id, workspace_id, "node") == []
+    assert job_db.get_studio_agent_node_code_acceptance("request-1") is None

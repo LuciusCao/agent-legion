@@ -2,6 +2,7 @@
 
 from server.app.db.migration_entry import SchemaMigration
 from server.app.db.migrations import studio_agent_authoring_action_kinds as aa
+from server.app.db.migrations import studio_agent_node_code_acceptances as na
 from server.app.db.migrations import workspace_default_entity_retirement as wde
 
 AUTHORING_MIGRATIONS: list[SchemaMigration] = [
@@ -10,5 +11,9 @@ AUTHORING_MIGRATIONS: list[SchemaMigration] = [
     # v114 (#1636): admit five immutable target-authoring intents; no rows move.
     SchemaMigration(
         114, "studio_agent_authoring_action_kinds", aa.migrate_studio_agent_authoring_action_kinds
+    ),
+    # v115 (#1636): node-code acceptance commits with its versioned entity.
+    SchemaMigration(
+        115, "studio_agent_node_code_acceptances", na.migrate_studio_agent_node_code_acceptances
     ),
 ]

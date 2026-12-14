@@ -8836,6 +8836,8 @@ export interface components {
       share_status?: string | null
       /** Shared Previous Snapshot Hash */
       shared_previous_snapshot_hash?: string | null
+      /** Shared Snapshot Generation */
+      shared_snapshot_generation?: number | null
       /** Shared Snapshot Hash */
       shared_snapshot_hash?: string | null
       /** Skill Commit */
@@ -9458,6 +9460,8 @@ export interface components {
     }
     /** StudioAgentSharedMaterialsSaveAction */
     StudioAgentSharedMaterialsSaveAction: {
+      /** Expected Snapshot Generation */
+      expected_snapshot_generation: number
       /** Expected Snapshot Hash */
       expected_snapshot_hash: string
       /** Files */
@@ -9569,6 +9573,8 @@ export interface components {
       map?: {
         [key: string]: unknown
       } | null
+      /** Snapshot Generation */
+      snapshot_generation: number
       /** Snapshot Hash */
       snapshot_hash: string
       /** Workspace Id */

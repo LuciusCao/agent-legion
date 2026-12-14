@@ -10,6 +10,10 @@ from typing import Any
 from server.app.fs_dir_identity import require_dir_identity_at
 from server.app.services.job_errors import ConflictError
 from server.app.services.skill_edit_snapshot import shared_edit_snapshot
+from server.app.services.skill_shared_generation import (
+    SharedSnapshotMetadata,
+    read_shared_snapshot_metadata,
+)
 from server.app.services.skill_shared_store import shared_edit_lock
 from server.app.skills.skill_roots import workspace_skill_dir
 
@@ -19,30 +23,41 @@ def shared_materials_hash(files: list[tuple[str, str]]) -> str:
     return hashlib.sha256(document).hexdigest()
 
 
-def shared_materials_snapshot_unlocked(shared_dir: Path) -> tuple[list[dict[str, Any]], str]:
+def shared_materials_snapshot_unlocked(
+    shared_dir: Path,
+) -> tuple[list[dict[str, Any]], str, SharedSnapshotMetadata]:
     files = (
         sorted(shared_edit_snapshot(shared_dir), key=lambda item: item["path"])
         if shared_dir.exists()
         else []
     )
-    return files, shared_materials_hash([(item["path"], item["content"]) for item in files])
+    digest = shared_materials_hash([(item["path"], item["content"]) for item in files])
+    return files, digest, read_shared_snapshot_metadata(shared_dir)
 
 
 def require_shared_materials_base(
-    shared_dir: Path, parent_fd: int, live: tuple[int, int] | None, expected: str
-) -> None:
+    shared_dir: Path,
+    parent_fd: int,
+    live: tuple[int, int] | None,
+    expected: str | None,
+    expected_generation: int | None,
+) -> SharedSnapshotMetadata:
     if live is None:
         actual = shared_materials_hash([])
+        metadata = SharedSnapshotMetadata()
     else:
-        _files, actual = shared_materials_snapshot_unlocked(shared_dir)
+        _files, actual, metadata = shared_materials_snapshot_unlocked(shared_dir)
         require_dir_identity_at(parent_fd, "_shared", live)
-    if actual != expected:
+    if expected is not None and actual != expected:
         raise ConflictError("Shared materials changed; reload and retry")
+    if expected_generation is not None and metadata.generation != expected_generation:
+        raise ConflictError("Shared materials generation changed; reload and retry")
+    return metadata
 
 
 def shared_materials_snapshot(
     workspace_id: str, *, base_dir: Path | None = None
-) -> tuple[list[dict[str, Any]], str]:
+) -> tuple[list[dict[str, Any]], str, SharedSnapshotMetadata]:
     base = base_dir
     workspace_dir = workspace_skill_dir(workspace_id, base_dir=base)
     shared_dir = workspace_dir / "_shared"
