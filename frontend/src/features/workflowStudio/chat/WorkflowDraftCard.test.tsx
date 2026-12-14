@@ -118,15 +118,17 @@ describe('WorkflowDraftCard 发布入口（#667 B1）', () => {
     expect(studio.requestPublish).toHaveBeenCalledTimes(1)
   })
 
-  it('pending Agent 发布从对话卡进入审阅，不另走人工发布', () => {
+  it('无结构变更的 pending Agent 发布绕过人工 canPublish，不另走人工发布', () => {
     useAgentPublishNoticeStore.setState({
       pendingRequestId: 'req-1',
       reviewRequestId: null,
     })
-    const studio = makeStudio()
+    const studio = makeStudio({ canPublish: false })
     renderCard(studio)
 
-    fireEvent.click(screen.getByRole('button', { name: '发布 Agent 建议' }))
+    const review = screen.getByRole('button', { name: '发布 Agent 建议' })
+    expect(review).toBeEnabled()
+    fireEvent.click(review)
 
     expect(useAgentPublishNoticeStore.getState().reviewRequestId).toBe('req-1')
     expect(studio.requestPublish).not.toHaveBeenCalled()

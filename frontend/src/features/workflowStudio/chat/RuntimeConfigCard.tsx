@@ -4,6 +4,7 @@ import HistoryOutlinedIcon from '@mui/icons-material/HistoryOutlined'
 import TuneOutlinedIcon from '@mui/icons-material/TuneOutlined'
 import { WorkflowStudioErrorDetails } from '../shared/WorkflowStudioErrorDetails'
 import { WorkflowRuntimeVersionsDialog } from '../inspector/WorkflowRuntimeVersionsDialog'
+import { useAgentPublishNoticeStore } from '../shared/agentPublishNoticeStore'
 import { useStudioStateOptional } from '../shared/studioStateContext'
 import {
   computeDraftChannels,
@@ -16,6 +17,7 @@ import { RuntimeConfigApplyControl } from './RuntimeConfigApplyControl'
 import type { MergedWorkflowDraft } from './studioChatDraftEvents'
 import { StudioDraftCardHeader } from './StudioDraftCardHeader'
 import { WorkflowDraftCard } from './WorkflowDraftCard'
+import { WorkflowDraftPublishButton } from './WorkflowDraftPublishButton'
 import styles from './StudioChatPanel.module.css'
 import splitStyles from './draftChannelSplit.module.css'
 
@@ -52,7 +54,8 @@ function formatSavedAt(ms: number): string {
 /**
  * M65 拆卡（用户确认原型）：「运行配置变更」卡——agent 建议的 runtime 键
  * diff（相对最新生效基线）+「应用并生效」（即改即存、追加配置版本、不进
- * revision）+「版本历史」入口。与「Workflow 草稿」卡操作对象不相交，固定
+ * revision）+「版本历史」入口；无结构卡时，pending Agent 发布请求也在此
+ * 进入共享审阅 Dialog。与「Workflow 草稿」卡操作对象不相交，固定
  * 呈现在前。应用成功后转入「已生效 · vN」落定态（用户拍板：卡片不消失，
  * 建议原文灰色备查）；无 studio 上下文、解析失败、无 runtime 差异且未落定
  * 时不渲染（由 Workflow 草稿卡回落经典形态）。
@@ -63,6 +66,9 @@ export function RuntimeConfigCard(props: {
   sessionId: string
 }) {
   const studio = useStudioStateOptional()
+  const publishRequestPending = useAgentPublishNoticeStore(
+    (state) => state.pendingRequestId !== null
+  )
   const [historyOpen, setHistoryOpen] = useState(false)
   const cardKey = runtimeCardSettlementKey(props.workspaceId, props.draft)
   const settlement = useRuntimeCardSettlement(cardKey)
@@ -163,6 +169,9 @@ export function RuntimeConfigCard(props: {
               props.draft.yaml,
             ])}
           />
+        )}
+        {publishRequestPending && channels.structuralCount === 0 && (
+          <WorkflowDraftPublishButton />
         )}
         {historyButton}
       </div>
