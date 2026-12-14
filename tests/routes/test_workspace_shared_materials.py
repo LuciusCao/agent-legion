@@ -17,6 +17,9 @@ from pathlib import Path
 
 import pytest
 
+from server.app.services.skill_shared_generation import SHARED_SNAPSHOT_METADATA
+from server.app.services.skill_shared_swap import write_shared_materials
+
 _WS = "shared-view-ws"
 _BASE = f"/api/workspaces/{_WS}/skills-shared"
 
@@ -397,3 +400,22 @@ def test_workspace_dir_symlink_is_not_a_trusted_root(client, shared_home, tmp_pa
 
     assert client.get(_BASE).json() == {"workspace_id": _WS, "map": None, "files": []}
     assert client.get(f"{_BASE}/file", params={"path": "references/secret.md"}).status_code == 404
+
+
+def test_internal_snapshot_metadata_is_not_in_user_file_surfaces(client, shared_home) -> None:
+    _create_workspace(client)
+    shared = shared_home / "_shared"
+    files = [
+        ("map.json", json.dumps({"version": 1, "materials": []})),
+        ("references/style.md", "visible\n"),
+    ]
+    write_shared_materials(shared, files, shared.parent.parent)
+
+    listing = client.get(_BASE)
+    assert listing.status_code == 200, listing.text
+    paths = {item["path"] for item in listing.json()["files"]}
+    metadata = client.get(f"{_BASE}/file", params={"path": SHARED_SNAPSHOT_METADATA})
+    assert {"listed": SHARED_SNAPSHOT_METADATA in paths, "status": metadata.status_code} == {
+        "listed": False,
+        "status": 404,
+    }

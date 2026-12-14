@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from server.app.fs_dir_identity import require_dir_identity_at
+from server.app.fs_dir_identity import open_dir_identity_at, require_dir_identity_at
 from server.app.services.job_errors import ConflictError
 from server.app.services.skill_edit_snapshot import shared_edit_snapshot
 from server.app.services.skill_shared_generation import (
@@ -24,7 +24,7 @@ def shared_materials_hash(files: list[tuple[str, str]]) -> str:
 
 
 def shared_materials_snapshot_unlocked(
-    shared_dir: Path,
+    shared_dir: Path, *, root_fd: int | None = None
 ) -> tuple[list[dict[str, Any]], str, SharedSnapshotMetadata]:
     files = (
         sorted(shared_edit_snapshot(shared_dir), key=lambda item: item["path"])
@@ -32,7 +32,7 @@ def shared_materials_snapshot_unlocked(
         else []
     )
     digest = shared_materials_hash([(item["path"], item["content"]) for item in files])
-    return files, digest, read_shared_snapshot_metadata(shared_dir)
+    return files, digest, read_shared_snapshot_metadata(shared_dir, root_fd=root_fd)
 
 
 def require_shared_materials_base(
@@ -46,7 +46,10 @@ def require_shared_materials_base(
         actual = shared_materials_hash([])
         metadata = SharedSnapshotMetadata()
     else:
-        _files, actual, metadata = shared_materials_snapshot_unlocked(shared_dir)
+        with open_dir_identity_at(parent_fd, "_shared", live) as root_fd:
+            _files, actual, metadata = shared_materials_snapshot_unlocked(
+                shared_dir, root_fd=root_fd
+            )
         require_dir_identity_at(parent_fd, "_shared", live)
     if expected is not None and actual != expected:
         raise ConflictError("Shared materials changed; reload and retry")

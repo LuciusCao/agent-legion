@@ -46,6 +46,7 @@ from server.app.services.skill_repo import (
     run_git,
 )
 from server.app.services.skill_repo_edit import SkillEditValidationError
+from server.app.services.skill_shared_generation import SHARED_SNAPSHOT_METADATA
 from server.app.services.skill_shared_store import (
     MAP_PATH,
     SHARED_DIR_NAME,
@@ -104,15 +105,15 @@ def is_shared_file_path(path: str) -> bool:
 
 
 def _list_file_entries(shared_dir: Path) -> tuple[SharedFileEntry, ...]:
-    """All readable files under ``_shared`` except ``map.json`` itself
-    (the map is already visualized by the drift badges). Root files and
+    """All readable files under ``_shared`` except ``map.json`` itself and
+    the reserved internal snapshot marker. Root files and
     files outside references//scripts/ included — the UI groups them into
     an 「其他」 section. Same readability rules as the two-dir walk."""
     entries: list[SharedFileEntry] = []
     for path in sorted(shared_dir.rglob("*")):
         relative = path.relative_to(shared_dir).as_posix()
         if (
-            relative == MAP_PATH
+            relative in (MAP_PATH, SHARED_SNAPSHOT_METADATA)
             or not is_shared_file_path(relative)
             or not path.is_file()
             or path.is_symlink()
@@ -194,9 +195,9 @@ def read_shared_file_content(
 ) -> tuple[str, int, bool]:
     """One shared file's text for the on-demand viewer.
 
-    Path shape is validated against the shared-file rule first (422 for
-    escapes/``.git`` components); a missing, non-text or symlinked target
-    is a 404 — it is not part of the readable surface the listing
+    The reserved snapshot marker is always a 404. Path shape is validated
+    against the shared-file rule first (422 for escapes/``.git`` components);
+    a missing, non-text or symlinked target is a 404 — it is not part of the readable surface the listing
     advertises. The target is then RESOLVED and required to stay inside
     the resolved ``_shared`` dir: a symlinked intermediate directory
     (``_shared/docs -> /srv/private``) passes the lexical check and
@@ -204,6 +205,8 @@ def read_shared_file_content(
     the containment check such a link would read supported-extension files
     anywhere on the host (codex review P1).
     """
+    if path == SHARED_SNAPSHOT_METADATA:
+        raise NotFoundError("Shared material not found")
     if not is_shared_file_path(path) or PurePosixPath(path).suffix.lower() not in TEXT_EXTENSIONS:
         raise SkillEditValidationError(
             "Invalid shared material path",

@@ -20,7 +20,9 @@ import pytest
 
 from server.app import fs_dir_moves, fs_safety
 from server.app.services import skill_shared_swap, skill_shared_swap_cleanup
+from server.app.services.skill_repo_edit import SkillEditValidationError
 from server.app.services.skill_shared_generation import SHARED_SNAPSHOT_METADATA
+from server.app.services.skill_shared_snapshot import shared_materials_snapshot_unlocked
 from server.app.services.skill_shared_store import SharedMaterialWriteError
 from server.app.services.skill_shared_swap import write_shared_materials
 
@@ -416,3 +418,42 @@ def test_staging_subdir_swapped_for_symlink_fails_closed(
     else:
         assert _snapshot(layout["shared"]) == original  # live dir untouched
     _no_leftovers(layout["ws"])
+
+
+def test_symlinked_workspace_anchor_supports_repeated_versioned_writes(
+    layout: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = tmp_path / "real-ws"
+    real.mkdir()
+    _tree(real / "_shared", "live")
+    link = tmp_path / "linked-ws"
+    link.symlink_to(real, target_is_directory=True)
+    from server.app.services import skill_shared_snapshot as snapshot_module
+
+    real_snapshot = snapshot_module.shared_materials_snapshot_unlocked
+    pinned_reads = 0
+
+    def checked_snapshot(shared_dir: Path, *, root_fd: int | None = None):
+        nonlocal pinned_reads
+        assert root_fd is not None
+        assert os.fstat(root_fd).st_ino == shared_dir.stat().st_ino
+        pinned_reads += 1
+        return real_snapshot(shared_dir, root_fd=root_fd)
+
+    monkeypatch.setattr(snapshot_module, "shared_materials_snapshot_unlocked", checked_snapshot)
+    write_shared_materials(link / "_shared", _PAYLOAD, tmp_path)
+    write_shared_materials(
+        link / "_shared",
+        [("map.json", _MAP), ("scripts/common.py", "X = 3\n")],
+        tmp_path,
+    )
+    assert pinned_reads == 2
+    assert (real / "_shared" / "scripts" / "common.py").read_text() == "X = 3\n"
+
+
+def test_dangling_metadata_symlink_fails_closed(layout: dict[str, Path]) -> None:
+    shared = _tree(layout["shared"], "live")
+    (shared / SHARED_SNAPSHOT_METADATA).symlink_to(layout["moved"])
+    with pytest.raises(SkillEditValidationError):
+        shared_materials_snapshot_unlocked(shared)
+    assert not os.path.lexists(layout["moved"])

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from server.app.fs_dir_moves import require_no_symlink_entries
-from server.app.fs_safety import open_dir_nofollow, open_regular_at, write_text_at
+from server.app.fs_safety import DIRECTORY_FLAGS, open_regular_at, write_text_at
 from server.app.services.skill_repo_edit import SkillEditValidationError
 
 SHARED_SNAPSHOT_METADATA = "_agent-legion-snapshot.json"
@@ -28,16 +28,23 @@ def _invalid_metadata() -> SkillEditValidationError:
     )
 
 
-def read_shared_snapshot_metadata(shared_dir: Path) -> SharedSnapshotMetadata:
+def read_shared_snapshot_metadata(
+    shared_dir: Path, *, root_fd: int | None = None
+) -> SharedSnapshotMetadata:
     path = shared_dir / SHARED_SNAPSHOT_METADATA
-    if not path.exists():
-        return SharedSnapshotMetadata()
     try:
-        with (
-            open_dir_nofollow(shared_dir) as root,
-            os.fdopen(open_regular_at(root, SHARED_SNAPSHOT_METADATA), "rb") as handle,
-        ):
-            raw = handle.read(_METADATA_LIMIT + 1)
+        os.lstat(path)
+    except FileNotFoundError:
+        return SharedSnapshotMetadata()
+    except OSError as exc:
+        raise _invalid_metadata() from exc
+    try:
+        directory = os.dup(root_fd) if root_fd is not None else os.open(shared_dir, DIRECTORY_FLAGS)
+        try:
+            with os.fdopen(open_regular_at(directory, SHARED_SNAPSHOT_METADATA), "rb") as handle:
+                raw = handle.read(_METADATA_LIMIT + 1)
+        finally:
+            os.close(directory)
         if len(raw) > _METADATA_LIMIT:
             raise ValueError("metadata is oversized")
         document = json.loads(raw)

@@ -1,8 +1,10 @@
 """Real PostgreSQL CAS races for action-bound node-code drafts (#1636)."""
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from psycopg import IntegrityError
 
 from server.app.services.job_errors import ConflictError
 from server.app.services.node_code_action_save import StudioAgentNodeCodeVersions
@@ -98,3 +100,54 @@ def test_action_acceptance_failure_rolls_back_the_entity_in_one_transaction(
 
     assert service.list_versions(workspace_id, workspace_id, "node") == []
     assert job_db.get_studio_agent_node_code_acceptance("request-1") is None
+
+
+@pytest.mark.fresh_schema
+def test_action_acceptance_primary_key_foreign_keys_and_workspace_cascade(job_db) -> None:
+    workspace_id = str(job_db.create_workspace("code-acceptance-constraints")["id"])
+    request, created = job_db.create_studio_agent_action_request(
+        target_workspace_id=workspace_id,
+        kind="node_code_draft_save",
+        requested_by="user-1",
+        idempotency_key="acceptance-constraints",
+        payload_json=json.dumps({"kind": "node_code_draft_save"}),
+        payload_hash="a" * 64,
+        ttl_seconds=3600,
+    )
+    assert created
+    service = StudioAgentNodeCodeVersions(job_db)
+    saved = service.save_action_draft(
+        workspace_id,
+        "node",
+        FIRST,
+        "user:owner:studio-agent-action:request",
+        None,
+        None,
+        request["id"],
+    )
+    acceptance = job_db.get_studio_agent_node_code_acceptance(request["id"])
+    assert acceptance is not None
+    assert acceptance["entity_id"] == saved["id"]
+    assert json.loads(acceptance["result_json"]) == {
+        "node_code_hash": saved["code_hash"],
+        "node_code_version": saved["version"],
+    }
+
+    with pytest.raises(IntegrityError), job_db.write() as conn:
+        job_db.record_studio_agent_node_code_acceptance_tx(
+            conn,
+            request["id"],
+            saved["id"],
+            {"node_code_version": saved["version"], "node_code_hash": saved["code_hash"]},
+        )
+    with pytest.raises(IntegrityError), job_db.write() as conn:
+        job_db.record_studio_agent_node_code_acceptance_tx(
+            conn,
+            "missing-request",
+            saved["id"],
+            {"node_code_version": 1, "node_code_hash": saved["code_hash"]},
+        )
+
+    job_db.delete_workspace(workspace_id)
+    assert job_db.get_workspace(workspace_id) is None
+    assert job_db.get_studio_agent_node_code_acceptance(request["id"]) is None
