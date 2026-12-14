@@ -1,10 +1,5 @@
-import {
-  Button,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-} from '@mui/material'
+import { DialogContentText } from '@mui/material'
+import { ConfirmDialog } from '../../../components/ConfirmDialog'
 import { WorkflowPublishReviewDialogAdvisories } from './WorkflowPublishReviewDialogAdvisories'
 import { WorkflowPublishReviewDialogChanges } from './WorkflowPublishReviewDialogChanges'
 import { canConfirmPublish } from './WorkflowPublishReviewDialog.helpers'
@@ -16,7 +11,6 @@ export function WorkflowPublishReviewDialog({
   activeRevision,
   nextVersion,
   createsRevision = true,
-  definitionHash,
   summary,
   onConfirm,
   onCancel,
@@ -43,44 +37,39 @@ export function WorkflowPublishReviewDialog({
       !canConfirmPublish(summary, runtimeChangedKeys)) ||
     resolving ||
     contentStale
-  const requestClose = () => (resolving ? undefined : onCancel())
-
   return (
-    <Dialog open={open} onClose={requestClose} maxWidth="sm" fullWidth>
-      <DialogTitle>
-        {createsRevision ? '发布 workflow revision' : '保存节点运行配置'}
-      </DialogTitle>
-      <DialogContent>
-        <WorkflowPublishReviewDialogMeta
-          activeRevision={activeRevision}
-          nextVersion={nextVersion}
-          createsRevision={createsRevision}
-          definitionHash={definitionHash}
-        />
-        <WorkflowPublishReviewDialogChanges
-          summary={summary}
-          createsRevision={createsRevision}
-          runtimeChangedKeys={runtimeChangedKeys}
-          runtimeSavedKeys={runtimeSavedKeys}
-        />
-        <WorkflowPublishReviewDialogAdvisories
-          advisories={advisories}
-          contentStale={contentStale}
-        />
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={requestClose} variant="outlined" disabled={resolving}>
-          返回编辑
-        </Button>
-        <Button
-          onClick={onConfirm}
-          variant="contained"
-          color="primary"
-          disabled={confirmDisabled}
-        >
-          {createsRevision ? '确认发布' : '确认保存'}
-        </Button>
-      </DialogActions>
-    </Dialog>
+    <ConfirmDialog
+      open={open}
+      title={createsRevision ? '发布 Workflow 新版本' : '保存节点运行配置'}
+      confirmLabel={createsRevision ? '发布新版本' : '保存并生效'}
+      busyLabel={createsRevision ? '发布中…' : '保存中…'}
+      confirmColor="primary"
+      busy={resolving}
+      confirmDisabled={confirmDisabled}
+      cancelLabel="返回编辑"
+      onClose={onCancel}
+      onConfirm={onConfirm}
+    >
+      <DialogContentText>
+        {createsRevision
+          ? '将发布当前已核对的 Workflow 变更。之后的新任务使用新版本；正在运行的任务保持原快照，未发布的节点代码草稿不会一并发布。'
+          : '保存后，之后的新执行立即使用这份运行配置并留下配置记录；不会创建 Workflow 新版本。'}
+      </DialogContentText>
+      <WorkflowPublishReviewDialogMeta
+        activeRevision={activeRevision}
+        nextVersion={nextVersion}
+        createsRevision={createsRevision}
+      />
+      <WorkflowPublishReviewDialogChanges
+        summary={summary}
+        createsRevision={createsRevision}
+        runtimeChangedKeys={runtimeChangedKeys}
+        runtimeSavedKeys={runtimeSavedKeys}
+      />
+      <WorkflowPublishReviewDialogAdvisories
+        advisories={advisories}
+        contentStale={contentStale}
+      />
+    </ConfirmDialog>
   )
 }

@@ -9,25 +9,13 @@ import {
   type StudioActionRequest,
   type StudioActionRequestResponse,
 } from '../../../api/studioAgentWorkspace'
-import { toErrorMessage } from '../../../lib/queryError'
 import type { StudioWorkspaceAccess } from './studioWorkspaceAccess'
 import {
   ConfirmationIdentity,
   ConfirmationIdentityUnavailableError,
 } from './studioAgentConfirmationIdentity'
-
-export function failureMessage(error: unknown): string {
-  if (error instanceof ConfirmationIdentityUnavailableError) {
-    return '当前浏览器无法安全分配跨标签页确认身份；未执行确认。'
-  }
-  const status = (error as { status?: unknown })?.status
-  if (status === 403)
-    return '确认被拒绝：当前 effective_role 不足以执行；未沿用请求时权限。'
-  if (status === 404) return '目标已撤权或不存在（404）；未执行任何业务写入。'
-  if (status === 409)
-    return '请求版本、hash 或业务状态已变化；请重新读取后再确认。'
-  return toErrorMessage(error)
-}
+import { useStudioConfirmationOwner } from './useStudioConfirmationOwner'
+import { failureMessage } from './studioActionConfirmationErrors'
 
 export function useStudioActionConfirmation({
   request,
@@ -54,10 +42,15 @@ export function useStudioActionConfirmation({
   const [preparing, setPreparing] = useState(false)
   const [confirmationKey, setConfirmationKey] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [idempotentReplay, setIdempotentReplay] = useState(false)
   const inFlight = useRef(false)
   const confirmationIdentity = useRef(new ConfirmationIdentity())
   const confirmTriggerRef = useRef<HTMLButtonElement>(null)
+  const { isCurrent, releaseActiveConfirmation } = useStudioConfirmationOwner({
+    requestId: request.id,
+    access,
+    confirmTriggerRef,
+    inFlight,
+  })
   const busy = confirming || preparing
 
   function restoreTriggerFocus() {
@@ -67,10 +60,11 @@ export function useStudioActionConfirmation({
   function closeDialog() {
     if (inFlight.current) return
     setDialogOpen(false)
-    access.setActiveConfirmationId(null)
+    releaseActiveConfirmation()
   }
 
   async function openDialog() {
+    if (!isCurrent()) return
     if (
       !canConfirm ||
       !canRequest ||
@@ -82,14 +76,16 @@ export function useStudioActionConfirmation({
     }
     setPreparing(true)
     setError(null)
+    const requestId = request.id
     try {
       const key = await confirmationIdentity.current.forRequest(
-        request.id,
+        requestId,
         request.confirmation_key,
         request.status
       )
+      if (!isCurrent()) return
       setConfirmationKey(key)
-      access.setActiveConfirmationId(request.id)
+      access.setActiveConfirmationId(requestId)
       setDialogOpen(true)
     } catch (cause) {
       setError(failureMessage(cause))
@@ -99,7 +95,16 @@ export function useStudioActionConfirmation({
   }
 
   async function confirm() {
-    if (inFlight.current || !dialogOpen || !hasAuthoritativeSnapshot) return
+    if (
+      inFlight.current ||
+      !dialogOpen ||
+      !hasAuthoritativeSnapshot ||
+      !canConfirm ||
+      !canRequest ||
+      !isCurrent() ||
+      (request.action.kind === 'run_expansion_resume' && !previewValid)
+    )
+      return
     if (!confirmationKey) {
       setError(failureMessage(new ConfirmationIdentityUnavailableError()))
       return
@@ -107,20 +112,18 @@ export function useStudioActionConfirmation({
     inFlight.current = true
     setConfirming(true)
     setError(null)
-    const replay = request.status === 'confirmed'
     try {
       const response = await confirmStudioActionRequest(
         request,
         confirmationKey
       )
       queryClient.setQueryData(queryKey, response)
-      setIdempotentReplay(replay)
       setDialogOpen(false)
-      access.setActiveConfirmationId(null)
+      releaseActiveConfirmation()
     } catch (cause) {
       setError(failureMessage(cause))
       setDialogOpen(false)
-      access.setActiveConfirmationId(null)
+      releaseActiveConfirmation()
       await query.refetch()
     } finally {
       inFlight.current = false
@@ -136,7 +139,6 @@ export function useStudioActionConfirmation({
     confirmTriggerRef,
     dialogOpen,
     error,
-    idempotentReplay,
     openDialog,
     restoreTriggerFocus,
     setError,

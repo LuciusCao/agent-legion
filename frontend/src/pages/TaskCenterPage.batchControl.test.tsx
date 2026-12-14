@@ -225,9 +225,11 @@ describe('TaskCenterPage job batch controls（#1397）', () => {
     const endedCard = screen.getByTestId('task-card-op-rerun-1')
     expect(endedCard).toHaveTextContent('取消前已处理 8,400 / 20,000')
     expect(within(endedCard).queryByRole('button', { name: '继续' })).toBeNull()
-    expect(
-      within(endedCard).getByRole('button', { name: '逐条结果' })
-    ).toBeInTheDocument()
+    await waitFor(() =>
+      expect(
+        within(endedCard).getByRole('button', { name: '逐条结果' })
+      ).toBeInTheDocument()
+    )
     expect(
       within(endedCard).getByRole('button', { name: '归档' })
     ).toBeInTheDocument()
@@ -259,7 +261,7 @@ describe('TaskCenterPage job batch controls（#1397）', () => {
     await waitFor(() =>
       expect(activeRequestCount()).toBeGreaterThan(requestsBefore)
     )
-    expect(screen.queryByRole('dialog')).toBeNull()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     consoleError.mockRestore()
   })
 

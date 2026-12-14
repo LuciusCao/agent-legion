@@ -44,29 +44,45 @@ export function actionRequestFromToolCall(
 export function actionKindLabel(request: StudioActionRequest): string {
   switch (request.action.kind) {
     case 'package_share_create':
-      return '跨 Workspace 分享请求'
+      return '分享发布包'
     case 'run_create':
-      return '第 1 次确认 · 创建运行计划'
+      return '创建运行计划'
     case 'run_expansion_resume':
-      return '第 2 次确认 · 按预览继续运行'
+      return '按预览继续运行'
     case 'release_manifest_update':
-      return '发布清单更新请求'
+      return '保存发布清单'
     case 'release_package_create':
-      return '不可变发布包创建请求'
+      return '创建发布包'
   }
 }
 
 export function actionStatusLabel(request: StudioActionRequest): string {
-  if (request.status === 'pending') return 'awaiting_confirmation'
-  if (request.status === 'confirming') return 'confirming'
+  if (request.status === 'pending') return '待确认'
+  if (request.status === 'confirming') return '正在执行'
   if (request.status === 'confirmed') {
-    return (
-      request.result?.batch_status ??
-      request.result?.share_status ??
-      'completed'
-    )
+    if (request.result?.batch_status === 'awaiting_confirmation')
+      return '待确认下一步'
+    if (request.result?.batch_status === 'planning') return '准备中'
+    if (request.result?.share_status === 'copying') return '正在接收'
+    return '已完成'
   }
-  return request.status
+  return request.status === 'cancelled' ? '已取消' : '已过期'
+}
+
+export function actionConfirmationLabel(request: StudioActionRequest): string {
+  if (request.status === 'confirming') return '继续执行'
+  switch (request.action.kind) {
+    case 'package_share_create':
+      return '分享发布包'
+    case 'run_create':
+      return '确认并生成计划'
+    case 'run_expansion_resume':
+      return '确认并继续运行'
+    case 'release_manifest_update':
+      return '保存清单'
+    case 'release_package_create':
+      return '创建发布包'
+  }
 }
 
 export function requestPreview(request: StudioActionRequest): {

@@ -25,18 +25,6 @@
   font-weight: 500;
 }
 
-.hash {
-  padding: 6px 10px;
-  border-bottom: 1px solid #f0f0f0;
-  color: #616161;
-  font-size: 10px;
-  overflow-wrap: anywhere;
-}
-
-.hash code {
-  font-size: 10px;
-}
-
 .heading span,
 .pagination span {
   color: #74777f;
@@ -143,6 +131,6 @@
   }
 
   .pagination button {
-    min-height: 36px;
+    min-height: 44px;
   }
 }

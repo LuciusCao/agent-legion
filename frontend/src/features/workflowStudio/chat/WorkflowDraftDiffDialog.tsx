@@ -58,8 +58,8 @@ function WorkflowDraftDiffDialog(props: {
 }) {
   const studio = useStudioStateOptional()
   const summary = props.compare ? buildChangeSummary(props.compare) : null
-  // diff 里的变更节点只有已应用进当前编辑器画布时才可选中定位：草稿未
-  // 「应用到编辑器」时（尤其新增节点）不在 studio.nodes 中，选中会被
+  // diff 里的变更节点只有已保存进当前编辑器画布时才可选中定位：草稿未
+  // 保存到当前编辑器时（尤其新增节点）不在 studio.nodes 中，选中会被
   // useStudioNodeSelection 立即清掉，变成无提示空操作——这些节点不可点，
   // 并在 dialog 里给一句提示。
   const canvasNodeKeys = new Set((studio?.nodes ?? []).map((node) => node.key))

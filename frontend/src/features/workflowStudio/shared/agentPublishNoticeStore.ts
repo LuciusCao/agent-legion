@@ -19,6 +19,7 @@ interface AgentPublishNoticeState {
    * 由 AgentPublishRequestDialog 的观测 effect 写入——让 Workflow 草稿卡
    * （无 QueryClient 的直渲染场景）也能读到「发布请求挂起」并展示引导条。 */
   pendingRequestId: string | null
+  reviewRequestId: string | null
   /** 本 app 内任一 hook 实例最近一次主动 resolve（confirm/cancel）掉的
    * 请求 id（#429 二轮复审）：观测 pending→null 跳变时，跳变的请求若
    * 命中它，说明正确回执已由操作实例着陆——旁观实例不得再覆盖。per-
@@ -42,6 +43,8 @@ interface AgentPublishNoticeState {
   markResolved: (requestId: string) => void
   /** AgentPublishRequestDialog 同步挂起请求 id（无挂起时置 null）。 */
   setPendingRequestId: (requestId: string | null) => void
+  openReview: (requestId: string) => void
+  closeReview: () => void
 }
 
 let nextNoticeId = 1
@@ -50,12 +53,23 @@ export const useAgentPublishNoticeStore = create<AgentPublishNoticeState>(
   (set) => ({
     resolvedNotice: null,
     pendingRequestId: null,
+    reviewRequestId: null,
     lastResolvedRequestId: null,
     landNotice: (message) =>
       set({ resolvedNotice: { id: nextNoticeId++, message } }),
     clearNotice: () => set({ resolvedNotice: null }),
     markResolved: (requestId) => set({ lastResolvedRequestId: requestId }),
-    setPendingRequestId: (requestId) => set({ pendingRequestId: requestId }),
+    setPendingRequestId: (requestId) =>
+      set((state) => ({
+        pendingRequestId: requestId,
+        reviewRequestId:
+          requestId === state.pendingRequestId ||
+          requestId === state.reviewRequestId
+            ? state.reviewRequestId
+            : null,
+      })),
+    openReview: (requestId) => set({ reviewRequestId: requestId }),
+    closeReview: () => set({ reviewRequestId: null }),
   })
 )
 

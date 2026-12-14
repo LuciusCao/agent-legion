@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { StudioCanvasIslands } from './StudioCanvasIslands'
 import { makeStudioView, withStudioProviders } from './testStudioProviders'
@@ -126,20 +132,25 @@ describe('StudioCanvasIslands（#799 双浮岛 + #804 定案重组）', () => {
     expect(island.querySelector('[class*="divider"]')).not.toBeNull()
   })
 
-  it('#770：宽屏 dirty 时重置出口在版本菜单（带确认），确认后才重置', () => {
+  it('#770：宽屏 dirty 时重置出口在版本菜单（带确认），确认后才重置', async () => {
     const resetDefinition = vi.fn()
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
-    try {
-      renderIslands({ dirty: true, resetDefinition, revisions: [REVISION] })
-      fireEvent.click(screen.getByRole('button', { name: /版本 v- ·/ }))
-      fireEvent.click(
-        screen.getByRole('menuitem', { name: '重置为已发布版本' })
-      )
-      expect(confirmSpy).toHaveBeenCalledOnce()
-      expect(resetDefinition).toHaveBeenCalledOnce()
-    } finally {
-      confirmSpy.mockRestore()
-    }
+    renderIslands({ dirty: true, resetDefinition, revisions: [REVISION] })
+    fireEvent.click(screen.getByRole('button', { name: /版本 v- ·/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '重置为已发布版本' }))
+    const dialog = screen.getByRole('dialog', { name: '重置未发布草稿' })
+    expect(resetDefinition).not.toHaveBeenCalled()
+    fireEvent.click(
+      within(dialog).getByRole('checkbox', {
+        name: '我确认丢弃当前未发布修改，并恢复已发布内容。',
+      })
+    )
+    fireEvent.click(within(dialog).getByRole('button', { name: '重置草稿' }))
+    await waitFor(() => expect(resetDefinition).toHaveBeenCalledOnce())
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: '重置未发布草稿' })
+      ).toBeNull()
+    )
   })
 
   it('干净态：版本菜单不出重置项', () => {
@@ -282,7 +293,7 @@ describe('StudioCanvasIslands（#799 双浮岛 + #804 定案重组）', () => {
     }
   })
 
-  it('轮 4 P2-D：窄屏 dirty 时重置出口收进版本选择器菜单（带确认）', () => {
+  it('轮 4 P2-D：窄屏 dirty 时重置出口收进版本选择器菜单（带确认）', async () => {
     const resetDefinition = vi.fn()
     const revision = {
       id: 'rev-1',
@@ -294,19 +305,22 @@ describe('StudioCanvasIslands（#799 双浮岛 + #804 定案重组）', () => {
       published_at: '2026-07-02T00:00:00Z',
     }
     narrowState.value = true
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
     try {
       renderIslands({ dirty: true, resetDefinition, revisions: [revision] })
-      // 菜单打开后出现「重置为已发布版本」；取消确认不触发重置。
       fireEvent.click(screen.getByRole('button', { name: /版本 v- ·/ }))
       fireEvent.click(
         screen.getByRole('menuitem', { name: '重置为已发布版本' })
       )
-      expect(confirmSpy).toHaveBeenCalledOnce()
+      const dialog = screen.getByRole('dialog', { name: '重置未发布草稿' })
+      fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', { name: '重置未发布草稿' })
+        ).toBeNull()
+      )
       expect(resetDefinition).not.toHaveBeenCalled()
     } finally {
       narrowState.value = false
-      confirmSpy.mockRestore()
     }
   })
 

@@ -270,8 +270,8 @@ describe('WorkflowStudioLayout', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('asks for confirmation before applying a chat draft over a dirty editor', () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  it('applies a card-confirmed chat draft without a second native confirmation', () => {
+    const confirmSpy = vi.spyOn(window, 'confirm')
     renderLayout({ ...baseProps, dirty: true })
     const panelProps = chatPanelProps.mock.calls[
       chatPanelProps.mock.calls.length - 1
@@ -281,11 +281,7 @@ describe('WorkflowStudioLayout', () => {
 
     act(() => panelProps.onApplyWorkflowDraft('key: demo\nlabel: agent\n'))
 
-    expect(confirmSpy).toHaveBeenCalled()
-    expect(baseProps.setDefinitionYaml).not.toHaveBeenCalled()
-
-    confirmSpy.mockReturnValue(true)
-    act(() => panelProps.onApplyWorkflowDraft('key: demo\nlabel: agent\n'))
+    expect(confirmSpy).not.toHaveBeenCalled()
     expect(baseProps.backToDraft).toHaveBeenCalled()
     expect(baseProps.setDefinitionYaml).toHaveBeenCalledWith(
       'key: demo\nlabel: agent\n'

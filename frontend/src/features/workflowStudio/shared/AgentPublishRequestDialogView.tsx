@@ -3,6 +3,7 @@ import type { ChangeSummaryViewModel } from '../validation/workflowStudioChanges
 import type { WorkflowRevisionSummary } from '../../../types'
 import type { StudioState } from './studioStateContext'
 import type { AgentPublishRequestState } from './useAgentPublishRequest'
+import { useAgentPublishNoticeStore } from './agentPublishNoticeStore'
 
 export function AgentPublishRequestDialogView({
   studio,
@@ -13,8 +14,14 @@ export function AgentPublishRequestDialogView({
   agentRequest: AgentPublishRequestState
   onConfirm: () => Promise<void>
 }) {
+  const reviewRequestId = useAgentPublishNoticeStore(
+    (state) => state.reviewRequestId
+  )
+  const closeReview = useAgentPublishNoticeStore((state) => state.closeReview)
   if (agentRequest.pendingRequest === null) return null
-  const open = !studio.reviewDialogOpen
+  const open =
+    !studio.reviewDialogOpen &&
+    reviewRequestId === agentRequest.pendingRequest.id
   // #429 四轮 P3-2：轮询到 confirming 行（本 app 的 confirm 在途，或另一
   // tab/实例刚点过确认）时，对话框按「发布进行中」呈现——按钮禁用、关闭
   // 渠道静默，而不是让对话框消失。
@@ -29,7 +36,9 @@ export function AgentPublishRequestDialogView({
       advisories={agentRequest.pendingRequest.warnings ?? []}
       allowConfirmWithoutLocalChanges
       onConfirm={onConfirm}
-      onCancel={() => void agentRequest.cancel()}
+      onCancel={() => {
+        void agentRequest.cancel().finally(closeReview)
+      }}
     />
   )
 }

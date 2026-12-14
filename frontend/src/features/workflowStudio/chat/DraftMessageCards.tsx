@@ -14,6 +14,7 @@ export function DraftMessageCards({
   workflowDraft,
   nodeDrafts,
   workspaceId,
+  sessionId,
   onApplyWorkflowDraft,
   onSelectNode,
 }: {
@@ -21,6 +22,7 @@ export function DraftMessageCards({
   workflowDraft: MergedWorkflowDraft | null
   nodeDrafts: MergedNodeCodeDraft[]
   workspaceId: string
+  sessionId: string
   onApplyWorkflowDraft: (yaml: string) => void
   onSelectNode?: (nodeKey: string) => void
 }) {
@@ -37,6 +39,7 @@ export function DraftMessageCards({
         <WorkflowProposalCards
           draft={workflowDraft}
           workspaceId={workspaceId}
+          sessionId={sessionId}
           onApply={onApplyWorkflowDraft}
         />
       )}

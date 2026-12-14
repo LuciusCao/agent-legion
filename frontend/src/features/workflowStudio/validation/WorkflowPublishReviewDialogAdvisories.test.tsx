@@ -83,6 +83,6 @@ describe('WorkflowPublishReviewDialogAdvisories', () => {
       />
     )
     expect(screen.getByTestId('publish-advisories')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '确认保存' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '保存并生效' })).toBeEnabled()
   })
 })

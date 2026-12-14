@@ -8,16 +8,16 @@ import {
 import { useRuntimeCardSettlement } from './runtimeCardSettlement'
 import { useWorkflowDraftDiffDialog } from './WorkflowDraftDiffDialog'
 import { WorkflowStructureCard } from './WorkflowStructureCard'
-import {
-  WorkflowDraftPublishButton,
-  WorkflowDraftStaleHint,
-} from './WorkflowDraftPublishAction'
-import type { WorkflowDraftView } from './studioChatMessages'
+import { WorkflowDraftStaleHint } from './WorkflowDraftPublishAction'
+import { WorkflowDraftPublishButton } from './WorkflowDraftPublishButton'
+import { WorkflowDraftSaveButton } from './WorkflowDraftSaveButton'
+import type { MergedWorkflowDraft } from './studioChatDraftEvents'
 import styles from './StudioChatPanel.module.css'
 
 type WorkflowProps = {
-  draft: WorkflowDraftView
+  draft: MergedWorkflowDraft
   workspaceId: string
+  sessionId: string
   onApply: (yaml: string) => void
 }
 
@@ -47,6 +47,7 @@ export function WorkflowDraftCard(props: WorkflowProps) {
         draft={props.draft}
         workspaceId={props.workspaceId}
         channels={channels}
+        sessionId={props.sessionId}
         onApply={props.onApply}
       />
     )
@@ -74,13 +75,16 @@ export function WorkflowDraftCard(props: WorkflowProps) {
         >
           查看 diff
         </button>
-        <button
-          type="button"
-          className={`${styles.draftButton} ${styles.draftPrimary}`}
-          onClick={() => props.onApply(props.draft.yaml)}
-        >
-          应用到编辑器
-        </button>
+        <WorkflowDraftSaveButton
+          onApply={() => props.onApply(props.draft.yaml)}
+          identity={JSON.stringify([
+            props.sessionId,
+            props.workspaceId,
+            props.draft.anchorToolCallId ?? props.draft.anchorMessageId,
+            props.draft.draftHash,
+            props.draft.yaml,
+          ])}
+        />
         <WorkflowDraftPublishButton />
       </div>
       <WorkflowDraftStaleHint

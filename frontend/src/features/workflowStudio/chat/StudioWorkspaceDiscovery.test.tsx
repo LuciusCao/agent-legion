@@ -44,21 +44,24 @@ describe('StudioWorkspaceDiscovery', () => {
     renderDiscovery()
     const target = (await screen.findByText('区域运营')).closest('article')!
     const library = (await screen.findByText('公共模板库')).closest('article')!
-    expect(within(target).getByText('effective_role=editor')).toBeVisible()
-    expect(within(library).getByText('effective_role=viewer')).toBeVisible()
+    expect(within(target).getByText('可编辑')).toBeVisible()
+    expect(within(library).getByText('仅查看')).toBeVisible()
+    expect(screen.queryByText(/effective_role/)).not.toBeInTheDocument()
     expect(
-      within(library).getByRole('button', { name: 'Share 请求' })
+      within(library).getByRole('button', { name: '让 Agent 分享' })
     ).toBeDisabled()
     expect(
-      within(library).getByRole('button', { name: 'Run 请求' })
+      within(library).getByRole('button', { name: '让 Agent 运行' })
     ).toBeDisabled()
 
-    await user.click(within(target).getByRole('button', { name: 'Share 请求' }))
+    await user.click(
+      within(target).getByRole('button', { name: '让 Agent 分享' })
+    )
     expect(composed).toHaveBeenCalledTimes(1)
-    expect(composed.mock.calls[0][0].detail).toContain('target')
-    expect(composed.mock.calls[0][0].detail).toContain('不要直接分享')
+    expect(composed.mock.calls[0][0].detail).toContain('区域运营')
+    expect(composed.mock.calls[0][0].detail).toContain('先不要执行')
     await user.click(within(target).getByRole('button', { name: '读取' }))
-    expect(await screen.findByText(/Active revision v18/)).toBeVisible()
+    expect(await screen.findByText(/已发布 Workflow v18/)).toBeVisible()
     expect(screen.getByText(/不含授权元数据或下载凭据/)).toBeVisible()
     window.removeEventListener(STUDIO_COMPOSE_EVENT, composed)
   })
@@ -74,7 +77,7 @@ describe('StudioWorkspaceDiscovery', () => {
     const target = (await screen.findByText('区域运营')).closest('article')!
     await user.click(within(target).getByRole('button', { name: '读取' }))
     expect(
-      await screen.findByText('Active revision v18 · target')
+      await screen.findByText('已发布 Workflow v18 · target')
     ).toBeVisible()
   })
 
@@ -108,7 +111,7 @@ describe('StudioWorkspaceDiscovery', () => {
     )
     expect(await screen.findByRole('alert')).toHaveTextContent(/network down/)
     expect(screen.queryByText('区域运营')).not.toBeInTheDocument()
-    expect(screen.queryByText('effective_role=editor')).not.toBeInTheDocument()
+    expect(screen.queryByText(/effective_role/)).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '重新加载' }))
     expect(await screen.findByText('区域运营')).toBeVisible()
@@ -117,7 +120,7 @@ describe('StudioWorkspaceDiscovery', () => {
     )!
     await waitFor(() =>
       expect(
-        within(restoredTarget).getByRole('button', { name: 'Share 请求' })
+        within(restoredTarget).getByRole('button', { name: '让 Agent 分享' })
       ).toBeEnabled()
     )
   })

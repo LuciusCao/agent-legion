@@ -13,14 +13,13 @@ import {
   type StudioActionRequestResponse,
 } from '../../../api/studioAgentWorkspace'
 import {
+  actionConfirmationLabel,
   actionKindLabel,
   actionStatusLabel,
   requestPreview,
 } from './studioAgentActionRequests'
-import {
-  failureMessage,
-  useStudioActionConfirmation,
-} from './useStudioActionConfirmation'
+import { useStudioActionConfirmation } from './useStudioActionConfirmation'
+import { failureMessage } from './studioActionConfirmationErrors'
 import { StudioAgentActionRequestDetails } from './StudioAgentActionRequestDetails'
 import { StudioAgentConfirmationDialog } from './StudioAgentConfirmationDialog'
 import { StudioAgentRunItemsPreview } from './StudioAgentRunItemsPreview'
@@ -64,18 +63,14 @@ export function StudioAgentActionRequestCard({
     hasAuthoritativeSnapshot &&
     !query.isError
   const canConfirm =
-    request.status === 'pending' ||
-    request.status === 'confirming' ||
-    request.status === 'confirmed'
+    request.status === 'pending' || request.status === 'confirming'
   const {
     busy: confirmBusy,
     closeDialog,
     confirm,
-    confirmationKey,
     confirmTriggerRef,
     dialogOpen,
     error,
-    idempotentReplay,
     openDialog,
     restoreTriggerFocus,
     setError,
@@ -142,23 +137,22 @@ export function StudioAgentActionRequestCard({
         <div className={styles.headingMain}>
           <div className={styles.titleLine}>
             <span className={styles.title}>{actionKindLabel(request)}</span>
-            <span className={styles.kind}>{request.action.kind}</span>
             <span className={`${styles.statusBadge} ${styles[tone]}`}>
               {actionStatusLabel(request)}
             </span>
           </div>
           <p className={styles.subtitle}>
             {request.status === 'pending' &&
-              '请求已创建，尚未执行业务写入。只有完整登录会话确认后才继续。'}
+              'Agent 已整理好具体内容。请核对后确认，确认前不会执行。'}
             {request.status === 'confirming' &&
-              '确认在途；重复操作沿用同一确认幂等键，租约过期后可恢复。'}
+              '操作已提交，结果会继续在这里更新；重复打开不会创建第二份效果。'}
             {request.status === 'confirmed' &&
               (request.action.kind === 'run_create'
-                ? `第一次确认已完成，当前状态 ${request.result?.batch_status ?? 'confirmed'}；此步不会直接展开目标 jobs。`
-                : '完整会话确认已完成；重复确认只返回同一结果。')}
-            {request.status === 'cancelled' && '请求已取消，未执行业务写入。'}
+                ? '运行计划已创建，请在下方核对条目并决定是否继续。'
+                : '操作已完成；相关进展会继续在这里和任务中心更新。')}
+            {request.status === 'cancelled' && '操作已取消，没有执行。'}
             {request.status === 'expired' &&
-              '请求已过期，请让 Agent 重新创建。'}
+              '这条建议已过期，请让 Agent 根据最新内容重新提出。'}
           </p>
         </div>
       </div>
@@ -181,14 +175,14 @@ export function StudioAgentActionRequestCard({
         )}
       {!hasAuthoritativeSnapshot && !query.isError && (
         <div className={styles.inlineInfo} role="status">
-          正在核对 full-session request 快照；首次读取成功前不能确认或取消。
+          正在读取最新内容与权限；读取完成前不能确认或取消。
         </div>
       )}
       {!canRequest && !terminal && (
         <div className={styles.inlineWarning} role="note">
-          目标当前角色为{' '}
-          {access.roleFor(request.target_workspace_id) ?? '不可访问'}。 viewer /
-          non-member 不能确认或取消；服务端会重新鉴权。
+          {access.roleFor(request.target_workspace_id) === 'viewer'
+            ? '你在目标 Workspace 中仅可查看，不能执行或取消此操作。'
+            : '当前无法访问目标 Workspace，不能执行或取消此操作。'}
         </div>
       )}
       {shownError && (
@@ -197,16 +191,11 @@ export function StudioAgentActionRequestCard({
           <span>{shownError}</span>
         </div>
       )}
-      {idempotentReplay && (
-        <div className={styles.inlineInfo} role="status">
-          重复确认已幂等返回原 request；没有创建第二条分享、run 或 items。
-        </div>
-      )}
       <div className={styles.actions}>
         <span className={styles.actionNote}>
           {terminal
-            ? '终态请求不能直接重复；请重新发起。'
-            : 'hash、版本、当前权限与 items_total 均由服务端复核。'}
+            ? '如需继续，请让 Agent 根据最新内容重新提出操作建议。'
+            : '确认前会重新核对具体内容与当前权限。'}
         </span>
         <button
           type="button"
@@ -229,7 +218,7 @@ export function StudioAgentActionRequestCard({
             }
             onClick={() => void cancel()}
           >
-            {cancelling ? '取消中…' : '取消请求'}
+            {cancelling ? '取消中…' : '取消操作'}
           </button>
         )}
         {canConfirm && (
@@ -245,14 +234,7 @@ export function StudioAgentActionRequestCard({
             }
             onClick={() => void openDialog()}
           >
-            <LockOutlinedIcon fontSize="inherit" />
-            {request.status === 'confirmed'
-              ? '重复确认（幂等）'
-              : request.status === 'confirming'
-                ? '恢复确认'
-                : request.action.kind === 'run_expansion_resume'
-                  ? '确认并继续运行'
-                  : '完整会话确认'}
+            {actionConfirmationLabel(request)}
           </button>
         )}
       </div>
@@ -261,9 +243,8 @@ export function StudioAgentActionRequestCard({
         homeWorkspaceId={homeWorkspaceId}
         open={dialogOpen}
         busy={confirmBusy}
-        confirmationKey={confirmationKey ?? undefined}
         onClose={closeDialog}
-        onConfirm={() => void confirm()}
+        onConfirm={confirm}
         onRestoreFocus={restoreTriggerFocus}
       />
     </article>

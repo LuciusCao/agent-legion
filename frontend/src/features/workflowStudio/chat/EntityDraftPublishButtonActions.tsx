@@ -3,6 +3,7 @@ import type { components } from '../../../generated/api'
 
 type NodeCodeVersionResponse =
   components['schemas']['WorkflowNodeCodeVersionResponse']
+type NodeCodeResponse = components['schemas']['WorkflowNodeCodeResponse']
 
 export function entityDraftPublishErrorMessage(err: unknown): string {
   const status = (err as { status?: number } | null)?.status
@@ -17,6 +18,17 @@ export function entityDraftPublishErrorMessage(err: unknown): string {
   // 已透出；低概率路径，不为它拆分支。）
   if (status === 404) return '没有待发布的草稿（可能刚已发布过）'
   return err instanceof Error ? err.message : String(err)
+}
+
+export async function fetchEntityDraft({
+  workspaceId,
+  entityId,
+}: {
+  workspaceId: string
+  entityId: string
+}) {
+  const base = `/api/workspaces/${encodeURIComponent(workspaceId)}/nodes/${encodeURIComponent(entityId)}/code`
+  return api<NodeCodeResponse>(base)
 }
 
 export async function publishEntityDraft({
