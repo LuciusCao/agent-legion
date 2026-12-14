@@ -279,6 +279,67 @@ describe('M65 拆卡：运行配置变更卡 / Workflow 草稿卡', () => {
     expect(studio.publishDraft).not.toHaveBeenCalled()
   })
 
+  it('人工发布在途时 pending runtime 不能 open/confirm，释放后可正常确认', async () => {
+    publishRequestMocks.pending.mockResolvedValue(PENDING_REQUEST)
+    publishRequestMocks.confirm.mockResolvedValue({
+      ...PENDING_REQUEST,
+      status: 'confirmed',
+      resolved_at: '2026-09-03T10:02:00Z',
+    })
+    const studio = makeStudio({
+      canPublish: false,
+      createsRevision: false,
+      publishing: true,
+      runtimeChangedKeys: ['nodes.write_script.model'],
+    })
+    const draft = makeDraft(PROPOSAL_RUNTIME_ONLY)
+    const onApply = vi.fn()
+    const tree = (currentStudio: Record<string, unknown>) => (
+      <TestQueryProvider>
+        {withStudioProviders(
+          currentStudio,
+          makeStudioView(),
+          <>
+            <RuntimeConfigCard draft={draft} workspaceId="ws1" sessionId="s1" />
+            <WorkflowDraftCard
+              draft={draft}
+              workspaceId="ws1"
+              sessionId="s1"
+              onApply={onApply}
+            />
+            <AgentPublishRequestDialog />
+          </>
+        )}
+      </TestQueryProvider>
+    )
+    const view = render(tree(studio))
+    const entry = await screen.findByRole('button', {
+      name: '保存 Agent 运行配置',
+    })
+
+    expect(entry).toBeDisabled()
+    fireEvent.click(entry)
+    expect(useAgentPublishNoticeStore.getState().reviewRequestId).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(publishRequestMocks.confirm).not.toHaveBeenCalled()
+
+    view.rerender(tree({ ...studio, publishing: false }))
+    const releasedEntry = screen.getByRole('button', {
+      name: '保存 Agent 运行配置',
+    })
+    expect(releasedEntry).toBeEnabled()
+    fireEvent.click(releasedEntry)
+    await screen.findByRole('dialog', { name: '保存节点运行配置' })
+    fireEvent.click(screen.getByRole('button', { name: '保存并生效' }))
+
+    await waitFor(() =>
+      expect(publishRequestMocks.confirm).toHaveBeenCalledWith('ws1', 'req-1')
+    )
+    expect(publishRequestMocks.confirm).toHaveBeenCalledTimes(1)
+    expect(studio.requestPublish).not.toHaveBeenCalled()
+    expect(studio.publishDraft).not.toHaveBeenCalled()
+  })
+
   it('M49 纯 runtime pending 请求可从运行配置卡取消', async () => {
     publishRequestMocks.cancel.mockResolvedValue({
       ...PENDING_REQUEST,

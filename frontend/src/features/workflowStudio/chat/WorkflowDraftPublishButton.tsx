@@ -10,7 +10,10 @@ export function WorkflowDraftPublishButton() {
   )
   const openReview = useAgentPublishNoticeStore((state) => state.openReview)
   if (!studio) return null
-  const disabledReason = pendingRequestId ? null : publishDisabledReason(studio)
+  const disabledReason =
+    studio.publishing || !pendingRequestId
+      ? publishDisabledReason(studio)
+      : null
   const label = pendingRequestId
     ? studio.createsRevision === false
       ? '保存 Agent 运行配置'
