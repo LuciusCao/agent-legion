@@ -89,9 +89,13 @@ nodes:
           type: string
         connection:
           type: string
+        credential:
+          type: string
+          secret_ref: true
     config:
       kept: visible
       connection: cms-main
+      credential: vault:cms-api-key
       timeout_seconds: 120
       api_key: {{secret_ref: "node:{TARGET}:{NODE}:api_key"}}
     outputs: [knowledge_point.json]
@@ -380,6 +384,7 @@ def test_target_active_workflow_includes_definition_and_masks_private_references
     assert public_node["config"] == {
         "kept": "visible",
         "connection": "cms-main",
+        "credential": {"secret_set": True},
         "timeout_seconds": 120,
         "api_key": {"secret_set": True},
     }
@@ -393,7 +398,7 @@ def test_target_active_workflow_includes_definition_and_masks_private_references
     assert raw_node["config"] == public_node["config"]
     assert raw_node["config_schema"] == public_node["config_schema"]
     assert f"node:{TARGET}:{NODE}:api_key" not in response.text
-    assert "secret_ref" not in response.text
+    assert "vault:cms-api-key" not in response.text
 
 
 def test_explicit_target_read_surface_is_trimmed_and_sanitized(client, job_db, workspaces) -> None:
@@ -511,10 +516,11 @@ def test_mcp_tools_call_the_real_cross_workspace_api(
     active_node = next(node for node in active["workflow"]["nodes"] if node["key"] == NODE)
     assert active_node["config"]["connection"] == "cms-main"
     assert active_node["config"]["timeout_seconds"] == 120
+    assert active_node["config"]["credential"] == {"secret_set": True}
     assert active_node["config"]["api_key"] == {"secret_set": True}
     assert active_node["config_schema"]["properties"]["api_key"]["secret"] is True
     assert f"node:{TARGET}:{NODE}:api_key" not in active_text
-    assert "secret_ref" not in active_text
+    assert "vault:cms-api-key" not in active_text
     detail = call("get_target_job_detail", {"target_workspace_id": TARGET, "job_id": "job-a"})
     assert detail["job"]["id"] == "job-a"
     assert "suggested_actions" not in detail

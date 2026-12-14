@@ -130,16 +130,29 @@ def test_apply_node_secret_fields_rejects_non_string_value() -> None:
 
 def test_mask_node_config_secrets_marks_set_and_unset() -> None:
     overrides = {
-        "fetch": {"api_url": "http://x", "token": {"secret_ref": NAME}},
+        "fetch": {
+            "api_url": "http://x",
+            "token": {"secret_ref": NAME},
+            "credential": "vault:cms-api-key",
+        },
         "other": {"page_size": 5},
     }
-    schemas = {"fetch": SCHEMA}
+    schemas = {
+        "fetch": {
+            "properties": {
+                **SCHEMA["properties"],
+                "credential": {"type": "string", "secret_ref": True},
+            }
+        }
+    }
     masked = mask_node_config_secrets(overrides, schemas)
     assert masked["fetch"] == {
         "api_url": "http://x",
         "token": {"secret_set": True},
         "api_key": {"secret_set": False},
+        "credential": {"secret_set": True},
     }
+    assert secret_config_fields(schemas["fetch"]) == ("token", "api_key")
     # Nodes without a schema pass through untouched.
     assert masked["other"] == {"page_size": 5}
 

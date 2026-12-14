@@ -321,7 +321,7 @@ nodes:
           default: visible
     config:
       api_key: {{secret_ref: "node:{TARGET}:review:api_key"}}
-      credential: {{secret_ref: "node:{TARGET}:review:credential"}}
+      credential: vault:cms-api-key
       legacy_nested: [{{secret_ref: "conn:legacy:token", extra: hidden}}]
       public: visible
     outputs: [review.json]
@@ -358,6 +358,7 @@ nodes:
         assert "legacy-plain-secret" not in response.text
         assert "node:legacy" not in response.text
         assert "conn:legacy" not in response.text
+        assert "vault:cms-api-key" not in response.text
         body = response.json()
         node = next(node for node in body["workflow"]["nodes"] if node["key"] == "review")
         assert node["config"] == {
@@ -376,6 +377,7 @@ nodes:
         assert yaml_node["config_schema"] == node["config_schema"]
         stored = job_db.get_active_workflow_revision(TARGET, TARGET)
         assert "legacy-plain-secret" in str(stored["definition_json"])
+        assert "vault:cms-api-key" in str(stored["definition_json"])
 
 
 def test_mcp_target_skill_calls_real_api_and_rechecks_revocation(
