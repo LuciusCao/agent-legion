@@ -1,11 +1,11 @@
 # Studio 任务式跨 Workspace 创作原型（#1636 / #1639）
 
-状态：**已按维护者最新反馈把保存与发布恢复到正常 Agent 消息流，并保留上一轮全部评审修复，等待原 reviewer `agent-384` 复验；维护者确认前不进入生产实现**。本目录只有离线 HTML、可复现 Playwright 检查、设计/现状说明和最终截图；不修改生产 UI、API、MCP、schema/migration，不开 PR、不 push。
+状态：**已修复原 reviewer 对 `339e52d7150b3ed8d379b37f3764f87519b73476` 的会话守卫与移动顶栏两项 P2，等待原 reviewer `agent-384` 复验；维护者确认前不进入生产实现**。本目录只有离线 HTML、可复现 Playwright 检查、设计/现状说明和最终截图；不修改生产 UI、API、MCP、schema/migration，不开 PR、不 push。
 
 - 跨 Workspace 原 issue：[#1636](https://github.com/LuciusCao/agent-legion/issues/1636) 与 [最新维护者反馈](https://github.com/LuciusCao/agent-legion/issues/1636#issuecomment-7683481620)。
 - 确认交互治理：[#1639](https://github.com/LuciusCao/agent-legion/issues/1639) 与 [最新维护者反馈](https://github.com/LuciusCao/agent-legion/issues/1639#issuecomment-7683481192)。
 - 安全协议现状：[studio-agent-cross-workspace-access.md](../../architecture/studio-agent-cross-workspace-access.md)。
-- 本轮修订基点：`9dc1ab206be60a4f809bd053678ac2b032b83a88`；真实组件盘点基于该 worktree 当前源码，当前分支在其上恢复对话内保存/发布入口。
+- 本轮复验基点：`339e52d7150b3ed8d379b37f3764f87519b73476`；真实组件盘点基于该 worktree 当前源码，当前分支在其上修复全入口会话守卫和移动顶栏。
 
 ## 打开与复现
 
@@ -58,6 +58,7 @@ HTML 内联全部样式、SVG 和脚本，无构建、无外部字体、无网�
 - Tab/Shift+Tab 圈定在 Dialog 内；在途时禁用确认和取消，并阻止 Escape/backdrop 关闭。
 - 三个页签支持左右方向键、Home、End。
 - 390px 下主按钮与 Dialog 操作均为至少 44px 高；回归使用真实点击与 `elementFromPoint` 命中检查，不只修改 viewport 或截图。
+- 移动标题栏使用不可收缩的两行网格，会话/Agent 选择器与 tabs 按正常文档流排列；几何断言要求标题行及两个选择器的底边均不超过 tabs 顶边。admin、member、viewer 都执行真实 tap、焦点、Agent 切换和对应 Dialog 路径，admin/member 还覆盖会话往返。
 - 破坏性重置仍在同一个 Dialog 内勾选明确影响后才可执行，不增加第三层确认。
 
 ### 内容变化、错误与权限
@@ -73,7 +74,9 @@ HTML 内联全部样式、SVG 和脚本，无构建、无外部字体、无网�
 
 默认「＋ 新对话」是真实可用的最小原型路径：点击后进入空白新会话，当前可见消息和 composer 为空，旧移植建议、未确认入口、后台任务和完成结果均不出现在新会话中。新会话可以直接输入并发送新的任务说明。
 
-顶栏「选择会话」可在原会话与新会话之间往返；各自的消息、composer、Agent 选择、当前创作 Workspace、权限异常、后台结果与 runtime generation 分别保存和恢复。新会话切换 Home 不改变原会话 Home，刷新后也保持隔离。回归还会强制启用并触发新会话中隐藏的旧保存按钮，验证 session guard 仍拒绝旧请求且新增效果为 0。
+顶栏「选择会话」可在原会话与新会话之间往返；各自的消息、composer、Agent 选择、当前创作 Workspace、权限异常、后台结果与 runtime generation 分别保存和恢复。新会话切换 Home 不改变原会话 Home，刷新后也保持隔离。
+
+每张消息流动作卡及其按钮都显式绑定所属 session 与具体 suggestion；移植、Workflow、代码、Prompt、清单分别使用自己的内容身份，不共用一个 migration 开关。公共打开、确认和最终执行路径都会重新检查当前会话、卡片可见性/归属及对应业务前置条件。对抗回归强制启用并触发新会话中全部隐藏保存、发布、Prompt、清单按钮，逐一确认任何意外打开的 Dialog，并验证攻击零效果；另覆盖确认前隐藏卡片和 busy 执行中隐藏卡片。返回原会话后，已保存的 Workflow/代码仍可正常独立发布。
 
 ### 当前创作 Workspace 与切换
 
@@ -176,16 +179,16 @@ UI 简化不削弱以下要求。内部标识进入服务端审计/日志或专�
 
 ## 浏览器证据与最终截图
 
-使用项目现有 **Playwright 1.61.1** 驱动真实 **Chromium 149.0.7827.55**，`file://` + `offline=true`。`verify.mjs` 的最终矩阵为 **28/28 通过**，`pageerror=0`、console error=0、无外部请求：
+使用项目现有 **Playwright 1.61.1** 驱动真实 **Chromium 149.0.7827.55**，`file://` + `offline=true`。`verify.mjs` 的最终矩阵为 **30/30 通过**，`pageerror=0`、console error=0、无外部请求：
 
 - 默认任务建议、具体 diff、一次确认、取消/Escape/backdrop、焦点恢复、双击、刷新幂等和后台结果。
 - 正常消息流中的跨 Workspace 保存、Workflow 保存/发布、代码保存/发布、Prompt 与清单入口全部直达同一 Dialog；场景选择器已删除，默认视口对标题和五个主要保存/发布按钮执行实际可视坐标断言。
 - 移植 409 的卡片/Dialog/diff/结果/刷新均为 6 节点、5 连接；清单 409 的预览/Dialog/结果/Toast 均为最新 4 个输出，内部 payload 同步变化。
 - Workflow 发布与 Home 切换的暂时失败均使用当前真实动作名称，并通过取消后恢复路径；撤权/降级语义、viewer、权限 loading/error/empty 和长内容均有反例。
 - Home 上下文保留、已有建议 target/身份不变、往返新代次与双击只推进一次。
-- 新对话的空白态、消息/composer、旧请求强制触发、任务结果、Home、会话往返与刷新隔离。
+- 新对话的空白态、消息/composer、任务结果、Home、会话往返与刷新隔离；全部隐藏保存/发布/Prompt/清单入口、确认前失效和执行中失效均零效果，原会话正常发布不回归。
 - Workflow 草稿保存与人工/Agent 共享发布结果，代码保存后独立发布、两类操作的双击/刷新幂等、Prompt 即时生效、清单保存和破坏性选择。
-- 390px 的真实点击、焦点、横向溢出和 `elementFromPoint` 命中；管理员 Dock 关闭/重开。
+- 390px 的真实点击/tap、焦点、横向溢出和 `elementFromPoint` 命中；admin/member/viewer 的选择器与 Dialog 路径、管理员 Dock 关闭/重开。
 - 多内容建议内部五类 kind/base/payload，以及 confirmed 合法回放和 wrong-owner/hash/key 零新增效果。
 
 旧表单版截图已删除。最终目录只保留以下 18 张图片；每张均已逐图检查。除 `16-offline-security.png` 明确只呈现独立演练区外，其余均只呈现产品区域：
@@ -204,8 +207,8 @@ UI 简化不削弱以下要求。内部标识进入服务端审计/日志或专�
 | [`10-content-conflict.png`](screenshots/10-content-conflict.png) | 最新移植在卡片与 Dialog 中一致为 6 节点、5 连接 |
 | [`11-permission-revoked.png`](screenshots/11-permission-revoked.png) | 撤权零效果，摘要、结果与按钮统一为「无法访问」 |
 | [`12-viewer-readonly.png`](screenshots/12-viewer-readonly.png) | 「仅查看」权限与禁用操作 |
-| [`13-mobile-proposal-390.png`](screenshots/13-mobile-proposal-390.png) | 390px 实际可点击的建议卡操作区 |
-| [`14-mobile-confirmation-390.png`](screenshots/14-mobile-confirmation-390.png) | 390px 简洁 Dialog、焦点与 44px 操作区 |
+| [`13-mobile-proposal-390.png`](screenshots/13-mobile-proposal-390.png) | 390px 建议卡操作区，以及不与 tabs 重叠的会话/Agent 选择器 |
+| [`14-mobile-confirmation-390.png`](screenshots/14-mobile-confirmation-390.png) | 390px 简洁 Dialog、焦点、44px 操作区与分行顶栏 |
 | [`15-access-error.png`](screenshots/15-access-error.png) | 权限读取失败、写入暂停与恢复入口 |
 | [`16-offline-security.png`](screenshots/16-offline-security.png) | 独立演练区的 confirmed 回放负例与零新增效果 |
 | [`17-manifest-latest-result.png`](screenshots/17-manifest-latest-result.png) | 清单 409 后预览、结果和 Toast 一致为最新 4 个输出 |
@@ -221,7 +224,7 @@ UI 简化不削弱以下要求。内部标识进入服务端审计/日志或专�
 
 ### 生产实现门禁
 
-- 共享组件 Vitest 覆盖自然业务文案、busy、双击、取消、Escape/backdrop、焦点恢复、长内容和移动布局。
+- 共享组件 Vitest 覆盖自然业务文案、busy、双击、取消、Escape/backdrop、焦点恢复、长内容和移动布局；消息流动作必须绑定各自 session + suggestion，并在 open/confirm/execute 重验归属与有效性。
 - 各操作族保留现有 API 鉴权、hash/CAS/TTL、业务幂等与结果反馈；新创作 kind 增加 owner confirm/replay 收紧。
 - 真实 PostgreSQL/前端 E2E 覆盖内容变化、替代 intent、跨 tab/刷新、崩溃恢复和零副作用拒绝；local repo/文件系统必须做故障注入。
 - 多内容一次确认必须实测整组预检、逐项结果与部分失败表达；不能以单一成功结果吞掉子项失败。

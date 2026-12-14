@@ -6,8 +6,8 @@ const url = new URL('index.html', import.meta.url).href;
 const out = new URL('screenshots/', import.meta.url);
 const passed = [], errors = [], requests = [], contexts = [];
 
-async function fresh(width = 1440, height = 1000) {
-  const context = await browser.newContext({ viewport: { width, height }, locale: 'zh-CN', offline: true });
+async function fresh(width = 1440, height = 1000, touch = false) {
+  const context = await browser.newContext({ viewport: { width, height }, locale: 'zh-CN', offline: true, ...(touch ? { isMobile: true, hasTouch: true } : {}) });
   contexts.push(context);
   const page = await context.newPage();
   page.on('pageerror', (error) => errors.push(error.message));
@@ -485,7 +485,90 @@ await check('27 新对话为空白独立会话，往返不串消息、请求、H
   await expect(page.locator('#homeScope')).toContainText('内容移植协调'); await expect(page.locator('#agentResult')).toContainText('草稿已保存到');
 });
 
-await check('28 离线 confirmed 回放与 owner/hash/key 负例均零新增效果', async () => {
+await check('28 全部消息流动作在错误会话或卡片失效时零效果，原会话仍可发布', async () => {
+  await reset(page);
+  await openEntry(page, '#promptSaveButton');
+  await expect(dialog).toHaveAttribute('data-session-id', 'migration'); await expect(dialog).toHaveAttribute('data-suggestion-id', 'prompt:migration-hub');
+  await page.locator('#migrationConversation').evaluate((node) => { node.hidden = true; });
+  await page.locator('#dialogConfirm').click(); await expect(dialog).toBeHidden();
+  await expect(page.locator('#promptActionCard')).toHaveAttribute('data-effect-count', '0');
+  await expect(page.locator('#toast')).toContainText('这条建议已不在当前对话中');
+  await openEntry(page, '#promptSaveButton'); await page.locator('#dialogConfirm').click();
+  await page.locator('#migrationConversation').evaluate((node) => { node.hidden = true; });
+  await expect(dialog).toBeHidden(); await expect(page.locator('#promptActionCard')).toHaveAttribute('data-effect-count', '0');
+  await expect(page.locator('#toast')).toContainText('本次没有执行任何操作');
+
+  await openEntry(page, '#saveWorkflowDraft'); await confirm(page); await openEntry(page, '#saveCodeDraft'); await confirm(page);
+  await expect(page.locator('#workflowActionCard')).toHaveAttribute('data-save-effect-count', '1');
+  await expect(page.locator('#codeActionCard')).toHaveAttribute('data-save-effect-count', '1');
+  await page.locator('#newChat').click(); await expect(page.locator('#product')).toHaveAttribute('data-session-id', 'blank-1');
+  for (const selector of ['#saveDraft', '#saveWorkflowDraft', '#saveCodeDraft', '#promptSaveButton', '#manifestSaveButton', '#agentPublishButton', '#publishCode']) {
+    const trigger = page.locator(selector); await expect(trigger).toBeHidden();
+    await trigger.evaluate((node) => { node.disabled = false; node.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    if (await dialog.isVisible()) { await page.locator('#dialogConfirm').click(); await expect(dialog).toBeHidden(); }
+    await expect(dialog).toBeHidden(); await expect(page.locator('#taskCount')).toHaveText('0');
+  }
+  await expect(card).toHaveAttribute('data-effect-count', '0');
+  await expect(page.locator('#workflowActionCard')).toHaveAttribute('data-save-effect-count', '1');
+  await expect(page.locator('#workflowActionCard')).toHaveAttribute('data-effect-count', '0');
+  await expect(page.locator('#codeActionCard')).toHaveAttribute('data-save-effect-count', '1');
+  await expect(page.locator('#codeActionCard')).toHaveAttribute('data-effect-count', '0');
+  await expect(page.locator('#promptActionCard')).toHaveAttribute('data-effect-count', '0');
+  await expect(page.locator('#manifestActionCard')).toHaveAttribute('data-effect-count', '0');
+  await expect(page.locator('#canvasActiveVersion')).toHaveText('已发布 v12');
+
+  await page.locator('#sessionPicker').selectOption('migration');
+  await expect(page.locator('#workflowActionCard')).toHaveAttribute('data-save-effect-count', '1');
+  await expect(page.locator('#codeActionCard')).toHaveAttribute('data-save-effect-count', '1');
+  await expect(page.locator('#promptActionCard')).toHaveAttribute('data-effect-count', '0');
+  await expect(page.locator('#manifestActionCard')).toHaveAttribute('data-effect-count', '0');
+  await openEntry(page, '#agentPublishButton'); await confirm(page);
+  await expect(page.locator('#workflowActionCard')).toHaveAttribute('data-effect-count', '1'); await expect(page.locator('#canvasActiveVersion')).toHaveText('已发布 v13');
+  await openEntry(page, '#publishCode'); await confirm(page); await expect(page.locator('#codeActionCard')).toHaveAttribute('data-effect-count', '1');
+});
+
+await check('29 390px admin/member/viewer 选择器可命中、聚焦并进入各自 Dialog 路径', async () => {
+  for (const currentRole of ['admin', 'editor', 'viewer']) {
+    const mobile = await fresh(390, 844, true); await role(mobile, currentRole); await fit(mobile, `390 ${currentRole}`);
+    const geometry = await mobile.evaluate(() => {
+      const title = document.querySelector('.agent-titlebar').getBoundingClientRect();
+      const tabs = document.querySelector('.tabs').getBoundingClientRect();
+      const session = document.querySelector('#sessionPicker').getBoundingClientRect();
+      const agent = document.querySelector('#agentPicker').getBoundingClientRect();
+      return { titleBottom: title.bottom, tabsTop: tabs.top, sessionBottom: session.bottom, agentBottom: agent.bottom };
+    });
+    assert.ok(geometry.titleBottom <= geometry.tabsTop + 1, JSON.stringify(geometry));
+    assert.ok(geometry.sessionBottom <= geometry.tabsTop + 1 && geometry.agentBottom <= geometry.tabsTop + 1, JSON.stringify(geometry));
+    for (const selector of ['#sessionPicker', '#agentPicker']) {
+      await hitTest(mobile, selector); await mobile.locator(selector).focus(); await expect(mobile.locator(selector)).toBeFocused();
+    }
+    await mobile.locator('#agentPicker').tap(); await mobile.locator('#agentPicker').selectOption('velites');
+    await expect(mobile.locator('#agentPicker')).toHaveValue('velites');
+    await mobile.locator('#sessionPicker').tap(); await expect(mobile.locator('#sessionPicker')).toHaveValue('migration');
+    if (currentRole === 'admin') {
+      await hitTest(mobile, '#saveWorkflowDraft'); await mobile.locator('#saveWorkflowDraft').tap();
+      await expect(mobile.locator('#actionDialog')).toBeVisible(); await mobile.locator('[data-dialog-close]').tap();
+      await expect(mobile.locator('#saveWorkflowDraft')).toBeFocused();
+    } else if (currentRole === 'editor') {
+      await hitTest(mobile, '#saveDraft'); await mobile.locator('#saveDraft').tap();
+      await expect(mobile.locator('#actionDialog')).toBeVisible(); await mobile.locator('[data-dialog-close]').tap();
+      await expect(mobile.locator('#saveDraft')).toBeFocused();
+    } else {
+      await mobile.locator('#viewChanges').tap(); await expect(mobile.locator('#changesDialog')).toBeVisible();
+      await mobile.locator('#changesClose').tap(); await expect(mobile.locator('#viewChanges')).toBeFocused();
+    }
+    if (currentRole !== 'viewer') {
+      await mobile.locator('#newChat').tap(); await expect(mobile.locator('#product')).toHaveAttribute('data-session-id', 'blank-1');
+      await hitTest(mobile, '#sessionPicker'); await mobile.locator('#sessionPicker').tap();
+      await mobile.locator('#sessionPicker').selectOption('migration');
+      await expect(mobile.locator('#product')).toHaveAttribute('data-session-id', 'migration');
+      await expect(mobile.locator('#agentPicker')).toHaveValue('velites');
+    }
+    await fit(mobile, `390 ${currentRole} after interaction`);
+  }
+});
+
+await check('30 离线 confirmed 回放与 owner/hash/key 负例均零新增效果', async () => {
   await openLab(page);
   for (const scenario of ['valid', 'wrong-owner', 'wrong-hash', 'wrong-key']) {
     await page.locator('#securityHarness').evaluate((node) => { node.open = true; });

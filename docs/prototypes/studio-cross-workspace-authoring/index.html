@@ -33,7 +33,7 @@
     .permission-badge, .status-badge, .soft-badge { display: inline-flex; align-items: center; width: fit-content; min-height: 22px; padding: 2px 8px; border-radius: 999px; background: #f1f3f4; color: #5f6368; font-size: 11px; line-height: 16px; white-space: nowrap; }
     .permission-badge.editable { background: #e8f5e9; color: #1b5e20; }
     .agent-frame { position: relative; display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; margin: 16px; overflow: hidden; border: 1px solid #e0e0e0; border-radius: 10px; background: #fff; }
-    .agent-titlebar { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 7px 12px; border-bottom: 1px solid #f0f0f0; background: #fff; color: #616161; }
+    .agent-titlebar { display: flex; flex: none; align-items: center; gap: 10px; min-height: 48px; padding: 7px 12px; border-bottom: 1px solid #f0f0f0; background: #fff; color: #616161; }
     .dock-title { min-width: 0; color: #1a1c1e; font-size: 14px; font-weight: 600; white-space: nowrap; }
     .session-picker { min-width: 0; max-width: 220px; min-height: 30px; border: 1px solid #e0e0e0; border-radius: 6px; padding: 3px 7px; background: #fff; color: #616161; font-size: 12px; }
     .titlebar-spacer { flex: 1 1 auto; }
@@ -208,7 +208,7 @@
       .member-header { align-items: flex-start; padding: 12px 14px; }
       .member-header p { max-width: 250px; }
       .agent-frame { margin: 8px; }
-      .agent-titlebar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px 8px; padding: 7px 8px; }
+      .agent-titlebar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: 32px 34px; gap: 6px 8px; min-height: 84px; padding: 7px 8px; }
       .dock-title { grid-column: 1; grid-row: 1; font-size: 13px; }
       .titlebar-spacer { display: none; }
       .session-picker { grid-column: 1; grid-row: 2; width: 100%; max-width: none; }
@@ -403,6 +403,16 @@
       { outputs: ['教学设计.json', '双语字幕.srt', '课程报告.md', '审核摘要.md'] }
     ];
     const HOME_AUTHORING_OPERATIONS = new Set(['workflow-save', 'workflow-publish', 'agent-publish', 'code-save', 'code-publish', 'prompt-save', 'manifest-save', 'draft-reset']);
+    const ACTION_CARD_SESSION = 'migration';
+    const CONVERSATION_ACTIONS = {
+      migration: { cardId: 'agentProposal', suggestion: () => `migration:${PLAN_HOME}:${PLAN_TARGET}` },
+      'workflow-save': { cardId: 'workflowActionCard', suggestion: (target) => `workflow:${target}` },
+      'agent-publish': { cardId: 'workflowActionCard', suggestion: (target) => `workflow:${target}` },
+      'code-save': { cardId: 'codeActionCard', suggestion: (target) => `code:${target}` },
+      'code-publish': { cardId: 'codeActionCard', suggestion: (target) => `code:${target}` },
+      'prompt-save': { cardId: 'promptActionCard', suggestion: (target) => `prompt:${target}` },
+      'manifest-save': { cardId: 'manifestActionCard', suggestion: (target) => `manifest:${target}` }
+    };
 
     function readPersisted() {
       try { const value = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}'); return value && typeof value === 'object' ? value : {}; }
@@ -416,7 +426,7 @@
     const initialState = () => ({
       role: 'admin', condition: 'normal', access: 'normal',
       sessionId: 'migration', sessionOrder: ['migration'], sessionTitles: { migration: '移植课程内容到视频i18n' }, sessionSnapshots: {},
-      ...blankSessionState(), dialogOperation: null, dialogTarget: null, dialogOriginHome: null, dialogGeneration: null,
+      ...blankSessionState(), dialogOperation: null, dialogTarget: null, dialogOriginHome: null, dialogGeneration: null, dialogBinding: null,
       updatedReview: false, dialogError: false, destructiveAck: false, busy: false, toast: null, dockHidden: false, triggerSelector: null,
       completed: {}, effects: {}, activeRevisions: {}, planGeneration: 0, contentVersions: {}
     });
@@ -447,7 +457,7 @@
       snapshotCurrentSession();
       state.sessionId = id;
       Object.assign(state, structuredClone(state.sessionSnapshots[id] ?? blankSessionState()));
-      state.toast = null; state.updatedReview = false; state.dialogError = false; state.triggerSelector = null;
+      state.toast = null; state.updatedReview = false; state.dialogError = false; state.triggerSelector = null; state.dialogBinding = null;
       persist(); renderAll();
     }
     function createNewSession() {
@@ -515,6 +525,25 @@
     function isComplete(id, target) { return Boolean(state.completed[operationKey(id, target)]); }
     function effectCount(id, target) { return Number(state.effects[operationKey(id, target)] ?? 0); }
     function migrationEffectCount() { return Object.entries(state.effects).filter(([key]) => key.startsWith(`migration:${PLAN_HOME}:${PLAN_TARGET}:`)).reduce((sum, [, count]) => sum + Number(count), 0); }
+    function conversationBinding(id, target) {
+      const spec = CONVERSATION_ACTIONS[id];
+      return spec ? { sessionId: ACTION_CARD_SESSION, suggestionId: spec.suggestion(target) } : null;
+    }
+    function validateConversationAction(id, target, binding) {
+      const spec = CONVERSATION_ACTIONS[id];
+      if (!spec) return true;
+      if (!binding || state.sessionId !== ACTION_CARD_SESSION || binding.sessionId !== ACTION_CARD_SESSION) return false;
+      const expectedSuggestion = spec.suggestion(target);
+      const card = $(`#${spec.cardId}`);
+      return binding.suggestionId === expectedSuggestion && card && card.dataset.sessionId === ACTION_CARD_SESSION && card.dataset.suggestionId === expectedSuggestion && card.getClientRects().length > 0;
+    }
+    function validateOperationContext(id, target, binding) {
+      if (!hasOperationPermission(id, target) || !validateConversationAction(id, target, binding)) return false;
+      if (id === 'code-publish' && !isComplete('code-save', target)) return false;
+      if (id === 'agent-publish' && !isComplete('workflow-save', target) && !isComplete('agent-publish', target)) return false;
+      if (id === 'workflow-save' && isComplete('agent-publish', target)) return false;
+      return true;
+    }
     function hasOperationPermission(id, target) {
       if (id === 'migration' && !hasMigrationProposal()) return false;
       if (!accessReady() || !['editor', 'admin'].includes(roleFor(target))) return false;
@@ -523,12 +552,8 @@
       if (HOME_AUTHORING_OPERATIONS.has(id) && state.role !== 'admin') return false;
       return true;
     }
-    function canOpenOperation(id, target) {
-      if (state.busy || state.dialogOperation !== null || isComplete(id, target) || !hasOperationPermission(id, target)) return false;
-      if (id === 'code-publish' && !isComplete('code-save', target)) return false;
-      if (id === 'agent-publish' && !isComplete('workflow-save', target) && !isComplete('agent-publish', target)) return false;
-      if (id === 'workflow-save' && isComplete('agent-publish', target)) return false;
-      return true;
+    function canOpenOperation(id, target, binding = null) {
+      return !state.busy && state.dialogOperation === null && !isComplete(id, target) && validateOperationContext(id, target, binding ?? conversationBinding(id, target));
     }
 
     function operationFor(id) {
@@ -677,9 +702,11 @@
 
     function operationButton(id, target, label, className = 'primary-button', elementId = '', completeLabel = '已完成') {
       const complete = isComplete(id, target);
+      const binding = conversationBinding(id, target);
       const prerequisite = id === 'code-publish' && !isComplete('code-save', target) ? '先保存本次代码草稿，再单独发布' : id === 'agent-publish' && !isComplete('workflow-save', target) && !complete ? '先保存本次 Workflow 草稿，再单独发布' : '';
       const reason = !accessReady() ? '权限读取成功后才能操作' : roleFor(target) === 'viewer' ? '你在这里仅可查看，不能执行此操作' : roleFor(target) === null ? '你当前无法访问这个 Workspace' : prerequisite || (!hasOperationPermission(id, target) ? '当前身份不能执行此操作' : '');
-      return `<button type="button"${elementId ? ` id="${elementId}"` : ''} class="${className}" data-operation="${id}" data-target="${target}" title="${escapeHtml(reason)}"${disabled(!canOpenOperation(id, target))}>${complete ? escapeHtml(completeLabel) : escapeHtml(label)}</button>`;
+      const bindingAttributes = binding ? ` data-session-id="${escapeHtml(binding.sessionId)}" data-suggestion-id="${escapeHtml(binding.suggestionId)}"` : '';
+      return `<button type="button"${elementId ? ` id="${elementId}"` : ''} class="${className}" data-operation="${id}" data-target="${target}"${bindingAttributes} title="${escapeHtml(reason)}"${disabled(!canOpenOperation(id, target, binding))}>${complete ? escapeHtml(completeLabel) : escapeHtml(label)}</button>`;
     }
 
     function resultHtml(id, target) {
@@ -706,6 +733,12 @@
 
     function renderActionCards() {
       const home = state.home;
+      for (const id of ['workflow-save', 'code-save', 'prompt-save', 'manifest-save']) {
+        const spec = CONVERSATION_ACTIONS[id];
+        const binding = conversationBinding(id, home);
+        const card = $(`#${spec.cardId}`);
+        card.dataset.sessionId = binding.sessionId; card.dataset.suggestionId = binding.suggestionId;
+      }
       const workflowSaved = isComplete('workflow-save', home);
       const workflowPublished = isComplete('agent-publish', home);
       const workflowStatus = workflowPublished ? `已发布 v${activeRevisionFor(home)}；人工与 Agent 入口共享此结果。` : workflowSaved ? '草稿已保存，尚未发布；可单独确认发布。' : '先保存草稿，再单独确认发布。';
@@ -739,6 +772,9 @@
     }
 
     function renderProposal() {
+      const binding = conversationBinding('migration', PLAN_TARGET);
+      $('#agentProposal').dataset.sessionId = binding.sessionId; $('#agentProposal').dataset.suggestionId = binding.suggestionId;
+      $('#saveDraft').dataset.sessionId = binding.sessionId; $('#saveDraft').dataset.suggestionId = binding.suggestionId;
       if (!hasMigrationProposal()) {
         $('#saveDraft').disabled = true; $('#agentResult').innerHTML = '';
         $('#agentProposal').dataset.effectCount = '0'; $('#agentProposal').dataset.targetWorkspace = '';
@@ -830,6 +866,7 @@
       dialog.dataset.intentKind = identity.security.kind; dialog.dataset.intentBase = identity.security.base;
       dialog.dataset.canonicalPayload = JSON.stringify(canonicalize(identity.security.canonicalPayload));
       dialog.dataset.targetWorkspace = operation.target; dialog.dataset.originHome = state.dialogOriginHome; dialog.dataset.generation = String(state.dialogGeneration ?? '');
+      dialog.dataset.sessionId = state.dialogBinding?.sessionId ?? state.sessionId; dialog.dataset.suggestionId = state.dialogBinding?.suggestionId ?? '';
       dialog.dataset.nodeCount = String(operation.nodeCount ?? ''); dialog.dataset.edgeCount = String(operation.edgeCount ?? ''); dialog.dataset.outputCount = String(operation.outputCount ?? '');
       const confirmDisabled = state.busy || (operation.requiresAck && !state.destructiveAck);
       const summary = state.updatedReview ? operation.latestSummary : operation.summary;
@@ -844,7 +881,7 @@
       $('#memberBadge').classList.toggle('editable', state.role !== 'viewer');
       $('#roleSelect').value = state.role; $('#conditionSelect').value = state.condition; $('#accessSelect').value = state.access; $('#agentPicker').value = state.agent;
       $('#agentFrame').classList.toggle('dock-hidden', state.dockHidden); $('#adminReopen').hidden = !state.dockHidden;
-      renderSession(); renderSurface(); renderHomeScope(); renderProposal(); renderActionCards(); renderComposer(); renderTasks(); renderWorkspace(); renderView(); renderToast(); renderDialog();
+      renderSession(); renderView(); renderSurface(); renderHomeScope(); renderProposal(); renderActionCards(); renderComposer(); renderTasks(); renderWorkspace(); renderToast(); renderDialog();
       $$('.demo-controls select, .demo-controls button').forEach((control) => { control.disabled = state.busy || state.dialogOperation !== null; });
       $('#agentPicker').disabled = state.busy || state.dialogOperation !== null;
       $('#sessionPicker').disabled = state.busy || state.dialogOperation !== null;
@@ -860,17 +897,18 @@
     }
 
     function announce(message) { $('#announcer').textContent = ''; requestAnimationFrame(() => { $('#announcer').textContent = message; }); }
-    function setView(view, focus = false) { state.view = view; renderView(); if (focus) $(`[data-view="${view}"]`).focus(); }
+    function setView(view, focus = false) { state.view = view; renderAll(); if (focus) $(`[data-view="${view}"]`).focus(); }
     function focusAfterClose(success = false) {
       if (success || state.changedTarget) { $('#toast').focus(); return; }
       const trigger = state.triggerSelector ? $(state.triggerSelector) : null;
-      if (trigger && !trigger.disabled) trigger.focus(); else $('#chatTab').focus();
+      if (trigger && !trigger.disabled && trigger.getClientRects().length > 0) trigger.focus(); else $('#sessionPicker').focus();
     }
 
-    function openOperation(id, target, triggerSelector) {
-      if (!canOpenOperation(id, target)) { announce('当前权限或完成状态不允许此操作'); return false; }
-      state.dialogOperation = id; state.dialogTarget = target; state.dialogOriginHome = id === 'migration' ? PLAN_HOME : state.home; state.dialogGeneration = state.runtimeGeneration;
-      state.triggerSelector = triggerSelector; state.updatedReview = false; state.dialogError = false; state.destructiveAck = false; state.toast = null;
+    function openOperation(id, target, trigger) {
+      const binding = CONVERSATION_ACTIONS[id] ? { sessionId: trigger.dataset.sessionId ?? '', suggestionId: trigger.dataset.suggestionId ?? '' } : null;
+      if (!canOpenOperation(id, target, binding)) { announce('当前会话、权限或建议状态不允许此操作'); return false; }
+      state.dialogOperation = id; state.dialogTarget = target; state.dialogOriginHome = id === 'migration' ? PLAN_HOME : state.home; state.dialogGeneration = state.runtimeGeneration; state.dialogBinding = binding;
+      state.triggerSelector = trigger.id ? `#${trigger.id}` : null; state.updatedReview = false; state.dialogError = false; state.destructiveAck = false; state.toast = null;
       renderAll(); $('#actionDialog').showModal();
       const operation = operationFor(id); const targetFocus = operation.requiresAck ? $('#destructiveAck') : $('#dialogConfirm');
       if (targetFocus && !targetFocus.disabled) targetFocus.focus(); else $('#actionDialogTitle').focus();
@@ -879,8 +917,15 @@
 
     function closeDialog() {
       if (state.busy || !state.dialogOperation) return;
-      $('#actionDialog').close(); state.dialogOperation = null; state.updatedReview = false; state.dialogError = false; state.destructiveAck = false;
+      $('#actionDialog').close(); state.dialogOperation = null; state.dialogBinding = null; state.updatedReview = false; state.dialogError = false; state.destructiveAck = false;
       renderAll(); requestAnimationFrame(() => focusAfterClose(false)); announce('已取消，未执行任何操作');
+    }
+
+    function rejectStaleOperation() {
+      if ($('#actionDialog').open) $('#actionDialog').close();
+      state.busy = false; state.dialogOperation = null; state.dialogBinding = null; state.updatedReview = false; state.dialogError = false;
+      state.toast = { tone: 'error', message: '这条建议已不在当前对话中，请返回原会话后再操作。本次没有执行任何操作。' };
+      renderAll(); requestAnimationFrame(() => $('#sessionPicker').focus()); announce(state.toast.message);
     }
 
     function persist() {
@@ -896,7 +941,9 @@
 
     function finishExecution() {
       const id = state.dialogOperation;
+      if (!id) return;
       const operation = operationFor(id);
+      if (!validateOperationContext(id, operation.target, state.dialogBinding)) { rejectStaleOperation(); return; }
       if (state.condition === 'conflict' && !state.updatedReview) {
         if (id === 'migration') state.planGeneration += 1;
         else {
@@ -927,6 +974,7 @@
     function confirmExecution() {
       if (!state.dialogOperation || state.busy) return;
       const operation = operationFor(state.dialogOperation);
+      if (!validateOperationContext(state.dialogOperation, operation.target, state.dialogBinding)) { rejectStaleOperation(); return; }
       if (isComplete(state.dialogOperation, operation.target) || (operation.requiresAck && !state.destructiveAck)) return;
       state.busy = true; state.dialogError = false; renderAll(); $('#actionDialogTitle').focus();
       completionTimer = setTimeout(() => { completionTimer = null; finishExecution(); }, 320);
@@ -953,7 +1001,7 @@
     document.addEventListener('click', (event) => {
       const button = event.target.closest('button[data-operation]');
       if (!button || button.disabled) return;
-      openOperation(button.dataset.operation, button.dataset.target, button.id ? `#${button.id}` : null);
+      openOperation(button.dataset.operation, button.dataset.target, button);
     });
     $('#homeScope').addEventListener('click', (event) => { if (event.target.closest('#manageWorkspaces')) { setView('workspace'); $('#workspaceTab').focus(); } });
     $('#workspaceContent').addEventListener('click', (event) => {
