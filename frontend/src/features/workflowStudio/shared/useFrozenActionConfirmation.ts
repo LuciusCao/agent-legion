@@ -17,20 +17,17 @@ export function useFrozenActionConfirmation<T>(
     latestBlocked.current = blocked
     latestPending.current = pending
   }, [identity, blocked, pending])
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true
+    return () => {
       mounted.current = false
-    },
-    []
-  )
+    }
+  }, [])
 
   function isCurrent() {
     const current = latestPending.current
     return Boolean(
-      mounted.current &&
-      !latestBlocked.current &&
-      current &&
-      current.identity === latestIdentity.current
+      mounted.current && current && current.identity === latestIdentity.current
     )
   }
 
@@ -52,7 +49,7 @@ export function useFrozenActionConfirmation<T>(
     settle?: (result: R, value: T) => void | Promise<void>
   ): Promise<boolean> {
     const current = latestPending.current
-    if (!current || !isCurrent()) return false
+    if (!current || latestBlocked.current || !isCurrent()) return false
     const result = await execute(current.value)
     if (!isCurrent()) return false
     if (settle) await settle(result, current.value)
