@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -95,6 +96,32 @@ def test_endpoints_work_through_symlinked_skills_root(tmp_path, monkeypatch, cli
     )
     assert response.status_code == 200, response.text
     assert response.json()["path"] == "wf/review"
+
+
+def test_raw_path_symlink_alias_uses_canonical_workspace(skills_base, client, job_db) -> None:
+    for workspace_id in ("wf", "other"):
+        job_db.create_workspace(workspace_id, workspace_id=workspace_id)
+    other = skills_base / "other" / "review"
+    other.mkdir(parents=True)
+    (other / "SKILL.md").write_text("# other\n", encoding="utf-8")
+    (skills_base / "wf" / "alias").symlink_to(Path("../other/review"), target_is_directory=True)
+    raw_path = str(skills_base / "wf" / "alias")
+
+    responses = [
+        client.post("/api/skills/validate", params={"workspace_id": "wf"}, json={"path": raw_path}),
+        client.get("/api/skills/tags", params={"workspace_id": "wf", "path": raw_path}),
+    ]
+
+    assert [response.status_code for response in responses] == [404, 404]
+
+    (skills_base / "wf" / "local-alias").symlink_to("review", target_is_directory=True)
+    local_path = str(skills_base / "wf" / "local-alias")
+    validated = client.post(
+        "/api/skills/validate", params={"workspace_id": "wf"}, json={"path": local_path}
+    )
+    tagged = client.get("/api/skills/tags", params={"workspace_id": "wf", "path": local_path})
+    assert validated.status_code == tagged.status_code == 200
+    assert validated.json()["skill_key"] == tagged.json()["path"] == "wf/review"
 
 
 def test_admin_minted_token_stays_bound_on_all_query_scoped_skill_routes(

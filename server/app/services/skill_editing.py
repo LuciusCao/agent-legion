@@ -42,7 +42,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from server.app.fs_safety import PathEscapeError, resolve_within
 from server.app.services import skill_repo
 from server.app.services.job_errors import (
     InvalidOperationError,
@@ -53,6 +52,7 @@ from server.app.services.skill_edit_checks import (
     graded_contract_check,
     resolve_targets_checked,
 )
+from server.app.services.skill_paths import resolve_skill_dir
 from server.app.services.skill_repo import SkillGitError
 from server.app.services.skill_repo_edit import (
     SkillEditValidationError,
@@ -240,13 +240,7 @@ class SkillEditingService:
     # Validation helpers.
 
     def _skill_dir(self, skill_key: str) -> Path:
-        parts = skill_key.split("/")
-        if len(parts) != 2 or not all(parts) or ".." in parts:
-            raise NotFoundError("Invalid skill key")
-        try:
-            return resolve_within(self.base_dir, Path(parts[0], parts[1]), allow_root=True)
-        except PathEscapeError as exc:
-            raise NotFoundError("Invalid skill path") from exc
+        return resolve_skill_dir(self.base_dir, skill_key)
 
     def _resolve_targets(
         self, repo_dir: Path, files: list[SkillFileWrite]

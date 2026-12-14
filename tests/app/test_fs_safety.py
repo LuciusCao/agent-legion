@@ -40,8 +40,7 @@ MIGRATED_MODULES = (
     "server/app/services/skill_shared_sync.py",
     "server/app/services/skill_shared_propagate_plan.py",
     "server/app/services/skill_edit_checks.py",
-    "server/app/services/skill_catalog.py",
-    "server/app/services/skill_editing.py",
+    "server/app/services/skill_paths.py",
 )
 _HAND_ROLLED = (
     re.compile(r"is_relative_to\("),
@@ -253,6 +252,15 @@ def test_migrated_modules_use_fs_safety_not_hand_rolled_checks(module: str) -> N
     assert "fs_safety" in source, f"{module} must route containment through fs_safety"
     for pattern in _HAND_ROLLED:
         assert not pattern.search(source), f"{module} reintroduces {pattern.pattern!r}"
+
+
+@pytest.mark.parametrize(
+    "module", ("server/app/services/skill_catalog.py", "server/app/services/skill_editing.py")
+)
+def test_skill_services_delegate_to_shared_path_resolver(module: str) -> None:
+    source = (REPO_ROOT / module).read_text(encoding="utf-8")
+    assert "from server.app.services.skill_paths import resolve_skill_dir" in source
+    assert "resolve_skill_dir(self.base_dir, skill_key)" in source
 
 
 def test_fs_safety_public_surface_is_stable() -> None:

@@ -147,6 +147,34 @@ def test_target_skill_cannot_cross_skill_workspace_ownership(
         assert foreign.json() == other.json() == {"detail": "Skill not found"}
 
 
+def test_repo_root_symlink_alias_cannot_cross_workspace_on_any_read_route(
+    client_factory, job_db, skill_workspaces
+) -> None:
+    for workspace_id in (HOME, TARGET):
+        (skill_workspaces / workspace_id / "alias").symlink_to(
+            skill_workspaces / OTHER / SKILL, target_is_directory=True
+        )
+    with client_factory(fresh=True) as client:
+        user_id = _user(job_db, "target-skill-symlink-alias")
+        job_db.upsert_workspace_member(HOME, user_id, "viewer")
+        job_db.upsert_workspace_member(TARGET, user_id, "viewer")
+        scoped = _scoped(client, job_db, user_id)
+        requests = [
+            (_target_url(TARGET, f"{TARGET}/alias"), {}),
+            (_home_url(HOME, f"{HOME}/alias"), {}),
+            (f"/api/agent-catalog/skills/{HOME}/alias", {"workspace_id": HOME}),
+        ]
+        responses = [
+            scoped.get(url, params={**params, **({"ref": ref} if ref else {})})
+            for url, params in requests
+            for ref in (None, "v1.0.0")
+        ]
+
+        assert [response.status_code for response in responses] == [404] * 6
+        assert all(OTHER not in response.text for response in responses)
+        assert _git(skill_workspaces / OTHER / SKILL, "status", "--porcelain") == ""
+
+
 @pytest.mark.parametrize("control", ["\x00", "\n", "\x1f", "\x7f"])
 def test_control_character_skill_inputs_are_rejected_before_db_git_or_files(
     client_factory, job_db, skill_workspaces, monkeypatch, control
@@ -461,18 +489,25 @@ def test_mcp_target_skill_calls_real_api_and_rechecks_revocation(
         monkeypatch.setattr("server.app.mcp_server.tool_client.httpx.AsyncClient", LoopbackClient)
         server = create_mcp_server(McpServerConfig(api_base=api_base, token=token))
 
-        def call_text(ref: str = "v1.0.0") -> str:
+        def call_text(ref: str = "v1.0.0", skill_key: str = f"{TARGET}/{SKILL}") -> str:
             blocks = asyncio.run(
                 server.call_tool(
                     "get_target_skill",
                     {
                         "target_workspace_id": TARGET,
-                        "skill_key": f"{TARGET}/{SKILL}",
+                        "skill_key": skill_key,
                         "ref": ref,
                     },
                 )
             )
             return "".join(block.text for block in blocks if block.type == "text")
+
+        (skill_workspaces / TARGET / "alias").symlink_to(
+            skill_workspaces / OTHER / SKILL, target_is_directory=True
+        )
+        alias_result = call_text(skill_key=f"{TARGET}/alias")
+        assert alias_result.startswith("HTTP 404:")
+        assert OTHER not in alias_result
 
         payload = json.loads(call_text())
         assert payload["key"] == f"{TARGET}/{SKILL}"

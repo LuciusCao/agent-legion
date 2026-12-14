@@ -4,13 +4,13 @@ from pathlib import Path
 from typing import Any
 
 from server.app.db.dialect import ConnectSource
-from server.app.fs_safety import PathEscapeError, resolve_within
 from server.app.services import skill_detail, skill_repo
 from server.app.services.input_validation import require_valid_skill_key, require_valid_skill_read
 from server.app.services.job_errors import NotFoundError
 from server.app.services.skill_edit_detail import editing_detail
 from server.app.services.skill_edit_snapshot import text_file
 from server.app.services.skill_lock_store import SkillLockStore
+from server.app.services.skill_paths import resolve_skill_dir
 from server.app.skills.config import SkillsLock
 from server.app.skills.skill_roots import default_skill_base_dir
 
@@ -68,13 +68,7 @@ class SkillCatalogService:
 
     def _skill_dir(self, skill_key: str) -> Path:
         require_valid_skill_key(skill_key)
-        parts = skill_key.split("/")
-        if len(parts) != 2 or not all(parts) or ".." in parts:
-            raise NotFoundError("Invalid skill key")
-        try:
-            return resolve_within(self.base_dir, Path(parts[0], parts[1]), allow_root=True)
-        except PathEscapeError as exc:
-            raise NotFoundError("Invalid skill path") from exc
+        return resolve_skill_dir(self.base_dir, skill_key)
 
     def _files(self, skill_dir: Path) -> list[dict[str, Any]]:
         # Root contract.yaml rides along (codex R4 P2): it is the normative

@@ -431,6 +431,47 @@ def test_skill_key_workspace_mismatch_is_refused(client_factory, job_db, skill_h
         assert scoped.post(f"{mismatched}/validate").status_code == 404
 
 
+@pytest.mark.parametrize("operation", ["snapshot", "validate", "save"])
+def test_workspace_alias_cannot_reach_editing_operations(
+    client_factory, job_db, skill_home, operation: str
+) -> None:
+    base = skill_home.parents[1]
+    other_workspace = "other_ws_flow"
+    job_db.create_workspace(other_workspace, workspace_id=other_workspace)
+    other_repo = base / other_workspace / "review"
+    _make_skill_repo(other_repo)
+    (other_repo / "SKILL.md").write_text("# Other workspace\n", encoding="utf-8")
+    _git(other_repo, "add", "SKILL.md")
+    _git(other_repo, "commit", "-q", "-m", "other", "--no-gpg-sign")
+    (skill_home.parent / "alias").symlink_to(
+        f"../{other_workspace}/review", target_is_directory=True
+    )
+    before = _git(other_repo, "rev-parse", "HEAD")
+
+    with client_factory(fresh=True) as client:
+        scoped = _scoped(client, job_db)
+        url = f"{_TOOLS}/{_WS}/alias"
+        if operation == "snapshot":
+            response = scoped.get(url, params={"for_edit": "true"})
+        elif operation == "validate":
+            response = scoped.post(f"{url}/validate")
+        else:
+            response = scoped.post(
+                f"{url}/versions",
+                json={
+                    "files": [{"path": "SKILL.md", "content": "# hijack\n"}],
+                    "new_tag": "v9.9.9",
+                    "message": "hijack",
+                },
+            )
+
+        assert response.status_code == 404, response.text
+        assert "Other workspace" not in response.text
+        assert _git(other_repo, "rev-parse", "HEAD") == before
+        assert _git(other_repo, "status", "--porcelain") == ""
+        assert _git(other_repo, "tag", "--list", "v9.9.9") == ""
+
+
 def test_unbound_token_requires_workspace_membership(client_factory, job_db, skill_home) -> None:
     """#710 follow-up: an UNBOUND self-service token (origin 'user', the MCP
     server's external-agent credential) falls back to a membership check —
