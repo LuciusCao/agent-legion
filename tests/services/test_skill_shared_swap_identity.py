@@ -91,6 +91,22 @@ def test_absent_directory_is_a_first_write(layout: dict[str, Path]) -> None:
     _no_leftovers(layout["ws"])
 
 
+def test_unconditional_overwrite_does_not_validate_legacy_tree_against_new_payload(
+    layout: dict[str, Path],
+) -> None:
+    shared = _tree(layout["shared"], "live")
+    (shared / "notes.md").write_text("legacy root note\n", encoding="utf-8")
+    (shared / "docs").mkdir()
+    (shared / "docs" / "guide.md").write_text("legacy guide\n", encoding="utf-8")
+
+    write_shared_materials(shared, _PAYLOAD, layout["ws"])
+
+    assert (shared / "scripts" / "common.py").read_text(encoding="utf-8") == "X = 2\n"
+    assert not (shared / "notes.md").exists()
+    assert not (shared / "docs").exists()
+    _no_leftovers(layout["ws"])
+
+
 def test_symlinked_workspace_dir_is_a_trusted_anchor(
     layout: dict[str, Path], tmp_path: Path
 ) -> None:
@@ -430,17 +446,17 @@ def test_symlinked_workspace_anchor_supports_repeated_versioned_writes(
     link.symlink_to(real, target_is_directory=True)
     from server.app.services import skill_shared_snapshot as snapshot_module
 
-    real_snapshot = snapshot_module.shared_materials_snapshot_unlocked
+    real_metadata = snapshot_module.read_shared_snapshot_metadata
     pinned_reads = 0
 
-    def checked_snapshot(shared_dir: Path, *, root_fd: int | None = None):
+    def checked_metadata(shared_dir: Path, *, root_fd: int | None = None):
         nonlocal pinned_reads
         assert root_fd is not None
         assert os.fstat(root_fd).st_ino == shared_dir.stat().st_ino
         pinned_reads += 1
-        return real_snapshot(shared_dir, root_fd=root_fd)
+        return real_metadata(shared_dir, root_fd=root_fd)
 
-    monkeypatch.setattr(snapshot_module, "shared_materials_snapshot_unlocked", checked_snapshot)
+    monkeypatch.setattr(snapshot_module, "read_shared_snapshot_metadata", checked_metadata)
     write_shared_materials(link / "_shared", _PAYLOAD, tmp_path)
     write_shared_materials(
         link / "_shared",

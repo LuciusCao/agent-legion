@@ -42,14 +42,18 @@ def require_shared_materials_base(
     expected: str | None,
     expected_generation: int | None,
 ) -> SharedSnapshotMetadata:
+    """Unconditional PUT reads metadata only; expected action bases read the full CAS snapshot."""
     if live is None:
         actual = shared_materials_hash([])
         metadata = SharedSnapshotMetadata()
     else:
         with open_dir_identity_at(parent_fd, "_shared", live) as root_fd:
-            _files, actual, metadata = shared_materials_snapshot_unlocked(
-                shared_dir, root_fd=root_fd
-            )
+            if expected is None and expected_generation is None:
+                metadata = read_shared_snapshot_metadata(shared_dir, root_fd=root_fd)
+            else:
+                _files, actual, metadata = shared_materials_snapshot_unlocked(
+                    shared_dir, root_fd=root_fd
+                )
         require_dir_identity_at(parent_fd, "_shared", live)
     if expected is not None and actual != expected:
         raise ConflictError("Shared materials changed; reload and retry")

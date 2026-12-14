@@ -488,3 +488,59 @@ def test_skill_recovery_preserves_third_party_head_after_action_commit(
         assert recovered.json()["request"]["result"]["skill_commit"] == action_commit
         assert _git(local_home, "rev-parse", "HEAD") == third_party_head
         assert _git(local_home, "show", "v3.0.0:SKILL.md") == "# Third party"
+
+
+def test_shared_recovery_allows_previous_request_marker_at_unchanged_base(
+    client_factory, job_db, local_home, monkeypatch
+) -> None:
+    with client_factory(fresh=True) as client:
+        scoped = _scoped(client, job_db)
+        empty = scoped.get(
+            f"/api/studio-agent/tools/target-workspaces/{TARGET}/skills-shared"
+        ).json()
+        first_action = {
+            "kind": "shared_materials_save",
+            "files": _shared_files("# first\n"),
+            "expected_snapshot_hash": empty["snapshot_hash"],
+            "expected_snapshot_generation": empty["snapshot_generation"],
+        }
+        first = _create(scoped, first_action, "shared-first").json()["request"]
+        first_confirmed = _confirm(client, first)
+        assert first_confirmed.status_code == 200, first_confirmed.text
+        first_result = first_confirmed.json()["request"]["result"]
+        first_stored_result = job_db.get_studio_agent_action_request(first["id"])["result_json"]
+        base = scoped.get(
+            f"/api/studio-agent/tools/target-workspaces/{TARGET}/skills-shared"
+        ).json()
+        second_action = {
+            "kind": "shared_materials_save",
+            "files": _shared_files("# second\n"),
+            "expected_snapshot_hash": base["snapshot_hash"],
+            "expected_snapshot_generation": base["snapshot_generation"],
+        }
+        second = _create(scoped, second_action, "shared-second").json()["request"]
+        from server.app.services import studio_agent_authoring_requests as authoring
+
+        original_execute = authoring.write_shared_materials
+
+        def crash_before_execute(*args, **kwargs):
+            raise RuntimeError("second action crashed before execute")
+
+        monkeypatch.setattr(authoring, "write_shared_materials", crash_before_execute)
+        with pytest.raises(RuntimeError, match="second action crashed"):
+            _confirm(client, second)
+        shared_dir = local_home.parent / "_shared"
+        assert (shared_dir / "references" / "style.md").read_text() == "# first\n"
+        assert job_db.get_studio_agent_action_request(second["id"])["status"] == "confirming"
+
+        monkeypatch.setattr(authoring, "write_shared_materials", original_execute)
+        _expire_lease(job_db, second["id"])
+        recovered = _confirm(client, second)
+
+        assert recovered.status_code == 200, recovered.text
+        assert recovered.json()["request"]["result"]["shared_snapshot_generation"] == 2
+        assert recovered.json()["request"]["result"] != first_result
+        assert (shared_dir / "references" / "style.md").read_text() == "# second\n"
+        first_row = job_db.get_studio_agent_action_request(first["id"])
+        assert first_row["status"] == "confirmed"
+        assert first_row["result_json"] == first_stored_result

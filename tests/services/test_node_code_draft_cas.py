@@ -2,10 +2,12 @@
 
 import json
 from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 from psycopg import IntegrityError
 
+from server.app.services import versioned_entities
 from server.app.services.job_errors import ConflictError
 from server.app.services.node_code_action_save import StudioAgentNodeCodeVersions
 from server.app.services.node_codes import NodeCodeService
@@ -51,10 +53,20 @@ def test_existing_draft_hash_cas_allows_one_concurrent_writer(job_db) -> None:
         )
 
 
-def test_absent_draft_hash_cas_allows_one_concurrent_creator(job_db) -> None:
+def test_absent_draft_hash_cas_allows_one_concurrent_creator(job_db, monkeypatch) -> None:
     workspace_id = str(job_db.create_workspace("code-cas-absent")["id"])
+    barrier = Barrier(2)
+    lock_calls = []
+    real_lock = versioned_entities.acquire_implementation_publication_lock
+
+    def checked_lock(conn, locked_workspace_id):
+        lock_calls.append(locked_workspace_id)
+        return real_lock(conn, locked_workspace_id)
+
+    monkeypatch.setattr(versioned_entities, "acquire_implementation_publication_lock", checked_lock)
 
     def save(code: str):
+        barrier.wait()
         try:
             return NodeCodeService(job_db).save_draft(
                 workspace_id,
@@ -75,6 +87,7 @@ def test_absent_draft_hash_cas_allows_one_concurrent_creator(job_db) -> None:
     assert len(versions) == 1
     assert versions[0]["status"] == "draft"
     assert versions[0]["code"] in (FIRST, SECOND)
+    assert lock_calls == [workspace_id, workspace_id]
 
 
 def test_action_acceptance_failure_rolls_back_the_entity_in_one_transaction(

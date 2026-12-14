@@ -151,11 +151,13 @@ class VersionedEntityStore:
     ) -> VersionedEntity:
         """Create a draft version, overwriting the existing draft when present.
 
-        The next version is ``max(version) + 1`` inside the write transaction;
-        the ``(entity_type, workspace, key, version)`` unique constraint
-        serializes concurrent writers.
+        Agent/node-code saves share the implementation-publication lock with
+        publish/rollback/archive, so the read/CAS/first insert is serialized;
+        the unique version constraint remains the final database guard.
         """
         with write_transaction(self._dsn) as conn:
+            if self._entity_type in {"agent", "node_code"}:
+                acquire_implementation_publication_lock(conn, workspace_id)
 
             def notify(entity: VersionedEntity) -> VersionedEntity:
                 if after_save is not None:

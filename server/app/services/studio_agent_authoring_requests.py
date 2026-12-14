@@ -231,11 +231,7 @@ class StudioAgentAuthoringRequests:
                 "shared_previous_snapshot_hash": action["expected_snapshot_hash"],
                 "shared_snapshot_generation": metadata.generation,
             }, True
-        if (
-            metadata.request_id is None
-            and metadata.generation == base_generation
-            and current == action["expected_snapshot_hash"]
-        ):
+        if metadata.generation == base_generation and current == action["expected_snapshot_hash"]:
             return None, False
         raise ConflictError("Shared materials action outcome is uncertain; recovery is required")
 

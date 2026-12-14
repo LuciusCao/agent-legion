@@ -45,7 +45,7 @@ def acquire_implementation_publication_lock(conn: Any, workspace_id: str | None)
     """Serialize published Agent/node-code changes with upgrade revalidation.
 
     锁域三成员（#759 P2-A 补全）：versioned_entities 的 Agent/node_code
-    publish/rollback/archive（``services/versioned_entities.py``）、
+    save_draft/publish/rollback/archive（``services/versioned_entities.py``）、
     workflow revision 发布与 runtime-only 原地编辑
     （``workflow_revision_projection.create_workflow_revision_with_projection``
     / ``workflow_revision_runtime.save_revision_runtime_or_publish``）、
