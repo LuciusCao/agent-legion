@@ -119,3 +119,92 @@ def test_metadata_is_empty_without_a_lock_entry_or_with_ambiguous_pins(tmp_path:
     # #322: no declared default ref — multiple pins have no unambiguous answer.
     _put_lock({"skills": {"demo/review": {"repo": "r", "refs": {"v1": "a" * 40, "v2": "b" * 40}}}})
     assert service.metadata("demo/review") == {}
+
+
+@pytest.mark.parametrize("layout", ["absolute", "nested-relative"])
+@pytest.mark.parametrize("ref", [None, "v1.0.0"])
+def test_workspace_alias_cannot_resolve_to_another_workspace(
+    tmp_path: Path, layout: str, ref: str | None
+) -> None:
+    base = tmp_path / "skills"
+    target = base / "workspace-b" / "review"
+    before = _make_git_repo(target)
+    (base / "workspace-a").mkdir(parents=True)
+    alias = base / "workspace-a" / "alias"
+    if layout == "absolute":
+        alias.symlink_to(target, target_is_directory=True)
+    else:
+        (base / "workspace-a" / "hop").symlink_to("../workspace-b/review", target_is_directory=True)
+        alias.symlink_to("hop", target_is_directory=True)
+
+    with pytest.raises(NotFoundError, match="Invalid skill path"):
+        SkillCatalogService(TEST_DATABASE_URL, base).detail("workspace-a/alias", ref=ref)
+
+    assert _git(target, "rev-parse", "HEAD") == before
+    assert _git(target, "status", "--porcelain") == ""
+
+
+def test_same_workspace_relative_alias_preserves_display_and_edit_reads(tmp_path: Path) -> None:
+    base = tmp_path / "skills"
+    repo = base / "workspace-a" / "review"
+    before = _make_git_repo(repo)
+    (base / "workspace-a" / "alias").symlink_to("review", target_is_directory=True)
+    service = SkillCatalogService(TEST_DATABASE_URL, base)
+
+    for ref, for_edit in ((None, False), ("v1.0.0", False), (None, True), ("v1.0.0", True)):
+        detail = service.detail(
+            "workspace-a/alias", ref=ref, for_edit=for_edit, runs_dir=tmp_path / "runs"
+        )
+        assert detail["key"] == "workspace-a/alias"
+        assert detail["commit"] == before
+        assert next(item for item in detail["files"] if item["path"] == "SKILL.md")["content"] == (
+            "# Review\n"
+        )
+
+    assert _git(repo, "rev-parse", "HEAD") == before
+    assert _git(repo, "status", "--porcelain") == ""
+
+
+def test_group_skill_and_same_group_alias_remain_readable(tmp_path: Path) -> None:
+    base = tmp_path / "skills"
+    _make_git_repo(base / "shared" / "review")
+    (base / "shared" / "alias").symlink_to("review", target_is_directory=True)
+    service = SkillCatalogService(TEST_DATABASE_URL, base)
+
+    for key in ("shared/review", "shared/alias"):
+        detail = service.detail(key)
+        assert detail["available"] is True
+        assert detail["files"][0]["content"] == "# Review\n"
+
+
+@pytest.mark.parametrize(
+    "kind", ["outside", "dangling", "nested-dangling", "file", "symlink-file", "parent-file"]
+)
+def test_abnormal_skill_directories_fail_closed(tmp_path: Path, kind: str) -> None:
+    base = tmp_path / "skills"
+    key = "workspace-a/alias"
+    if kind == "parent-file":
+        base.mkdir(parents=True)
+        (base / "workspace-a").write_text("not a directory", encoding="utf-8")
+        key = "workspace-a/review"
+    else:
+        workspace = base / "workspace-a"
+        workspace.mkdir(parents=True)
+        alias = workspace / "alias"
+        if kind == "outside":
+            outside = tmp_path / "outside"
+            _make_git_repo(outside)
+            alias.symlink_to(outside, target_is_directory=True)
+        elif kind == "dangling":
+            alias.symlink_to("missing", target_is_directory=True)
+        elif kind == "nested-dangling":
+            (workspace / "hop").symlink_to("missing", target_is_directory=True)
+            alias.symlink_to("hop", target_is_directory=True)
+        elif kind == "file":
+            alias.write_text("not a repository", encoding="utf-8")
+        else:
+            (workspace / "plain").write_text("not a repository", encoding="utf-8")
+            alias.symlink_to("plain")
+
+    with pytest.raises(NotFoundError, match="Invalid skill path"):
+        SkillCatalogService(TEST_DATABASE_URL, base).detail(key)
