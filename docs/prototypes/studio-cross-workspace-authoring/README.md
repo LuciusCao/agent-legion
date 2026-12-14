@@ -1,11 +1,11 @@
 # Studio 任务式跨 Workspace 创作原型（#1636 / #1639）
 
-状态：**已修复 reviewer 对 `2415658e43c975687cb55b00311ac0b6545488d6` 的全部剩余 findings，等待 reviewer `agent-384` 复验；维护者确认前不进入生产实现**。本目录只有离线 HTML、可复现 Playwright 检查、设计/现状说明和最终截图；不修改生产 UI、API、MCP、schema/migration，不开 PR、不 push。
+状态：**已按维护者最新反馈把保存与发布恢复到正常 Agent 消息流，并保留上一轮全部评审修复，等待原 reviewer `agent-384` 复验；维护者确认前不进入生产实现**。本目录只有离线 HTML、可复现 Playwright 检查、设计/现状说明和最终截图；不修改生产 UI、API、MCP、schema/migration，不开 PR、不 push。
 
-- 跨 Workspace 原 issue：[#1636](https://github.com/LuciusCao/agent-legion/issues/1636) 与 [最新维护者反馈](https://github.com/LuciusCao/agent-legion/issues/1636#issuecomment-7682382757)。
-- 确认交互治理：[#1639](https://github.com/LuciusCao/agent-legion/issues/1639) 与 [最新维护者反馈](https://github.com/LuciusCao/agent-legion/issues/1639#issuecomment-7682382399)。
+- 跨 Workspace 原 issue：[#1636](https://github.com/LuciusCao/agent-legion/issues/1636) 与 [最新维护者反馈](https://github.com/LuciusCao/agent-legion/issues/1636#issuecomment-7683481620)。
+- 确认交互治理：[#1639](https://github.com/LuciusCao/agent-legion/issues/1639) 与 [最新维护者反馈](https://github.com/LuciusCao/agent-legion/issues/1639#issuecomment-7683481192)。
 - 安全协议现状：[studio-agent-cross-workspace-access.md](../../architecture/studio-agent-cross-workspace-access.md)。
-- 本轮评审基点：`2415658e43c975687cb55b00311ac0b6545488d6`；真实组件盘点基于该 worktree 当前源码，当前分支在其上包含评审修复。
+- 本轮修订基点：`9dc1ab206be60a4f809bd053678ac2b032b83a88`；真实组件盘点基于该 worktree 当前源码，当前分支在其上恢复对话内保存/发布入口。
 
 ## 打开与复现
 
@@ -21,7 +21,7 @@ open docs/prototypes/studio-cross-workspace-authoring/index.html
 node docs/prototypes/studio-cross-workspace-authoring/verify.mjs
 ```
 
-HTML 内联全部样式、SVG 和脚本，无构建、无外部字体、无网络请求。所有 Workspace、用户、版本、内容和结果都是虚构数据。页面默认只显示产品体验；角色、业务场景、竞态、权限异常和离线安全控制收在产品区域之后的「原型演练与离线安全检查」中，默认收起。除明确命名为 `16-offline-security.png` 的演练区图片外，最终图片均只截取 `#product`，不包含演练控件。
+HTML 内联全部样式、SVG 和脚本，无构建、无外部字体、无网络请求。所有 Workspace、用户、版本、内容和结果都是虚构数据。页面默认只显示产品体验；角色、竞态、权限异常和离线安全控制收在产品区域之后的「原型演练与离线安全检查」中，默认收起。除明确命名为 `16-offline-security.png` 的演练区图片外，最终图片均只截取 `#product`，不包含演练控件。
 
 ## 信息架构：任务先行，Agent 组织内容
 
@@ -36,6 +36,10 @@ HTML 内联全部样式、SVG 和脚本，无构建、无外部字体、无网�
 5. **一次确认保存**：卡片主按钮就是「保存草稿」。点击后只出现一个简洁 Dialog，用一句话说明保存去向、覆盖范围以及不会发布/运行；再点一次「保存草稿」完成。
 6. **原位置反馈结果**：卡片和现有后台任务区域显示保存结果；刷新后同一建议保持完成态，不产生第二份效果。
 
+保存与发布在同一消息流中明确分开：跨 Workspace 卡只提供「保存草稿」；后续 Workflow 卡分别提供「保存 Workflow 草稿 / 发布 Agent 建议」，代码卡分别提供「保存代码草稿 / 发布代码」。Workflow/代码发布入口始终可见，但必须等对应草稿保存成功后才能执行，且每次发布都独立打开同一个一次确认 Dialog。保存不会显示成已生效或已发布。
+
+默认使用真实 admin Studio 载体：画布保留人工「发布新版本」，Agent Dock 直接展示上述动作卡。桌面初始视口定位到当前待决策内容，并通过浏览器坐标断言保证移植卡标题、跨 Workspace 保存、Workflow 保存/发布和代码保存/发布都在消息可视区内；不需要打开演练控制或选择业务场景。Prompt 运行配置与发布清单也以同层级对话卡直接呈现，不用 dropdown 替代入口。
+
 正常产品区域不展示 `effective_role`、request ID、hash、base、payload、confirmation key、Target、Home 状态机或审计字段。权限只用「可编辑 / 仅查看 / 无法访问」等用户语言；撤权后的 `role=null` 在建议摘要、结果和按钮原因中统一为「无法访问」，只有 viewer 表达为仅查看。内部身份仍可由离线检查读取 DOM 数据属性，以验证 UI 简化没有削弱安全契约；这些属性不作为产品内容渲染。
 
 ## 原型操作路径
@@ -46,6 +50,7 @@ HTML 内联全部样式、SVG 和脚本，无构建、无外部字体、无网�
 2. 点击「查看变更」读取具体内容；Escape 或「返回建议」关闭，焦点返回原按钮。
 3. 点击「保存草稿」，在唯一 Dialog 中核对一句明确说明，再点「保存草稿」。
 4. 观察卡片完成态、结果提示和后台任务记录；刷新后重复点击仍只有一份效果。
+5. 如需发布当前创作 Workspace 的 Workflow，先在同消息的 Workflow 卡保存草稿，再点「发布 Agent 建议」并独立确认；代码同样先保存代码草稿，再点「发布代码」。人工画布入口与 Agent 发布共享 active revision、完成结果和幂等效果。
 
 ### 取消、键盘与移动端
 
@@ -82,7 +87,7 @@ HTML 内联全部样式、SVG 和脚本，无构建、无外部字体、无网�
 
 ### 其他 #1639 业务入口
 
-展开产品区域之后的演练区，选择「管理员 · 完整 Studio」及相应业务入口，可检查 Workflow 发布、Agent 发起 Workflow 发布、节点代码保存/发布、Prompt 运行配置、发布清单和草稿重置。演练选择器不属于产品建议卡，也不用于选择跨 Workspace 写入类型。
+Prompt「保存并生效」与发布清单「保存清单」直接显示在同一 Agent 消息流的后续建议卡中，分别保留即时生效和全量保存语义。草稿重置保留在真实 Studio 画布的版本历史操作区。所有入口都复用同一动作卡层级与 `actionDialog`，不存在「当前 Studio 操作」或业务场景切换。演练区只改变身份、权限和执行时异常，不承担业务入口。
 
 ## 真实生产盘点
 
@@ -110,6 +115,7 @@ HTML 内联全部样式、SVG 和脚本，无构建、无外部字体、无网�
 | 操作 | 自然业务文案必须表达的风险 | 确认后结果 |
 | --- | --- | --- |
 | 跨 Workspace 整套移植 | 保存到哪里、覆盖哪份未发布草稿、不会发布/运行；Skill 最新版本与敏感配置差异在具体建议中说明 | 草稿/本地 Skill 版本/参考文件的逐项权威结果；不宣称已发布 |
+| Agent Workflow 草稿保存 | 只更新当前创作 Workspace 的未发布草稿，不改变已发布版本或运行任务 | 明确“尚未发布”，随后才允许发布该建议 |
 | Workflow 人工 / Agent 发布 | 之后的新任务使用新版本；正在运行的任务保持原快照；不包含未选中的节点代码草稿 | 两个人工/Agent 入口共享同一个 active revision、完成回执和结果 |
 | 节点代码保存草稿 | 只保存未发布代码，已发布代码与运行任务不变 | 草稿结果与版本历史；不显示“已生效” |
 | 节点代码发布 | 之后的新执行立即使用；不创建 Workflow revision，不发布其他节点 | 代码发布结果与草稿状态收敛 |
@@ -173,11 +179,12 @@ UI 简化不削弱以下要求。内部标识进入服务端审计/日志或专�
 使用项目现有 **Playwright 1.61.1** 驱动真实 **Chromium 149.0.7827.55**，`file://` + `offline=true`。`verify.mjs` 的最终矩阵为 **28/28 通过**，`pageerror=0`、console error=0、无外部请求：
 
 - 默认任务建议、具体 diff、一次确认、取消/Escape/backdrop、焦点恢复、双击、刷新幂等和后台结果。
+- 正常消息流中的跨 Workspace 保存、Workflow 保存/发布、代码保存/发布、Prompt 与清单入口全部直达同一 Dialog；场景选择器已删除，默认视口对标题和五个主要保存/发布按钮执行实际可视坐标断言。
 - 移植 409 的卡片/Dialog/diff/结果/刷新均为 6 节点、5 连接；清单 409 的预览/Dialog/结果/Toast 均为最新 4 个输出，内部 payload 同步变化。
 - Workflow 发布与 Home 切换的暂时失败均使用当前真实动作名称，并通过取消后恢复路径；撤权/降级语义、viewer、权限 loading/error/empty 和长内容均有反例。
 - Home 上下文保留、已有建议 target/身份不变、往返新代次与双击只推进一次。
 - 新对话的空白态、消息/composer、旧请求强制触发、任务结果、Home、会话往返与刷新隔离。
-- Workflow 人工/Agent 共享发布结果，代码保存/发布、Prompt 即时生效、清单保存和破坏性选择。
+- Workflow 草稿保存与人工/Agent 共享发布结果，代码保存后独立发布、两类操作的双击/刷新幂等、Prompt 即时生效、清单保存和破坏性选择。
 - 390px 的真实点击、焦点、横向溢出和 `elementFromPoint` 命中；管理员 Dock 关闭/重开。
 - 多内容建议内部五类 kind/base/payload，以及 confirmed 合法回放和 wrong-owner/hash/key 零新增效果。
 
@@ -185,12 +192,12 @@ UI 简化不削弱以下要求。内部标识进入服务端审计/日志或专�
 
 | 文件 | 内容 |
 | --- | --- |
-| [`01-task-proposal.png`](screenshots/01-task-proposal.png) | 默认自然语言任务与完整建议，无测试控件、无类型选择器 |
+| [`01-task-proposal.png`](screenshots/01-task-proposal.png) | 默认真实对话同时可见跨 Workspace 保存、Workflow 保存/发布与代码保存/发布 |
 | [`02-task-changes.png`](screenshots/02-task-changes.png) | 流程、Prompt、配置、Skill 与参考文件的具体 diff |
 | [`03-save-confirmation.png`](screenshots/03-save-confirmation.png) | 一句话说明去向、覆盖与不发布/运行的简洁 Dialog |
 | [`04-save-result.png`](screenshots/04-save-result.png) | 原位置完成态、结果提示与后台任务计数 |
-| [`05-workflow-publish.png`](screenshots/05-workflow-publish.png) | Workflow 发布的新任务/在途任务风险 |
-| [`06-code-save.png`](screenshots/06-code-save.png) | 节点代码只保存草稿，不误称生效 |
+| [`05-workflow-publish.png`](screenshots/05-workflow-publish.png) | 从正常 Agent 动作卡独立确认 Workflow 发布及新任务/在途任务风险 |
+| [`06-code-save.png`](screenshots/06-code-save.png) | 从正常代码动作卡保存草稿，不误称生效，随后才允许发布 |
 | [`07-prompt-runtime.png`](screenshots/07-prompt-runtime.png) | Prompt 运行配置即时生效且不创建 Workflow 新版本 |
 | [`08-manifest-save.png`](screenshots/08-manifest-save.png) | 默认 3 个输出的完整保存，保留旧版语义供对比 |
 | [`09-home-switch.png`](screenshots/09-home-switch.png) | 「切到这里创作」、上下文保留与已有建议去向不变 |

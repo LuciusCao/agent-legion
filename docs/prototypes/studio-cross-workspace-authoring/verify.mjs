@@ -29,7 +29,6 @@ async function reset(page) {
 }
 async function openEntry(page, selector) { await page.locator(selector).click(); await expect(page.locator('#actionDialog')).toBeVisible(); }
 async function confirm(page) { await page.locator('#dialogConfirm').click(); await expect(page.locator('#actionDialog')).toBeHidden(); }
-async function scene(page, name) { await select(page, '#sceneSelect', name); await openEntry(page, '#studioActionButton'); }
 async function fit(page, label) {
   const dimensions = await page.evaluate(() => ({ width: innerWidth, scrollWidth: document.documentElement.scrollWidth }));
   assert.ok(dimensions.scrollWidth <= dimensions.width, `${label}: ${JSON.stringify(dimensions)}`);
@@ -66,6 +65,19 @@ await check('01 默认只呈现真实任务与完整建议，无类型选择器�
   await expect(page.locator('#demoLab')).not.toHaveAttribute('open', '');
   await expect(page.locator('.demo-controls')).toBeHidden();
   await expect(card.locator('select')).toHaveCount(0);
+  await expect(page.locator('#sceneSelect')).toHaveCount(0);
+  for (const selector of ['#saveDraft', '#saveCodeDraft', '#publishCode', '#saveWorkflowDraft', '#agentPublishButton', '#promptSaveButton', '#manifestSaveButton', '#studioActionButton']) await expect(page.locator(selector)).toBeVisible();
+  await expect.poll(() => page.evaluate(() => {
+    const messages = document.querySelector('#messages').getBoundingClientRect();
+    return ['proposalTitle', 'saveDraft', 'saveWorkflowDraft', 'agentPublishButton', 'saveCodeDraft', 'publishCode'].every((id) => {
+      const rect = document.getElementById(id).getBoundingClientRect();
+      return rect.top >= messages.top - 1 && rect.bottom <= messages.bottom + 1;
+    });
+  })).toBe(true);
+  await expect(page.locator('#publishCode')).toBeDisabled(); await expect(page.locator('#agentPublishButton')).toBeDisabled();
+  await expect(page.locator('#studioActionButton')).toBeEnabled();
+  await expect(page.locator('#workflowActionCard')).toContainText('发布后新任务使用新版本');
+  await expect(page.locator('#codeActionCard')).toContainText('保存只更新未发布代码草稿');
   await expect(card).toContainText('保存到 视频i18n');
   await expect(card).toContainText('5 个节点、4 条连接');
   await expect(card).toContainText('2 段节点代码');
@@ -250,49 +262,62 @@ await check('12 Home 双击只推进一次代次', async () => {
   await expect(page.locator('#homeScope')).toContainText('视频i18n');
 });
 
-await check('13 Workflow 发布使用自然业务风险并共享人工与 Agent 结果', async () => {
-  await role(page, 'admin'); await scene(page, 'workflow-publish'); await simpleDialog(page, '发布新版本');
+await check('13 Workflow 草稿保存与 Agent/人工发布共享一次确认和权威结果', async () => {
+  await role(page, 'admin');
+  await openEntry(page, '#saveWorkflowDraft'); await simpleDialog(page, '保存草稿');
+  await expect(dialog).toContainText('未发布 Workflow 草稿'); await expect(dialog).toContainText('不会改变已发布版本');
+  await page.locator('#dialogConfirm').dblclick(); await expect(dialog).toBeHidden();
+  await expect(page.locator('#workflowActionCard')).toHaveAttribute('data-save-effect-count', '1');
+  await expect(page.locator('#workflowActionCard')).toContainText('尚未发布'); await expect(page.locator('#agentPublishButton')).toBeEnabled();
+  await openEntry(page, '#agentPublishButton'); await simpleDialog(page, '发布新版本');
   await expect(dialog).toContainText('之后的新任务会使用它'); await expect(dialog).toContainText('正在运行的任务不受影响');
-  await shot(page, '05-workflow-publish.png');
-  const identity = await dialog.evaluate((node) => node.dataset.intentHash);
-  await confirm(page); await expect(page.locator('#studioSurface')).toHaveAttribute('data-effect-count', '1');
+  const identity = await dialog.evaluate((node) => node.dataset.intentHash); await shot(page, '05-workflow-publish.png');
+  await page.locator('#dialogConfirm').dblclick(); await expect(dialog).toBeHidden();
+  await expect(page.locator('#workflowActionCard')).toHaveAttribute('data-effect-count', '1');
   await expect(page.locator('#canvasActiveVersion')).toHaveText('已发布 v13');
-  await select(page, '#sceneSelect', 'agent-publish');
-  await expect(page.locator('#studioActionButton')).toBeDisabled();
-  await expect(page.locator('#studioSurface')).toHaveAttribute('data-effect-count', '1');
+  await page.reload(); await expect(page.locator('#agentPublishButton')).toBeDisabled(); await expect(page.locator('#agentPublishButton')).toHaveText('已发布');
+  await expect(page.locator('#studioActionButton')).toBeDisabled(); await expect(page.locator('#studioSurface')).toHaveAttribute('data-effect-count', '1');
   await expect(page.locator('#studioSurface')).toContainText('Workflow v13 已发布');
-  await reset(page); await role(page, 'admin'); await scene(page, 'agent-publish');
-  assert.equal(await dialog.evaluate((node) => node.dataset.intentHash), identity);
-  await confirm(page); await expect(page.locator('#canvasActiveVersion')).toHaveText('已发布 v13');
-  await reset(page); await role(page, 'admin'); await scene(page, 'agent-publish'); await confirm(page);
-  await select(page, '#sceneSelect', 'workflow-publish'); await expect(page.locator('#studioActionButton')).toBeDisabled();
-  await expect(page.locator('#studioSurface')).toHaveAttribute('data-effect-count', '1');
+  await reset(page); await openEntry(page, '#studioActionButton'); await simpleDialog(page, '发布新版本');
+  assert.equal(await dialog.evaluate((node) => node.dataset.intentHash), identity); await confirm(page);
+  await expect(page.locator('#canvasActiveVersion')).toHaveText('已发布 v13');
+  await expect(page.locator('#agentPublishButton')).toBeDisabled(); await expect(page.locator('#agentPublishButton')).toHaveText('已发布');
+  await expect(page.locator('#workflowActionCard')).toHaveAttribute('data-effect-count', '1');
 });
 
-await check('14 代码草稿保存与代码发布保持不同业务语义', async () => {
-  await role(page, 'admin'); await scene(page, 'code-save'); await simpleDialog(page, '保存草稿');
+await check('14 正常对话保存代码后可独立发布，双击与刷新均幂等', async () => {
+  await role(page, 'admin'); await expect(page.locator('#publishCode')).toBeDisabled();
+  await openEntry(page, '#saveCodeDraft'); await simpleDialog(page, '保存草稿');
   await expect(dialog).toContainText('未发布草稿'); await expect(dialog).toContainText('现有已发布代码和运行任务都不会改变');
-  await shot(page, '06-code-save.png'); await confirm(page);
-  await expect(page.locator('#toast')).toContainText('尚未发布');
-  await reset(page); await role(page, 'admin'); await scene(page, 'code-publish'); await simpleDialog(page, '发布代码');
+  await shot(page, '06-code-save.png'); await page.locator('#dialogConfirm').dblclick(); await expect(dialog).toBeHidden();
+  await expect(page.locator('#codeActionCard')).toHaveAttribute('data-save-effect-count', '1');
+  await expect(page.locator('#codeActionCard')).toContainText('尚未发布'); await expect(page.locator('#toast')).toContainText('尚未发布');
+  await expect(page.locator('#publishCode')).toBeEnabled(); await page.reload();
+  await expect(page.locator('#codeActionCard')).toHaveAttribute('data-save-effect-count', '1'); await expect(page.locator('#publishCode')).toBeEnabled();
+  await openEntry(page, '#publishCode'); await simpleDialog(page, '发布代码');
   await expect(dialog).toContainText('之后的新执行会立即使用'); await expect(dialog).toContainText('不会发布 Workflow 或其他节点');
-  await confirm(page); await expect(page.locator('#studioSurface')).toHaveAttribute('data-effect-count', '1');
+  await page.locator('#dialogConfirm').dblclick(); await expect(dialog).toBeHidden();
+  await expect(page.locator('#codeActionCard')).toHaveAttribute('data-effect-count', '1'); await expect(page.locator('#canvasActiveVersion')).toHaveText('已发布 v12');
+  await page.reload(); await expect(page.locator('#codeActionCard')).toHaveAttribute('data-effect-count', '1');
+  await expect(page.locator('#publishCode')).toBeDisabled(); await expect(page.locator('#publishCode')).toHaveText('已发布');
 });
 
-await check('15 Prompt 即时生效与清单全量保存不套用相同文案', async () => {
-  await role(page, 'admin'); await scene(page, 'prompt-save'); await simpleDialog(page, '保存并生效');
+await check('15 Prompt 与清单从正常对话进入同一 Dialog，文案保持业务差异', async () => {
+  await role(page, 'admin'); await openEntry(page, '#promptSaveButton'); await simpleDialog(page, '保存并生效');
   await expect(dialog).toContainText('之后的新执行会立即使用'); await expect(dialog).toContainText('不会创建 Workflow 新版本');
   await shot(page, '07-prompt-runtime.png'); await confirm(page);
-  await reset(page); await role(page, 'admin'); await scene(page, 'manifest-save'); await simpleDialog(page, '保存清单');
+  await expect(page.locator('#promptActionCard')).toHaveAttribute('data-effect-count', '1');
+  await reset(page); await openEntry(page, '#manifestSaveButton'); await simpleDialog(page, '保存清单');
   await expect(dialog).toContainText('完整保存'); await expect(dialog).toContainText('不会改动历史任务产物'); await expect(dialog).toContainText('不会发布 Workflow 或代码');
   await shot(page, '08-manifest-save.png'); await confirm(page);
+  await expect(page.locator('#manifestActionCard')).toHaveAttribute('data-effect-count', '1');
 });
 
 await check('16 破坏性操作在同一 Dialog 显式选择，不出现第三层', async () => {
-  await role(page, 'admin'); await scene(page, 'draft-reset'); await simpleDialog(page, '重置草稿');
+  await role(page, 'admin'); await openEntry(page, '#resetDraftButton'); await simpleDialog(page, '重置草稿');
   await expect(page.locator('#dialogConfirm')).toBeDisabled(); await expect(page.locator('dialog:visible')).toHaveCount(1);
   await page.locator('#destructiveAck').check(); await expect(page.locator('#dialogConfirm')).toBeEnabled();
-  await confirm(page); await expect(page.locator('#studioSurface')).toHaveAttribute('data-effect-count', '1');
+  await confirm(page); await expect(page.locator('#studioSurface')).toHaveAttribute('data-reset-effect-count', '1');
   await expect(page.locator('dialog:visible')).toHaveCount(0);
 });
 
@@ -372,36 +397,37 @@ await check('23 多内容建议保留五类独立安全身份与冻结 base', as
   await page.keyboard.press('Escape');
 });
 
-await check('24 清单 409 后预览、Dialog、结果与 Toast 全部使用最新 4 个输出', async () => {
-  await role(page, 'admin'); await select(page, '#conditionSelect', 'conflict'); await scene(page, 'manifest-save');
-  const surface = page.locator('#studioSurface'), preview = page.locator('#studioContentPreview');
-  await expect(surface).toHaveAttribute('data-output-count', '3'); await expect(dialog).toHaveAttribute('data-output-count', '3');
+await check('24 清单 409 后对话卡预览、Dialog、结果与 Toast 全部使用最新 4 个输出', async () => {
+  await role(page, 'admin'); await select(page, '#conditionSelect', 'conflict'); await openEntry(page, '#manifestSaveButton');
+  const manifestCard = page.locator('#manifestActionCard'), preview = page.locator('#manifestCardPreview');
+  await expect(manifestCard).toHaveAttribute('data-output-count', '3'); await expect(dialog).toHaveAttribute('data-output-count', '3');
   await expect(dialog).toContainText('当前 3 个输出'); await expect(preview).not.toContainText('审核摘要.md');
   const before = await dialog.evaluate((node) => node.dataset.intentHash);
   await page.locator('#dialogConfirm').click(); await expect(dialog).toBeVisible();
-  await expect(surface).toHaveAttribute('data-output-count', '4'); await expect(surface).toHaveAttribute('data-effect-count', '0');
+  await expect(manifestCard).toHaveAttribute('data-output-count', '4'); await expect(manifestCard).toHaveAttribute('data-effect-count', '0');
   await expect(dialog).toHaveAttribute('data-output-count', '4'); await expect(dialog).toContainText('最新 4 个输出');
   await expect(dialog).toContainText('审核摘要.md'); await expect(preview).toContainText('审核摘要.md');
   assert.equal(JSON.parse(await dialog.evaluate((node) => node.dataset.canonicalPayload)).artifact_names.length, 4);
   assert.notEqual(await dialog.evaluate((node) => node.dataset.intentHash), before);
   await confirm(page);
-  await expect(surface).toHaveAttribute('data-output-count', '4'); await expect(surface).toHaveAttribute('data-effect-count', '1');
-  await expect(surface).toContainText('包含 4 个发布输出'); await expect(surface).not.toContainText('包含 3 个发布输出');
+  await expect(manifestCard).toHaveAttribute('data-output-count', '4'); await expect(manifestCard).toHaveAttribute('data-effect-count', '1');
+  await expect(manifestCard).toContainText('包含 4 个发布输出'); await expect(manifestCard).not.toContainText('包含 3 个发布输出');
   await expect(page.locator('#toast')).toContainText('包含 4 个发布输出'); await expect(page.locator('#toast')).toContainText('审核摘要.md');
   await expect(preview).toContainText('审核摘要.md'); await shot(page, '17-manifest-latest-result.png');
 });
 
-await check('25 Workflow 发布暂时失败使用发布动作并可恢复', async () => {
-  await role(page, 'admin'); await select(page, '#conditionSelect', 'error'); await scene(page, 'workflow-publish');
+await check('25 Agent Workflow 发布暂时失败使用发布动作并可恢复', async () => {
+  await role(page, 'admin'); await openEntry(page, '#saveWorkflowDraft'); await confirm(page);
+  await select(page, '#conditionSelect', 'error'); await openEntry(page, '#agentPublishButton');
   await page.locator('#dialogConfirm').click(); await expect(dialog).toBeVisible();
   const error = dialog.locator('.dialog-note.error');
   await expect(error).toContainText('暂时无法发布'); await expect(error).toContainText('本次没有发布任何内容');
   await expect(error).toContainText('请稍后再点「发布新版本」'); await expect(error).not.toContainText('保存草稿');
   await expect(page.locator('#dialogConfirm')).toHaveText('发布新版本');
-  await expect(page.locator('#studioSurface')).toHaveAttribute('data-effect-count', '0'); await expect(page.locator('#canvasActiveVersion')).toHaveText('已发布 v12');
+  await expect(page.locator('#workflowActionCard')).toHaveAttribute('data-effect-count', '0'); await expect(page.locator('#canvasActiveVersion')).toHaveText('已发布 v12');
   await page.locator('[data-dialog-close]').click(); await select(page, '#conditionSelect', 'normal');
-  await openEntry(page, '#studioActionButton'); await confirm(page);
-  await expect(page.locator('#canvasActiveVersion')).toHaveText('已发布 v13'); await expect(page.locator('#studioSurface')).toHaveAttribute('data-effect-count', '1');
+  await openEntry(page, '#agentPublishButton'); await confirm(page);
+  await expect(page.locator('#canvasActiveVersion')).toHaveText('已发布 v13'); await expect(page.locator('#workflowActionCard')).toHaveAttribute('data-effect-count', '1');
 });
 
 await check('26 Home 切换暂时失败使用切换动作且不改当前会话', async () => {

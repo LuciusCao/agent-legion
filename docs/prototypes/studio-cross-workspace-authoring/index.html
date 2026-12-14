@@ -71,6 +71,11 @@
     .proposal-source { margin-top: 4px; color: #546e7a; font-size: 11px; line-height: 1.55; }
     .proposal-lead { margin: 12px 0 9px; color: #37474f; line-height: 1.6; }
     .change-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .action-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; width: 100%; }
+    .action-card { height: 100%; background: #f5f9ff; }
+    .action-card .card-actions { justify-content: flex-start; }
+    .action-card .action-status { margin-top: 8px; color: #546e7a; font-size: 11px; line-height: 1.6; }
+    .action-card .content-preview { background: rgba(255,255,255,.82); }
     .change-group { min-width: 0; padding: 10px 11px; border: 1px solid #dbe7f3; border-radius: 7px; background: rgba(255,255,255,.86); }
     .change-group h3 { color: #1a1c1e; font-size: 12px; font-weight: 600; }
     .change-group p { margin-top: 4px; color: #546e7a; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
@@ -122,14 +127,18 @@
     .studio-canvas { display: none; }
     .product[data-global-role="admin"] .member-header { display: none; }
     .product[data-global-role="admin"] .studio-canvas { position: absolute; inset: 0; display: block; overflow: hidden; background: #f5f5f5; }
-    .product[data-global-role="admin"] .agent-frame { position: absolute; z-index: 5; top: 60px; right: 16px; bottom: 16px; width: 600px; margin: 0; flex: none; border-radius: 9px; box-shadow: 0 8px 24px rgba(0,0,0,.24); }
+    .product[data-global-role="admin"] .agent-frame { position: absolute; z-index: 5; top: 60px; right: 16px; bottom: 16px; width: 680px; margin: 0; flex: none; border-radius: 9px; box-shadow: 0 8px 24px rgba(0,0,0,.24); }
     .product[data-global-role="admin"] .agent-titlebar { padding: 6px 8px 6px 12px; }
     .product[data-global-role="admin"] .dock-close { display: inline-flex; }
     .product[data-global-role="admin"] .session-picker { max-width: 130px; }
     .product[data-global-role="admin"] .agent-frame.dock-hidden { display: none; }
     .product[data-global-role="admin"] .admin-reopen { position: absolute; z-index: 4; right: 16px; top: 16px; display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 6px 10px; border: 1px solid #e0e0e0; border-radius: 8px; background: rgba(255,255,255,.94); color: #1565c0; box-shadow: 0 4px 12px rgba(0,0,0,.12); cursor: pointer; }
     .product[data-global-role="admin"] .home-scope, .product[data-global-role="admin"] .composer-hint { width: calc(100% - 24px); }
-    .product[data-global-role="admin"] .change-groups { grid-template-columns: minmax(0, 1fr); }
+    .product[data-global-role="admin"] .change-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .product[data-global-role="admin"] #agentProposal { padding: 12px; }
+    .product[data-global-role="admin"] #agentProposal .proposal-warning { margin-top: 8px; }
+    .product[data-global-role="admin"] #agentProposal .skill-note { margin-top: 6px; }
+    .product[data-global-role="admin"] #agentProposal .card-actions { margin-top: 8px; padding-top: 8px; }
     .canvas-island { position: absolute; z-index: 2; top: 12px; left: 12px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; max-width: calc(100% - 180px); padding: 8px 11px; border-radius: 8px; background: rgba(255,255,255,.9); backdrop-filter: blur(8px); box-shadow: 0 4px 12px rgba(0,0,0,.12); font-size: 12px; }
     .canvas-island strong { font-size: 13px; font-weight: 600; }
     .canvas-island span { color: #616161; }
@@ -210,7 +219,7 @@
       .tab { font-size: 11px; }
       .home-scope { margin-top: 9px; }
       .messages { padding: 12px 9px 8px; }
-      .change-groups { grid-template-columns: minmax(0, 1fr); }
+      .change-groups, .action-grid { grid-template-columns: minmax(0, 1fr); }
       .proposal-card { padding: 12px; }
       .card-actions { align-items: stretch; flex-direction: column-reverse; }
       .card-actions .primary-button, .card-actions .secondary-button, .card-actions .danger-button { width: 100%; min-height: 44px; }
@@ -250,7 +259,7 @@
   </svg>
 
   <main class="prototype-shell">
-    <section class="product" id="product" data-global-role="editor" aria-label="Studio 跨 Workspace 创作原型">
+    <section class="product" id="product" data-global-role="admin" aria-label="Studio 跨 Workspace 创作原型">
       <header class="member-header">
         <div><h1>Studio Agent</h1><p>在一个对话里理解、迁移并保存你的创作内容</p></div>
         <span class="permission-badge editable" id="memberBadge">可编辑</span>
@@ -283,10 +292,9 @@
             <div class="message-column">
               <div class="conversation-content" id="migrationConversation">
               <div class="bubble-user">把「课程制作」的已发布流程移植到「视频i18n」，先保存，不要发布。</div>
-              <div class="bubble-agent">我读取了「课程制作」当前已发布的「视频课程本地化」，也检查了「视频i18n」的现有内容。建议把这套流程作为一个完整草稿保存。</div>
+              <div class="bubble-agent">我读取了「课程制作」当前已发布的「视频课程本地化」，也检查了「视频i18n」的现有内容。这次跨 Workspace 只保存草稿；下方当前创作 Workspace 的代码和 Workflow 分别提供保存与发布，发布会再单独确认。</div>
               <article class="proposal-card" id="agentProposal">
                 <div class="proposal-heading"><svg class="icon"><use href="#i-agent"/></svg><div class="proposal-heading-main"><h2 class="proposal-title" id="proposalTitle">保存到 视频i18n</h2><p class="proposal-source" id="proposalSource">来自「课程制作」已发布的 v12 · 你在视频i18n中可编辑</p></div><span class="status-badge" id="proposalStatus">待确认</span></div>
-                <p class="proposal-lead">将一起保存以下内容，保持流程与所用资源一致：</p>
                 <div class="change-groups">
                   <section class="change-group"><h3>流程与节点</h3><p><span class="change-status">更新「视频课程本地化」草稿</span><br><span id="workflowSummary"></span></p></section>
                   <section class="change-group"><h3>节点内容</h3><p><span id="nodeContentSummary"></span><br>2 个密钥配置需在视频i18n重新选择，不会复制原值。</p></section>
@@ -298,6 +306,14 @@
                 <div class="card-actions"><button class="secondary-button" id="viewChanges" type="button">查看变更</button><button class="primary-button" id="saveDraft" type="button" data-operation="migration" data-target="workspace-b"><svg class="icon icon-small"><use href="#i-save"/></svg><span>保存草稿</span></button></div>
                 <div id="agentResult"></div>
               </article>
+              <div class="action-grid" aria-label="当前创作 Workspace 的 Workflow 与代码操作">
+                <article class="proposal-card action-card" id="workflowActionCard"></article>
+                <article class="proposal-card action-card" id="codeActionCard"></article>
+              </div>
+              <div class="action-grid" aria-label="当前创作 Workspace 的配置与清单操作">
+                <article class="proposal-card action-card" id="promptActionCard"></article>
+                <article class="proposal-card action-card" id="manifestActionCard"></article>
+              </div>
               </div>
               <div class="new-session-empty" id="emptyConversation" hidden><h2>新对话</h2><p>描述你想完成的创作任务，包括内容来源和保存位置。</p></div>
               <div id="followupMessages"></div>
@@ -318,10 +334,9 @@
     <details class="demo-lab" id="demoLab">
       <summary>原型演练与离线安全检查（不属于产品界面）</summary>
       <div class="demo-body">
-        <p class="demo-note">此区仅用于切换角色、业务入口和异常场景。默认收起；所有产品截图只截取上方产品区域。</p>
+        <p class="demo-note">此区仅用于切换身份、权限和执行时异常。默认收起；所有产品截图只截取上方产品区域。</p>
         <div class="demo-controls" aria-label="原型演练控制">
           <label class="demo-field">体验身份<select id="roleSelect"><option value="editor">成员 · 可编辑</option><option value="admin">管理员 · 完整 Studio</option><option value="viewer">成员 · 仅查看</option></select></label>
-          <label class="demo-field">Studio 业务入口<select id="sceneSelect"><option value="migration">跨 Workspace 移植</option><option value="workflow-publish">Workflow 发布</option><option value="agent-publish">Agent 发起 Workflow 发布</option><option value="code-save">节点代码 · 保存草稿</option><option value="code-publish">节点代码 · 发布</option><option value="prompt-save">Prompt · 保存运行配置</option><option value="manifest-save">发布清单 · 保存</option><option value="draft-reset">重置未发布草稿</option></select></label>
           <label class="demo-field">确认时发生<select id="conditionSelect"><option value="normal">正常完成</option><option value="conflict">内容刚被他人更新</option><option value="error">暂时操作失败</option><option value="revoked">编辑权限被移除</option><option value="downgrade">降为仅查看</option></select></label>
           <label class="demo-field">权限与内容展示<select id="accessSelect"><option value="normal">正常</option><option value="loading">权限加载中</option><option value="error">权限读取失败</option><option value="empty">没有可切换的 Workspace</option><option value="long">长名称与长内容</option></select></label>
           <button class="demo-reset" id="resetPrototype" type="button">重置原型</button>
@@ -387,7 +402,7 @@
       { outputs: ['教学设计.json', '双语字幕.srt', '课程报告.md'] },
       { outputs: ['教学设计.json', '双语字幕.srt', '课程报告.md', '审核摘要.md'] }
     ];
-    const STUDIO_SCENES = new Set(['workflow-publish', 'agent-publish', 'code-save', 'code-publish', 'prompt-save', 'manifest-save', 'draft-reset']);
+    const HOME_AUTHORING_OPERATIONS = new Set(['workflow-save', 'workflow-publish', 'agent-publish', 'code-save', 'code-publish', 'prompt-save', 'manifest-save', 'draft-reset']);
 
     function readPersisted() {
       try { const value = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}'); return value && typeof value === 'object' ? value : {}; }
@@ -399,7 +414,7 @@
     }
     const persisted = readPersisted();
     const initialState = () => ({
-      role: 'editor', scene: 'migration', condition: 'normal', access: 'normal',
+      role: 'admin', condition: 'normal', access: 'normal',
       sessionId: 'migration', sessionOrder: ['migration'], sessionTitles: { migration: '移植课程内容到视频i18n' }, sessionSnapshots: {},
       ...blankSessionState(), dialogOperation: null, dialogTarget: null, dialogOriginHome: null, dialogGeneration: null,
       updatedReview: false, dialogError: false, destructiveAck: false, busy: false, toast: null, dockHidden: false, triggerSelector: null,
@@ -505,10 +520,16 @@
       if (!accessReady() || !['editor', 'admin'].includes(roleFor(target))) return false;
       if (id === 'migration' && !['editor', 'admin'].includes(roleFor(PLAN_HOME))) return false;
       if (id === 'home-switch' && !['editor', 'admin'].includes(roleFor(state.home))) return false;
-      if (STUDIO_SCENES.has(id) && state.role !== 'admin') return false;
+      if (HOME_AUTHORING_OPERATIONS.has(id) && state.role !== 'admin') return false;
       return true;
     }
-    function canOpenOperation(id, target) { return !state.busy && state.dialogOperation === null && !isComplete(id, target) && hasOperationPermission(id, target); }
+    function canOpenOperation(id, target) {
+      if (state.busy || state.dialogOperation !== null || isComplete(id, target) || !hasOperationPermission(id, target)) return false;
+      if (id === 'code-publish' && !isComplete('code-save', target)) return false;
+      if (id === 'agent-publish' && !isComplete('workflow-save', target) && !isComplete('agent-publish', target)) return false;
+      if (id === 'workflow-save' && isComplete('agent-publish', target)) return false;
+      return true;
+    }
 
     function operationFor(id) {
       const home = state.dialogOriginHome ?? state.home;
@@ -533,6 +554,13 @@
         latestSummary: `「${targetName}」的信息刚有更新；切换后仍会保留当前对话与未发送内容，本次保存建议的去向不变。`,
         latestTitle: 'Workspace 信息已更新', latestDetail: '已重新读取名称与当前权限，请确认后再切换。',
         result: `已切到「${targetName}」创作；对话和未发送内容已保留。`
+      };
+      if (id === 'workflow-save') return {
+        id, target: home, title: '保存 Workflow 草稿', confirmLabel: '保存草稿', tone: 'draft',
+        summary: `将把当前 2 个节点和 1 条连线变更保存为「${workspaceName(home)}」的未发布 Workflow 草稿；不会改变已发布版本，也不会运行。`,
+        latestSummary: `「${workspaceName(home)}」的 Workflow 草稿刚被其他修改更新；已载入最新变更，保存后仍只作为未发布草稿，不会改变已发布版本或运行。`,
+        latestTitle: 'Workflow 草稿已更新', latestDetail: '最新内容增加了「审核译文」的输出说明，请复核后保存草稿。',
+        result: `「${workspaceName(home)}」的 Workflow 草稿已保存，尚未发布。`
       };
       if (id === 'workflow-publish' || id === 'agent-publish') {
         const active = activeRevisionFor(home);
@@ -647,10 +675,11 @@
       announce(output.textContent);
     }
 
-    function operationButton(id, target, label, className = 'primary-button', elementId = '') {
+    function operationButton(id, target, label, className = 'primary-button', elementId = '', completeLabel = '已完成') {
       const complete = isComplete(id, target);
-      const reason = !accessReady() ? '权限读取成功后才能操作' : roleFor(target) === 'viewer' ? '你在这里仅可查看，不能执行此操作' : roleFor(target) === null ? '你当前无法访问这个 Workspace' : !hasOperationPermission(id, target) ? '当前身份不能执行此操作' : '';
-      return `<button type="button"${elementId ? ` id="${elementId}"` : ''} class="${className}" data-operation="${id}" data-target="${target}" title="${escapeHtml(reason)}"${disabled(!canOpenOperation(id, target))}>${complete ? '已完成' : escapeHtml(label)}</button>`;
+      const prerequisite = id === 'code-publish' && !isComplete('code-save', target) ? '先保存本次代码草稿，再单独发布' : id === 'agent-publish' && !isComplete('workflow-save', target) && !complete ? '先保存本次 Workflow 草稿，再单独发布' : '';
+      const reason = !accessReady() ? '权限读取成功后才能操作' : roleFor(target) === 'viewer' ? '你在这里仅可查看，不能执行此操作' : roleFor(target) === null ? '你当前无法访问这个 Workspace' : prerequisite || (!hasOperationPermission(id, target) ? '当前身份不能执行此操作' : '');
+      return `<button type="button"${elementId ? ` id="${elementId}"` : ''} class="${className}" data-operation="${id}" data-target="${target}" title="${escapeHtml(reason)}"${disabled(!canOpenOperation(id, target))}>${complete ? escapeHtml(completeLabel) : escapeHtml(label)}</button>`;
     }
 
     function resultHtml(id, target) {
@@ -670,21 +699,36 @@
 
     function renderSurface() {
       const surface = $('#studioSurface');
-      surface.dataset.effectCount = String(effectCount(state.scene, state.home));
-      if (!STUDIO_SCENES.has(state.scene)) { surface.innerHTML = ''; return; }
+      surface.dataset.effectCount = String(effectCount('workflow-publish', state.home));
+      surface.dataset.resetEffectCount = String(effectCount('draft-reset', state.home));
+      surface.innerHTML = `<section class="operation-card" aria-label="Workflow 当前草稿"><h2>Workflow 当前草稿</h2><p class="lead">人工发布入口</p><div class="content-preview">2 个节点与 1 条连线有变更；校验已通过。人工与 Agent 发布共享同一个新版本结果。</div><div class="card-actions">${operationButton('workflow-publish', state.home, '发布新版本', 'primary-button', 'studioActionButton', '已发布')}</div>${resultHtml('workflow-publish', state.home)}</section><section class="operation-card" aria-label="重置未发布草稿"><h2>版本历史</h2><p class="lead">当前未发布草稿</p><div class="content-preview">重置只丢弃未发布修改，已发布历史保留。</div><div class="card-actions">${operationButton('draft-reset', state.home, '重置草稿', 'danger-button', 'resetDraftButton')}</div>${resultHtml('draft-reset', state.home)}</section>`;
+    }
+
+    function renderActionCards() {
+      const home = state.home;
+      const workflowSaved = isComplete('workflow-save', home);
+      const workflowPublished = isComplete('agent-publish', home);
+      const workflowStatus = workflowPublished ? `已发布 v${activeRevisionFor(home)}；人工与 Agent 入口共享此结果。` : workflowSaved ? '草稿已保存，尚未发布；可单独确认发布。' : '先保存草稿，再单独确认发布。';
+      $('#workflowActionCard').dataset.effectCount = String(effectCount('agent-publish', home));
+      $('#workflowActionCard').dataset.saveEffectCount = String(effectCount('workflow-save', home));
+      $('#workflowActionCard').dataset.draftReady = String(workflowSaved || workflowPublished);
+      $('#workflowActionCard').innerHTML = `<div class="proposal-heading">${icon('workspaces')}<div class="proposal-heading-main"><h2 class="proposal-title">Workflow：课程制作流程</h2><p class="proposal-source">当前创作 Workspace · ${escapeHtml(workspaceName(home))}</p></div><span class="status-badge">${workflowPublished ? '已发布' : workflowSaved ? '草稿已保存' : '待保存'}</span></div><div class="content-preview">新增「审核译文」，并将「翻译字幕」连接到审核。<br>发布后新任务使用新版本；正在运行的任务不受影响。</div><p class="action-status">${workflowStatus}</p><div class="card-actions">${operationButton('workflow-save', home, '保存 Workflow 草稿', 'secondary-button', 'saveWorkflowDraft', '已保存')}${operationButton('agent-publish', home, '发布 Agent 建议', 'primary-button', 'agentPublishButton', '已发布')}</div>${workflowPublished ? resultHtml('agent-publish', home) : resultHtml('workflow-save', home)}`;
+
+      const codeSaved = isComplete('code-save', home);
+      const codePublished = isComplete('code-publish', home);
+      const codeStatus = codePublished ? '代码已发布；之后的新执行会使用它。' : codeSaved ? '代码草稿已保存，尚未发布。' : '先保存代码草稿，再单独确认发布。';
+      $('#codeActionCard').dataset.effectCount = String(effectCount('code-publish', home));
+      $('#codeActionCard').dataset.saveEffectCount = String(effectCount('code-save', home));
+      $('#codeActionCard').dataset.draftReady = String(codeSaved || codePublished);
+      $('#codeActionCard').innerHTML = `<div class="proposal-heading">${icon('agent')}<div class="proposal-heading-main"><h2 class="proposal-title">节点代码：整理字幕</h2><p class="proposal-source">新增空字幕检查，避免导出空文件</p></div><span class="status-badge">${codePublished ? '已发布' : codeSaved ? '草稿已保存' : '待保存'}</span></div><div class="content-preview">保存只更新未发布代码草稿。<br>发布代码后，之后的新执行立即使用；不会发布 Workflow 或其他节点。</div><p class="action-status">${codeStatus}</p><div class="card-actions">${operationButton('code-save', home, '保存代码草稿', 'secondary-button', 'saveCodeDraft', '已保存')}${operationButton('code-publish', home, '发布代码', 'primary-button', 'publishCode', '已发布')}</div>${codePublished ? resultHtml('code-publish', home) : resultHtml('code-save', home)}`;
+
+      $('#promptActionCard').dataset.effectCount = String(effectCount('prompt-save', home));
+      $('#promptActionCard').innerHTML = `<div class="proposal-heading">${icon('agent')}<div class="proposal-heading-main"><h2 class="proposal-title">Prompt：审核译文</h2><p class="proposal-source">追加术语一致性、年龄适配与字幕长度检查</p></div></div><div class="content-preview">保存运行配置后，之后的新执行立即使用并留下配置记录；不会创建 Workflow 新版本。</div><div class="card-actions">${operationButton('prompt-save', home, '保存并生效', 'primary-button', 'promptSaveButton', '已生效')}</div>${resultHtml('prompt-save', home)}`;
+
       const manifest = manifestContent();
-      const content = {
-        'workflow-publish': ['Workflow 当前草稿', '发布前检查', '2 个节点与 1 条连线有变更；校验已通过。', '发布新版本'],
-        'agent-publish': ['Agent 建议的 Workflow', '发布前检查', '建议内容与当前编辑器草稿一致；与人工发布共享同一份结果。', '发布 Agent 建议'],
-        'code-save': ['节点代码 · 整理字幕', '保存当前编辑内容', '当前修改只会进入未发布代码草稿。', '保存草稿'],
-        'code-publish': ['节点代码 · 整理字幕', '发布当前代码草稿', '当前已发布代码保持不变，直到你确认发布。', '发布代码'],
-        'prompt-save': ['运行配置 · 审核译文', '保存 Prompt 运行配置', '保存后立即用于之后的新执行，不创建 Workflow 新版本。', '保存并生效'],
-        'manifest-save': ['发布清单', '保存完整清单', `本次包含 ${manifest.outputs.length} 个发布输出；保存不影响历史任务产物。`, '保存清单'],
-        'draft-reset': ['版本历史 · 当前草稿', '重置未发布修改', '低频破坏性操作；在同一确认框内明确选择影响。', '重置草稿']
-      }[state.scene];
-      const preview = state.scene.startsWith('code-') ? 'def run(ctx):\n    value = ctx.input_text.strip()\n    if not value:\n        raise ValueError("输入不能为空")\n    return {"transcript": value}' : state.scene === 'prompt-save' ? '模式：在默认提示词后追加\n新增要求：检查术语一致性、年龄适配与字幕长度。' : state.scene === 'manifest-save' ? manifest.outputs.map((output) => `• ${output}`).join('\n') : '';
-      surface.dataset.outputCount = state.scene === 'manifest-save' ? String(manifest.outputs.length) : '';
-      surface.innerHTML = `<section class="operation-card" aria-label="${content[0]}"><h2>${content[0]}</h2><p class="lead">${content[1]}</p><div class="content-preview" id="studioContentPreview">${content[2]}${preview ? `\n\n${escapeHtml(preview)}` : ''}</div><div class="card-actions">${operationButton(state.scene, state.home, content[3], state.scene === 'draft-reset' ? 'danger-button' : 'primary-button', 'studioActionButton')}</div>${resultHtml(state.scene, state.home)}</section>`;
+      $('#manifestActionCard').dataset.effectCount = String(effectCount('manifest-save', home));
+      $('#manifestActionCard').dataset.outputCount = String(manifest.outputs.length);
+      $('#manifestActionCard').innerHTML = `<div class="proposal-heading">${icon('save')}<div class="proposal-heading-main"><h2 class="proposal-title">发布清单</h2><p class="proposal-source">${manifest.outputs.length} 个输出 · 完整保存</p></div></div><div class="content-preview" id="manifestCardPreview">${manifest.outputs.map((output) => `• ${escapeHtml(output)}`).join('<br>')}<br>保存供之后发布使用；不改历史任务产物，也不直接发布 Workflow 或代码。</div><div class="card-actions">${operationButton('manifest-save', home, '保存清单', 'primary-button', 'manifestSaveButton')}</div>${resultHtml('manifest-save', home)}`;
     }
 
     function renderHomeScope() {
@@ -798,12 +842,21 @@
       $('#product').dataset.globalRole = state.role;
       $('#memberBadge').textContent = state.role === 'viewer' ? '仅查看' : '可编辑';
       $('#memberBadge').classList.toggle('editable', state.role !== 'viewer');
-      $('#roleSelect').value = state.role; $('#sceneSelect').value = state.scene; $('#conditionSelect').value = state.condition; $('#accessSelect').value = state.access; $('#agentPicker').value = state.agent;
+      $('#roleSelect').value = state.role; $('#conditionSelect').value = state.condition; $('#accessSelect').value = state.access; $('#agentPicker').value = state.agent;
       $('#agentFrame').classList.toggle('dock-hidden', state.dockHidden); $('#adminReopen').hidden = !state.dockHidden;
-      renderSession(); renderSurface(); renderHomeScope(); renderProposal(); renderComposer(); renderTasks(); renderWorkspace(); renderView(); renderToast(); renderDialog();
+      renderSession(); renderSurface(); renderHomeScope(); renderProposal(); renderActionCards(); renderComposer(); renderTasks(); renderWorkspace(); renderView(); renderToast(); renderDialog();
       $$('.demo-controls select, .demo-controls button').forEach((control) => { control.disabled = state.busy || state.dialogOperation !== null; });
       $('#agentPicker').disabled = state.busy || state.dialogOperation !== null;
       $('#sessionPicker').disabled = state.busy || state.dialogOperation !== null;
+    }
+
+    function revealPrimaryActions() {
+      if (innerWidth <= 700 || !hasMigrationProposal()) return;
+      const messages = $('#messages');
+      const messagesRect = messages.getBoundingClientRect();
+      const actionsRect = $('.card-actions', $('#codeActionCard')).getBoundingClientRect();
+      const overflow = actionsRect.bottom - messagesRect.bottom + 24;
+      if (overflow > 0) messages.scrollTop += overflow;
     }
 
     function announce(message) { $('#announcer').textContent = ''; requestAnimationFrame(() => { $('#announcer').textContent = message; }); }
@@ -927,7 +980,6 @@
       event.preventDefault(); setView(views[next], true);
     });
     $('#roleSelect').addEventListener('change', (event) => { const role = event.target.value; resetPrototype(); state.role = role; renderAll(); });
-    $('#sceneSelect').addEventListener('change', (event) => { state.scene = event.target.value; state.toast = null; renderAll(); });
     $('#conditionSelect').addEventListener('change', (event) => { state.condition = event.target.value; state.changedTarget = null; state.changedRole = null; renderAll(); });
     $('#accessSelect').addEventListener('change', (event) => { state.access = event.target.value; state.readTarget = null; state.changedTarget = null; state.changedRole = null; renderAll(); });
     $('#agentPicker').addEventListener('change', (event) => { state.agent = event.target.value; announce('Agent 选择已更新'); });
@@ -955,6 +1007,7 @@
     $('#resetPrototype').addEventListener('click', resetPrototype);
     $('#runSecurityCase').addEventListener('click', runSecurityCase);
     renderAll();
+    requestAnimationFrame(revealPrimaryActions);
   </script>
 </body>
 </html>
