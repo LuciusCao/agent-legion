@@ -35,7 +35,7 @@
     .agent-frame { position: relative; display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; margin: 16px; overflow: hidden; border: 1px solid #e0e0e0; border-radius: 10px; background: #fff; }
     .agent-titlebar { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 7px 12px; border-bottom: 1px solid #f0f0f0; background: #fff; color: #616161; }
     .dock-title { min-width: 0; color: #1a1c1e; font-size: 14px; font-weight: 600; white-space: nowrap; }
-    .session-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #616161; font-size: 12px; }
+    .session-picker { min-width: 0; max-width: 220px; min-height: 30px; border: 1px solid #e0e0e0; border-radius: 6px; padding: 3px 7px; background: #fff; color: #616161; font-size: 12px; }
     .titlebar-spacer { flex: 1 1 auto; }
     .agent-picker { min-width: 0; max-width: 118px; min-height: 30px; border: 1px solid #e0e0e0; border-radius: 6px; padding: 3px 7px; background: #fff; color: #424242; font-size: 12px; }
     .text-button { min-height: 30px; border: 0; padding: 4px 6px; background: transparent; color: #1565c0; font-size: 12px; cursor: pointer; white-space: nowrap; }
@@ -57,6 +57,10 @@
     .home-scope .text-button { flex: none; }
     .messages { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 16px 12px 10px; }
     .message-column { display: flex; flex-direction: column; gap: 12px; width: min(860px, 100%); margin: 0 auto; }
+    .conversation-content { display: contents; }
+    .new-session-empty { padding: 64px 20px; color: #616161; text-align: center; }
+    .new-session-empty h2 { color: #1a1c1e; font-size: 18px; font-weight: 500; }
+    .new-session-empty p { margin-top: 8px; font-size: 13px; line-height: 1.7; }
     .bubble-user { align-self: flex-end; max-width: 88%; background: #1976d2; color: #fff; border-radius: 12px 12px 4px 12px; padding: 9px 13px; font-size: 13px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
     .bubble-agent { align-self: flex-start; max-width: 94%; color: #1a1c1e; font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
     .proposal-card { min-width: 0; padding: 14px; border: 1px solid #bbdefb; border-radius: 10px; background: #f5f9ff; color: #424242; font-size: 12px; }
@@ -121,7 +125,7 @@
     .product[data-global-role="admin"] .agent-frame { position: absolute; z-index: 5; top: 60px; right: 16px; bottom: 16px; width: 600px; margin: 0; flex: none; border-radius: 9px; box-shadow: 0 8px 24px rgba(0,0,0,.24); }
     .product[data-global-role="admin"] .agent-titlebar { padding: 6px 8px 6px 12px; }
     .product[data-global-role="admin"] .dock-close { display: inline-flex; }
-    .product[data-global-role="admin"] .session-name { display: none; }
+    .product[data-global-role="admin"] .session-picker { max-width: 130px; }
     .product[data-global-role="admin"] .agent-frame.dock-hidden { display: none; }
     .product[data-global-role="admin"] .admin-reopen { position: absolute; z-index: 4; right: 16px; top: 16px; display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 6px 10px; border: 1px solid #e0e0e0; border-radius: 8px; background: rgba(255,255,255,.94); color: #1565c0; box-shadow: 0 4px 12px rgba(0,0,0,.12); cursor: pointer; }
     .product[data-global-role="admin"] .home-scope, .product[data-global-role="admin"] .composer-hint { width: calc(100% - 24px); }
@@ -195,10 +199,13 @@
       .member-header { align-items: flex-start; padding: 12px 14px; }
       .member-header p { max-width: 250px; }
       .agent-frame { margin: 8px; }
-      .agent-titlebar { gap: 5px; padding: 6px 8px; }
-      .session-name { display: none; }
-      .dock-title { font-size: 13px; }
-      .agent-picker { max-width: 94px; }
+      .agent-titlebar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px 8px; padding: 7px 8px; }
+      .dock-title { grid-column: 1; grid-row: 1; font-size: 13px; }
+      .titlebar-spacer { display: none; }
+      .session-picker { grid-column: 1; grid-row: 2; width: 100%; max-width: none; }
+      .agent-picker { grid-column: 2 / 4; grid-row: 2; max-width: 118px; justify-self: end; }
+      .agent-titlebar .text-button { grid-column: 2; grid-row: 1; }
+      .agent-titlebar .dock-close { grid-column: 3; grid-row: 1; }
       .tabs { gap: 15px; padding: 0 10px; }
       .tab { font-size: 11px; }
       .home-scope { margin-top: 9px; }
@@ -259,7 +266,7 @@
       <section class="agent-frame" id="agentFrame" aria-label="Agent 助手">
         <div class="agent-titlebar">
           <span class="dock-title">Agent 助手</span>
-          <span class="session-name">移植课程内容到视频i18n</span>
+          <select class="session-picker" id="sessionPicker" aria-label="选择会话"><option value="migration">移植课程内容到视频i18n</option></select>
           <span class="titlebar-spacer"></span>
           <select class="agent-picker" id="agentPicker" aria-label="选择 Agent"><option value="kimi">Kimi Code</option><option value="velites">Velites</option></select>
           <button class="text-button" id="newChat" type="button">＋ 新对话</button>
@@ -274,22 +281,25 @@
           <div class="home-scope" id="homeScope" tabindex="-1"></div>
           <div class="messages" id="messages" data-context-message-count="42">
             <div class="message-column">
+              <div class="conversation-content" id="migrationConversation">
               <div class="bubble-user">把「课程制作」的已发布流程移植到「视频i18n」，先保存，不要发布。</div>
               <div class="bubble-agent">我读取了「课程制作」当前已发布的「视频课程本地化」，也检查了「视频i18n」的现有内容。建议把这套流程作为一个完整草稿保存。</div>
               <article class="proposal-card" id="agentProposal">
                 <div class="proposal-heading"><svg class="icon"><use href="#i-agent"/></svg><div class="proposal-heading-main"><h2 class="proposal-title" id="proposalTitle">保存到 视频i18n</h2><p class="proposal-source" id="proposalSource">来自「课程制作」已发布的 v12 · 你在视频i18n中可编辑</p></div><span class="status-badge" id="proposalStatus">待确认</span></div>
                 <p class="proposal-lead">将一起保存以下内容，保持流程与所用资源一致：</p>
                 <div class="change-groups">
-                  <section class="change-group"><h3>流程与节点</h3><p><span class="change-status">更新「视频课程本地化」草稿</span><br>5 个节点、4 条连接，沿用已发布流程的执行顺序。</p></section>
-                  <section class="change-group"><h3>节点内容</h3><p>迁移 2 段节点代码，以及各节点的提示词和配置。<br>2 个密钥配置需在视频i18n重新选择，不会复制原值。</p></section>
-                  <section class="change-group"><h3>Skill</h3><p>「字幕翻译」「译文审核」各保存一个新版本，供这套流程使用。</p></section>
-                  <section class="change-group"><h3>共享参考文件</h3><p>保存「术语表.md」和「字幕输出约定.md」，与本次流程草稿一起更新。</p></section>
+                  <section class="change-group"><h3>流程与节点</h3><p><span class="change-status">更新「视频课程本地化」草稿</span><br><span id="workflowSummary"></span></p></section>
+                  <section class="change-group"><h3>节点内容</h3><p><span id="nodeContentSummary"></span><br>2 个密钥配置需在视频i18n重新选择，不会复制原值。</p></section>
+                  <section class="change-group"><h3>Skill</h3><p id="skillSummary"></p></section>
+                  <section class="change-group"><h3>共享参考文件</h3><p id="filesSummary"></p></section>
                 </div>
                 <div class="proposal-warning"><svg class="icon icon-small"><use href="#i-alert"/></svg><span><strong>会覆盖同名未发布草稿。</strong>「视频i18n」中已有的修改将被本次内容替换；已发布版本不受影响。</span></div>
                 <p class="skill-note">Skill 固定版本的节点保持不变；跟随最新版本的节点会在以后运行时使用新版本。</p>
                 <div class="card-actions"><button class="secondary-button" id="viewChanges" type="button">查看变更</button><button class="primary-button" id="saveDraft" type="button" data-operation="migration" data-target="workspace-b"><svg class="icon icon-small"><use href="#i-save"/></svg><span>保存草稿</span></button></div>
                 <div id="agentResult"></div>
               </article>
+              </div>
+              <div class="new-session-empty" id="emptyConversation" hidden><h2>新对话</h2><p>描述你想完成的创作任务，包括内容来源和保存位置。</p></div>
               <div id="followupMessages"></div>
             </div>
           </div>
@@ -312,7 +322,7 @@
         <div class="demo-controls" aria-label="原型演练控制">
           <label class="demo-field">体验身份<select id="roleSelect"><option value="editor">成员 · 可编辑</option><option value="admin">管理员 · 完整 Studio</option><option value="viewer">成员 · 仅查看</option></select></label>
           <label class="demo-field">Studio 业务入口<select id="sceneSelect"><option value="migration">跨 Workspace 移植</option><option value="workflow-publish">Workflow 发布</option><option value="agent-publish">Agent 发起 Workflow 发布</option><option value="code-save">节点代码 · 保存草稿</option><option value="code-publish">节点代码 · 发布</option><option value="prompt-save">Prompt · 保存运行配置</option><option value="manifest-save">发布清单 · 保存</option><option value="draft-reset">重置未发布草稿</option></select></label>
-          <label class="demo-field">确认时发生<select id="conditionSelect"><option value="normal">正常完成</option><option value="conflict">内容刚被他人更新</option><option value="error">暂时保存失败</option><option value="revoked">编辑权限被移除</option><option value="downgrade">降为仅查看</option></select></label>
+          <label class="demo-field">确认时发生<select id="conditionSelect"><option value="normal">正常完成</option><option value="conflict">内容刚被他人更新</option><option value="error">暂时操作失败</option><option value="revoked">编辑权限被移除</option><option value="downgrade">降为仅查看</option></select></label>
           <label class="demo-field">权限与内容展示<select id="accessSelect"><option value="normal">正常</option><option value="loading">权限加载中</option><option value="error">权限读取失败</option><option value="empty">没有可切换的 Workspace</option><option value="long">长名称与长内容</option></select></label>
           <button class="demo-reset" id="resetPrototype" type="button">重置原型</button>
         </div>
@@ -329,7 +339,7 @@
       <section class="diff-section"><h3>「审核译文」提示词</h3><pre class="diff-code"><span class="remove">- 只检查语法与错别字</span><span class="add">+ 检查术语一致性、年龄适配与字幕长度</span><span class="add">+ 标出需要人工复核的原文位置</span></pre></section>
       <section class="diff-section"><h3>节点配置</h3><ul class="diff-list"><li>沿用已发布流程的模型、超时与输出设置</li><li>翻译语言：简体中文、英语</li><li>2 个密钥配置保留为待选择，不读取或复制原值</li></ul></section>
       <section class="diff-section"><h3>Skill 与参考文件</h3><ul class="diff-list"><li class="added">「字幕翻译」「译文审核」各增加一个本地版本</li><li>固定版本的节点不变；跟随最新版本的节点以后运行时使用新版本</li><li class="added">更新「术语表.md」「字幕输出约定.md」</li></ul></section>
-      <section class="diff-section" id="latestDiff" hidden><h3>刚并入的协作修改</h3><ul class="diff-list"><li class="added">保留同事新增的「字幕长度检查」</li><li>本次移植内容已基于这份最新草稿重新整理</li></ul></section>
+      <section class="diff-section" id="latestDiff" hidden><h3>刚并入的协作修改</h3><ul class="diff-list" id="latestDiffList"></ul></section>
     </div><div class="dialog-actions"><button class="button contained" id="changesClose" type="button">返回建议</button></div></div>
   </dialog>
   <dialog id="actionDialog" aria-labelledby="actionDialogTitle" aria-describedby="actionDialogDescription"></dialog>
@@ -342,7 +352,7 @@
     const icon = (name) => `<svg class="icon icon-small" aria-hidden="true"><use href="#i-${name}"/></svg>`;
     const escapeHtml = (value) => String(value).replace(/[&<>'"]/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[character]);
     const disabled = (condition) => condition ? ' disabled' : '';
-    const STORAGE_KEY = 'agent-legion-prototype-1636-task-v2';
+    const STORAGE_KEY = 'agent-legion-prototype-1636-task-v3';
     const PLAN_HOME = 'migration-hub';
     const PLAN_TARGET = 'workspace-b';
     const WORKSPACES = {
@@ -355,12 +365,27 @@
       'workspace-a': '课程制作 · 用于验证长名称与完整变更阅读的已发布流程来源 Workspace',
       'workspace-b': '视频i18n · 面向多地区课程制作与人工审核的超长 Workspace 名称示例（含中英双语内容）'
     };
-    const MIGRATION_STEPS = [
-      { kind: 'workflow_draft_save', base: 'expected_base_generation=7', latestBase: 'expected_base_generation=8', payload: { workflow: '视频课程本地化', nodes: ['读取课程资料', '翻译字幕', '术语一致性检查', '审核译文', '导出课程'] }, latestPayload: { workflow: '视频课程本地化', nodes: ['读取课程资料', '翻译字幕', '术语一致性检查', '字幕长度检查', '审核译文', '导出课程'] } },
-      { kind: 'node_code_draft_save', base: 'expected_draft_hash=code-v4', latestBase: 'expected_draft_hash=code-v5', payload: { node: '翻译字幕', code: 'return translate(ctx.transcript)' }, latestPayload: { node: '翻译字幕', code: 'return translate(ctx.transcript, preserve_terms=True)' } },
-      { kind: 'node_prompt_save', base: 'expected_base_generation=7', latestBase: 'expected_base_generation=8', payload: { node: '审核译文', prompt: '检查术语一致性、年龄适配与字幕长度' }, latestPayload: { node: '审核译文', prompt: '检查术语一致性、年龄适配与字幕长度，并标注原文位置' } },
-      { kind: 'skill_version_save', base: 'expected_head=4bb832e1;new_tag=v1.1.0', latestBase: 'expected_head=9f31c7a2;new_tag=v1.2.0', payload: { skills: ['字幕翻译', '译文审核'], version: 'v1.1.0' }, latestPayload: { skills: ['字幕翻译', '译文审核'], version: 'v1.2.0' } },
-      { kind: 'shared_materials_save', base: 'expected_shared_generation=4', latestBase: 'expected_shared_generation=5', payload: { files: ['术语表.md', '字幕输出约定.md'] }, latestPayload: { files: ['术语表.md', '字幕输出约定.md'], include_latest: true } }
+    const MIGRATION_CONTENT = [
+      {
+        bases: { workflow: 'expected_base_generation=7', code: 'expected_draft_hash=code-v4', prompt: 'expected_base_generation=7', skill: 'expected_head=4bb832e1;new_tag=v1.1.0', shared: 'expected_shared_generation=4' },
+        workflow: { name: '视频课程本地化', nodes: ['读取课程资料', '翻译字幕', '术语一致性检查', '审核译文', '导出课程'], edges: [['读取课程资料', '翻译字幕'], ['翻译字幕', '术语一致性检查'], ['术语一致性检查', '审核译文'], ['审核译文', '导出课程']] },
+        code: [{ node: '翻译字幕', source: 'return translate(ctx.transcript)' }, { node: '导出课程', source: 'return export_course(ctx.translated)' }],
+        prompt: { node: '审核译文', text: '检查术语一致性、年龄适配与字幕长度' },
+        skills: [{ name: '字幕翻译', version: 'v1.1.0' }, { name: '译文审核', version: 'v1.1.0' }],
+        files: ['术语表.md', '字幕输出约定.md'], includeLatest: false
+      },
+      {
+        bases: { workflow: 'expected_base_generation=8', code: 'expected_draft_hash=code-v5', prompt: 'expected_base_generation=8', skill: 'expected_head=9f31c7a2;new_tag=v1.2.0', shared: 'expected_shared_generation=5' },
+        workflow: { name: '视频课程本地化', nodes: ['读取课程资料', '翻译字幕', '术语一致性检查', '字幕长度检查', '审核译文', '导出课程'], edges: [['读取课程资料', '翻译字幕'], ['翻译字幕', '术语一致性检查'], ['术语一致性检查', '字幕长度检查'], ['字幕长度检查', '审核译文'], ['审核译文', '导出课程']] },
+        code: [{ node: '翻译字幕', source: 'return translate(ctx.transcript, preserve_terms=True)' }, { node: '导出课程', source: 'return export_course(ctx.translated)' }],
+        prompt: { node: '审核译文', text: '检查术语一致性、年龄适配与字幕长度，并标注原文位置' },
+        skills: [{ name: '字幕翻译', version: 'v1.2.0' }, { name: '译文审核', version: 'v1.2.0' }],
+        files: ['术语表.md', '字幕输出约定.md'], includeLatest: true
+      }
+    ];
+    const MANIFEST_CONTENT = [
+      { outputs: ['教学设计.json', '双语字幕.srt', '课程报告.md'] },
+      { outputs: ['教学设计.json', '双语字幕.srt', '课程报告.md', '审核摘要.md'] }
     ];
     const STUDIO_SCENES = new Set(['workflow-publish', 'agent-publish', 'code-save', 'code-publish', 'prompt-save', 'manifest-save', 'draft-reset']);
 
@@ -368,20 +393,57 @@
       try { const value = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}'); return value && typeof value === 'object' ? value : {}; }
       catch { return {}; }
     }
+    const SESSION_FIELDS = ['home', 'view', 'agent', 'composer', 'followups', 'readTarget', 'changedTarget', 'changedRole', 'taskResults', 'runtimeGeneration'];
+    function blankSessionState() {
+      return { home: PLAN_HOME, view: 'chat', agent: 'kimi', composer: '', followups: [], readTarget: null, changedTarget: null, changedRole: null, taskResults: [], runtimeGeneration: 1 };
+    }
     const persisted = readPersisted();
     const initialState = () => ({
-      role: 'editor', scene: 'migration', condition: 'normal', access: 'normal', home: PLAN_HOME, view: 'chat', agent: 'kimi', composer: '', followups: [],
-      readTarget: null, changedTarget: null, changedRole: null, dialogOperation: null, dialogTarget: null, dialogOriginHome: null, dialogGeneration: null,
+      role: 'editor', scene: 'migration', condition: 'normal', access: 'normal',
+      sessionId: 'migration', sessionOrder: ['migration'], sessionTitles: { migration: '移植课程内容到视频i18n' }, sessionSnapshots: {},
+      ...blankSessionState(), dialogOperation: null, dialogTarget: null, dialogOriginHome: null, dialogGeneration: null,
       updatedReview: false, dialogError: false, destructiveAck: false, busy: false, toast: null, dockHidden: false, triggerSelector: null,
-      completed: {}, effects: {}, taskResults: [], activeRevisions: {}, runtimeGeneration: 1, planGeneration: 0, contentVersions: {}
+      completed: {}, effects: {}, activeRevisions: {}, planGeneration: 0, contentVersions: {}
     });
     let state = initialState();
-    if (typeof persisted.home === 'string' && WORKSPACES[persisted.home]) state.home = persisted.home;
     for (const key of ['completed', 'effects', 'activeRevisions', 'contentVersions']) if (persisted[key] && typeof persisted[key] === 'object') state[key] = { ...persisted[key] };
-    if (Array.isArray(persisted.taskResults)) state.taskResults = persisted.taskResults.filter((item) => typeof item === 'string').slice(-20);
-    if (Number.isInteger(persisted.runtimeGeneration) && persisted.runtimeGeneration > 0) state.runtimeGeneration = persisted.runtimeGeneration;
     if (Number.isInteger(persisted.planGeneration) && persisted.planGeneration >= 0) state.planGeneration = persisted.planGeneration;
+    if (Array.isArray(persisted.sessionOrder)) {
+      const order = persisted.sessionOrder.filter((id) => typeof id === 'string' && (id === 'migration' || id.startsWith('blank-')));
+      if (order.includes('migration')) state.sessionOrder = [...new Set(order)];
+    }
+    if (persisted.sessionTitles && typeof persisted.sessionTitles === 'object') state.sessionTitles = { ...state.sessionTitles, ...persisted.sessionTitles };
+    if (persisted.sessionSnapshots && typeof persisted.sessionSnapshots === 'object') state.sessionSnapshots = { ...persisted.sessionSnapshots };
+    if (typeof persisted.sessionId === 'string' && state.sessionOrder.includes(persisted.sessionId)) state.sessionId = persisted.sessionId;
+    if (state.sessionSnapshots[state.sessionId]) Object.assign(state, structuredClone(state.sessionSnapshots[state.sessionId]));
+    else {
+      if (typeof persisted.home === 'string' && WORKSPACES[persisted.home]) state.home = persisted.home;
+      if (Array.isArray(persisted.taskResults)) state.taskResults = persisted.taskResults.filter((item) => typeof item === 'string').slice(-20);
+      if (Number.isInteger(persisted.runtimeGeneration) && persisted.runtimeGeneration > 0) state.runtimeGeneration = persisted.runtimeGeneration;
+    }
     let completionTimer = null;
+
+    function hasMigrationProposal() { return state.sessionId === 'migration'; }
+    function snapshotCurrentSession() {
+      state.sessionSnapshots[state.sessionId] = structuredClone(Object.fromEntries(SESSION_FIELDS.map((key) => [key, state[key]])));
+    }
+    function switchSession(id) {
+      if (state.busy || state.dialogOperation || !state.sessionOrder.includes(id)) return;
+      snapshotCurrentSession();
+      state.sessionId = id;
+      Object.assign(state, structuredClone(state.sessionSnapshots[id] ?? blankSessionState()));
+      state.toast = null; state.updatedReview = false; state.dialogError = false; state.triggerSelector = null;
+      persist(); renderAll();
+    }
+    function createNewSession() {
+      if (state.busy || state.dialogOperation || $('#newChat').disabled) return;
+      let number = state.sessionOrder.filter((id) => id.startsWith('blank-')).length + 1;
+      while (state.sessionOrder.includes(`blank-${number}`)) number += 1;
+      const id = `blank-${number}`;
+      state.sessionOrder.push(id); state.sessionTitles[id] = number === 1 ? '新对话' : `新对话 ${number}`;
+      state.sessionSnapshots[id] = blankSessionState();
+      switchSession(id); $('#composerInput').focus(); announce('已创建新对话，可以描述新的创作任务');
+    }
 
     function workspaceName(id) { return state.access === 'long' ? LONG_NAMES[id] : WORKSPACES[id].name; }
     function roleFor(id) {
@@ -391,13 +453,33 @@
       if (state.role === 'viewer') return 'viewer';
       return WORKSPACES[id].memberRole;
     }
-    function roleLabel(id) { return ['editor', 'admin'].includes(roleFor(id)) ? '可编辑' : '仅查看'; }
+    function roleLabel(id) {
+      const role = roleFor(id);
+      if (role === null) return '无法访问';
+      return ['editor', 'admin'].includes(role) ? '可编辑' : '仅查看';
+    }
+    function accessSummary(id) {
+      const name = workspaceName(id);
+      if (roleFor(id) === null) return `你当前无法访问${name}`;
+      return `你在${name}中${roleFor(id) === 'viewer' ? '仅可查看' : '可编辑'}`;
+    }
     function accessReady() { return ['normal', 'empty', 'long'].includes(state.access); }
     function activeRevisionFor(id) { return Number(state.activeRevisions[id] ?? 12); }
     function contentVersion(id) {
       if (id === 'migration') return state.planGeneration;
       const resource = id === 'agent-publish' ? 'workflow-publish' : id;
       return Number(state.contentVersions[resource] ?? 0);
+    }
+    function migrationContent(version = state.planGeneration) { return MIGRATION_CONTENT[Math.min(version, MIGRATION_CONTENT.length - 1)]; }
+    function manifestContent(version = contentVersion('manifest-save')) { return MANIFEST_CONTENT[Math.min(version, MANIFEST_CONTENT.length - 1)]; }
+    function migrationSteps(content = migrationContent()) {
+      return [
+        { kind: 'workflow_draft_save', base: content.bases.workflow, payload: { workflow: content.workflow.name, nodes: content.workflow.nodes, edges: content.workflow.edges } },
+        { kind: 'node_code_draft_save', base: content.bases.code, payload: { code: content.code } },
+        { kind: 'node_prompt_save', base: content.bases.prompt, payload: { node: content.prompt.node, prompt: content.prompt.text } },
+        { kind: 'skill_version_save', base: content.bases.skill, payload: { skills: content.skills } },
+        { kind: 'shared_materials_save', base: content.bases.shared, payload: { files: content.files, include_latest: content.includeLatest } }
+      ];
     }
     function seededHash(value) {
       let seed = 2166136261;
@@ -410,7 +492,7 @@
       return value;
     }
     function operationKey(id, target, origin = state.home, generation = state.runtimeGeneration) {
-      if (id === 'home-switch') return `home-switch:migration:${origin}:${generation}:${target}`;
+      if (id === 'home-switch') return `home-switch:${state.sessionId}:${origin}:${generation}:${target}`;
       if (id === 'workflow-publish' || id === 'agent-publish') return `workflow-publish:${target}:${contentVersion(id)}`;
       if (id === 'migration') return `migration:${PLAN_HOME}:${target}:${state.planGeneration}`;
       return `${id}:${target}:${contentVersion(id)}`;
@@ -419,6 +501,7 @@
     function effectCount(id, target) { return Number(state.effects[operationKey(id, target)] ?? 0); }
     function migrationEffectCount() { return Object.entries(state.effects).filter(([key]) => key.startsWith(`migration:${PLAN_HOME}:${PLAN_TARGET}:`)).reduce((sum, [, count]) => sum + Number(count), 0); }
     function hasOperationPermission(id, target) {
+      if (id === 'migration' && !hasMigrationProposal()) return false;
       if (!accessReady() || !['editor', 'admin'].includes(roleFor(target))) return false;
       if (id === 'migration' && !['editor', 'admin'].includes(roleFor(PLAN_HOME))) return false;
       if (id === 'home-switch' && !['editor', 'admin'].includes(roleFor(state.home))) return false;
@@ -431,13 +514,19 @@
       const home = state.dialogOriginHome ?? state.home;
       const target = id === 'migration' ? PLAN_TARGET : (state.dialogTarget ?? home);
       const targetName = workspaceName(target);
-      if (id === 'migration') return {
-        id, target, title: '保存草稿', confirmLabel: '保存草稿', tone: 'draft',
-        summary: `将把「视频课程本地化」、5 个节点、节点配置和 2 个 Skill 新版本保存到「${targetName}」，覆盖同名未发布草稿；不会发布，也不会运行。`,
-        latestSummary: `「${targetName}」的同名草稿刚被其他修改更新；已把最新修改并入建议，保存仍会覆盖这份未发布草稿，不会发布或运行。`,
-        latestTitle: '这份草稿刚刚有更新', latestDetail: '已保留同事新增的「字幕长度检查」，并基于最新内容重新整理本次移植。',
-        result: `草稿已保存到「${targetName}」；同名未发布草稿已更新，没有发布或运行。`
-      };
+      if (id === 'migration') {
+        const content = migrationContent();
+        const previous = migrationContent(Math.max(0, state.planGeneration - 1));
+        const addedNodes = content.workflow.nodes.filter((node) => !previous.workflow.nodes.includes(node));
+        const scope = `${content.workflow.nodes.length} 个节点、${content.workflow.edges.length} 条连接`;
+        return {
+          id, target, title: '保存草稿', confirmLabel: '保存草稿', tone: 'draft', nodeCount: content.workflow.nodes.length, edgeCount: content.workflow.edges.length,
+          summary: `将把「${content.workflow.name}」、${scope}、节点配置和 ${content.skills.length} 个 Skill 新版本保存到「${targetName}」，覆盖同名未发布草稿；不会发布，也不会运行。`,
+          latestSummary: `「${targetName}」的同名草稿刚被其他修改更新；已把最新修改并入建议（${scope}），保存仍会覆盖这份未发布草稿，不会发布或运行。`,
+          latestTitle: '这份草稿刚刚有更新', latestDetail: `${addedNodes.length ? `已保留同事新增的「${addedNodes.join('」「')}」，并` : '已'}基于最新内容重新整理本次移植。`,
+          result: `草稿已保存到「${targetName}」；已保存 ${scope}，同名未发布草稿已更新，没有发布或运行。`
+        };
+      }
       if (id === 'home-switch') return {
         id, target, title: '切到这里创作', confirmLabel: '切到这里创作', tone: 'draft',
         summary: `接下来的创作会改在「${targetName}」进行，当前对话与未发送内容会保留；本次保存建议的去向不变，也不会发布或运行。`,
@@ -476,13 +565,18 @@
         latestTitle: '运行配置已更新', latestDetail: '最新 Prompt 增加了输出格式要求，请确认即时生效的配置。',
         result: '「审核译文」的 Prompt 运行配置已保存并生效。'
       };
-      if (id === 'manifest-save') return {
-        id, target: home, title: '保存发布清单', confirmLabel: '保存清单', tone: 'draft',
-        summary: `将把当前 3 个输出完整保存为「${workspaceName(home)}」的发布清单，供之后发布使用；不会改动历史任务产物，也不会发布 Workflow 或代码。`,
-        latestSummary: `发布清单刚被其他修改更新；已载入最新 4 个输出，完整保存后供之后发布使用，不会改动历史任务产物或直接发布。`,
-        latestTitle: '发布清单已更新', latestDetail: '最新清单增加了「审核摘要.md」，请核对后保存完整清单。',
-        result: '发布清单已保存，包含 3 个发布输出。'
-      };
+      if (id === 'manifest-save') {
+        const content = manifestContent();
+        const previous = manifestContent(Math.max(0, contentVersion(id) - 1));
+        const addedOutputs = content.outputs.filter((output) => !previous.outputs.includes(output));
+        return {
+          id, target: home, title: '保存发布清单', confirmLabel: '保存清单', tone: 'draft', outputCount: content.outputs.length,
+          summary: `将把当前 ${content.outputs.length} 个输出完整保存为「${workspaceName(home)}」的发布清单，供之后发布使用；不会改动历史任务产物，也不会发布 Workflow 或代码。`,
+          latestSummary: `发布清单刚被其他修改更新；已载入最新 ${content.outputs.length} 个输出，完整保存后供之后发布使用，不会改动历史任务产物或直接发布。`,
+          latestTitle: '发布清单已更新', latestDetail: `最新清单${addedOutputs.length ? `增加了「${addedOutputs.join('」「')}」，` : ''}请核对后保存完整清单。`,
+          result: `发布清单已保存，包含 ${content.outputs.length} 个发布输出：${content.outputs.join('、')}。`
+        };
+      }
       return {
         id: 'draft-reset', target: home, title: '重置未发布草稿', confirmLabel: '重置草稿', tone: 'publish', requiresAck: true,
         summary: `将丢弃「${workspaceName(home)}」当前未发布的修改并恢复已发布内容，历史版本会保留。`,
@@ -492,11 +586,18 @@
       };
     }
 
+    function operationFailure(operation) {
+      if (operation.id === 'home-switch') return { title: '暂时无法切换', outcome: '本次没有切换任何内容', preserved: '当前对话和未发送内容都已保留' };
+      if (operation.id === 'workflow-publish' || operation.id === 'agent-publish' || operation.id === 'code-publish') return { title: '暂时无法发布', outcome: '本次没有发布任何内容', preserved: '当前草稿和你的输入都已保留' };
+      if (operation.id === 'draft-reset') return { title: '暂时无法重置', outcome: '本次没有重置任何内容', preserved: '当前草稿和你的输入都已保留' };
+      return { title: '暂时无法保存', outcome: '本次没有保存任何内容', preserved: '当前建议、内容和你的输入都已保留' };
+    }
+
     function operationSecurityDescriptor(operation) {
       const latest = contentVersion(operation.id) > 0;
       if (operation.id === 'migration') return {
         kind: 'cross_workspace_authoring_plan', base: `plan_generation=${state.planGeneration}`,
-        canonicalPayload: MIGRATION_STEPS.map((step) => ({ kind: step.kind, base: latest ? step.latestBase : step.base, payload: latest ? step.latestPayload : step.payload }))
+        canonicalPayload: migrationSteps()
       };
       if (operation.id === 'home-switch') return {
         kind: 'session_home_switch', base: `runtime_generation=${state.dialogGeneration}`,
@@ -506,13 +607,17 @@
         kind: 'workflow_revision_publish', base: `active_revision=${activeRevisionFor(operation.target)}`,
         canonicalPayload: { definition: ['读取课程资料', '翻译字幕', '审核译文'], include_latest: latest }
       };
+      if (operation.id === 'manifest-save') return {
+        kind: operation.id, base: `content_version=${contentVersion(operation.id)}`,
+        canonicalPayload: { operation: operation.id, artifact_names: manifestContent().outputs }
+      };
       return { kind: operation.id, base: `content_version=${contentVersion(operation.id)}`, canonicalPayload: { operation: operation.id, latest } };
     }
 
     function intentIdentity(operation) {
       const security = operationSecurityDescriptor(operation);
       const material = JSON.stringify(canonicalize({
-        contract: 'studio-action-v2', session_id: 'migration', origin_home: operation.id === 'migration' ? PLAN_HOME : state.dialogOriginHome,
+        contract: 'studio-action-v2', session_id: state.sessionId, origin_home: operation.id === 'migration' ? PLAN_HOME : state.dialogOriginHome,
         kind: security.kind, target_workspace_id: operation.target, base: security.base, canonical_payload: security.canonicalPayload,
         ...(operation.id === 'home-switch' ? { runtime_generation: state.dialogGeneration } : {})
       }));
@@ -554,21 +659,32 @@
       return '';
     }
 
+    function renderSession() {
+      $('#sessionPicker').innerHTML = state.sessionOrder.map((id) => `<option value="${escapeHtml(id)}">${escapeHtml(state.sessionTitles[id] ?? '新对话')}</option>`).join('');
+      $('#sessionPicker').value = state.sessionId;
+      $('#product').dataset.sessionId = state.sessionId;
+      $('#messages').dataset.contextMessageCount = hasMigrationProposal() ? '42' : String(state.followups.length);
+      $('#migrationConversation').hidden = !hasMigrationProposal();
+      $('#emptyConversation').hidden = hasMigrationProposal() || state.followups.length > 0;
+    }
+
     function renderSurface() {
       const surface = $('#studioSurface');
       surface.dataset.effectCount = String(effectCount(state.scene, state.home));
       if (!STUDIO_SCENES.has(state.scene)) { surface.innerHTML = ''; return; }
+      const manifest = manifestContent();
       const content = {
         'workflow-publish': ['Workflow 当前草稿', '发布前检查', '2 个节点与 1 条连线有变更；校验已通过。', '发布新版本'],
         'agent-publish': ['Agent 建议的 Workflow', '发布前检查', '建议内容与当前编辑器草稿一致；与人工发布共享同一份结果。', '发布 Agent 建议'],
         'code-save': ['节点代码 · 整理字幕', '保存当前编辑内容', '当前修改只会进入未发布代码草稿。', '保存草稿'],
         'code-publish': ['节点代码 · 整理字幕', '发布当前代码草稿', '当前已发布代码保持不变，直到你确认发布。', '发布代码'],
         'prompt-save': ['运行配置 · 审核译文', '保存 Prompt 运行配置', '保存后立即用于之后的新执行，不创建 Workflow 新版本。', '保存并生效'],
-        'manifest-save': ['发布清单', '保存完整清单', '本次包含 3 个发布输出；保存不影响历史任务产物。', '保存清单'],
+        'manifest-save': ['发布清单', '保存完整清单', `本次包含 ${manifest.outputs.length} 个发布输出；保存不影响历史任务产物。`, '保存清单'],
         'draft-reset': ['版本历史 · 当前草稿', '重置未发布修改', '低频破坏性操作；在同一确认框内明确选择影响。', '重置草稿']
       }[state.scene];
-      const preview = state.scene.startsWith('code-') ? 'def run(ctx):\n    value = ctx.input_text.strip()\n    if not value:\n        raise ValueError("输入不能为空")\n    return {"transcript": value}' : state.scene === 'prompt-save' ? '模式：在默认提示词后追加\n新增要求：检查术语一致性、年龄适配与字幕长度。' : state.scene === 'manifest-save' ? '• 教学设计.json\n• 双语字幕.srt\n• 课程报告.md' : '';
-      surface.innerHTML = `<section class="operation-card" aria-label="${content[0]}"><h2>${content[0]}</h2><p class="lead">${content[1]}</p><div class="content-preview">${content[2]}${preview ? `\n\n${escapeHtml(preview)}` : ''}</div><div class="card-actions">${operationButton(state.scene, state.home, content[3], state.scene === 'draft-reset' ? 'danger-button' : 'primary-button', 'studioActionButton')}</div>${resultHtml(state.scene, state.home)}</section>`;
+      const preview = state.scene.startsWith('code-') ? 'def run(ctx):\n    value = ctx.input_text.strip()\n    if not value:\n        raise ValueError("输入不能为空")\n    return {"transcript": value}' : state.scene === 'prompt-save' ? '模式：在默认提示词后追加\n新增要求：检查术语一致性、年龄适配与字幕长度。' : state.scene === 'manifest-save' ? manifest.outputs.map((output) => `• ${output}`).join('\n') : '';
+      surface.dataset.outputCount = state.scene === 'manifest-save' ? String(manifest.outputs.length) : '';
+      surface.innerHTML = `<section class="operation-card" aria-label="${content[0]}"><h2>${content[0]}</h2><p class="lead">${content[1]}</p><div class="content-preview" id="studioContentPreview">${content[2]}${preview ? `\n\n${escapeHtml(preview)}` : ''}</div><div class="card-actions">${operationButton(state.scene, state.home, content[3], state.scene === 'draft-reset' ? 'danger-button' : 'primary-button', 'studioActionButton')}</div>${resultHtml(state.scene, state.home)}</section>`;
     }
 
     function renderHomeScope() {
@@ -579,38 +695,53 @@
     }
 
     function renderProposal() {
+      if (!hasMigrationProposal()) {
+        $('#saveDraft').disabled = true; $('#agentResult').innerHTML = '';
+        $('#agentProposal').dataset.effectCount = '0'; $('#agentProposal').dataset.targetWorkspace = '';
+        return;
+      }
       const targetName = workspaceName(PLAN_TARGET);
+      const content = migrationContent();
       const complete = isComplete('migration', PLAN_TARGET);
       $('#proposalTitle').textContent = `保存到 ${targetName}`;
-      $('#proposalSource').textContent = `来自「${workspaceName('workspace-a')}」已发布的 v12 · 你在${targetName}中${roleLabel(PLAN_TARGET)}`;
+      $('#proposalSource').textContent = `来自「${workspaceName('workspace-a')}」已发布的 v12 · ${accessSummary(PLAN_TARGET)}`;
+      $('#workflowSummary').textContent = `${content.workflow.nodes.length} 个节点、${content.workflow.edges.length} 条连接，沿用已发布流程的执行顺序。`;
+      $('#nodeContentSummary').textContent = `迁移 ${content.code.length} 段节点代码，以及各节点的提示词和配置。`;
+      $('#skillSummary').textContent = `${content.skills.map((skill) => `「${skill.name}」`).join('')}各保存一个新版本，供这套流程使用。`;
+      $('#filesSummary').textContent = `保存${content.files.map((file) => `「${file}」`).join('和')}，与本次流程草稿一起更新。`;
       $('#proposalStatus').textContent = complete ? '已保存' : '待确认';
       $('#saveDraft').disabled = !canOpenOperation('migration', PLAN_TARGET);
-      $('#saveDraft').title = !accessReady() ? '权限读取成功后才能保存' : roleFor(PLAN_TARGET) === 'viewer' ? '你在视频i18n中仅可查看，不能保存草稿' : roleFor(PLAN_TARGET) === null ? '你当前无法访问视频i18n' : complete ? '这份建议已经保存' : '';
+      $('#saveDraft').title = !accessReady() ? '权限读取成功后才能保存' : roleFor(PLAN_TARGET) === 'viewer' ? `你在${targetName}中仅可查看，不能保存草稿` : roleFor(PLAN_TARGET) === null ? `你当前无法访问${targetName}` : complete ? '这份建议已经保存' : '';
       $('#saveDraft span').textContent = complete ? '已保存' : '保存草稿';
       const result = state.completed[operationKey('migration', PLAN_TARGET)];
       let feedback = result ? `<div class="inline-result" role="status" tabindex="-1">${icon('check')}<span>${escapeHtml(result)} 可在后台任务中查看。</span></div>` : '';
-      if (state.changedTarget === PLAN_TARGET) feedback += `<div class="inline-warning" role="note">${icon('alert')}<span>${state.changedRole === 'viewer' ? `你现在只能查看「${targetName}」` : `你在「${targetName}」的编辑权限已被移除`}，本次没有保存任何内容。</span></div>`;
+      if (state.changedTarget === PLAN_TARGET) feedback += `<div class="inline-warning" role="note">${icon('alert')}<span>${state.changedRole === 'viewer' ? `你在「${targetName}」中仅可查看` : `你当前无法访问「${targetName}」`}，本次没有保存任何内容。</span></div>`;
       if (!accessReady()) feedback += `<div class="inline-warning" role="note">${icon('alert')}<span>暂时无法确认你在「${targetName}」的权限，保存入口已暂停。</span></div>`;
       $('#agentResult').innerHTML = feedback;
       $('#agentProposal').dataset.effectCount = String(migrationEffectCount());
       $('#agentProposal').dataset.targetWorkspace = PLAN_TARGET;
+      $('#agentProposal').dataset.nodeCount = String(content.workflow.nodes.length);
+      $('#agentProposal').dataset.edgeCount = String(content.workflow.edges.length);
       $$('.target-name').forEach((node) => { node.textContent = targetName; });
       $('#latestDiff').hidden = state.planGeneration === 0;
+      const previous = migrationContent(Math.max(0, state.planGeneration - 1));
+      const addedNodes = content.workflow.nodes.filter((node) => !previous.workflow.nodes.includes(node));
+      $('#latestDiffList').innerHTML = `${addedNodes.map((node) => `<li class="added">保留同事新增的「${escapeHtml(node)}」</li>`).join('')}<li>最新建议包含 ${content.workflow.nodes.length} 个节点、${content.workflow.edges.length} 条连接，与本次确认和保存结果一致</li>`;
     }
 
     function renderComposer() {
       const allowed = accessReady() && ['editor', 'admin'].includes(roleFor(state.home));
       $('#composerInput').disabled = !allowed || state.busy; $('#sendButton').disabled = !allowed || state.busy; $('#newChat').disabled = !allowed || state.busy;
       $('#composerInput').value = state.composer;
-      $('#composerInput').placeholder = allowed ? '继续描述要调整的内容…' : '当前仅可查看';
-      $('#composerHint').textContent = allowed ? '你可以先查看具体变更；保存前还会再确认一次。' : '你当前仅可查看；需要可编辑权限才能继续创作或保存。';
+      $('#composerInput').placeholder = allowed ? (hasMigrationProposal() ? '继续描述要调整的内容…' : '描述新的创作任务…') : '当前仅可查看';
+      $('#composerHint').textContent = !allowed ? '你当前仅可查看；需要可编辑权限才能继续创作或保存。' : hasMigrationProposal() ? '你可以先查看具体变更；保存前还会再确认一次。' : '这是独立的新对话；之前的建议、输入和保存结果不会带过来。';
       $('#followupMessages').innerHTML = state.followups.map((item) => `<div class="bubble-user">${escapeHtml(item.user)}</div><div class="bubble-agent">${escapeHtml(item.agent)}</div>`).join('');
     }
 
     function renderTasks() {
-      const tasks = ['读取「课程制作」的已发布流程、节点配置与 Skill', ...state.taskResults];
+      const tasks = hasMigrationProposal() ? ['读取「课程制作」的已发布流程、节点配置与 Skill', ...state.taskResults] : [...state.taskResults];
       $('#taskCount').textContent = String(tasks.length);
-      $('#tasksList').innerHTML = tasks.map((task) => `<article class="task-card"><strong>${escapeHtml(task)}</strong><p><span class="status-badge">已完成</span></p><p>结果已在当前对话中反馈。</p></article>`).join('');
+      $('#tasksList').innerHTML = tasks.length ? tasks.map((task) => `<article class="task-card"><strong>${escapeHtml(task)}</strong><p><span class="status-badge">已完成</span></p><p>结果已在当前对话中反馈。</p></article>`).join('') : '<p class="empty-state">新对话还没有后台任务。</p>';
     }
 
     function readResultHtml() {
@@ -620,7 +751,8 @@
     }
 
     function renderWorkspace() {
-      const header = `<div class="workspace-header">${icon('workspaces')}<h2>选择创作 Workspace</h2></div><p class="workspace-intro">接下来的创作默认在当前 Workspace 中进行。本次建议已经明确保存到「${escapeHtml(workspaceName(PLAN_TARGET))}」，切换不会改变它。</p>`;
+      const sessionNote = hasMigrationProposal() ? `本次建议已经明确保存到「${escapeHtml(workspaceName(PLAN_TARGET))}」，切换不会改变它。` : '切换只影响当前新对话，其他对话的创作位置和输入保持不变。';
+      const header = `<div class="workspace-header">${icon('workspaces')}<h2>选择创作 Workspace</h2></div><p class="workspace-intro">接下来的创作默认在当前 Workspace 中进行。${sessionNote}</p>`;
       if (state.access === 'loading') { $('#workspaceContent').innerHTML = `${header}<div aria-label="正在加载 Workspace"><div class="skeleton"></div><div class="skeleton"></div></div>`; return; }
       if (state.access === 'error') { $('#workspaceContent').innerHTML = `${header}<div class="error-card" role="alert"><strong>暂时无法确认你的 Workspace 权限</strong><p>为避免保存到错误的位置，当前已暂停所有写入。</p><button class="secondary-button" type="button" data-access-retry>重新读取权限</button></div>`; return; }
       const ids = ['migration-hub', 'workspace-a', 'workspace-b'].filter((id) => id === state.home || roleFor(id) !== null);
@@ -654,10 +786,12 @@
       dialog.dataset.intentKind = identity.security.kind; dialog.dataset.intentBase = identity.security.base;
       dialog.dataset.canonicalPayload = JSON.stringify(canonicalize(identity.security.canonicalPayload));
       dialog.dataset.targetWorkspace = operation.target; dialog.dataset.originHome = state.dialogOriginHome; dialog.dataset.generation = String(state.dialogGeneration ?? '');
+      dialog.dataset.nodeCount = String(operation.nodeCount ?? ''); dialog.dataset.edgeCount = String(operation.edgeCount ?? ''); dialog.dataset.outputCount = String(operation.outputCount ?? '');
       const confirmDisabled = state.busy || (operation.requiresAck && !state.destructiveAck);
       const summary = state.updatedReview ? operation.latestSummary : operation.summary;
+      const failure = operationFailure(operation);
       const extra = state.access === 'long' && !state.updatedReview ? '本次说明同时用于验证长 Workspace 名称与长业务摘要能够自然换行，所有操作仍保持同样的确认方式。' : '';
-      dialog.innerHTML = `<div class="dialog-shell"><h2 class="dialog-title" id="actionDialogTitle" tabindex="-1">${escapeHtml(operation.title)}</h2><div class="dialog-content"><p class="dialog-summary" id="actionDialogDescription">${escapeHtml(summary)}${extra ? ` ${escapeHtml(extra)}` : ''}</p>${state.updatedReview ? `<div class="dialog-note" role="alert"><strong>${escapeHtml(operation.latestTitle)}</strong>${escapeHtml(operation.latestDetail)} 保存前会再次检查权限与内容。</div>` : ''}${state.dialogError ? '<div class="dialog-note error" role="alert"><strong>暂时无法保存</strong>建议和你的输入都已保留，本次没有保存任何内容。请稍后再点「保存草稿」。</div>' : ''}${operation.requiresAck ? `<label class="destructive-choice"><input id="destructiveAck" type="checkbox"${state.destructiveAck ? ' checked' : ''}${disabled(state.busy)}><span>我确认丢弃当前未发布修改，并恢复已发布内容。</span></label>` : ''}</div><div class="dialog-actions"><button class="button" type="button" data-dialog-close${disabled(state.busy)}>取消</button><button class="button contained${operation.requiresAck ? ' danger' : ''}" id="dialogConfirm" type="button" data-dialog-confirm${disabled(confirmDisabled)}>${state.busy ? '正在处理…' : escapeHtml(operation.confirmLabel)}</button></div></div>`;
+      dialog.innerHTML = `<div class="dialog-shell"><h2 class="dialog-title" id="actionDialogTitle" tabindex="-1">${escapeHtml(operation.title)}</h2><div class="dialog-content"><p class="dialog-summary" id="actionDialogDescription">${escapeHtml(summary)}${extra ? ` ${escapeHtml(extra)}` : ''}</p>${state.updatedReview ? `<div class="dialog-note" role="alert"><strong>${escapeHtml(operation.latestTitle)}</strong>${escapeHtml(operation.latestDetail)} 保存前会再次检查权限与内容。</div>` : ''}${state.dialogError ? `<div class="dialog-note error" role="alert"><strong>${escapeHtml(failure.title)}</strong>${escapeHtml(failure.preserved)}，${escapeHtml(failure.outcome)}。请稍后再点「${escapeHtml(operation.confirmLabel)}」。</div>` : ''}${operation.requiresAck ? `<label class="destructive-choice"><input id="destructiveAck" type="checkbox"${state.destructiveAck ? ' checked' : ''}${disabled(state.busy)}><span>我确认丢弃当前未发布修改，并恢复已发布内容。</span></label>` : ''}</div><div class="dialog-actions"><button class="button" type="button" data-dialog-close${disabled(state.busy)}>取消</button><button class="button contained${operation.requiresAck ? ' danger' : ''}" id="dialogConfirm" type="button" data-dialog-confirm${disabled(confirmDisabled)}>${state.busy ? '正在处理…' : escapeHtml(operation.confirmLabel)}</button></div></div>`;
     }
 
     function renderAll() {
@@ -666,9 +800,10 @@
       $('#memberBadge').classList.toggle('editable', state.role !== 'viewer');
       $('#roleSelect').value = state.role; $('#sceneSelect').value = state.scene; $('#conditionSelect').value = state.condition; $('#accessSelect').value = state.access; $('#agentPicker').value = state.agent;
       $('#agentFrame').classList.toggle('dock-hidden', state.dockHidden); $('#adminReopen').hidden = !state.dockHidden;
-      renderSurface(); renderHomeScope(); renderProposal(); renderComposer(); renderTasks(); renderWorkspace(); renderView(); renderToast(); renderDialog();
+      renderSession(); renderSurface(); renderHomeScope(); renderProposal(); renderComposer(); renderTasks(); renderWorkspace(); renderView(); renderToast(); renderDialog();
       $$('.demo-controls select, .demo-controls button').forEach((control) => { control.disabled = state.busy || state.dialogOperation !== null; });
       $('#agentPicker').disabled = state.busy || state.dialogOperation !== null;
+      $('#sessionPicker').disabled = state.busy || state.dialogOperation !== null;
     }
 
     function announce(message) { $('#announcer').textContent = ''; requestAnimationFrame(() => { $('#announcer').textContent = message; }); }
@@ -696,8 +831,14 @@
     }
 
     function persist() {
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ completed: state.completed, effects: state.effects, home: state.home, taskResults: state.taskResults, activeRevisions: state.activeRevisions, runtimeGeneration: state.runtimeGeneration, planGeneration: state.planGeneration, contentVersions: state.contentVersions })); }
-      catch { }
+      snapshotCurrentSession();
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          completed: state.completed, effects: state.effects, activeRevisions: state.activeRevisions, planGeneration: state.planGeneration, contentVersions: state.contentVersions,
+          sessionId: state.sessionId, sessionOrder: state.sessionOrder, sessionTitles: state.sessionTitles, sessionSnapshots: state.sessionSnapshots,
+          home: state.home, taskResults: state.taskResults, runtimeGeneration: state.runtimeGeneration
+        }));
+      } catch { }
     }
 
     function finishExecution() {
@@ -713,12 +854,13 @@
         announce('内容已更新，已展示最新变更，请复核后重新确认'); return;
       }
       if (state.condition === 'error') {
-        state.busy = false; state.dialogError = true; renderAll(); $('#dialogConfirm').focus(); announce('暂时无法保存，本次没有保存任何内容'); return;
+        const failure = operationFailure(operation);
+        state.busy = false; state.dialogError = true; renderAll(); $('#dialogConfirm').focus(); announce(`${failure.title}，${failure.outcome}`); return;
       }
       if (state.condition === 'revoked' || state.condition === 'downgrade') {
         state.changedTarget = operation.target; state.changedRole = state.condition === 'revoked' ? null : 'viewer'; state.busy = false;
         $('#actionDialog').close(); state.dialogOperation = null;
-        state.toast = { tone: 'error', message: state.changedRole === 'viewer' ? `你现在只能查看「${workspaceName(operation.target)}」，本次没有保存或切换任何内容。` : `你在「${workspaceName(operation.target)}」的编辑权限已被移除，本次没有保存或切换任何内容。` };
+        state.toast = { tone: 'error', message: state.changedRole === 'viewer' ? `你在「${workspaceName(operation.target)}」中仅可查看，本次没有保存或切换任何内容。` : `你当前无法访问「${workspaceName(operation.target)}」，本次没有保存或切换任何内容。` };
         renderAll(); requestAnimationFrame(() => focusAfterClose(false)); announce(state.toast.message); return;
       }
       const key = operationKey(id, operation.target, state.dialogOriginHome, state.dialogGeneration);
@@ -750,7 +892,7 @@
     }
 
     function openChanges() {
-      if (state.busy || state.dialogOperation) return;
+      if (state.busy || state.dialogOperation || !hasMigrationProposal()) return;
       $('#changesClose').focus(); $('#changesDialog').showModal(); $('#changesClose').focus(); announce('已打开完整变更，尚未保存');
     }
     function closeChanges() { $('#changesDialog').close(); requestAnimationFrame(() => $('#viewChanges').focus()); announce('已返回建议，未保存任何内容'); }
@@ -792,10 +934,12 @@
     $('#composerInput').addEventListener('input', (event) => { state.composer = event.target.value; });
     $('#composerForm').addEventListener('submit', (event) => {
       event.preventDefault(); if ($('#composerInput').disabled || !state.composer.trim()) return;
-      state.followups.push({ user: state.composer, agent: '已记下你的补充要求。我会把它并入同一份建议，保存前仍会请你确认。' }); state.composer = ''; renderComposer();
-      $('#messages').scrollTop = $('#messages').scrollHeight; announce('补充要求已加入当前对话');
+      const response = hasMigrationProposal() ? '已记下你的补充要求。我会把它并入同一份建议，保存前仍会请你确认。' : '已收到。请继续补充内容来源、保存位置，以及是否只保存草稿。';
+      state.followups.push({ user: state.composer, agent: response }); state.composer = ''; renderSession(); renderComposer();
+      $('#messages').scrollTop = $('#messages').scrollHeight; announce('消息已加入当前对话');
     });
-    $('#newChat').addEventListener('click', () => announce('离线原型保留新对话入口，不创建真实会话'));
+    $('#newChat').addEventListener('click', createNewSession);
+    $('#sessionPicker').addEventListener('change', (event) => { switchSession(event.target.value); $('#composerInput').focus(); announce('已切换会话，当前会话内容已恢复'); });
     $('#dockClose').addEventListener('click', () => { state.dockHidden = true; renderAll(); $('#adminReopen').focus(); });
     $('#adminReopen').addEventListener('click', () => { state.dockHidden = false; renderAll(); $('#agentPicker').focus(); });
     $('#viewChanges').addEventListener('click', openChanges);

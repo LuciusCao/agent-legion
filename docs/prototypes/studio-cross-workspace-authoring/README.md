@@ -1,11 +1,11 @@
 # Studio 任务式跨 Workspace 创作原型（#1636 / #1639）
 
-状态：**已按维护者最新反馈从真实用户任务重做，等待主代理安排新的独立 reviewer；维护者确认前不进入生产实现**。本目录只有离线 HTML、可复现 Playwright 检查、设计/现状说明和最终截图；不修改生产 UI、API、MCP、schema/migration，不开 PR、不 push。
+状态：**已修复 reviewer 对 `2415658e43c975687cb55b00311ac0b6545488d6` 的全部剩余 findings，等待 reviewer `agent-384` 复验；维护者确认前不进入生产实现**。本目录只有离线 HTML、可复现 Playwright 检查、设计/现状说明和最终截图；不修改生产 UI、API、MCP、schema/migration，不开 PR、不 push。
 
 - 跨 Workspace 原 issue：[#1636](https://github.com/LuciusCao/agent-legion/issues/1636) 与 [最新维护者反馈](https://github.com/LuciusCao/agent-legion/issues/1636#issuecomment-7682382757)。
 - 确认交互治理：[#1639](https://github.com/LuciusCao/agent-legion/issues/1639) 与 [最新维护者反馈](https://github.com/LuciusCao/agent-legion/issues/1639#issuecomment-7682382399)。
 - 安全协议现状：[studio-agent-cross-workspace-access.md](../../architecture/studio-agent-cross-workspace-access.md)。
-- 本轮核查基点：分支原 tip `92fa08d38`；真实组件盘点基于该 worktree 当前源码。
+- 本轮评审基点：`2415658e43c975687cb55b00311ac0b6545488d6`；真实组件盘点基于该 worktree 当前源码，当前分支在其上包含评审修复。
 
 ## 打开与复现
 
@@ -36,7 +36,7 @@ HTML 内联全部样式、SVG 和脚本，无构建、无外部字体、无网�
 5. **一次确认保存**：卡片主按钮就是「保存草稿」。点击后只出现一个简洁 Dialog，用一句话说明保存去向、覆盖范围以及不会发布/运行；再点一次「保存草稿」完成。
 6. **原位置反馈结果**：卡片和现有后台任务区域显示保存结果；刷新后同一建议保持完成态，不产生第二份效果。
 
-正常产品区域不展示 `effective_role`、request ID、hash、base、payload、confirmation key、Target、Home 状态机或审计字段。权限只用「可编辑 / 仅查看」等用户语言。内部身份仍可由离线检查读取 DOM 数据属性，以验证 UI 简化没有削弱安全契约；这些属性不作为产品内容渲染。
+正常产品区域不展示 `effective_role`、request ID、hash、base、payload、confirmation key、Target、Home 状态机或审计字段。权限只用「可编辑 / 仅查看 / 无法访问」等用户语言；撤权后的 `role=null` 在建议摘要、结果和按钮原因中统一为「无法访问」，只有 viewer 表达为仅查看。内部身份仍可由离线检查读取 DOM 数据属性，以验证 UI 简化没有削弱安全契约；这些属性不作为产品内容渲染。
 
 ## 原型操作路径
 
@@ -58,10 +58,17 @@ HTML 内联全部样式、SVG 和脚本，无构建、无外部字体、无网�
 ### 内容变化、错误与权限
 
 - 「内容刚被他人更新」：首次确认零写入；原 Dialog 展示最新权威变更和需要重新确认的自然语言说明。再次确认只执行更新后的建议。内部替代 intent 的 ID/hash/base/canonical payload 均变化，用户不接触这些字段。
-- 「暂时保存失败」：建议与未发送输入保留，明确本次没有保存任何内容，不出现 500、协议状态或重放动作。
-- 「编辑权限被移除 / 降为仅查看」：本次零写入，提示自然语言结果，后续保存入口禁用并说明原因。
+- **最新内容只有一个事实来源**：`MIGRATION_CONTENT` 同时驱动建议卡、Dialog、最新 diff、完成结果和内部子 intent；默认仍为 5 节点/4 连接，并入「字幕长度检查」后全部为 6 节点/5 连接。`MANIFEST_CONTENT` 同时驱动清单预览、Dialog、结果和 Toast；默认保留 3 个输出的旧版截图语义，409 后则全部一致为 4 个输出并包含「审核摘要.md」。两条完整路径均有端到端回归。
+- 「暂时操作失败」：建议、当前内容和未发送输入保留，明确本次没有执行的效果，不出现 500、协议状态或重放动作。重试提示引用当前 Dialog 的真实按钮：Workflow 发布为「发布新版本」，Home 切换为「切到这里创作」，保存类操作才使用「保存草稿 / 保存清单」等动作。
+- 「编辑权限被移除 / 降为仅查看」：本次零写入，提示自然语言结果，后续保存入口禁用并说明一致原因。
 - viewer 可以查看变更与已发布内容，但不能保存或切换创作 Workspace；界面不出现 `viewer` / `effective_role` 标签。
 - 权限加载中、读取失败或没有可访问目标时暂停写入；权限读取失败提供「重新读取权限」。
+
+### 新对话与已有会话隔离
+
+默认「＋ 新对话」是真实可用的最小原型路径：点击后进入空白新会话，当前可见消息和 composer 为空，旧移植建议、未确认入口、后台任务和完成结果均不出现在新会话中。新会话可以直接输入并发送新的任务说明。
+
+顶栏「选择会话」可在原会话与新会话之间往返；各自的消息、composer、Agent 选择、当前创作 Workspace、权限异常、后台结果与 runtime generation 分别保存和恢复。新会话切换 Home 不改变原会话 Home，刷新后也保持隔离。回归还会强制启用并触发新会话中隐藏的旧保存按钮，验证 session guard 仍拒绝旧请求且新增效果为 0。
 
 ### 当前创作 Workspace 与切换
 
@@ -163,16 +170,18 @@ UI 简化不削弱以下要求。内部标识进入服务端审计/日志或专�
 
 ## 浏览器证据与最终截图
 
-使用项目现有 **Playwright 1.61.1** 驱动真实 **Chromium 149.0.7827.55**，`file://` + `offline=true`。`verify.mjs` 的最终矩阵为 **24/24 通过**，`pageerror=0`、console error=0、无外部请求：
+使用项目现有 **Playwright 1.61.1** 驱动真实 **Chromium 149.0.7827.55**，`file://` + `offline=true`。`verify.mjs` 的最终矩阵为 **28/28 通过**，`pageerror=0`、console error=0、无外部请求：
 
 - 默认任务建议、具体 diff、一次确认、取消/Escape/backdrop、焦点恢复、双击、刷新幂等和后台结果。
-- 409 最新权威内容与替代 intent、暂时失败、撤权/降级、viewer、权限 loading/error/empty、长内容。
+- 移植 409 的卡片/Dialog/diff/结果/刷新均为 6 节点、5 连接；清单 409 的预览/Dialog/结果/Toast 均为最新 4 个输出，内部 payload 同步变化。
+- Workflow 发布与 Home 切换的暂时失败均使用当前真实动作名称，并通过取消后恢复路径；撤权/降级语义、viewer、权限 loading/error/empty 和长内容均有反例。
 - Home 上下文保留、已有建议 target/身份不变、往返新代次与双击只推进一次。
+- 新对话的空白态、消息/composer、旧请求强制触发、任务结果、Home、会话往返与刷新隔离。
 - Workflow 人工/Agent 共享发布结果，代码保存/发布、Prompt 即时生效、清单保存和破坏性选择。
 - 390px 的真实点击、焦点、横向溢出和 `elementFromPoint` 命中；管理员 Dock 关闭/重开。
 - 多内容建议内部五类 kind/base/payload，以及 confirmed 合法回放和 wrong-owner/hash/key 零新增效果。
 
-旧表单版截图已删除。最终目录只保留以下图片；每张均已逐图检查。前 15 张只呈现产品区域，最后一张明确只呈现独立演练区：
+旧表单版截图已删除。最终目录只保留以下 18 张图片；每张均已逐图检查。除 `16-offline-security.png` 明确只呈现独立演练区外，其余均只呈现产品区域：
 
 | 文件 | 内容 |
 | --- | --- |
@@ -183,21 +192,23 @@ UI 简化不削弱以下要求。内部标识进入服务端审计/日志或专�
 | [`05-workflow-publish.png`](screenshots/05-workflow-publish.png) | Workflow 发布的新任务/在途任务风险 |
 | [`06-code-save.png`](screenshots/06-code-save.png) | 节点代码只保存草稿，不误称生效 |
 | [`07-prompt-runtime.png`](screenshots/07-prompt-runtime.png) | Prompt 运行配置即时生效且不创建 Workflow 新版本 |
-| [`08-manifest-save.png`](screenshots/08-manifest-save.png) | 发布清单完整保存且不直接发布 |
+| [`08-manifest-save.png`](screenshots/08-manifest-save.png) | 默认 3 个输出的完整保存，保留旧版语义供对比 |
 | [`09-home-switch.png`](screenshots/09-home-switch.png) | 「切到这里创作」、上下文保留与已有建议去向不变 |
-| [`10-content-conflict.png`](screenshots/10-content-conflict.png) | 内容更新后的最新权威变化与重新确认 |
-| [`11-permission-revoked.png`](screenshots/11-permission-revoked.png) | 撤权零效果与自然语言反馈 |
+| [`10-content-conflict.png`](screenshots/10-content-conflict.png) | 最新移植在卡片与 Dialog 中一致为 6 节点、5 连接 |
+| [`11-permission-revoked.png`](screenshots/11-permission-revoked.png) | 撤权零效果，摘要、结果与按钮统一为「无法访问」 |
 | [`12-viewer-readonly.png`](screenshots/12-viewer-readonly.png) | 「仅查看」权限与禁用操作 |
 | [`13-mobile-proposal-390.png`](screenshots/13-mobile-proposal-390.png) | 390px 实际可点击的建议卡操作区 |
 | [`14-mobile-confirmation-390.png`](screenshots/14-mobile-confirmation-390.png) | 390px 简洁 Dialog、焦点与 44px 操作区 |
 | [`15-access-error.png`](screenshots/15-access-error.png) | 权限读取失败、写入暂停与恢复入口 |
 | [`16-offline-security.png`](screenshots/16-offline-security.png) | 独立演练区的 confirmed 回放负例与零新增效果 |
+| [`17-manifest-latest-result.png`](screenshots/17-manifest-latest-result.png) | 清单 409 后预览、结果和 Toast 一致为最新 4 个输出 |
+| [`18-new-session.png`](screenshots/18-new-session.png) | 真实新建会话后的空白消息区、空 composer 与零后台任务 |
 
 ## Quality Impact
 
 ### 本阶段实际验证
 
-- 改动仅在本目录：HTML、README、`verify.mjs` 与 16 张最终 PNG；无生产运行面变化。
+- 改动仅在本目录：HTML、README、`verify.mjs` 与 18 张最终 PNG；无生产运行面变化。
 - Playwright 覆盖真实主路径与所有要求的异常/权限/移动场景；截图按最终状态重新生成并逐张验收。
 - README 将真实现状、任务式 UI 建议与新增后端安全要求分开；协议负例只存在于独立离线演练区和检查脚本。
 
@@ -208,4 +219,4 @@ UI 简化不削弱以下要求。内部标识进入服务端审计/日志或专�
 - 真实 PostgreSQL/前端 E2E 覆盖内容变化、替代 intent、跨 tab/刷新、崩溃恢复和零副作用拒绝；local repo/文件系统必须做故障注入。
 - 多内容一次确认必须实测整组预检、逐项结果与部分失败表达；不能以单一成功结果吞掉子项失败。
 - Home switch 必须验证 token/runtime 代次、不同 Home→同 target、不同 session 状态隔离；不能只测 UI 标签变化。
-- 主代理安排新的独立 reviewer 做对抗复验；维护者确认本修订版后才进入生产实现。
+- reviewer `agent-384` 对当前修复版做对抗复验；维护者确认本修订版后才进入生产实现。

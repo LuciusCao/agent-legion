@@ -143,19 +143,32 @@ await check('06 Dialog 双向焦点圈定、backdrop 取消与恢复', async () 
 
 await check('07 409 以自然语言给出最新内容并重新确认，身份随内容更新', async () => {
   await reset(page); await select(page, '#conditionSelect', 'conflict');
+  await expect(card).toHaveAttribute('data-node-count', '5'); await expect(card).toHaveAttribute('data-edge-count', '4');
   await openEntry(page, '#saveDraft');
+  await expect(dialog).toContainText('5 个节点、4 条连接');
   const before = await dialog.evaluate((node) => ({ id: node.dataset.intentId, hash: node.dataset.intentHash, base: node.dataset.intentBase, payload: node.dataset.canonicalPayload }));
   await page.locator('#dialogConfirm').click();
   await expect(dialog).toBeVisible(); await expect(card).toHaveAttribute('data-effect-count', '0');
   await expect(dialog).toContainText('这份草稿刚刚有更新');
   await expect(dialog).toContainText('保留同事新增的「字幕长度检查」');
+  await expect(dialog).toContainText('6 个节点、5 条连接');
+  await expect(dialog).toHaveAttribute('data-node-count', '6'); await expect(dialog).toHaveAttribute('data-edge-count', '5');
+  await expect(card).toHaveAttribute('data-node-count', '6'); await expect(card).toHaveAttribute('data-edge-count', '5');
+  await expect(card).toContainText('6 个节点、5 条连接');
   await expect(dialog).not.toContainText('409'); await expect(dialog).not.toContainText('hash');
   const after = await dialog.evaluate((node) => ({ id: node.dataset.intentId, hash: node.dataset.intentHash, base: node.dataset.intentBase, payload: node.dataset.canonicalPayload }));
   assert.notEqual(before.id, after.id); assert.notEqual(before.hash, after.hash); assert.notEqual(before.base, after.base); assert.notEqual(before.payload, after.payload);
+  const latestWorkflow = JSON.parse(after.payload).find((step) => step.kind === 'workflow_draft_save');
+  assert.equal(latestWorkflow.payload.nodes.length, 6); assert.equal(latestWorkflow.payload.edges.length, 5);
   await shot(page, '10-content-conflict.png');
   await confirm(page); await expect(card).toHaveAttribute('data-effect-count', '1');
+  await expect(page.locator('#agentResult')).toContainText('6 个节点、5 条连接');
+  await expect(page.locator('#toast')).toContainText('6 个节点、5 条连接');
   await page.locator('#viewChanges').click(); await expect(page.locator('#latestDiff')).toBeVisible();
-  await page.keyboard.press('Escape');
+  await expect(page.locator('#latestDiff')).toContainText('6 个节点、5 条连接');
+  await page.keyboard.press('Escape'); await page.reload();
+  await expect(card).toHaveAttribute('data-node-count', '6'); await expect(card).toHaveAttribute('data-edge-count', '5');
+  await expect(page.locator('#agentResult')).toContainText('6 个节点、5 条连接');
 });
 
 await check('08 暂时失败保留建议与输入，错误文案不暴露协议', async () => {
@@ -169,14 +182,20 @@ await check('08 暂时失败保留建议与输入，错误文案不暴露协议'
   await expect(page.locator('#composerInput')).toHaveValue('保留这段补充要求');
 });
 
-await check('09 撤权与降级零效果，后续入口说明仅查看原因', async () => {
+await check('09 撤权与降级零效果，摘要、结果和按钮权限语义一致', async () => {
   await reset(page); await select(page, '#conditionSelect', 'revoked'); await openEntry(page, '#saveDraft'); await confirm(page);
   await expect(card).toHaveAttribute('data-effect-count', '0'); await expect(page.locator('#saveDraft')).toBeDisabled();
-  await expect(page.locator('#toast')).toContainText('编辑权限已被移除');
+  await expect(page.locator('#toast')).toContainText('无法访问');
+  await expect(page.locator('#proposalSource')).toContainText('无法访问');
+  await expect(page.locator('#agentResult')).toContainText('无法访问');
+  await expect(page.locator('#saveDraft')).toHaveAttribute('title', /无法访问/);
+  await expect(card).not.toContainText('仅查看');
   await expect(page.locator('#toast')).not.toContainText('403'); await shot(page, '11-permission-revoked.png');
   await reset(page); await select(page, '#conditionSelect', 'downgrade'); await openEntry(page, '#saveDraft'); await confirm(page);
-  await expect(card).toHaveAttribute('data-effect-count', '0'); await expect(page.locator('#agentResult')).toContainText('你现在只能查看「视频i18n」');
+  await expect(card).toHaveAttribute('data-effect-count', '0'); await expect(page.locator('#agentResult')).toContainText('仅可查看');
+  await expect(page.locator('#proposalSource')).toContainText('仅可查看');
   await expect(page.locator('#saveDraft')).toHaveAttribute('title', /仅可查看/);
+  await expect(card).not.toContainText('无法访问');
 });
 
 await check('10 viewer 只读但可查看变更，所有权限均为用户语言', async () => {
@@ -218,7 +237,7 @@ await check('11 Home 以当前创作 Workspace 表达，切换保留上下文且
   const second = await dialog.evaluate((node) => ({ id: node.dataset.intentId, generation: node.dataset.generation }));
   assert.notEqual(first.id, second.id); await confirm(page);
   await expect(page.locator('#homeScope')).toContainText('内容移植协调');
-  await page.reload(); await page.locator('#manageWorkspaces').click(); await openEntry(page, '#switchHomeRequest');
+  await page.reload(); await page.getByRole('tab', { name: '对话', exact: true }).click(); await page.locator('#manageWorkspaces').click(); await openEntry(page, '#switchHomeRequest');
   const third = await dialog.evaluate((node) => ({ id: node.dataset.intentId, generation: node.dataset.generation }));
   assert.notEqual(first.id, third.id); assert.notEqual(first.hash, third.hash); assert.equal(third.generation, '3');
   await confirm(page); await expect(page.locator('#product')).toHaveAttribute('data-runtime-generation', '4');
@@ -353,7 +372,94 @@ await check('23 多内容建议保留五类独立安全身份与冻结 base', as
   await page.keyboard.press('Escape');
 });
 
-await check('24 离线 confirmed 回放与 owner/hash/key 负例均零新增效果', async () => {
+await check('24 清单 409 后预览、Dialog、结果与 Toast 全部使用最新 4 个输出', async () => {
+  await role(page, 'admin'); await select(page, '#conditionSelect', 'conflict'); await scene(page, 'manifest-save');
+  const surface = page.locator('#studioSurface'), preview = page.locator('#studioContentPreview');
+  await expect(surface).toHaveAttribute('data-output-count', '3'); await expect(dialog).toHaveAttribute('data-output-count', '3');
+  await expect(dialog).toContainText('当前 3 个输出'); await expect(preview).not.toContainText('审核摘要.md');
+  const before = await dialog.evaluate((node) => node.dataset.intentHash);
+  await page.locator('#dialogConfirm').click(); await expect(dialog).toBeVisible();
+  await expect(surface).toHaveAttribute('data-output-count', '4'); await expect(surface).toHaveAttribute('data-effect-count', '0');
+  await expect(dialog).toHaveAttribute('data-output-count', '4'); await expect(dialog).toContainText('最新 4 个输出');
+  await expect(dialog).toContainText('审核摘要.md'); await expect(preview).toContainText('审核摘要.md');
+  assert.equal(JSON.parse(await dialog.evaluate((node) => node.dataset.canonicalPayload)).artifact_names.length, 4);
+  assert.notEqual(await dialog.evaluate((node) => node.dataset.intentHash), before);
+  await confirm(page);
+  await expect(surface).toHaveAttribute('data-output-count', '4'); await expect(surface).toHaveAttribute('data-effect-count', '1');
+  await expect(surface).toContainText('包含 4 个发布输出'); await expect(surface).not.toContainText('包含 3 个发布输出');
+  await expect(page.locator('#toast')).toContainText('包含 4 个发布输出'); await expect(page.locator('#toast')).toContainText('审核摘要.md');
+  await expect(preview).toContainText('审核摘要.md'); await shot(page, '17-manifest-latest-result.png');
+});
+
+await check('25 Workflow 发布暂时失败使用发布动作并可恢复', async () => {
+  await role(page, 'admin'); await select(page, '#conditionSelect', 'error'); await scene(page, 'workflow-publish');
+  await page.locator('#dialogConfirm').click(); await expect(dialog).toBeVisible();
+  const error = dialog.locator('.dialog-note.error');
+  await expect(error).toContainText('暂时无法发布'); await expect(error).toContainText('本次没有发布任何内容');
+  await expect(error).toContainText('请稍后再点「发布新版本」'); await expect(error).not.toContainText('保存草稿');
+  await expect(page.locator('#dialogConfirm')).toHaveText('发布新版本');
+  await expect(page.locator('#studioSurface')).toHaveAttribute('data-effect-count', '0'); await expect(page.locator('#canvasActiveVersion')).toHaveText('已发布 v12');
+  await page.locator('[data-dialog-close]').click(); await select(page, '#conditionSelect', 'normal');
+  await openEntry(page, '#studioActionButton'); await confirm(page);
+  await expect(page.locator('#canvasActiveVersion')).toHaveText('已发布 v13'); await expect(page.locator('#studioSurface')).toHaveAttribute('data-effect-count', '1');
+});
+
+await check('26 Home 切换暂时失败使用切换动作且不改当前会话', async () => {
+  await role(page, 'editor'); await select(page, '#conditionSelect', 'error'); await page.locator('#composerInput').fill('失败后保留输入');
+  await page.locator('#manageWorkspaces').click(); await openEntry(page, '#switchHomeRequest');
+  await page.locator('#dialogConfirm').click(); await expect(dialog).toBeVisible();
+  const error = dialog.locator('.dialog-note.error');
+  await expect(error).toContainText('暂时无法切换'); await expect(error).toContainText('本次没有切换任何内容');
+  await expect(error).toContainText('请稍后再点「切到这里创作」'); await expect(error).not.toContainText('保存草稿');
+  await expect(page.locator('#dialogConfirm')).toHaveText('切到这里创作');
+  await expect(page.locator('#homeScope')).toContainText('内容移植协调'); await expect(page.locator('#product')).toHaveAttribute('data-runtime-generation', '1');
+  await page.locator('[data-dialog-close]').click(); await page.getByRole('tab', { name: '对话', exact: true }).click();
+  await expect(page.locator('#composerInput')).toHaveValue('失败后保留输入');
+  await select(page, '#conditionSelect', 'normal'); await page.locator('#manageWorkspaces').click(); await openEntry(page, '#switchHomeRequest'); await confirm(page);
+  await expect(page.locator('#homeScope')).toContainText('视频i18n'); await expect(page.locator('#product')).toHaveAttribute('data-runtime-generation', '2');
+});
+
+await check('27 新对话为空白独立会话，往返不串消息、请求、Home 或结果', async () => {
+  await reset(page); await page.locator('#composerInput').fill('旧会话的未发送输入');
+  await openEntry(page, '#saveDraft'); const oldIdentity = await dialog.evaluate((node) => node.dataset.intentId); await page.keyboard.press('Escape');
+  await page.locator('#newChat').click();
+  await expect(page.locator('#product')).toHaveAttribute('data-session-id', 'blank-1');
+  await expect(page.locator('#migrationConversation')).toBeHidden(); await expect(page.locator('#emptyConversation')).toBeVisible();
+  await expect(page.locator('#composerInput')).toHaveValue(''); await expect(page.locator('#saveDraft')).toBeHidden(); await expect(page.locator('#saveDraft')).toBeDisabled();
+  await expect(card).toHaveAttribute('data-effect-count', '0'); await expect(page.locator('#taskCount')).toHaveText('0');
+  await expect(page.locator('#sessionPicker')).toHaveValue('blank-1'); await shot(page, '18-new-session.png');
+  await page.locator('#saveDraft').evaluate((node) => { node.disabled = false; node.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+  await expect(dialog).toBeHidden(); await expect(card).toHaveAttribute('data-effect-count', '0');
+  await page.locator('#composerInput').fill('新会话的独立任务'); await page.locator('#sendButton').click();
+  await expect(page.locator('#followupMessages')).toContainText('新会话的独立任务'); await expect(page.locator('#followupMessages')).toContainText('请继续补充内容来源');
+  await expect(page.locator('#emptyConversation')).toBeHidden();
+  await page.locator('#sessionPicker').selectOption('migration');
+  await expect(page.locator('#migrationConversation')).toBeVisible(); await expect(page.locator('#composerInput')).toHaveValue('旧会话的未发送输入');
+  await openEntry(page, '#saveDraft'); assert.equal(await dialog.evaluate((node) => node.dataset.intentId), oldIdentity); await confirm(page);
+  await expect(card).toHaveAttribute('data-effect-count', '1'); await expect(page.locator('#agentResult')).toContainText('草稿已保存到');
+  await page.locator('#sessionPicker').selectOption('blank-1');
+  await expect(page.locator('#migrationConversation')).toBeHidden(); await expect(card).toHaveAttribute('data-effect-count', '0');
+  await expect(page.locator('#taskCount')).toHaveText('0'); await expect(page.locator('#followupMessages')).toContainText('新会话的独立任务');
+  await expect(page.locator('#toast')).toBeHidden();
+  assert.ok(!(await page.locator('#product').innerText()).includes('草稿已保存到'));
+  await page.locator('#manageWorkspaces').click(); await openEntry(page, '#switchHomeRequest'); await confirm(page);
+  await expect(page.locator('#homeScope')).toContainText('视频i18n'); await expect(page.locator('#product')).toHaveAttribute('data-runtime-generation', '2');
+  await page.locator('#sessionPicker').selectOption('migration');
+  await expect(page.locator('#homeScope')).toContainText('内容移植协调'); await expect(page.locator('#product')).toHaveAttribute('data-runtime-generation', '1');
+  await expect(page.locator('#agentResult')).toContainText('草稿已保存到'); await expect(page.locator('#composerInput')).toHaveValue('旧会话的未发送输入');
+  await page.locator('#sessionPicker').selectOption('blank-1');
+  await expect(page.locator('#homeScope')).toContainText('视频i18n'); await expect(page.locator('#product')).toHaveAttribute('data-runtime-generation', '2');
+  await expect(page.locator('#followupMessages')).toContainText('新会话的独立任务');
+  await page.reload(); await expect(page.locator('#product')).toHaveAttribute('data-session-id', 'blank-1');
+  await expect(page.locator('#migrationConversation')).toBeHidden(); await expect(page.locator('#homeScope')).toContainText('视频i18n');
+  await expect(page.locator('#product')).toHaveAttribute('data-runtime-generation', '2'); await expect(page.locator('#taskCount')).toHaveText('1');
+  await expect(page.locator('#tasksList')).toContainText('已切到「视频i18n」创作'); await expect(page.locator('#tasksList')).not.toContainText('草稿已保存到');
+  await expect(page.locator('#followupMessages')).toContainText('新会话的独立任务');
+  await page.locator('#sessionPicker').selectOption('migration');
+  await expect(page.locator('#homeScope')).toContainText('内容移植协调'); await expect(page.locator('#agentResult')).toContainText('草稿已保存到');
+});
+
+await check('28 离线 confirmed 回放与 owner/hash/key 负例均零新增效果', async () => {
   await openLab(page);
   for (const scenario of ['valid', 'wrong-owner', 'wrong-hash', 'wrong-key']) {
     await page.locator('#securityHarness').evaluate((node) => { node.open = true; });
