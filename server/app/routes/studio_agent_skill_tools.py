@@ -27,6 +27,7 @@ from server.app.routes.studio_agent_skill_contracts import (
     SkillSaveVersionResponse,
     SkillValidateToolResponse,
 )
+from server.app.services.input_validation import require_valid_skill_read
 from server.app.services.skill_catalog import SkillCatalogService
 from server.app.services.skill_editing import SkillEditingService, SkillFileWrite
 from server.app.settings import Settings
@@ -47,6 +48,7 @@ def create_studio_agent_skill_tools_router(job_db: JobQueries, settings: Setting
     def get_skill(
         workspace_id: str, skill_key: str, ref: str | None = None, for_edit: bool = False
     ) -> SkillDetailResponse:
+        require_valid_skill_read(skill_key, ref)
         if for_edit:
             skill_access.require_skill_writable_in_workspace(job_db, skill_key, workspace_id)
         else:

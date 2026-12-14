@@ -115,6 +115,49 @@ def test_preview_endpoint_ref_param(client_factory, skill_home) -> None:
         )
 
 
+def test_catalog_nul_key_and_ref_are_404(client_factory, skill_home) -> None:
+    with client_factory(fresh=True) as client:
+        bad_key = client.get(
+            "/api/agent-catalog/skills/bad%00key/review",
+            params={"workspace_id": _WS},
+        )
+        bad_ref = client.get(
+            f"/api/agent-catalog/skills/{_KEY}",
+            params={"workspace_id": _WS, "ref": "bad\x00ref"},
+        )
+        assert bad_key.status_code == 404
+        assert bad_key.json() == {"detail": "Invalid skill key"}
+        assert bad_ref.status_code == 404
+        assert bad_ref.json() == {"detail": "Skill tag not found"}
+
+
+@pytest.mark.parametrize("control", ["\x00", "\n", "\x1f", "\x7f"])
+def test_path_skill_apis_reject_control_characters_before_git(
+    client_factory, skill_home, monkeypatch, control
+) -> None:
+    def no_git(*args, **kwargs):
+        raise AssertionError("control-character path reached git")
+
+    monkeypatch.setattr("server.app.services.skill_validator.SkillValidator._git_tags", no_git)
+    with client_factory(fresh=True) as client:
+        raw_path = str(skill_home) + control
+        validated = client.post(
+            "/api/skills/validate",
+            params={"workspace_id": _WS},
+            json={"path": raw_path},
+        )
+        assert validated.status_code == 200, validated.text
+        assert validated.json()["valid"] is False
+        assert validated.json()["error"] == "skill path contains control characters"
+        tagged = client.get(
+            "/api/skills/tags",
+            params={"workspace_id": _WS, "path": raw_path},
+        )
+        assert tagged.status_code == 200, tagged.text
+        assert tagged.json()["tags"] == []
+        assert tagged.json()["latest_tag"] is None
+
+
 def test_validate_skill(client_factory, job_db, skill_home) -> None:
     with client_factory(fresh=True) as client:
         scoped = _scoped(client, job_db)

@@ -8,8 +8,10 @@ import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import quote
 
 import pytest
+import yaml
 
 from server.app.auth import scoped_tokens
 
@@ -93,6 +95,9 @@ def test_target_skill_read_uses_current_role_without_changing_home(
         legacy_foreign = scoped.get(_home_url(TARGET, f"{TARGET}/{SKILL}"))
         assert legacy_foreign.status_code == 403
         assert legacy_foreign.json() == {"detail": "Scoped token bound to another workspace"}
+        malformed_foreign = scoped.get(_home_url(TARGET, quote(f"bad\x00key/{SKILL}", safe="")))
+        assert malformed_foreign.status_code == 403
+        assert malformed_foreign.json() == legacy_foreign.json()
         discovery = scoped.get("/api/studio-agent/tools/accessible-workspaces").json()
         assert discovery["home_workspace_id"] == HOME
 
@@ -142,6 +147,105 @@ def test_target_skill_cannot_cross_skill_workspace_ownership(
         assert foreign.json() == other.json() == {"detail": "Skill not found"}
 
 
+@pytest.mark.parametrize("control", ["\x00", "\n", "\x1f", "\x7f"])
+def test_control_character_skill_inputs_are_rejected_before_db_git_or_files(
+    client_factory, job_db, skill_workspaces, monkeypatch, control
+) -> None:
+    with client_factory(fresh=True) as client:
+        user_id = _user(job_db, "target-skill-control-input")
+        job_db.upsert_workspace_member(HOME, user_id, "viewer")
+        job_db.upsert_workspace_member(TARGET, user_id, "viewer")
+        scoped = _scoped(client, job_db, user_id)
+        no_raise = client.__class__(client.app, raise_server_exceptions=False)
+        no_raise.headers.update(scoped.headers)
+
+        app_db = client.app.state.job_db
+        original_get_workspace = app_db.get_workspace
+        workspace_lookups = []
+
+        def record_workspace(workspace_id):
+            workspace_lookups.append(str(workspace_id))
+            return original_get_workspace(workspace_id)
+
+        def no_repo_read(*args, **kwargs):
+            raise AssertionError("malformed input reached repo filesystem/git")
+
+        from server.app.services import skill_repo
+        from server.app.services.skill_catalog import SkillCatalogService
+
+        monkeypatch.setattr(app_db, "get_workspace", record_workspace)
+        monkeypatch.setattr(SkillCatalogService, "_skill_dir", no_repo_read)
+        monkeypatch.setattr(skill_repo, "run_git", no_repo_read)
+        bad_key = quote(f"bad{control}key/{SKILL}", safe="")
+        target_url = _target_url(TARGET, bad_key)
+        legacy_url = _home_url(HOME, bad_key)
+        responses = [
+            no_raise.get(target_url),
+            no_raise.get(legacy_url),
+            no_raise.get(
+                _target_url(TARGET, f"{TARGET}/{SKILL}"), params={"ref": f"bad{control}ref"}
+            ),
+            no_raise.get(_home_url(HOME, f"{HOME}/{SKILL}"), params={"ref": f"bad{control}ref"}),
+        ]
+
+        assert [response.status_code for response in responses] == [404, 404, 404, 404]
+        details = [response.json()["detail"] for response in responses]
+        if control == "\x00":
+            assert details == [
+                "Invalid skill key",
+                "Invalid skill key",
+                "Skill tag not found",
+                "Skill tag not found",
+            ]
+        else:
+            assert all(
+                detail in {"Invalid skill key", "Skill tag not found", "Not Found"}
+                for detail in details
+            )
+        assert all(
+            not any(ord(char) < 0x20 or char == "\x7f" for char in value)
+            for value in workspace_lookups
+        )
+
+
+def test_skill_control_validation_preserves_encoded_separator_and_unicode_tags(
+    client_factory, job_db, skill_workspaces
+) -> None:
+    with client_factory(fresh=True) as client:
+        user_id = _user(job_db, "target-skill-legal-input")
+        job_db.upsert_workspace_member(HOME, user_id, "viewer")
+        job_db.upsert_workspace_member(TARGET, user_id, "viewer")
+        scoped = _scoped(client, job_db, user_id)
+        for workspace_id in (HOME, TARGET):
+            repo = skill_workspaces / workspace_id / SKILL
+            _git(repo, "tag", "release/v1.0.0")
+            _git(repo, "tag", "统一-v1")
+            encoded_key = quote(f"{workspace_id}/{SKILL}", safe="")
+            urls = [_target_url(workspace_id, encoded_key)]
+            if workspace_id == HOME:
+                urls.append(_home_url(HOME, encoded_key))
+            for url in urls:
+                latest = scoped.get(url)
+                assert latest.status_code == 200, latest.text
+                for ref in ("release/v1.0.0", "统一-v1"):
+                    tagged = scoped.get(url, params={"ref": ref})
+                    assert tagged.status_code == 200, (url, ref, tagged.text)
+                    assert tagged.json()["ref"] == ref
+            extra_segment = scoped.get(
+                _target_url(workspace_id, quote(f"{workspace_id}/{SKILL}/extra", safe=""))
+            )
+            assert extra_segment.status_code == 404
+
+        _make_skill_repo(skill_workspaces / "shared-group" / "public", "# shared\n")
+        for url in (
+            _target_url(TARGET, "shared-group/public"),
+            _home_url(HOME, "shared-group/public"),
+        ):
+            shared = scoped.get(url)
+            assert shared.status_code == 200, shared.text
+            assert shared.json()["files"][0]["content"] == "# shared\n"
+
+
 def test_non_member_and_unknown_target_skill_have_identical_404(
     client_factory, job_db, skill_workspaces
 ) -> None:
@@ -155,6 +259,11 @@ def test_non_member_and_unknown_target_skill_have_identical_404(
 
         assert foreign.status_code == unknown.status_code == 404
         assert foreign.json() == unknown.json() == {"detail": "Workspace not found"}
+        bad_key = quote(f"bad\x00key/{SKILL}", safe="")
+        malformed_foreign = scoped.get(_target_url(TARGET, bad_key))
+        malformed_unknown = scoped.get(_target_url("read-missing", bad_key))
+        assert malformed_foreign.status_code == malformed_unknown.status_code == 404
+        assert malformed_foreign.json() == malformed_unknown.json() == foreign.json()
 
 
 def test_target_skill_downgrade_revocation_and_admin_demotion_are_immediate(
@@ -182,53 +291,91 @@ def test_target_skill_downgrade_revocation_and_admin_demotion_are_immediate(
         assert admin.get(url).status_code == 200
 
 
-@pytest.mark.no_db
-def test_target_content_sanitizer_masks_plaintext_and_legacy_schema_values() -> None:
-    from server.app.services.studio_agent_target_content_reads import _sanitized_node_content
+def test_historical_secret_values_are_masked_before_the_target_loader(
+    client_factory, job_db
+) -> None:
+    from server.app.services.workflow_revisions import WorkflowRevisionService
+    from server.app.workflows.definition import workflow_definition_from_dict
 
-    config, schema = _sanitized_node_content(
-        {
-            "config_schema": {
-                "type": "object",
-                "properties": {
-                    "token": {
-                        "type": "string",
-                        "secret": True,
-                        "default": "legacy-plain-secret",
-                        "enum": ["legacy-plain-secret"],
-                    },
-                    "credential": {
-                        "type": "string",
-                        "secret_ref": True,
-                        "default": "node:legacy:node:credential",
-                        "enum": ["node:legacy:node:credential"],
-                    },
-                    "public": {"type": "string", "default": "visible"},
-                },
-            },
-            "config": {
-                "token": "legacy-plain-secret",
-                "credential": {"secret_ref": "node:legacy:node:credential"},
-                "legacy_nested": [{"secret_ref": "conn:legacy:token", "extra": "hidden"}],
-                "public": "visible",
-            },
+    with client_factory(fresh=True) as client:
+        job_db.create_workspace(HOME, workspace_id=HOME)
+        job_db.create_workspace(TARGET, workspace_id=TARGET)
+        definition_yaml = f"""
+key: {TARGET}
+label: Target
+nodes:
+  review:
+    type: code
+    capability: review
+    config_schema:
+      type: object
+      properties:
+        api_key:
+          type: string
+          secret: true
+        credential:
+          type: string
+          secret_ref: true
+        public:
+          type: string
+          default: visible
+    config:
+      api_key: {{secret_ref: "node:{TARGET}:review:api_key"}}
+      credential: {{secret_ref: "node:{TARGET}:review:credential"}}
+      legacy_nested: [{{secret_ref: "conn:legacy:token", extra: hidden}}]
+      public: visible
+    outputs: [review.json]
+"""
+        WorkflowRevisionService(job_db).ensure_active_revision(
+            TARGET, workflow_definition_from_dict(yaml.safe_load(definition_yaml))
+        )
+        revision = job_db.get_active_workflow_revision(TARGET, TARGET)
+        document = json.loads(str(revision["definition_json"]))
+        raw_node = document["nodes"]["review"]
+        properties = raw_node["config_schema"]["properties"]
+        properties["api_key"]["default"] = "legacy-plain-secret"
+        properties["api_key"]["enum"] = ["legacy-plain-secret"]
+        properties["credential"]["default"] = "node:legacy:review:credential"
+        properties["credential"]["enum"] = ["node:legacy:review:credential"]
+        raw_node["config"]["api_key"] = "legacy-plain-secret"
+        with job_db.write() as conn:
+            conn.execute(
+                "update workflow_revisions set definition_json=%s where id=%s",
+                (json.dumps(document), revision["id"]),
+            )
+        user_id = _user(job_db, "target-historical-secret")
+        job_db.upsert_workspace_member(HOME, user_id, "viewer")
+        job_db.upsert_workspace_member(TARGET, user_id, "viewer")
+        scoped = _scoped(client, job_db, user_id)
+        no_raise = client.__class__(client.app, raise_server_exceptions=False)
+        no_raise.headers.update(scoped.headers)
+
+        response = no_raise.get(
+            f"/api/studio-agent/tools/target-workspaces/{TARGET}/workflow/active"
+        )
+
+        assert response.status_code == 200, response.text
+        assert "legacy-plain-secret" not in response.text
+        assert "node:legacy" not in response.text
+        assert "conn:legacy" not in response.text
+        body = response.json()
+        node = next(node for node in body["workflow"]["nodes"] if node["key"] == "review")
+        assert node["config"] == {
+            "api_key": {"secret_set": True},
+            "credential": {"secret_set": True},
+            "legacy_nested": [{"secret_set": True}],
+            "public": "visible",
         }
-    )
-
-    assert config == {
-        "token": {"secret_set": True},
-        "credential": {"secret_set": True},
-        "legacy_nested": [{"secret_set": True}],
-        "public": "visible",
-    }
-    assert schema["properties"] == {
-        "token": {"type": "string", "secret": True},
-        "credential": {"type": "string", "secret_ref": True},
-        "public": {"type": "string", "default": "visible"},
-    }
-    assert "legacy-plain-secret" not in repr((config, schema))
-    assert "node:legacy" not in repr((config, schema))
-    assert "conn:legacy" not in repr((config, schema))
+        assert node["config_schema"]["properties"] == {
+            "api_key": {"type": "string", "secret": True},
+            "credential": {"type": "string", "secret_ref": True},
+            "public": {"type": "string", "default": "visible"},
+        }
+        yaml_node = yaml.safe_load(body["definition_yaml"])["nodes"]["review"]
+        assert yaml_node["config"] == node["config"]
+        assert yaml_node["config_schema"] == node["config_schema"]
+        stored = job_db.get_active_workflow_revision(TARGET, TARGET)
+        assert "legacy-plain-secret" in str(stored["definition_json"])
 
 
 def test_mcp_target_skill_calls_real_api_and_rechecks_revocation(
@@ -263,14 +410,14 @@ def test_mcp_target_skill_calls_real_api_and_rechecks_revocation(
         monkeypatch.setattr("server.app.mcp_server.tool_client.httpx.AsyncClient", LoopbackClient)
         server = create_mcp_server(McpServerConfig(api_base=api_base, token=token))
 
-        def call_text() -> str:
+        def call_text(ref: str = "v1.0.0") -> str:
             blocks = asyncio.run(
                 server.call_tool(
                     "get_target_skill",
                     {
                         "target_workspace_id": TARGET,
                         "skill_key": f"{TARGET}/{SKILL}",
-                        "ref": "v1.0.0",
+                        "ref": ref,
                     },
                 )
             )
@@ -280,6 +427,7 @@ def test_mcp_target_skill_calls_real_api_and_rechecks_revocation(
         assert payload["key"] == f"{TARGET}/{SKILL}"
         assert payload["ref"] == "v1.0.0"
         assert payload["files"][0]["content"] == f"# {TARGET}\n"
+        assert call_text("bad\x00ref") == 'HTTP 404: {"detail":"Skill tag not found"}'
 
         job_db.delete_workspace_member(TARGET, user_id)
         assert call_text() == 'HTTP 404: {"detail":"Workspace not found"}'

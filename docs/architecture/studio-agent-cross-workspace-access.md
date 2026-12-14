@@ -51,9 +51,10 @@ REST 前缀均为 `/api/studio-agent/tools`，MCP server 只薄转发并仍由�
 ## 数据访问与响应边界
 
 - `StudioAgentWorkspaceRoleQueriesMixin.list_studio_agent_workspace_roles` 用一次 workspace/member join 批量返回 discovery 所需的 id/name/member role，不逐 workspace 查询角色。service 只经 `JobQueries` 门面取数，不新增 SQL 或平行权限模型。
-- workflow、node code 与 job 读取复用 `StudioAgentToolsService` / `StudioAgentJobToolsService`，包括现有 workspace/job 归属检查、日志限幅和 secret/path 消毒、产物文本限幅与对象存储归属防线。target skill 复用 `SkillCatalogService.detail` 的展示读取与 `require_skill_key_in_workspace` 的 key 所有权检查；service 的数据库访问仍只经 `JobQueries` 门面。
+- node code 与 job 读取复用 `StudioAgentToolsService` / `StudioAgentJobToolsService`，包括现有 workspace/job 归属检查、日志限幅和 secret/path 消毒、产物文本限幅与对象存储归属防线。target active workflow 由 `StudioAgentTargetWorkflowReads` 经 `JobQueries` 读取 stored revision，在 `json.loads` 产生的副本上先清理敏感 schema/config，再交给 loader；YAML 与结构化响应从同一脱敏 definition 生成。此兼容读取不修改 stored revision，也不放宽新 authoring/publish 的 secret-default 禁止规则。target skill 复用 `SkillCatalogService.detail` 的展示读取与 `require_skill_key_in_workspace` 的 key 所有权检查；service 的数据库访问仍只经 `JobQueries` 门面。
 - DTO 是显式 allowlist。target active-workflow 含 `state/revision/workflow/definition_yaml`，不含 `workflow_key`；`definition_yaml` 与结构化节点都携带发布内容中的 `config/config_schema`，普通连接 key、`timeout_seconds` 等业务配置可读。schema 声明的 secret 值和 config 中任何 `secret_ref` 私有引用名统一替换为 `{"secret_set": bool}`，YAML 与结构化响应一致，schema 上的 `secret` / `secret_ref` 布尔声明保留，但为防历史 revision 泄露，这两类属性的 `default` 与 `enum` 值一律删除。该 YAML 是脱敏读取视图，不能把 marker 当作 vault 引用或秘密值复制。
 - target skill 只接受显式 target + skill key + 可选 tag `ref`，复用 `SkillDetailResponse`；target-owned key 必须属于该 target，其他 workspace-owned key 继续按既有规则隐藏为 404，group skill 仍是共享只读面。没有 target validate/save-version、`for_edit` 或 `output_path` 通道，editor 也不获得写权限；legacy home `get_skill` 的 403 binding 与 home 写工具不变。
+- target、legacy home 与人工 catalog 的 skill key/ref 共用控制字符前置校验，NUL、换行、其他 C0 与 DEL 在 ownership DB、repo path 解析或 git 之前以既有无效/404 语义拒绝；合法编码分隔符、带 `/` 或 Unicode 的 tag 不新增限制。raw absolute-path 的 `/skills/validate` / `/skills/tags` 复用同一谓词，保留结构化校验失败/空 tag 列表响应。
 - target job detail 仅含 `job/nodes/runs/artifacts`，不含 home 诊断面的 `suggested_actions`；响应元数据不含本地 path、run_dir、storage key、signed URL、secret 值或 input/config 快照。workflow 中的业务相对 artifact path 和 artifact/log 的用户内容仍按原读取语义返回，不能把内容本身当作授权元数据。
 - 拒绝在 target guard 完成，未授权请求不会构造读服务，更不会产生 revision、draft、job、S3 或 local repo 副作用。target skill 的未注册写路径同样返回 404，不能借 method 差异探测资源。
 
@@ -67,7 +68,7 @@ REST 前缀均为 `/api/studio-agent/tools`，MCP server 只薄转发并仍由�
 
 ## Quality Impact
 
-- `tests/routes/test_studio_agent_cross_workspace_reads.py` 覆盖批量发现、viewer/editor/admin/non-member、撤权/降级/禁用、bound-home 与 legacy 行为、真实 MCP→API 调用、IDOR、发布 YAML/config/config_schema 的一致脱敏和拒绝零服务调用；`tests/routes/test_studio_agent_cross_workspace_content_reads.py` 以真实临时 git 仓库覆盖 target-owned skill 的 viewer/editor/admin、display-only、home binding 不变、跨 key 隔离、non-member/unknown 同形 404、降级/撤权与真实 MCP→API 撤权。
+- `tests/routes/test_studio_agent_cross_workspace_reads.py` 覆盖批量发现、viewer/editor/admin/non-member、撤权/降级/禁用、bound-home 与 legacy 行为、真实 MCP→API 调用、IDOR、发布 YAML/config/config_schema 的一致脱敏和拒绝零服务调用；`tests/routes/test_studio_agent_cross_workspace_content_reads.py` 以真实 PostgreSQL 持久化 revision 和临时 git 仓库覆盖 loader 前历史 secret 脱敏、stored 内容不变、target-owned/group skill、viewer/editor/admin、display-only、home binding 不变、跨 key 隔离、控制字符前置拒绝、合法分隔符/Unicode tag、non-member/unknown 同形 404、降级/撤权与真实 MCP→API 调用；`tests/routes/test_studio_agent_skill_tools.py` 同时覆盖 legacy、人工 catalog 与 raw-path 同族入口。
 - `tests/routes/test_route_assembly.py` 钉住新面不挂通用 home guard；新 API 测试另钉住 16 条 GET 走 target viewer guard、1 条 pending POST 单独走 target editor guard。
 - `tests/mcp_server/test_tool_names.py`、`test_router_contract.py`、`test_tools.py` 与 `test_action_tools.py` 钉住注册清单、真实路由模板、工具数量、严格 payload forwarding 和 async loopback 约束。
 - `tests/db/studio_agent_action_requests/` 覆盖 immutable intent、TTL、幂等、CAS、租约恢复与 migration rewind；`tests/routes/test_studio_agent_action_requests.py` 覆盖匿名/non-member/viewer/editor/admin、撤权降级、IDOR、hash 篡改、双 confirm、CSRF 与拒绝零副作用。

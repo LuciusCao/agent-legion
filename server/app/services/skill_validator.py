@@ -19,6 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from server.app.services.input_validation import has_control_characters
 from server.app.services.skill_contract_checks import contract_tier_warnings
 from server.app.skills.config import SkillsLock
 
@@ -104,6 +105,8 @@ class SkillValidator:
     def _resolve_inside_base(self, raw_path: str) -> tuple[Path | None, str | None]:
         if not raw_path or not raw_path.strip():
             return None, "skill path is required"
+        if has_control_characters(raw_path):
+            return None, "skill path contains control characters"
         candidate = Path(raw_path.strip()).expanduser()
         if not candidate.is_absolute():
             return None, "skill path must be absolute"

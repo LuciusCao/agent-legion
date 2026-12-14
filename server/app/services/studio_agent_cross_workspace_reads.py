@@ -11,14 +11,11 @@ from typing import Any
 
 from server.app.jobs import JobQueries
 from server.app.services import job_artifact_names
+from server.app.services.input_validation import has_control_characters
 from server.app.services.job_errors import NotFoundError
 from server.app.services.studio_agent_job_tools import StudioAgentJobToolsService
 from server.app.services.studio_agent_target_content_reads import StudioAgentTargetContentReads
 from server.app.settings import Settings
-
-
-def has_control_characters(value: str) -> bool:
-    return any(ord(character) < 0x20 or character == "\x7f" for character in value)
 
 
 def _require_node_key(node_key: str) -> None:
