@@ -12,10 +12,23 @@ import {
 
 type RefreshedRequest = {
   data?: StudioActionRequestResponse
+  error?: unknown
   isError: boolean
 }
 
-export async function canRetryStudioActionLease({
+export type LeaseRecoveryAssessment =
+  | { outcome: 'recoverable' }
+  | { outcome: 'rejected' }
+  | { outcome: 'unknown'; cause: unknown }
+
+export type StudioActionLeaseRecoveryAttempt = {
+  sessionId: string
+  requestId: string
+  request: StudioActionRequest
+  confirmationKey: string
+}
+
+export async function assessStudioActionLeaseRecovery({
   request,
   confirmationKey,
   refreshed,
@@ -29,11 +42,16 @@ export async function canRetryStudioActionLease({
   queryClient: QueryClient
   homeWorkspaceId: string
   sessionId: string
-}): Promise<boolean> {
+}): Promise<LeaseRecoveryAssessment> {
   const current = refreshed.data?.request
+  if (refreshed.isError || !current) {
+    return {
+      outcome: 'unknown',
+      cause:
+        refreshed.error ?? new Error('action request state is unavailable'),
+    }
+  }
   if (
-    refreshed.isError ||
-    !current ||
     current.status !== 'confirming' ||
     !isStudioAuthoringRequest(request) ||
     !isStudioAuthoringRequest(current) ||
@@ -46,7 +64,7 @@ export async function canRetryStudioActionLease({
     current.version !==
       (request.status === 'pending' ? request.version + 1 : request.version)
   ) {
-    return false
+    return { outcome: 'rejected' }
   }
   try {
     const snapshot = await queryClient.fetchQuery({
@@ -59,7 +77,9 @@ export async function canRetryStudioActionLease({
       retry: false,
     })
     return buildAuthoringChangeModel(current, snapshot).current
-  } catch {
-    return false
+      ? { outcome: 'recoverable' }
+      : { outcome: 'rejected' }
+  } catch (cause) {
+    return { outcome: 'unknown', cause }
   }
 }

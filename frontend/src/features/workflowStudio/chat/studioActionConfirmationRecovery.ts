@@ -14,7 +14,8 @@ import {
 } from './studioAgentAuthoringChanges'
 import type { StudioWorkspaceAccess } from './studioWorkspaceAccess'
 import { invalidateStudioAuthoringActionQueries } from './studioActionInvalidation'
-import { canRetryStudioActionLease } from './studioActionLeaseRecovery'
+import type { LeaseRecoveryAssessment } from './studioActionLeaseRecovery'
+import { revalidateStudioActionLease } from './studioActionLeaseRevalidation'
 
 export function studioActionConflictIdentity(
   cause: unknown,
@@ -44,26 +45,23 @@ export async function recoverStudioActionConfirmation({
   access: StudioWorkspaceAccess
   confirmationKey: string
   homeWorkspaceId: string
-}) {
+}): Promise<LeaseRecoveryAssessment> {
   const status = (cause as { status?: unknown })?.status
   if (status === 409) {
-    await queryClient.invalidateQueries({
-      queryKey: studioAuthoringChangesQueryKey(sessionId, request),
+    const { assessment } = await revalidateStudioActionLease({
+      request,
+      confirmationKey,
+      sessionId,
+      queryClient,
+      query,
+      access,
+      homeWorkspaceId,
     })
+    return assessment
   }
-  if (status === 403 || status === 404 || status === 409) {
-    await access.refresh()
-  }
-  const refreshed = await query.refetch()
-  if (status !== 409) return false
-  return canRetryStudioActionLease({
-    request,
-    confirmationKey,
-    refreshed,
-    queryClient,
-    homeWorkspaceId,
-    sessionId,
-  })
+  if (status === 403 || status === 404) await access.refresh()
+  await query.refetch()
+  return { outcome: 'rejected' }
 }
 
 export async function completeStudioActionConfirmation(

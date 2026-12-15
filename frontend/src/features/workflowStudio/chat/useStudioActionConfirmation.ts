@@ -14,7 +14,6 @@ import { useStudioActionConfirmationPreparation } from './useStudioActionConfirm
 import { useStudioConfirmationOwner } from './useStudioConfirmationOwner'
 import { failureMessage } from './studioActionConfirmationErrors'
 import { completeStudioActionConfirmation } from './studioActionConfirmationRecovery'
-import { settleStudioActionConfirmationFailure } from './studioActionFailureRecovery'
 
 export function useStudioActionConfirmation({
   request,
@@ -45,7 +44,6 @@ export function useStudioActionConfirmation({
   const [dialogOpen, setDialogOpen] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [conflictIdentity, setConflictIdentity] = useState<string | null>(null)
   const inFlight = useRef(false)
   const [reviewedIdentity, setReviewedIdentity] = useState<string | null>(null)
   const confirmTriggerRef = useRef<HTMLButtonElement>(null)
@@ -56,22 +54,29 @@ export function useStudioActionConfirmation({
     confirmTriggerRef,
     inFlight,
   })
-  const { confirmationKey, openDialog, preparing } =
-    useStudioActionConfirmationPreparation({
-      request,
-      sessionId,
-      currentnessKey,
-      access,
-      canConfirm,
-      canRequest,
-      previewValid,
-      confirming,
-      conflictIdentity,
-      isCurrent,
-      setReviewedIdentity,
-      setError,
-      setDialogOpen,
-    })
+  const {
+    confirmationKey,
+    openDialog,
+    preparing,
+    contentConflict,
+    settleFailure,
+  } = useStudioActionConfirmationPreparation({
+    request,
+    sessionId,
+    currentnessKey,
+    access,
+    canConfirm,
+    canRequest,
+    previewValid,
+    confirming,
+    queryClient,
+    query,
+    homeWorkspaceId,
+    isCurrent,
+    setReviewedIdentity,
+    setError,
+    setDialogOpen,
+  })
   const busy = confirming || preparing
   const stale =
     dialogOpen &&
@@ -120,17 +125,7 @@ export function useStudioActionConfirmation({
       setReviewedIdentity(null)
       setDialogOpen(false)
       releaseActiveConfirmation()
-      await settleStudioActionConfirmationFailure({
-        cause,
-        request,
-        sessionId,
-        queryClient,
-        query,
-        access,
-        confirmationKey,
-        homeWorkspaceId,
-        setConflictIdentity,
-      })
+      await settleFailure(cause)
     } finally {
       inFlight.current = false
       setConfirming(false)
@@ -148,7 +143,6 @@ export function useStudioActionConfirmation({
     restoreTriggerFocus: () => confirmTriggerRef.current?.focus(),
     setError,
     stale,
-    contentConflict:
-      conflictIdentity?.startsWith(`${sessionId}:${request.id}:`) ?? false,
+    contentConflict,
   }
 }

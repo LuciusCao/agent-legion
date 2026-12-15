@@ -6,10 +6,11 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import {
   fetchStudioAccessibleWorkspaces,
   type StudioAccessibleWorkspace,
+  type StudioAccessibleWorkspacesResponse,
 } from '../../../api/studioAgentWorkspace'
 
 export type StudioWorkspaceAccess = {
@@ -27,7 +28,9 @@ export type StudioWorkspaceAccess = {
   roleFor: (workspaceId: string) => string | null
   nameFor: (workspaceId: string) => string
   canRequest: (workspaceId: string) => boolean
-  refresh: () => Promise<void>
+  refresh: () => Promise<
+    UseQueryResult<StudioAccessibleWorkspacesResponse, Error>
+  >
   enableDiscovery: () => void
   setActiveConfirmationId: (requestId: string | null) => void
 }
@@ -56,9 +59,7 @@ export function StudioWorkspaceAccessProvider({
     retry: false,
   })
   const { data, error, isError, isLoading, isFetching, refetch } = query
-  const refresh = useCallback(async () => {
-    await refetch()
-  }, [refetch])
+  const refresh = useCallback(() => refetch(), [refetch])
   const value = useMemo<StudioWorkspaceAccess>(() => {
     const loaded = data?.workspaces ?? []
     const home = isError

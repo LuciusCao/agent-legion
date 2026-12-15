@@ -1,7 +1,13 @@
 import { useRef, useState } from 'react'
-import type { StudioActionRequest } from '../../../api/studioAgentWorkspace'
+import type { QueryClient, UseQueryResult } from '@tanstack/react-query'
+import type {
+  StudioActionRequest,
+  StudioActionRequestResponse,
+} from '../../../api/studioAgentWorkspace'
 import { ConfirmationIdentity } from './studioAgentConfirmationIdentity'
 import { failureMessage } from './studioActionConfirmationErrors'
+import { useStudioActionConfirmationReadiness } from './useStudioActionConfirmationReadiness'
+import { useStudioActionLeaseRecovery } from './useStudioActionLeaseRecovery'
 import type { StudioWorkspaceAccess } from './studioWorkspaceAccess'
 
 export function useStudioActionConfirmationPreparation({
@@ -13,7 +19,9 @@ export function useStudioActionConfirmationPreparation({
   canRequest,
   previewValid,
   confirming,
-  conflictIdentity,
+  queryClient,
+  query,
+  homeWorkspaceId,
   isCurrent,
   setReviewedIdentity,
   setError,
@@ -27,7 +35,9 @@ export function useStudioActionConfirmationPreparation({
   canRequest: boolean
   previewValid: boolean
   confirming: boolean
-  conflictIdentity: string | null
+  queryClient: QueryClient
+  query: UseQueryResult<StudioActionRequestResponse, Error>
+  homeWorkspaceId: string
   isCurrent: () => boolean
   setReviewedIdentity: (identity: string | null) => void
   setError: (error: string | null) => void
@@ -36,36 +46,44 @@ export function useStudioActionConfirmationPreparation({
   const [preparing, setPreparing] = useState(false)
   const [confirmationKey, setConfirmationKey] = useState<string | null>(null)
   const confirmationIdentity = useRef(new ConfirmationIdentity())
+  const leaseRecovery = useStudioActionLeaseRecovery({
+    request,
+    sessionId,
+    queryClient,
+    query,
+    access,
+    confirmationKey,
+    homeWorkspaceId,
+    setError,
+  })
+  const canPrepare = useStudioActionConfirmationReadiness({
+    request,
+    currentnessKey,
+    access,
+    canConfirm,
+    canRequest,
+    previewValid,
+    confirming,
+    contentConflict: leaseRecovery.contentConflict,
+    isCurrent,
+  })
 
   async function openDialog() {
-    if (!isCurrent()) return
-    if (
-      conflictIdentity === `${sessionId}:${request.id}:${request.payload_hash}`
-    )
-      return
-    if (
-      !canConfirm ||
-      !canRequest ||
-      confirming ||
-      preparing ||
-      access.activeConfirmationId !== null ||
-      (request.action.kind === 'run_expansion_resume' && !previewValid)
-    ) {
-      return
-    }
+    if (preparing || !canPrepare()) return
     setPreparing(true)
     setError(null)
-    const requestId = request.id
     try {
-      const key = await confirmationIdentity.current.forRequest(
-        requestId,
-        request.confirmation_key,
-        request.status
-      )
-      if (!isCurrent()) return
+      const key = leaseRecovery.recovery
+        ? await leaseRecovery.revalidateRecovery()
+        : await confirmationIdentity.current.forRequest(
+            request.id,
+            request.confirmation_key,
+            request.status
+          )
+      if (!key || !canPrepare()) return
       setReviewedIdentity(currentnessKey)
       setConfirmationKey(key)
-      access.setActiveConfirmationId(requestId)
+      access.setActiveConfirmationId(request.id)
       setDialogOpen(true)
     } catch (cause) {
       if (isCurrent()) setError(failureMessage(cause))
@@ -74,5 +92,11 @@ export function useStudioActionConfirmationPreparation({
     }
   }
 
-  return { confirmationKey, openDialog, preparing }
+  return {
+    confirmationKey,
+    openDialog,
+    preparing,
+    contentConflict: leaseRecovery.contentConflict,
+    settleFailure: leaseRecovery.settleFailure,
+  }
 }

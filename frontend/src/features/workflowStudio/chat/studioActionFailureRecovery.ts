@@ -17,11 +17,9 @@ export async function settleStudioActionConfirmationFailure({
     props.sessionId,
     props.request
   )
-  if (conflict) setConflictIdentity(conflict)
-  const retryable = await recoverStudioActionConfirmation(props)
-  if (conflict) {
-    setConflictIdentity((current) =>
-      current === conflict && retryable ? null : current
-    )
+  const assessment = await recoverStudioActionConfirmation(props)
+  if (conflict && assessment.outcome === 'rejected') {
+    setConflictIdentity(conflict)
   }
+  return assessment
 }
