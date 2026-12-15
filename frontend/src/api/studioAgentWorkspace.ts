@@ -18,9 +18,13 @@ export const studioAgentTargetPath = (workspaceId: string, targetId: string) =>
 
 export function fetchStudioAccessibleWorkspaces(
   workspaceId: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  sessionId?: string
 ): Promise<StudioAccessibleWorkspacesResponse> {
-  return api(`${homePath(workspaceId)}/accessible-workspaces`, { signal })
+  const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ''
+  return api(`${homePath(workspaceId)}/accessible-workspaces${query}`, {
+    signal,
+  })
 }
 
 export function fetchStudioTargetWorkflow(

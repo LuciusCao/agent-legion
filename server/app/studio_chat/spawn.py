@@ -11,16 +11,18 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable
 from typing import Any
 
 from server.app.auth.scoped_tokens import mint_scoped_token
 from server.app.jobs import JobQueries
 from server.app.services.job_errors import InvalidOperationError
 from server.app.settings import Settings
-from server.app.studio_chat.acp_session import AcpSessionCallbacks, AcpSessionHandle
+from server.app.studio_chat.acp_session import AcpSessionHandle
 from server.app.studio_chat.acp_session_config import studio_host_terminal_allowed
 from server.app.studio_chat.background_baseline import CompletionBaseline
 from server.app.studio_chat.callback_check import check_api_base, warn_callback_unreachable
+from server.app.studio_chat.callbacks import ServiceCallbacks
 from server.app.studio_chat.mcp_server_spec import build_mcp_server_spec
 from server.app.studio_chat.registry import StudioAgentRegistryStore
 from server.app.studio_chat.runtime import SessionRuntime
@@ -41,7 +43,7 @@ def spawn_session_runtime(
     registry: StudioAgentRegistryStore,
     runtimes: dict[str, SessionRuntime],
     runtimes_lock: threading.Lock,
-    callbacks: AcpSessionCallbacks,
+    callbacks: ServiceCallbacks,
     session_id: str,
     agent: dict[str, Any],
     user_id: str,
@@ -51,6 +53,8 @@ def spawn_session_runtime(
     background_baseline: CompletionBaseline | None = None,
     wire_baseline: WireBaseline | None = None,
     store: StudioChatStore | None = None,
+    home_generation: int = 1,
+    ready_hook: Callable[[str], None] | None = None,
 ) -> AcpSessionHandle:
     """Mint the run token, spawn the agent subprocess, wait for readiness.
 
@@ -68,8 +72,8 @@ def spawn_session_runtime(
         # process — inside the try so any surprise still runs the cleanup.
         api_base = str(registry.get()["api_base"])
         callback_problem = check_api_base(api_base)
-        # The run token is bound to this session's workspace (schema v45):
-        # the tool surface then refuses other workspaces for it.
+        # The run token binds the current Home (schema v45/v117):
+        # the tool surface refuses other workspaces for it.
         token = mint_scoped_token(db, user_id, origin="run", workspace_id=workspace_id)
         handle = AcpSessionHandle(
             command=str(agent["command"]),
@@ -87,7 +91,8 @@ def spawn_session_runtime(
             terminal_grant_required=lambda: terminal_grant_required(db),
         )
         handle.host_terminal_allowed = lambda: studio_host_terminal_allowed(db, session_id)
-        runtime = SessionRuntime(handle, token)
+        runtime = SessionRuntime(handle, token, home_generation)
+        callbacks.ready_hook = ready_hook
         runtime.background_baseline, runtime.wire_baseline = background_baseline, wire_baseline
         # #694: arm the replay-suppression window only when this spawn will
         # actually attempt session/load — kimi replays the loaded history as

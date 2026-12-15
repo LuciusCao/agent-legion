@@ -14,6 +14,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from server.app.auth.dependencies import enforce_scoped_workspace_binding, reject_studio_agent_scope
+from server.app.auth.studio_chat_home import require_studio_chat_home_editor
 from server.app.auth.workspace_access import require_workspace_access
 from server.app.events import JobEventManager
 from server.app.routes.studio_chat_authoring import create_studio_chat_authoring_router
@@ -32,6 +33,7 @@ from server.app.routes.studio_chat_contracts import (
     StudioChatSessionResponse,
 )
 from server.app.routes.studio_chat_events import create_studio_chat_events_router
+from server.app.routes.studio_chat_home import create_studio_chat_home_router
 from server.app.routes.studio_chat_message_read import create_studio_chat_message_read_router
 from server.app.routes.studio_chat_session_list import create_studio_chat_session_list_router
 from server.app.routes.studio_chat_session_manage import create_studio_chat_session_manage_router
@@ -99,7 +101,7 @@ def create_studio_chat_router(
     def resume_session(
         workspace_id: str,
         session_id: str,
-        user: Annotated[dict[str, Any], Depends(require_workspace_access)],
+        user: Annotated[dict[str, Any], Depends(require_studio_chat_home_editor)],
     ) -> StudioChatSessionResponse:
         session = service.resume_session(session_id, workspace_id, str(user["id"]))
         return StudioChatSessionResponse(session=StudioChatSessionRecord.model_validate(session))
@@ -139,7 +141,7 @@ def create_studio_chat_router(
         workspace_id: str,
         session_id: str,
         payload: StudioChatMessageCreateRequest,
-        user: Annotated[dict[str, Any], Depends(require_workspace_access)],
+        user: Annotated[dict[str, Any], Depends(require_studio_chat_home_editor)],
     ) -> StudioChatMessageResponse:
         # user_id rides along so a send-path auto-resume (#1121) mints the fresh
         # run token for the CURRENT sender — the session creator may be disabled.
@@ -190,6 +192,7 @@ def create_studio_chat_router(
     router.include_router(create_studio_chat_config_router(service))
     router.include_router(create_studio_chat_context_router(service))
     router.include_router(create_studio_chat_session_manage_router(service))
+    router.include_router(create_studio_chat_home_router(service))
     router.include_router(create_studio_chat_events_router(service, job_event_manager))
     router.include_router(create_studio_chat_message_read_router(service))
     router.include_router(guarded)

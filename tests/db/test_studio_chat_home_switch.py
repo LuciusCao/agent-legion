@@ -1,0 +1,132 @@
+"""Schema v117 and transactional Home-switch intent coverage."""
+
+from __future__ import annotations
+
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from server.app.db.schema import SCHEMA_VERSION, init_db
+from server.app.db.transaction import read_connection, write_transaction
+from tests.postgres_support import TEST_DATABASE_URL
+
+
+def _session(job_db, *, status="idle"):
+    workspace = job_db.create_workspace(name="Home A", workspace_id="home_a")["id"]
+    target = job_db.create_workspace(name="Home B", workspace_id="home_b")["id"]
+    user = str(job_db.create_user("home-switch-db", password_hash=None)["id"])
+    session_id = job_db.create_studio_chat_session(workspace, user, "fake-agent")
+    job_db.update_studio_chat_session(session_id, status=status)
+    return session_id, workspace, target, user
+
+
+@pytest.mark.fresh_schema
+def test_v116_sessions_upgrade_with_stable_origin_and_initial_home(job_db) -> None:
+    session_id, workspace, _target, _user = _session(job_db)
+    with write_transaction(TEST_DATABASE_URL) as conn:
+        conn.execute("delete from schema_migrations where version=%s", (SCHEMA_VERSION,))
+        conn.execute("drop table studio_chat_home_switches")
+        conn.execute("alter table studio_chat_sessions drop column home_workspace_id")
+        conn.execute("alter table studio_chat_sessions drop column home_generation")
+
+    init_db(TEST_DATABASE_URL)
+
+    session = job_db.get_studio_chat_session(session_id)
+    assert session["workspace_id"] == workspace
+    assert session["home_workspace_id"] == workspace
+    assert session["home_generation"] == 1
+    with read_connection(TEST_DATABASE_URL) as conn:
+        migration = conn.execute(
+            "select name from schema_migrations where version=%s", (SCHEMA_VERSION,)
+        ).fetchone()
+    assert migration["name"] == "studio_chat_home_switch"
+
+
+def test_home_switch_claim_replay_completion_and_switch_back(job_db) -> None:
+    session_id, workspace, target, _user = _session(job_db)
+    first = job_db.claim_studio_chat_home_switch(session_id, workspace, "intent-a-b", target, 1)
+    assert first["outcome"] == "claimed"
+    assert first["generation"] == 2
+    assert first["session"]["home_workspace_id"] == workspace
+    assert first["session"]["status"] == "starting"
+
+    replay = job_db.claim_studio_chat_home_switch(session_id, workspace, "intent-a-b", target, 1)
+    assert replay["outcome"] == "replay"
+    assert replay["session"]["home_generation"] == 1
+    assert (
+        job_db.claim_studio_chat_home_switch(session_id, workspace, "intent-a-b", workspace, 1)[
+            "outcome"
+        ]
+        == "intent_conflict"
+    )
+    assert (
+        job_db.claim_studio_chat_home_switch(session_id, workspace, "intent-other", target, 1)[
+            "outcome"
+        ]
+        == "busy"
+    )
+
+    job_db.update_studio_chat_session(session_id, status="idle", acp_session_id="acp-b")
+    completed = job_db.complete_studio_chat_home_switch(
+        session_id, "intent-a-b", target, 1, 2, "acp-b"
+    )
+    assert completed["home_workspace_id"] == target
+    assert completed["home_generation"] == 2
+    assert completed["workspace_id"] == workspace
+    assert (
+        job_db.complete_studio_chat_home_switch(session_id, "intent-a-b", target, 1, 2, "acp-b")
+        is None
+    )
+
+    back = job_db.claim_studio_chat_home_switch(session_id, workspace, "intent-b-a", workspace, 2)
+    assert back["outcome"] == "claimed"
+    assert back["generation"] == 3
+    job_db.update_studio_chat_session(session_id, status="idle", acp_session_id="acp-a")
+    restored = job_db.complete_studio_chat_home_switch(
+        session_id, "intent-b-a", workspace, 2, 3, "acp-a"
+    )
+    assert restored["home_workspace_id"] == workspace
+    assert restored["home_generation"] == 3
+    assert (
+        job_db.complete_studio_chat_home_switch(session_id, "intent-a-b", target, 1, 2, "acp-b")
+        is None
+    )
+    assert job_db.get_studio_chat_session(session_id)["home_workspace_id"] == workspace
+    old_replay = job_db.claim_studio_chat_home_switch(
+        session_id, workspace, "intent-a-b", target, 1
+    )
+    assert old_replay["session"]["home_workspace_id"] == workspace
+    assert old_replay["session"]["home_generation"] == 3
+
+
+def test_concurrent_same_intent_has_one_claim(job_db) -> None:
+    session_id, workspace, target, _user = _session(job_db)
+    barrier = threading.Barrier(2)
+
+    def claim():
+        barrier.wait()
+        return job_db.claim_studio_chat_home_switch(
+            session_id, workspace, "shared-intent", target, 1
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _index: claim(), range(2)))
+    assert sorted(result["outcome"] for result in results) == ["claimed", "replay"]
+    current = job_db.get_studio_chat_session(session_id)
+    assert current["home_workspace_id"] == workspace
+    assert current["home_generation"] == 1
+    assert current["status"] == "starting"
+
+
+def test_same_home_intent_is_a_persistent_noop(job_db) -> None:
+    session_id, workspace, _target, _user = _session(job_db, status="running")
+    result = job_db.claim_studio_chat_home_switch(
+        session_id, workspace, "already-home", workspace, 1
+    )
+    assert result["outcome"] == "noop"
+    assert result["session"]["status"] == "running"
+    assert result["session"]["home_generation"] == 1
+    intent = job_db.get_studio_chat_home_switch(session_id, "already-home")
+    assert intent["status"] == "applied"
+    assert intent["generation"] == 1

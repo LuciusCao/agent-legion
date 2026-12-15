@@ -30,10 +30,12 @@ def create_studio_chat_workspace_router(service: StudioChatService) -> APIRouter
         response_model=StudioAgentAccessibleWorkspacesResponse,
     )
     def list_accessible_workspaces(
-        workspace_id: str, user: user_dependency
+        workspace_id: str,
+        user: user_dependency,
+        session_id: Annotated[str | None, Query()] = None,
     ) -> StudioAgentAccessibleWorkspacesResponse:
         return StudioAgentAccessibleWorkspacesResponse.model_validate(
-            _access().list_workspaces(workspace_id, user)
+            _access().list_workspaces(workspace_id, user, session_id)
         )
 
     @router.get(

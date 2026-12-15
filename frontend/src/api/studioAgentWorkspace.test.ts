@@ -44,6 +44,7 @@ describe('studio agent workspace API', () => {
     global.fetch = fetchMock
 
     await fetchStudioAccessibleWorkspaces('home 1')
+    await fetchStudioAccessibleWorkspaces('home 1', undefined, 'session/1')
     await fetchStudioActionRequest('home 1', 'request/1')
     await fetchStudioExpansionItems('home 1', 'target/2', 'run/3', {
       cursor: 3,
@@ -52,6 +53,7 @@ describe('studio agent workspace API', () => {
 
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       '/api/workspaces/home%201/studio-chat/accessible-workspaces',
+      '/api/workspaces/home%201/studio-chat/accessible-workspaces?session_id=session%2F1',
       '/api/workspaces/home%201/studio-chat/action-requests/request%2F1',
       '/api/workspaces/home%201/studio-chat/target-workspaces/target%2F2/runs/run%2F3/items?cursor=3&limit=3',
     ])

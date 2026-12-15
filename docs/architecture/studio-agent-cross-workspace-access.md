@@ -81,7 +81,19 @@ REST 前缀均为 `/api/studio-agent/tools`，MCP server 只薄转发并仍由�
 - `run_create` 回执只表示 planning/既有 run；`run_expansion_resume` 另作第二门。items 预览分页只展示 `source_job_id + params` 和自然语言条目总数，每页同时核对 API 实际 `planning_content_hash` 与 `items_total`，但不显示 preview hash；hash 缺失/不匹配或总数不符时禁确认。UI 不展示 target spec、bundle/storage key、签名 URL 或内部 planning 身份。
 - M57 的 `scripts/e2e/run_expansion_environment.py` 同一隔离实例增加 editor/viewer、真实 member session 和 Share target；确定性 ACP 只回放由真实 scoped token 创建的 request 回执。`smoke-studio-agent-workspace.spec.ts` 走真实 API 验证 Share、取消、双门、幂等、撤权和角色矩阵，并向统一 `UI_ACCEPTANCE_DIR/1569-studio-agent-workspace/` 输出桌面/移动截图。
 
+## 会话内 Home 切换（#1636，schema v117）
+
+- `studio_chat_sessions.workspace_id` 是创建时确定的会话路由/列表锚点，永不因 Home 切换改写；`home_workspace_id` 与单调 `home_generation` 才是当前创作归属。既有 session/message URL、历史、列表归属和 full-session BFF 保持稳定。`POST /api/workspaces/{origin}/studio-chat/sessions/{session}/home` 只接受 full session，沿用现有 workspace/owner 鉴权，body 携带显式 target、`expected_generation` 与 `intent_id`。
+- 新迁移要求目标当前为 editor/admin；viewer、non-member/unknown 分别 403/404。发送与恢复另经当前 Home editor 实时守卫，origin 的既有成员/owner 约束仍生效。目标降级后读取可按 viewer 继续，创作、发送和恢复不获得写能力；从已撤权的当前 Home 切回仍有权限的 target 不受旧 Home 角色阻塞。
+- `(session_id, intent_id)` 永久登记 from/target/expected generation/结果代次与状态。同 intent 回放只读当前 session，不重复重建 runtime；参数漂移 409。不同 intent 必须携带当前代次，真实 A→B→A 每次分别递增。目标已是当前 Home 是持久化 no-op，不递增代次。
+- 切换只在 idle 且无 `turn_open`、排队输入、compaction 或 Kimi 自发 turn 时认领。runtime lock 内重查并通过 DB 行锁串行化 intent/CAS；旧 runtime 先从注册表退役，再关闭进程并撤销旧 token。新 runtime 使用 target 绑定的新 token 与原 `acp_session_id` 走既有 `session/load`，不支持 load 时沿用持久转录补偿。Home/代次在新 runtime 的 `on_ready` 边界、watcher 启动前与 intent 同事务提交；提交前失败保留旧 Home 并进入可恢复 error，提交后异常也不回滚成旧 Home。
+- `get_studio_context`、job context、MCP member 权限、草稿事件和本地 staging 路径都读取当前 Home。原画布的 selected-node/draft 镜像继续持久化，但 Home 与路由 Workspace 不同时不作为新 Home 的画布事实返回；admin 的旧画布保存/发布卡也只在这两者一致时开放。既有显式 target action 的 payload、pending/confirming/confirmed、owner、hash/CAS/TTL、完整 Skill 快照和确认路径不随 Home 迁移，读取与确认继续逐次检查其自身 target 的当前角色。
+- full-session `accessible-workspaces?session_id=...` 返回该会话的当前 Home，并校验 route origin、owner 与可见性。前端以 session id + Home generation 隔离权限查询，所有会话快照拒绝较低 Home 代次；网络结果不明时复用 intent，403/404/409 清权限结论并重读。目标卡片直接提供「切到这里创作」，viewer/busy/确认中/切换中禁用，双击合并，失败后重试，Home 改变后焦点落到新的当前卡片。
+
 ## Quality Impact
+
+- `tests/db/test_studio_chat_home_switch.py`、`tests/services/test_studio_chat_home_runtime.py` 与 `tests/routes/test_studio_chat_home_routes.py` 覆盖 v116→v117 回填、同 intent 并发、旧 completion 回写拒绝、真实 ACP A→B→A、历史/load/token、真实运行中 turn、隐藏 runtime 工作、错误后 resume、viewer/nonmember/scoped/非 owner、撤权与固定 pending target；`tests/db/test_schema_upgrade_parity.py` 继续比较 fresh/upgrade catalog。
+- `useStudioHomeSwitch.test.tsx`、`StudioWorkspaceHomeSwitch.test.tsx` 与 `studioChatHomeApi.test.ts` 覆盖双击、网络重试复用 intent、409 新代次、旧快照、会话/路由编码、viewer/busy、A→B→A 和焦点。真实 Chromium 验收另走隔离环境，390px 下检查命中、焦点、错误恢复与既有 target 卡，不用原型替代产品。
 
 - `tests/routes/test_studio_agent_cross_workspace_reads.py` 覆盖批量发现、viewer/editor/admin/non-member、撤权/降级/禁用、bound-home 与 legacy 行为、真实 MCP→API 调用、IDOR、发布 YAML/config/config_schema 的一致脱敏和拒绝零服务调用；`tests/routes/test_studio_agent_cross_workspace_content_reads.py` 以真实 PostgreSQL 持久化 revision 和临时 git 仓库覆盖 loader 前历史 secret 脱敏、stored 内容不变、target-owned/group skill、viewer/editor/admin、display-only、home binding 不变、跨 key 与 canonical symlink namespace 隔离、控制字符前置拒绝、合法分隔符/Unicode tag、non-member/unknown 同形 404、降级/撤权与真实 MCP→API 调用；`tests/skills/test_skill_catalog_service.py` 覆盖真实 nested/relative/dangling/root-outside/异常目录矩阵与同 workspace/group 合法链接，`tests/routes/test_studio_agent_skill_tools.py` 同时覆盖 legacy、人工 catalog、editing 与 raw-path 同族入口。
 - `tests/routes/test_route_assembly.py` 钉住新面不挂通用 home guard；新 API 测试另钉住 16 条 GET 走 target viewer guard、1 条 pending POST 单独走 target editor guard。

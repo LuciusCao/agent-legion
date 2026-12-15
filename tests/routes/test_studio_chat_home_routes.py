@@ -1,0 +1,252 @@
+"""Full-session Home-switch API, live roles and immutable target requests."""
+
+from __future__ import annotations
+
+import pytest
+
+from server.app.auth.sessions import hash_token
+from tests.helpers import studio_chat_session_routes as helpers
+
+
+@pytest.fixture(autouse=True)
+def _cleanup(client):
+    yield
+    helpers.close_created_sessions(client)
+
+
+def _workspace(client, workspace_id: str, name: str) -> None:
+    response = client.post("/api/workspaces", json={"id": workspace_id, "name": name})
+    assert response.status_code == 200, response.text
+
+
+def _switch(client, workspace_id: str, session_id: str, target: str, generation: int, intent: str):
+    return client.post(
+        f"{helpers.url(workspace_id, session_id)}/home",
+        json={
+            "target_workspace_id": target,
+            "expected_generation": generation,
+            "intent_id": intent,
+        },
+    )
+
+
+def _wait_idle(client, workspace_id: str, session_id: str) -> None:
+    from tests.helpers import wait_for_predicate
+
+    wait_for_predicate(
+        lambda: (
+            client.get(helpers.url(workspace_id, session_id)).json()["session"]["status"] == "idle"
+        ),
+        timeout=20,
+        interval=0.05,
+    )
+
+
+def test_home_switch_round_trip_roles_replay_and_target_binding(client, job_db, tmp_path) -> None:
+    script_path = helpers.register_fake_agent(client, tmp_path)
+    for workspace_id, name in (("home_a", "Home A"), ("home_b", "Home B"), ("home_c", "Home C")):
+        _workspace(client, workspace_id, name)
+    editor, editor_id = helpers.member_client(client, "home-switch-editor")
+    for workspace_id in ("home_a", "home_b"):
+        job_db.upsert_workspace_member(workspace_id, editor_id, "editor")
+    job_db.upsert_workspace_member("home_c", editor_id, "viewer")
+    session_id = helpers.create_session(editor, "home_a", "保留这段历史")
+    sent = editor.post(
+        f"{helpers.url('home_a', session_id)}/messages", json={"text": "remember me"}
+    )
+    assert sent.status_code == 200, sent.text
+    _wait_idle(editor, "home_a", session_id)
+    old_headers = helpers.scoped_headers(script_path)
+    old_token = old_headers["Authorization"].removeprefix("Bearer ")
+    pending = editor.post(
+        "/api/studio-agent/tools/target-workspaces/home_b/action-requests",
+        headers=old_headers,
+        json={
+            "action": {
+                "kind": "run_create",
+                "items": [{"type": "text", "filename": "one.txt", "content": "one"}],
+            },
+            "idempotency_key": "home-switch-fixed-target",
+        },
+    )
+    assert pending.status_code == 200, pending.text
+    request_id = pending.json()["request"]["id"]
+
+    switched = _switch(editor, "home_a", session_id, "home_b", 1, "intent-a-b")
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["session"]["workspace_id"] == "home_a"
+    assert switched.json()["session"]["home_workspace_id"] == "home_b"
+    assert switched.json()["session"]["home_generation"] == 2
+    replay = _switch(editor, "home_a", session_id, "home_b", 1, "intent-a-b")
+    assert replay.status_code == 200
+    assert replay.json()["session"]["home_generation"] == 2
+    assert _switch(editor, "home_a", session_id, "home_a", 1, "intent-a-b").status_code == 409
+    assert _switch(editor, "home_a", session_id, "home_b", 1, "stale-new-intent").status_code == 409
+    assert _switch(editor, "home_a", session_id, "home_c", 2, "viewer-target").status_code == 403
+    assert _switch(editor, "home_a", session_id, "missing", 2, "unknown-target").status_code == 404
+
+    discovery = editor.get(
+        "/api/workspaces/home_a/studio-chat/accessible-workspaces",
+        params={"session_id": session_id},
+    )
+    assert discovery.status_code == 200, discovery.text
+    assert discovery.json()["home_workspace_id"] == "home_b"
+    history = editor.get(f"{helpers.url('home_a', session_id)}/messages")
+    assert history.status_code == 200
+    assert any(
+        row["kind"] == "text" and row["content"].get("text") == "remember me"
+        for row in history.json()["messages"]
+    )
+    request_path = f"/api/workspaces/home_a/studio-chat/action-requests/{request_id}"
+    fixed_target = editor.get(request_path)
+    assert fixed_target.status_code == 200
+    assert fixed_target.json()["request"]["target_workspace_id"] == "home_b"
+    assert job_db.get_scoped_token_user(hash_token(old_token)) is None
+    unrelated = editor.get(
+        "/api/workspaces/home_a/studio-chat/target-workspaces/home_c/workflow/active"
+    )
+    assert unrelated.status_code == 200, unrelated.text
+
+    job_db.upsert_workspace_member("home_b", editor_id, "viewer")
+    current_request = editor.get(request_path).json()["request"]
+    denied = editor.post(
+        f"/api/studio-agent/action-requests/{request_id}/confirm",
+        json={
+            "expected_payload_hash": current_request["payload_hash"],
+            "expected_version": current_request["version"],
+            "confirmation_key": "home-switch-viewer-confirm",
+        },
+    )
+    assert denied.status_code == 403
+    assert (
+        editor.post(
+            f"{helpers.url('home_a', session_id)}/messages", json={"text": "must not send"}
+        ).status_code
+        == 403
+    )
+    job_db.delete_workspace_member("home_b", editor_id)
+    assert editor.get(request_path).status_code == 404
+    assert (
+        editor.get(
+            "/api/workspaces/home_a/studio-chat/target-workspaces/home_c/workflow/active"
+        ).status_code
+        == 200
+    )
+    assert (
+        editor.post(
+            f"{helpers.url('home_a', session_id)}/messages", json={"text": "still refused"}
+        ).status_code
+        == 404
+    )
+
+    restored = _switch(editor, "home_a", session_id, "home_a", 2, "intent-b-a")
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["session"]["home_workspace_id"] == "home_a"
+    assert restored.json()["session"]["home_generation"] == 3
+    old_replay = _switch(editor, "home_a", session_id, "home_b", 1, "intent-a-b")
+    assert old_replay.status_code == 200
+    assert old_replay.json()["session"]["home_workspace_id"] == "home_a"
+    assert old_replay.json()["session"]["home_generation"] == 3
+    resumed_send = editor.post(
+        f"{helpers.url('home_a', session_id)}/messages", json={"text": "back in A"}
+    )
+    assert resumed_send.status_code == 200, resumed_send.text
+    _wait_idle(editor, "home_a", session_id)
+
+
+def test_home_switch_rejects_scoped_non_owner_and_anonymous(client, job_db, tmp_path) -> None:
+    script_path = helpers.register_fake_agent(client, tmp_path)
+    _workspace(client, "home_a", "Home A")
+    _workspace(client, "home_b", "Home B")
+    editor, editor_id = helpers.member_client(client, "home-owner")
+    outsider, outsider_id = helpers.member_client(client, "home-outsider")
+    for workspace_id in ("home_a", "home_b"):
+        job_db.upsert_workspace_member(workspace_id, editor_id, "editor")
+        job_db.upsert_workspace_member(workspace_id, outsider_id, "editor")
+    session_id = helpers.create_session(editor, "home_a")
+    scoped = helpers.scoped_headers(script_path)
+
+    assert _switch(outsider, "home_a", session_id, "home_b", 1, "outsider").status_code == 404
+    scoped_response = editor.post(
+        f"{helpers.url('home_a', session_id)}/home",
+        headers=scoped,
+        json={
+            "target_workspace_id": "home_b",
+            "expected_generation": 1,
+            "intent_id": "scoped",
+        },
+    )
+    assert scoped_response.status_code == 403
+    anonymous = client.__class__(client.app)
+    assert _switch(anonymous, "home_a", session_id, "home_b", 1, "anonymous").status_code == 401
+    assert _switch(editor, "home_a", session_id, "home_b", 1, "editor").status_code == 200
+
+
+def test_expired_terminal_requests_and_closed_session_stay_closed(client, job_db, tmp_path) -> None:
+    script_path = helpers.register_fake_agent(client, tmp_path)
+    _workspace(client, "home_a", "Home A")
+    _workspace(client, "home_b", "Home B")
+    editor, editor_id = helpers.member_client(client, "home-terminal-editor")
+    job_db.upsert_workspace_member("home_a", editor_id, "editor")
+    job_db.upsert_workspace_member("home_b", editor_id, "editor")
+    session_id = helpers.create_session(editor, "home_a")
+    scoped = helpers.scoped_headers(script_path)
+    requests = []
+    for key in ("expired", "cancelled"):
+        created = editor.post(
+            "/api/studio-agent/tools/target-workspaces/home_b/action-requests",
+            headers=scoped,
+            json={
+                "action": {
+                    "kind": "run_create",
+                    "items": [{"type": "text", "filename": f"{key}.txt", "content": key}],
+                },
+                "idempotency_key": f"home-terminal-{key}",
+            },
+        )
+        assert created.status_code == 200, created.text
+        requests.append(created.json()["request"])
+    switched = _switch(editor, "home_a", session_id, "home_b", 1, "terminal-a-b")
+    assert switched.status_code == 200, switched.text
+
+    expired = requests[0]
+    with job_db.write() as conn:
+        conn.execute(
+            "update studio_agent_action_requests set status='expired' where id=%s",
+            (expired["id"],),
+        )
+    cancelled = requests[1]
+    cancel = editor.post(
+        f"/api/studio-agent/action-requests/{cancelled['id']}/cancel",
+        json={
+            "expected_payload_hash": cancelled["payload_hash"],
+            "expected_version": cancelled["version"],
+        },
+    )
+    assert cancel.status_code == 200, cancel.text
+    for request in requests:
+        current = editor.get(
+            f"/api/workspaces/home_a/studio-chat/action-requests/{request['id']}"
+        ).json()["request"]
+        assert current["target_workspace_id"] == "home_b"
+        assert current["status"] in {"expired", "cancelled"}
+        confirm = editor.post(
+            f"/api/studio-agent/action-requests/{request['id']}/confirm",
+            json={
+                "expected_payload_hash": current["payload_hash"],
+                "expected_version": current["version"],
+                "confirmation_key": f"terminal-{current['status']}",
+            },
+        )
+        assert confirm.status_code == 409, confirm.text
+
+    restored = _switch(editor, "home_a", session_id, "home_a", 2, "terminal-b-a")
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["session"]["home_generation"] == 3
+    assert editor.delete(helpers.url("home_a", session_id)).status_code == 200
+    closed = _switch(editor, "home_a", session_id, "home_b", 3, "closed-switch")
+    assert closed.status_code == 409, closed.text
+    current = editor.get(helpers.url("home_a", session_id)).json()["session"]
+    assert current["status"] == "closed"
+    assert current["home_workspace_id"] == "home_a"
+    assert current["home_generation"] == 3

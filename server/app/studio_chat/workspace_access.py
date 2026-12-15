@@ -16,6 +16,7 @@ from server.app.services.studio_agent_cross_workspace_reads import (
 )
 from server.app.services.studio_agent_release_reads import StudioAgentReleaseReads
 from server.app.studio_chat.authoring_access import StudioChatTargetAuthoringReads
+from server.app.studio_chat.workspace_home import resolve_workspace_home
 
 
 class StudioChatWorkspaceAccess:
@@ -34,8 +35,13 @@ class StudioChatWorkspaceAccess:
             settings,
         )
 
-    def list_workspaces(self, home_workspace_id: str, user: dict[str, Any]) -> dict[str, Any]:
+    def list_workspaces(
+        self, home_workspace_id: str, user: dict[str, Any], session_id: str | None = None
+    ) -> dict[str, Any]:
         is_admin = user.get("role") == "admin"
+        home_workspace_id = resolve_workspace_home(
+            self._job_db, home_workspace_id, user, session_id
+        )
         rows = self._job_db.list_studio_agent_workspace_roles(str(user["id"]), include_all=is_admin)
         return {
             "home_workspace_id": home_workspace_id,

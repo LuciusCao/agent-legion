@@ -41,6 +41,8 @@ def test_studio_chat_tables_exist() -> None:
     assert {
         "id",
         "workspace_id",
+        "home_workspace_id",
+        "home_generation",
         "user_id",
         "agent_id",
         "title",
@@ -99,6 +101,7 @@ def test_v42_database_upgrades_via_init_db() -> None:
         # it before the sessions table (the schema replay recreates all three).
         conn.execute("drop table if exists studio_publish_requests")
         conn.execute("drop table if exists studio_chat_messages")
+        conn.execute("drop table if exists studio_chat_home_switches")
         conn.execute("drop table if exists studio_chat_sessions")
         conn.execute("insert into users(id, username) values ('u-legacy', 'legacy-user')")
         conn.execute(
@@ -122,8 +125,8 @@ def test_v42_database_upgrades_via_init_db() -> None:
     # every backend startup).
     with write_transaction(TEST_DATABASE_URL) as conn:
         conn.execute(
-            "insert into studio_chat_sessions(id, workspace_id, user_id, agent_id)"
-            " values ('s-1', 'demo_workflow', 'u-legacy', 'fake-agent')"
+            "insert into studio_chat_sessions(id, workspace_id, home_workspace_id, user_id, agent_id)"
+            " values ('s-1', 'demo_workflow', 'demo_workflow', 'u-legacy', 'fake-agent')"
         )
         conn.execute(
             "insert into studio_chat_messages(id, session_id, kind, role)"
@@ -194,8 +197,8 @@ def test_v94_database_gains_draft_message_kind_via_init_db() -> None:
         conn.execute("insert into users(id, username) values ('u-legacy', 'legacy-user')")
         conn.execute("insert into workspaces(id, name) values ('demo_workflow', 'legacy-ws')")
         conn.execute(
-            "insert into studio_chat_sessions(id, workspace_id, user_id, agent_id)"
-            " values ('s-v95', 'demo_workflow', 'u-legacy', 'fake-agent')"
+            "insert into studio_chat_sessions(id, workspace_id, home_workspace_id, user_id, agent_id)"
+            " values ('s-v95', 'demo_workflow', 'demo_workflow', 'u-legacy', 'fake-agent')"
         )
 
     # Pre-migration the constraint still rejects 'draft' — the replay below is
@@ -234,8 +237,8 @@ def test_v95_database_with_draft_rows_survives_upgrade_replay() -> None:
         conn.execute("insert into users(id, username) values ('u-legacy', 'legacy-user')")
         conn.execute("insert into workspaces(id, name) values ('demo_workflow', 'legacy-ws')")
         conn.execute(
-            "insert into studio_chat_sessions(id, workspace_id, user_id, agent_id)"
-            " values ('s-v95', 'demo_workflow', 'u-legacy', 'fake-agent')"
+            "insert into studio_chat_sessions(id, workspace_id, home_workspace_id, user_id, agent_id)"
+            " values ('s-v95', 'demo_workflow', 'demo_workflow', 'u-legacy', 'fake-agent')"
         )
         conn.execute(
             "insert into studio_chat_messages(id, session_id, kind, role)"

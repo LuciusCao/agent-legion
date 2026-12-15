@@ -1,0 +1,171 @@
+"""Confirmed Home migration with durable intent and runtime-generation fencing."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from server.app.auth.studio_agent_workspace_access import current_workspace_role
+from server.app.services.input_validation import has_control_characters
+from server.app.services.job_errors import ConflictError, ForbiddenError, NotFoundError
+from server.app.studio_chat.callbacks import ServiceCallbacks
+from server.app.studio_chat.lifecycle import starting_operation
+from server.app.studio_chat.session_orphan import reject_orphaned_session
+from server.app.studio_chat.spawn import spawn_session_runtime
+from server.app.studio_chat.unprompted_queue import holding, refresh
+
+if TYPE_CHECKING:
+    from server.app.studio_chat.service import StudioChatService
+
+
+def _validate_intent(intent: dict[str, Any], target: str, expected_generation: int) -> None:
+    if (
+        intent["target_workspace_id"] != target
+        or int(intent["expected_generation"]) != expected_generation
+    ):
+        raise ConflictError("Home switch intent was already used with different parameters")
+
+
+def _require_target_editor(
+    service: StudioChatService, target_workspace_id: str, user: dict[str, Any]
+) -> None:
+    if has_control_characters(target_workspace_id):
+        raise NotFoundError("Workspace not found")
+    if service.db.get_workspace(target_workspace_id) is None:
+        raise NotFoundError("Workspace not found")
+    role = current_workspace_role(service.db, target_workspace_id, user)
+    if role is None:
+        raise NotFoundError("Workspace not found")
+    if role not in {"editor", "admin"}:
+        raise ForbiddenError("Insufficient workspace role")
+
+
+def switch_home(
+    service: StudioChatService,
+    session_id: str,
+    workspace_id: str,
+    user: dict[str, Any],
+    target_workspace_id: str,
+    expected_generation: int,
+    intent_id: str,
+) -> dict[str, Any]:
+    session = service.get_session(session_id, workspace_id)
+    existing = service.db.get_studio_chat_home_switch(session_id, intent_id)
+    if existing is not None:
+        _validate_intent(existing, target_workspace_id, expected_generation)
+        return session
+    _require_target_editor(service, target_workspace_id, user)
+    if session["status"] in {"closed", "error"}:
+        raise ConflictError("Resume the chat session before switching Home")
+    runtime = service.runtime(session_id)
+    if runtime is None:
+        reject_orphaned_session(service, session_id, session)
+    refresh(runtime)
+    try:
+        with runtime.lock:
+            if (
+                runtime.turn_open
+                or runtime.inbound_pending
+                or runtime.compacting
+                or holding(runtime)
+            ):
+                raise ConflictError("Chat session has active or queued runtime work")
+            if runtime.closed or service.runtime(session_id) is not runtime:
+                raise ConflictError("Chat session runtime changed; retry the Home switch")
+            claimed = service.db.claim_studio_chat_home_switch(
+                session_id,
+                workspace_id,
+                intent_id,
+                target_workspace_id,
+                expected_generation,
+            )
+            outcome = claimed["outcome"]
+            if outcome == "not_found":
+                raise NotFoundError("Chat session not found")
+            if outcome == "intent_conflict":
+                raise ConflictError("Home switch intent was already used with different parameters")
+            if outcome == "generation_conflict":
+                raise ConflictError("Home workspace changed; reload before switching")
+            if outcome == "busy":
+                raise ConflictError(f"Chat session is busy ({claimed['status']})")
+            if outcome in {"replay", "noop"}:
+                return dict(claimed["session"])
+            if outcome != "claimed":
+                raise ConflictError("Home switch was not accepted")
+            # Removing this generation before releasing its lock fences late ACP
+            # callbacks; teardown still owns the blocking close outside the lock.
+            with service._runtimes_lock:
+                if service._runtimes.get(session_id) is not runtime:
+                    raise ConflictError("Chat session runtime changed; retry the Home switch")
+                service._runtimes.pop(session_id)
+                runtime.closed = True
+                runtime.background_stop.set()
+            service.store.publish_session(session_id)
+
+        generation = int(claimed["generation"])
+        service.teardown_runtime(session_id, runtime, expected=runtime)
+        agent = service._registry.find_agent(str(session["agent_id"]))
+        if agent is None:
+            raise ConflictError(f"Unknown studio agent: {session['agent_id']}")
+
+        def commit_ready(opened_acp_session_id: str) -> None:
+            completed = service.db.complete_studio_chat_home_switch(
+                session_id,
+                intent_id,
+                target_workspace_id,
+                expected_generation,
+                generation,
+                opened_acp_session_id,
+            )
+            if completed is None:
+                raise ConflictError("Home switch lost its runtime or generation claim")
+
+        handle = spawn_session_runtime(
+            service.db,
+            service._settings,
+            service._registry,
+            service._runtimes,
+            service._runtimes_lock,
+            ServiceCallbacks(service, session_id),
+            session_id,
+            agent,
+            str(user["id"]),
+            target_workspace_id,
+            resume_acp_session_id=session["acp_session_id"],
+            home_generation=generation,
+            ready_hook=commit_ready,
+            store=service.store,
+        )
+        current_runtime = service.runtime(session_id)
+        if current_runtime is not None and not handle.loaded_existing:
+            with current_runtime.lock:
+                current_runtime.resume_transcript_pending = True
+    except Exception:
+        # #204 broad-except audit: every claimed-start failure must leave a
+        # resumable error and a failed intent; the original exception propagates.
+        service.db.update_studio_chat_session_if(
+            session_id,
+            status_in=("starting",),
+            status="error",
+            error_detail="Home workspace switch failed; resume to retry",
+        )
+        service.db.fail_studio_chat_home_switch(session_id, intent_id)
+        service.store.publish_session(session_id)
+        raise
+    service.store.append_message_if_live(
+        session_id,
+        "status",
+        "system",
+        {
+            "event": "home_switched",
+            "from_workspace_id": claimed["from_workspace_id"],
+            "to_workspace_id": target_workspace_id,
+            "home_generation": generation,
+        },
+        ("idle",),
+    )
+    service.store.publish_session(session_id)
+    return service.get_session(session_id, workspace_id)
+
+
+class StudioChatHomeServiceMixin:
+    switch_home = starting_operation(switch_home)

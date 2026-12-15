@@ -37,6 +37,8 @@ class StudioChatSessionCreateRequest(BaseModel):
 class StudioChatSessionRecord(BaseModel):
     id: str
     workspace_id: str
+    home_workspace_id: str
+    home_generation: int = Field(ge=1)
     user_id: str
     agent_id: str
     title: str
@@ -64,6 +66,14 @@ class StudioChatSessionRecord(BaseModel):
     # Archive stamp (#924, v90): set = hidden from the default list, shown in
     # the archive view; resume is refused until unarchived.
     archived_at: datetime | None = None
+
+
+class StudioChatHomeSwitchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    target_workspace_id: str = Field(min_length=1)
+    expected_generation: int = Field(ge=1)
+    intent_id: str = Field(min_length=1, max_length=128)
 
 
 class StudioChatSessionUpdateRequest(BaseModel):

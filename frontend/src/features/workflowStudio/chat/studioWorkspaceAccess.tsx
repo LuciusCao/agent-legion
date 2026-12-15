@@ -2,48 +2,33 @@ import {
   createContext,
   useCallback,
   useContext,
-  useMemo,
   useState,
   type ReactNode,
 } from 'react'
-import { useQuery, type UseQueryResult } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
+import { fetchStudioAccessibleWorkspaces } from '../../../api/studioAgentWorkspace'
+import type { StudioChatSessionRecord } from './studioChatApi'
+import { useStudioHomeSwitch } from './useStudioHomeSwitch'
 import {
-  fetchStudioAccessibleWorkspaces,
-  type StudioAccessibleWorkspace,
-  type StudioAccessibleWorkspacesResponse,
-} from '../../../api/studioAgentWorkspace'
+  buildStudioWorkspaceAccess,
+  type StudioWorkspaceAccess,
+} from './studioWorkspaceAccessValue'
 
-export type StudioWorkspaceAccess = {
-  homeWorkspace: StudioAccessibleWorkspace | null
-  homeWorkspaceName: string
-  targets: StudioAccessibleWorkspace[]
-  homeRole: StudioAccessibleWorkspace['effective_role'] | null
-  canChat: boolean
-  isLoading: boolean
-  isFetching: boolean
-  error: Error | null
-  discoveryReady: boolean
-  interactionLocked: boolean
-  activeConfirmationId: string | null
-  roleFor: (workspaceId: string) => string | null
-  nameFor: (workspaceId: string) => string
-  canRequest: (workspaceId: string) => boolean
-  refresh: () => Promise<
-    UseQueryResult<StudioAccessibleWorkspacesResponse, Error>
-  >
-  enableDiscovery: () => void
-  setActiveConfirmationId: (requestId: string | null) => void
-}
+export type { StudioWorkspaceAccess } from './studioWorkspaceAccessValue'
 
 const Context = createContext<StudioWorkspaceAccess | null>(null)
 
 export function StudioWorkspaceAccessProvider({
   workspaceId,
   defer = false,
+  session = null,
+  onHomeSwitched = () => false,
   children,
 }: {
   workspaceId: string
   defer?: boolean
+  session?: StudioChatSessionRecord | null
+  onHomeSwitched?: (session: StudioChatSessionRecord) => boolean
   children: ReactNode
 }) {
   const [activeConfirmationId, setActiveConfirmationId] = useState<
@@ -51,65 +36,41 @@ export function StudioWorkspaceAccessProvider({
   >(null)
   const [enabled, setEnabled] = useState(!defer)
   const query = useQuery({
-    queryKey: ['studio-chat-accessible-workspaces', workspaceId],
+    queryKey: [
+      'studio-chat-accessible-workspaces',
+      workspaceId,
+      session?.id ?? null,
+      session?.home_generation ?? 0,
+    ],
     queryFn: ({ signal }) =>
-      fetchStudioAccessibleWorkspaces(workspaceId, signal),
+      fetchStudioAccessibleWorkspaces(workspaceId, signal, session?.id),
     enabled,
     refetchOnWindowFocus: false,
     retry: false,
   })
   const { data, error, isError, isLoading, isFetching, refetch } = query
   const refresh = useCallback(() => refetch(), [refetch])
-  const value = useMemo<StudioWorkspaceAccess>(() => {
-    const loaded = data?.workspaces ?? []
-    const home = isError
-      ? null
-      : (loaded.find((workspace) => workspace.id === workspaceId) ?? null)
-    const ready = Boolean(home && !isLoading && !isFetching && !isError)
-    const roleFor = (targetId: string) =>
-      ready
-        ? (loaded.find((workspace) => workspace.id === targetId)
-            ?.effective_role ?? null)
-        : null
-    return {
-      homeWorkspace: home,
-      homeWorkspaceName:
-        loaded.find((workspace) => workspace.id === workspaceId)?.name ??
-        workspaceId,
-      targets: isError
-        ? []
-        : loaded.filter((workspace) => workspace.id !== workspaceId),
-      homeRole: home?.effective_role ?? null,
-      canChat: ready && home?.effective_role !== 'viewer',
-      isLoading,
-      isFetching,
-      error,
-      discoveryReady: ready,
-      interactionLocked:
-        enabled && (isFetching || isError || activeConfirmationId !== null),
-      activeConfirmationId,
-      roleFor,
-      nameFor: (targetId) =>
-        loaded.find((workspace) => workspace.id === targetId)?.name ?? targetId,
-      canRequest: (targetId) => {
-        const role = roleFor(targetId)
-        return role === 'editor' || role === 'admin'
-      },
-      refresh,
-      enableDiscovery: () => setEnabled(true),
-      setActiveConfirmationId,
-    }
-  }, [
-    activeConfirmationId,
-    enabled,
+  const homeSwitch = useStudioHomeSwitch({
+    workspaceId,
+    session,
+    onApplied: onHomeSwitched,
+    refresh: () => void refresh(),
+  })
+  const value = buildStudioWorkspaceAccess({
+    workspaceId,
+    session,
     data,
     error,
     isError,
-    isFetching,
     isLoading,
+    isFetching,
+    enabled,
+    activeConfirmationId,
+    homeSwitch,
     refresh,
-    workspaceId,
-  ])
+    enableDiscovery: () => setEnabled(true),
+    setActiveConfirmationId,
+  })
 
   return <Context.Provider value={value}>{children}</Context.Provider>
 }

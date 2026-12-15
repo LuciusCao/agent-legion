@@ -24,10 +24,10 @@ class PendingPermission:
 class SessionRuntime:
     """Live (in-memory) state for one chat session; never persisted."""
 
-    def __init__(self, handle: AcpSessionHandle, token: str) -> None:
+    def __init__(self, handle: AcpSessionHandle, token: str, home_generation: int = 1) -> None:
         self.handle = handle
         # Raw scoped token, held only to revoke on close; never leaves memory.
-        self.token = token
+        self.token, self.home_generation = token, home_generation
         # RLock, not Lock: send_message's turn-start critical section (#694
         # review R2-P1) calls helpers that take the same lock on the same
         # thread (prompt preparation and credential checks).

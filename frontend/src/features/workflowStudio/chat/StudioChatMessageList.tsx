@@ -116,7 +116,10 @@ export function StudioChatMessageList(props: Props) {
               permissionDisabled={
                 !awaitingPermission || props.mode === 'viewer'
               }
-              allowAuthoring={props.mode === 'admin'}
+              allowAuthoring={
+                props.mode === 'admin' &&
+                chat.session?.home_workspace_id === props.workspaceId
+              }
               workspaceId={props.workspaceId}
               onApplyWorkflowDraft={props.onApplyWorkflowDraft}
               onSelectNode={props.onSelectNode}

@@ -44,7 +44,11 @@ export function StudioChatWorkspaceView({
           inputLockReason={
             access?.error
               ? 'Workspace 权限读取失败，重新加载成功后才能发送'
-              : 'Workspace 权限正在刷新，完成后即可发送'
+              : access?.switchingWorkspaceId
+                ? 'Home Workspace 切换完成后即可发送'
+                : access && !access.isLoading && !access.homeWorkspace
+                  ? '当前创作 Workspace 无访问权限，请切换到有权限的 Workspace'
+                  : 'Workspace 权限正在刷新，完成后即可发送'
           }
           newChatDisabled={
             readOnly || inputLocked || (memberMode && !access?.canChat)

@@ -104,7 +104,8 @@ def test_blocking_member_queries_do_not_block_independent_async_tasks(blocked_qu
         job_db = Mock()
         if blocked_query == "session":
             job_db.get_studio_chat_session.side_effect = lambda session_id: (
-                block_query() or {"user_id": "7", "workspace_id": "home"}
+                block_query()
+                or {"user_id": "7", "workspace_id": "home", "home_workspace_id": "home"}
             )
             job_db.get_workspace_role.return_value = "editor"
             session_id = "session-1"
@@ -190,14 +191,14 @@ def test_member_role_and_error_mapping_is_unchanged(role, tool_name, expected_er
         ("missing", None, "home", "editor", (404, "Chat session not found")),
         (
             "foreign",
-            {"user_id": "999", "workspace_id": "home"},
+            {"user_id": "999", "workspace_id": "home", "home_workspace_id": "home"},
             "home",
             "editor",
             (404, "Chat session not found"),
         ),
         (
             "other-workspace",
-            {"user_id": "7", "workspace_id": "other"},
+            {"user_id": "7", "workspace_id": "other", "home_workspace_id": "other"},
             "home",
             "editor",
             (404, "Chat session not found"),

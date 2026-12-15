@@ -34,6 +34,7 @@ from server.app.studio_chat.admission import send_message
 from server.app.studio_chat.availability import AgentAvailabilityProbe
 from server.app.studio_chat.background_wakeup import cancel_wakeup
 from server.app.studio_chat.callbacks import ServiceCallbacks
+from server.app.studio_chat.home_switch import StudioChatHomeServiceMixin
 from server.app.studio_chat.lifecycle import ServiceLifecycle, starting_operation
 from server.app.studio_chat.message_pages import get_message, list_messages_page
 from server.app.studio_chat.permissions import settle_pending_permissions
@@ -63,7 +64,7 @@ logger = logging.getLogger(__name__)
 MAX_ACTIVE_STUDIO_CHAT_SESSIONS = 32
 
 
-class StudioChatService(StudioChatSessionAccessMixin):
+class StudioChatService(StudioChatHomeServiceMixin, StudioChatSessionAccessMixin):
     def __init__(
         self,
         job_db: JobQueries,

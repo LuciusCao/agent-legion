@@ -22,6 +22,8 @@ function session(
   return {
     id: 's1',
     workspace_id: 'ws1',
+    home_workspace_id: 'ws1',
+    home_generation: 1,
     user_id: 'u1',
     agent_id: 'kimi',
     title: '',

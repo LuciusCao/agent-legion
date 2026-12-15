@@ -2,16 +2,17 @@ import { useEffect, useState } from 'react'
 
 const BUSY_STATUSES = new Set(['starting', 'running', 'awaiting_permission'])
 
-export function isStudioChatBusy(status: string): boolean {
+function isStudioChatBusy(status: string): boolean {
   return BUSY_STATUSES.has(status)
 }
 
 /** run 计时（从 useStudioChat.ts 拆出，文件预算）：会话状态快照进出 busy
  * 状态时记开始/用时；切换会话即重置。 */
 export function useStudioChatRunTiming(
-  sessionStatus: string | null,
+  session: { status: string } | null,
   sessionId: string | null
 ) {
+  const sessionStatus = session?.status ?? null
   const [runTiming, setRunTiming] = useState<{
     startedAt: number | null
     lastMs: number | null
@@ -32,5 +33,8 @@ export function useStudioChatRunTiming(
       return { startedAt: null, lastMs: Date.now() - previous.startedAt }
     })
   }, [sessionStatus])
-  return runTiming
+  return {
+    runTiming,
+    busy: sessionStatus !== null && isStudioChatBusy(sessionStatus),
+  }
 }

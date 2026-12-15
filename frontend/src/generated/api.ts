@@ -4069,6 +4069,23 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/home': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /** Switch Home */
+    post: operations['switch_home_api_workspaces__workspace_id__studio_chat_sessions__session_id__home_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/messages': {
     parameters: {
       query?: never
@@ -9863,6 +9880,15 @@ export interface components {
       /** Selected Node Key */
       selected_node_key?: string | null
     }
+    /** StudioChatHomeSwitchRequest */
+    StudioChatHomeSwitchRequest: {
+      /** Expected Generation */
+      expected_generation: number
+      /** Intent Id */
+      intent_id: string
+      /** Target Workspace Id */
+      target_workspace_id: string
+    }
     /** StudioChatMessageCreateRequest */
     StudioChatMessageCreateRequest: {
       /** Text */
@@ -9983,6 +10009,10 @@ export interface components {
       draft_yaml?: string | null
       /** Error Detail */
       error_detail: string
+      /** Home Generation */
+      home_generation: number
+      /** Home Workspace Id */
+      home_workspace_id: string
       /** Id */
       id: string
       /**
@@ -19801,7 +19831,9 @@ export interface operations {
   }
   list_accessible_workspaces_api_workspaces__workspace_id__studio_chat_accessible_workspaces_get: {
     parameters: {
-      query?: never
+      query?: {
+        session_id?: string | null
+      }
       header?: never
       path: {
         workspace_id: string
@@ -20248,6 +20280,42 @@ export interface operations {
         }
         content: {
           'text/event-stream': unknown
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  switch_home_api_workspaces__workspace_id__studio_chat_sessions__session_id__home_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        session_id: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['StudioChatHomeSwitchRequest']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioChatSessionResponse']
         }
       }
       /** @description Validation Error */

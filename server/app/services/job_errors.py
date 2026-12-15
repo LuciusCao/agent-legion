@@ -18,6 +18,10 @@ class NotFoundError(JobServiceError):
     pass
 
 
+class ForbiddenError(JobServiceError):
+    pass
+
+
 class InvalidOperationError(JobServiceError):
     pass
 
