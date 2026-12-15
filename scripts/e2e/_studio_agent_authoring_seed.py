@@ -9,6 +9,10 @@ from pathlib import Path
 from typing import Any
 
 from scripts.e2e._expansion_seed import AcceptanceApi, _bootstrap
+from scripts.e2e._studio_agent_authoring_admin_seed import (
+    finish_admin_refresh,
+    prepare_admin_refresh,
+)
 from scripts.e2e._studio_agent_seed import (
     FAKE_AGENT,
     HOME_ID,
@@ -107,6 +111,7 @@ def seed_studio_agent_authoring_environment(
     _bootstrap(admin, admin_username, admin_password)
     editor = AcceptanceApi(base_url)
     editor.post("/api/auth/login", {"username": editor_username, "password": editor_password})
+    admin_refresh = prepare_admin_refresh(admin, root, _definition)
     for target, name in (
         (AUTHORING_TARGET, "验收创作目标"),
         (WORKFLOW_TARGET, "验收 Workflow 目标"),
@@ -132,6 +137,9 @@ def seed_studio_agent_authoring_environment(
     skill_repo = skills_root() / AUTHORING_TARGET / "review"
     skill_repo.mkdir(parents=True)
     (skill_repo / "SKILL.md").write_text("# 当前审核说明\n", encoding="utf-8")
+    (skill_repo / "README.md").write_text("# 当前 README\n", encoding="utf-8")
+    (skill_repo / "assets").mkdir()
+    (skill_repo / "assets" / "notes.txt").write_text("当前 assets 文本\n", encoding="utf-8")
     (skill_repo / "references").mkdir()
     (skill_repo / "references" / "keep.md").write_text("保留文件\n", encoding="utf-8")
     (skill_repo / "references" / "output-contract.md").write_text(
@@ -175,6 +183,8 @@ def seed_studio_agent_authoring_environment(
             {"action": action, "idempotency_key": key},
         )["request"]
 
+    script = root / "data" / "e2e-run-expansion" / "studio-agent-authoring.json"
+
     workflow_action = {
         "kind": "workflow_draft_save",
         "definition_yaml": _definition(WORKFLOW_TARGET)
@@ -216,7 +226,10 @@ def seed_studio_agent_authoring_environment(
                 "kind": "skill_version_save",
                 "skill_key": f"{AUTHORING_TARGET}/review",
                 "files": [
-                    {"path": "SKILL.md", "content": "# Agent 审核说明\n\n保留既有参考文件。\n"}
+                    {"path": "SKILL.md", "content": "# Agent 审核说明\n\n保留既有参考文件。\n"},
+                    {"path": "README.md", "content": "# Agent 更新 README\n"},
+                    {"path": "assets/notes.txt", "content": "Agent 更新 assets 文本\n"},
+                    {"path": "assets/new.txt", "content": "Agent 新增 assets 文本\n"},
                 ],
                 "new_tag": "v2",
                 "message": "完善审核步骤，保留未列出的参考文件",
@@ -268,8 +281,8 @@ def seed_studio_agent_authoring_environment(
         ("conflict", "request_workflow_draft_save"),
     ):
         steps.append(_tool_step(f"call-authoring-{key}", title, requests[key]))
-    script = root / "data" / "e2e-run-expansion" / "studio-agent-authoring.json"
     _register_agents(admin, root, script, steps)
+    admin_refresh = finish_admin_refresh(admin, admin_refresh)
     session_id = _create_session(editor, AUTHORING_AGENT)
     editor.request(
         "PATCH",
@@ -284,4 +297,5 @@ def seed_studio_agent_authoring_environment(
         "workflow_target_workspace_id": WORKFLOW_TARGET,
         "requests": {key: value["id"] for key, value in requests.items()},
         "request_payloads": requests,
+        "admin_refresh": admin_refresh,
     }

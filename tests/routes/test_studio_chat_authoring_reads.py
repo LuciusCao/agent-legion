@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from types import SimpleNamespace
 
 from server.app.auth.scoped_tokens import mint_scoped_token
@@ -73,8 +74,8 @@ def test_target_authoring_reads_support_viewers_and_recheck_revocation(
     skill_calls = []
     shared_calls = []
 
-    def read_skill(self, target, skill_key, *, ref=None):
-        skill_calls.append((target, skill_key, ref))
+    def read_skill(self, target, skill_key, *, ref=None, for_edit=False):
+        skill_calls.append((target, skill_key, ref, for_edit))
         return {
             "key": skill_key,
             "ref": ref or "HEAD",
@@ -134,8 +135,8 @@ def test_target_authoring_reads_support_viewers_and_recheck_revocation(
         }
 
     assert skill_calls == [
-        ("studio_target_authoring", "studio_target_authoring/review", None),
-        ("studio_target_authoring", "studio_target_authoring/review", None),
+        ("studio_target_authoring", "studio_target_authoring/review", None, True),
+        ("studio_target_authoring", "studio_target_authoring/review", None, True),
     ]
     assert shared_calls == ["studio_target_authoring", "studio_target_authoring"]
 
@@ -160,3 +161,107 @@ def test_target_authoring_reads_support_viewers_and_recheck_revocation(
         assert revoked.json() == unknown.json()
     assert len(skill_calls) == 2
     assert len(shared_calls) == 2
+
+
+def _git(repo, *args: str) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=20,
+    )
+    return result.stdout.strip()
+
+
+def test_target_skill_review_uses_complete_committed_snapshot_without_writes(
+    client, job_db, monkeypatch, tmp_path
+) -> None:
+    _workspace(client, "studio_home", "Skill Home")
+    _workspace(client, "studio_skill_target", "Skill Target")
+    viewer, viewer_id = _member(client, "studio-skill-viewer")
+    for workspace_id in ("studio_home", "studio_skill_target"):
+        job_db.upsert_workspace_member(workspace_id, viewer_id, "viewer")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    repo = tmp_path / ".agents" / "skills" / "studio_skill_target" / "review"
+    (repo / "assets").mkdir(parents=True)
+    (repo / "references").mkdir()
+    (repo / "scripts").mkdir()
+    files = {
+        "SKILL.md": "# Review\n",
+        "README.md": "# 当前 README\n",
+        "assets/notes.txt": "当前 assets 文本\n",
+        "references/output-contract.md": "# Contract\n",
+        "scripts/validate_output.py": "raise SystemExit(0)\n",
+    }
+    for path, content in files.items():
+        (repo / path).write_text(content, encoding="utf-8")
+    _git(repo, "init")
+    _git(repo, "add", ".")
+    _git(
+        repo,
+        "-c",
+        "user.name=Acceptance",
+        "-c",
+        "user.email=accept@example.invalid",
+        "commit",
+        "-m",
+        "initial",
+    )
+    _git(repo, "tag", "v1")
+    before_head = _git(repo, "rev-parse", "HEAD")
+    path = _path("studio_skill_target", "skills/studio_skill_target/review")
+
+    response = viewer.get(path)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["ref"] == "latest"
+    assert body["commit"] == before_head
+    contents = {item["path"]: item["content"] for item in body["files"]}
+    assert contents["README.md"] == "# 当前 README\n"
+    assert contents["assets/notes.txt"] == "当前 assets 文本\n"
+    assert _git(repo, "status", "--porcelain") == ""
+    assert _git(repo, "rev-parse", "HEAD") == before_head
+
+    (repo / "README.md").write_text("# 更新后的 README\n", encoding="utf-8")
+    (repo / "assets" / "new.txt").write_text("新增 assets 文本\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(
+        repo,
+        "-c",
+        "user.name=Acceptance",
+        "-c",
+        "user.email=accept@example.invalid",
+        "commit",
+        "-m",
+        "update root and assets",
+    )
+    updated_head = _git(repo, "rev-parse", "HEAD")
+    updated = viewer.get(path)
+    assert updated.status_code == 200, updated.text
+    updated_contents = {item["path"]: item["content"] for item in updated.json()["files"]}
+    assert updated.json()["commit"] == updated_head != before_head
+    assert updated_contents["README.md"] == "# 更新后的 README\n"
+    assert updated_contents["assets/new.txt"] == "新增 assets 文本\n"
+    assert _git(repo, "status", "--porcelain") == ""
+
+    (repo / "assets" / "escape.txt").symlink_to(tmp_path / "outside.txt")
+    (tmp_path / "outside.txt").write_text("不得读取", encoding="utf-8")
+    _git(repo, "add", "assets/escape.txt")
+    _git(
+        repo,
+        "-c",
+        "user.name=Acceptance",
+        "-c",
+        "user.email=accept@example.invalid",
+        "commit",
+        "-m",
+        "commit unsafe link",
+    )
+    escaped = viewer.get(path)
+    assert escaped.status_code == 422, escaped.text
+    assert "不得读取" not in escaped.text
+
+    job_db.delete_workspace_member("studio_skill_target", viewer_id)
+    revoked = viewer.get(path)
+    assert revoked.status_code == 404, revoked.text

@@ -28,7 +28,7 @@ class StudioChatTargetAuthoringReads:
         return self._reads.get_node_code(self._target, node_key)
 
     def skill(self, skill_key: str) -> dict[str, Any]:
-        return self._reads.get_skill(self._target, skill_key)
+        return self._reads.get_skill(self._target, skill_key, for_edit=True)
 
     def shared_materials(self) -> dict[str, Any]:
         files, digest, metadata = shared_materials_snapshot(self._target)

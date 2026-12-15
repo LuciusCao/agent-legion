@@ -13,6 +13,7 @@ import {
   studioAuthoringChangesQueryKey,
 } from './studioAgentAuthoringChanges'
 import type { StudioWorkspaceAccess } from './studioWorkspaceAccess'
+import { invalidateStudioAuthoringActionQueries } from './studioActionInvalidation'
 
 export function studioActionConflictIdentity(
   cause: unknown,
@@ -60,6 +61,9 @@ export async function completeStudioActionConfirmation(
 ) {
   const response = await confirmStudioActionRequest(request, confirmationKey)
   queryClient.setQueryData(queryKey, response)
+  if (response.request.status === 'confirmed') {
+    invalidateStudioAuthoringActionQueries(queryClient, response.request)
+  }
   await queryClient.invalidateQueries({
     queryKey: studioAuthoringChangesQueryKey(sessionId, request),
   })

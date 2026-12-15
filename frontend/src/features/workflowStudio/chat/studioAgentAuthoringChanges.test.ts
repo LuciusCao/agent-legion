@@ -193,6 +193,64 @@ describe('Studio target-authoring change model', () => {
     expect(model.context).toContain('本次未列出的 Skill 文件保持不变。')
   })
 
+  it('uses complete Skill snapshots for root and assets changes', () => {
+    const model = buildAuthoringChangeModel(
+      request({
+        kind: 'skill_version_save',
+        skill_key: 'target/review',
+        files: [
+          { path: 'README.md', content: '# 新 README\n' },
+          { path: 'assets/current.txt', content: '不变\n' },
+          { path: 'assets/new.txt', content: '新增\n' },
+        ],
+        new_tag: 'v2',
+        message: '更新根文档与 assets',
+        expected_head: 'c'.repeat(40),
+      }),
+      {
+        kind: 'skill_version_save',
+        skill: {
+          key: 'target/review',
+          ref: 'latest',
+          commit: 'c'.repeat(40),
+          available: true,
+          files: [
+            {
+              path: 'README.md',
+              size: 12,
+              content: '# 旧 README\n',
+              truncated: false,
+            },
+            {
+              path: 'assets/current.txt',
+              size: 4,
+              content: '不变\n',
+              truncated: false,
+            },
+            {
+              path: 'assets/obsolete.txt',
+              size: 4,
+              content: '本次未列出但保留\n',
+              truncated: false,
+            },
+          ],
+        },
+      }
+    )
+
+    const changes = Object.fromEntries(
+      model.changes.map((change) => [change.path, change.status])
+    )
+    expect(changes).toEqual({
+      'README.md': 'modified',
+      'assets/current.txt': 'unchanged',
+      'assets/new.txt': 'added',
+    })
+    expect(model.changes).not.toContainEqual(
+      expect.objectContaining({ path: 'assets/obsolete.txt' })
+    )
+  })
+
   it('marks Skill diffs incomplete when the current display read is truncated', () => {
     const model = buildAuthoringChangeModel(
       request({

@@ -21,13 +21,24 @@ class StudioAgentTargetContentReads:
         self._workflow = StudioAgentToolsService(job_db, settings)
         self._target_workflow = StudioAgentTargetWorkflowReads(job_db)
         self._skills = SkillCatalogService(job_db)
+        self._skills_runs_dir = settings.skills_runs_dir
 
     def get_active_workflow(self, target_workspace_id: str) -> dict[str, Any]:
         return self._target_workflow.get_active_workflow(target_workspace_id)
 
     def get_skill(
-        self, target_workspace_id: str, skill_key: str, *, ref: str | None = None
+        self,
+        target_workspace_id: str,
+        skill_key: str,
+        *,
+        ref: str | None = None,
+        for_edit: bool = False,
     ) -> dict[str, Any]:
         require_valid_skill_read(skill_key, ref)
         skill_access.require_skill_key_in_workspace(self._job_db, skill_key, target_workspace_id)
-        return self._skills.detail(skill_key, ref=ref)
+        return self._skills.detail(
+            skill_key,
+            ref=ref,
+            for_edit=for_edit,
+            runs_dir=self._skills_runs_dir,
+        )

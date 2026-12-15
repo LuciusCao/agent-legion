@@ -23,6 +23,12 @@ type AuthoringRuntime = {
     string
   >
   request_payloads: Record<string, ActionRequest>
+  admin_refresh: {
+    session_id: string
+    agent_id: string
+    workspace_id: string
+    request: ActionRequest
+  }
 }
 type Runtime = {
   frontend_url: string
@@ -265,6 +271,18 @@ async function verifySavedResources(page: Page) {
         content: expect.stringContaining('Agent 审核说明'),
       }),
       expect.objectContaining({ path: 'references/keep.md' }),
+      expect.objectContaining({
+        path: 'README.md',
+        content: '# Agent 更新 README\n',
+      }),
+      expect.objectContaining({
+        path: 'assets/notes.txt',
+        content: 'Agent 更新 assets 文本\n',
+      }),
+      expect.objectContaining({
+        path: 'assets/new.txt',
+        content: 'Agent 新增 assets 文本\n',
+      }),
     ])
   )
   const shared = await page.request.get(`${prefix(target)}/skills-shared`)
@@ -297,7 +315,7 @@ function writeEvidenceNotes() {
   mkdirSync(directory, { recursive: true })
   writeFileSync(
     `${directory}/NOTES.md`,
-    `# #1636 五类定向创作 UI\n\n状态：已验证（真实 backend/frontend/PostgreSQL、真实 scoped token、fake ACP 回执、真实 Git/共享文件写入）。\n\n- 00：五类建议与独立 409 建议在同一真实会话中逐项呈现，没有整组写入入口。\n- 01：390px Workflow 真实 diff、44px 操作区与 elementFromPoint 命中。\n- 02：长代码行在 390px 下换行、无页面横向溢出，查看/返回焦点恢复。\n- 03：editor 降为 viewer 后可查看但不能保存；04：撤权后读取与写入均失败关闭。\n- 05–09：Workflow、代码、Prompt、Skill、共享材料的统一确认；Skill latest 与共享删除风险可见。\n- 10：409 后旧建议禁用并展示最新权威内容；11：取消后无新增效果。\n- 05b：Workflow 在 Chromium 中真实 dblclick 后完成，confirm POST 恰好一次；所有确认框均执行 Tab/Shift+Tab 圈定。\n- 12：五类真实保存结果；草稿/本地版本与发布保持分离。\n\n桌面 1440×900、移动 390×844，deviceScaleFactor=2。本会话另有新对话往返与确认幂等回放检查。\n`,
+    `# #1636 五类定向创作 UI\n\n状态：已验证（真实 backend/frontend/PostgreSQL、真实 scoped token、fake ACP 回执、真实 Git/共享文件写入）。\n\n- 00：五类建议与独立 409 建议在同一真实会话中逐项呈现，没有整组写入入口。\n- 01：390px Workflow 真实 diff、44px 操作区与 elementFromPoint 命中。\n- 02：长代码行在 390px 下换行、无页面横向溢出，查看/返回焦点恢复。\n- 03：editor 降为 viewer 后可查看但不能保存；04：撤权后读取与写入均失败关闭。\n- 05–09：Workflow、代码、Prompt、Skill、共享材料的统一确认；Skill latest 与共享删除风险可见。\n- 07b：Skill 完整基线中的 root README 与既有 assets 显示为修改，并呈现新旧文本。\n- 10：409 后旧建议禁用并展示最新权威内容；11：取消后无新增效果。\n- 05b：Workflow 在 Chromium 中真实 dblclick 后完成，confirm POST 恰好一次；所有确认框均执行 Tab/Shift+Tab 圈定。\n- 12：五类真实保存结果，包括 README/assets 修改与新增；草稿/本地版本与发布保持分离。\n- 13–14：独立 admin 目标在回合结束后确认，真实 workflow-draft 再次返回且画布节点从旧文本更新为新文本。\n\n桌面 1440×900、移动 390×844，deviceScaleFactor=2。本会话另有新对话往返与确认幂等回放检查。\n`,
     { encoding: 'utf8', flag: 'wx' }
   )
   writeFileSync(
@@ -402,6 +420,22 @@ test('五类定向创作通过真实消息流、查看变更与统一确认', as
     .click()
   await expect(page.locator('[data-request-id]')).toHaveCount(6)
 
+  const skillView = await openChanges(page, 'skill')
+  for (const path of ['README.md', 'assets/notes.txt']) {
+    const change = skillView.dialog.getByRole('region', {
+      name: `${path}变更`,
+      exact: true,
+    })
+    await expect(change).toContainText('修改')
+    await expect(change).not.toContainText('当前内容不完整')
+  }
+  await expect(skillView.dialog).toContainText('# 当前 README')
+  await expect(skillView.dialog).toContainText('# Agent 更新 README')
+  await expect(skillView.dialog).toContainText('当前 assets 文本')
+  await expect(skillView.dialog).toContainText('Agent 更新 assets 文本')
+  await capture(page, '07b-skill-root-assets-diff', '[role="dialog"]')
+  await closeChanges(page, skillView.trigger)
+
   for (const [key, label, marker] of [
     ['workflow', '保存草稿', '05-workflow-confirmation'],
     ['code', '保存草稿', '06-code-confirmation'],
@@ -492,4 +526,146 @@ test('五类定向创作通过真实消息流、查看变更与统一确认', as
   expect((await replay.json()).request.result).toEqual(current.result)
   await verifySavedResources(page)
   writeEvidenceNotes()
+})
+
+test('admin 在回合结束后确认会重读并刷新真实画布', async ({ page }) => {
+  test.setTimeout(120_000)
+  const refresh = authoring!.admin_refresh
+  const workspaceId = refresh.workspace_id
+  const requestId = refresh.request.id
+  const draftPath = `/api/workspaces/${workspaceId}/workflow-draft`
+  const draftRequests: Request[] = []
+  page.on('request', (candidate) => {
+    if (
+      candidate.method() === 'GET' &&
+      new URL(candidate.url()).pathname === draftPath
+    ) {
+      draftRequests.push(candidate)
+    }
+  })
+  await login(page, runtime.admin)
+  await page.goto(`/workspaces/${workspaceId}/workflow-studio`, {
+    waitUntil: 'domcontentloaded',
+  })
+  await page.getByRole('button', { name: '选择会话', exact: true }).click()
+  await page
+    .getByRole('list', { name: '会话列表' })
+    .locator('button')
+    .filter({ hasText: '回合结束后确认刷新' })
+    .click()
+  await expect(page.getByText('回合前画布节点', { exact: true })).toBeVisible({
+    timeout: 15_000,
+  })
+  const messages = await page.request.get(
+    `/api/workspaces/${workspaceId}/studio-chat/sessions/${refresh.session_id}/messages?after_seq=0`
+  )
+  expect(messages.ok()).toBeTruthy()
+  const history = (await messages.json()) as { messages: unknown[] }
+  if (history.messages.length === 0) {
+    await page.getByLabel('选择 Agent').selectOption(refresh.agent_id)
+    const composer = page.getByRole('textbox', { name: '消息输入' })
+    await expect(composer).toBeEnabled()
+    await composer.fill('请保存你建议的 Workflow 草稿，先不要发布或运行。')
+    await composer.press('Enter')
+  }
+
+  const target = page.locator(`[data-request-id="${requestId}"]`)
+  await expect(target).toBeVisible({ timeout: 15_000 })
+  await expect(
+    page.getByRole('button', { name: '取消', exact: true })
+  ).toHaveCount(0, { timeout: 15_000 })
+  await expect(page.getByText('回合前画布节点', { exact: true })).toBeVisible()
+  const [accessResponse] = await Promise.all([
+    page.waitForResponse(
+      (candidate) =>
+        candidate.request().method() === 'GET' &&
+        new URL(candidate.url()).pathname ===
+          `/api/workspaces/${workspaceId}/studio-chat/accessible-workspaces`
+    ),
+    page.getByRole('tab', { name: 'Workspace 权限', exact: true }).click(),
+  ])
+  expect(accessResponse.ok()).toBeTruthy()
+  await page.getByRole('tab', { name: '对话', exact: true }).click()
+  const saveButton = target.getByRole('button', {
+    name: '保存草稿',
+    exact: true,
+  })
+  await expect(saveButton).toBeEnabled()
+  await capture(page, '13-admin-turn-ended-before-confirm')
+  const readsBeforeConfirm = draftRequests.length
+  await saveButton.click()
+  const dialog = page.getByRole('dialog', {
+    name: '保存 Workflow 草稿',
+    exact: true,
+  })
+  await expect(dialog).toBeVisible()
+  await expect
+    .poll(() =>
+      dialog.evaluate((node) => node.contains(document.activeElement))
+    )
+    .toBe(true)
+  await page.keyboard.press('Tab')
+  await expect
+    .poll(() =>
+      dialog.evaluate((node) => node.contains(document.activeElement))
+    )
+    .toBe(true)
+  await page.keyboard.press('Shift+Tab')
+  await expect
+    .poll(() =>
+      dialog.evaluate((node) => node.contains(document.activeElement))
+    )
+    .toBe(true)
+
+  const [confirmResponse, draftResponse] = await Promise.all([
+    page.waitForResponse(
+      (candidate) =>
+        candidate
+          .url()
+          .endsWith(`/api/studio-agent/action-requests/${requestId}/confirm`) &&
+        candidate.request().method() === 'POST'
+    ),
+    page.waitForResponse(
+      (candidate) =>
+        candidate.request().method() === 'GET' &&
+        new URL(candidate.url()).pathname === draftPath
+    ),
+    dialog.getByRole('button', { name: '保存草稿', exact: true }).click(),
+  ])
+  expect(confirmResponse.ok()).toBeTruthy()
+  const confirmed = (await confirmResponse.json()) as { request: ActionRequest }
+  expect(confirmed.request.status).toBe('confirmed')
+  expect(confirmed.request.confirmation_key).toBeTruthy()
+  expect(draftResponse.ok()).toBeTruthy()
+  const draft =
+    (await draftResponse.json()) as components['schemas']['WorkflowDraftStoreResponse']
+  expect(draft.definition_yaml).toContain('回合后画布节点')
+  expect(draft.generation).toBe(2)
+  await expect(dialog).toBeHidden()
+  await expect(target).toHaveAttribute('data-request-status', 'confirmed')
+  await expect(page.getByText('回合后画布节点', { exact: true })).toBeVisible()
+  await expect(page.getByText('回合前画布节点', { exact: true })).toHaveCount(0)
+  expect(draftRequests.length).toBe(readsBeforeConfirm + 1)
+  await capture(page, '14-admin-canvas-refreshed-after-confirm')
+
+  const output = process.env.UI_ACCEPTANCE_DIR
+  if (output) {
+    const directory = `${output}/1636-target-authoring-ui`
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(
+      `${directory}/admin-refresh.json`,
+      JSON.stringify(
+        {
+          request_status: confirmed.request.status,
+          draft_generation: draft.generation,
+          draft_reads_before_confirm: readsBeforeConfirm,
+          draft_reads_after_confirm: draftRequests.length,
+          canvas_node: '回合后画布节点',
+        },
+        null,
+        2
+      ) + '\n',
+      { encoding: 'utf8', flag: 'wx' }
+    )
+  }
 })
