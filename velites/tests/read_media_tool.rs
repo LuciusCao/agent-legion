@@ -120,6 +120,47 @@ async fn read_root_image_projects_root_relative_path_not_absolute_or_parent_segm
 }
 
 #[tokio::test]
+async fn exact_file_read_root_uses_file_name_without_admitting_siblings() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().join("job");
+    let cache = dir.path().join("materials_cache");
+    std::fs::create_dir(&cwd).unwrap();
+    std::fs::create_dir(&cache).unwrap();
+    let material = cache.join("contact.png");
+    let sibling = cache.join("sibling.png");
+    let bytes = encoded_image(image::ImageFormat::Png);
+    std::fs::write(&material, &bytes).unwrap();
+    std::fs::write(&sibling, encoded_image(image::ImageFormat::Png)).unwrap();
+    let mut context = ctx(&cwd);
+    context.read_roots = vec![material.canonicalize().unwrap()];
+
+    let output = ToolKind::ReadMedia
+        .execute(
+            &serde_json::json!({"path": material.to_string_lossy()}),
+            &context,
+        )
+        .await;
+    assert!(!output.is_error, "{}", text(&output));
+    assert_eq!(output.output_bytes, bytes.len() as u64);
+    assert_eq!(
+        output.content[1],
+        ContentBlock::image("image/png".into(), "contact.png".into(), bytes.clone())
+    );
+    let public = serde_json::to_string(&output.content).unwrap();
+    assert!(!public.contains(material.to_string_lossy().as_ref()));
+    assert!(!public.contains(cache.to_string_lossy().as_ref()));
+
+    let output = ToolKind::ReadMedia
+        .execute(
+            &serde_json::json!({"path": sibling.to_string_lossy()}),
+            &context,
+        )
+        .await;
+    assert!(output.is_error);
+    assert!(text(&output).contains("sandbox"), "{}", text(&output));
+}
+
+#[tokio::test]
 async fn rejects_url_batch_and_unsupported_magic() {
     let dir = tempfile::tempdir().unwrap();
     for args in [

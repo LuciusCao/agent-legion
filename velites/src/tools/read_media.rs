@@ -243,7 +243,13 @@ fn safe_relative_path(
     } else {
         read_roots
             .iter()
-            .find_map(|root| resolved.strip_prefix(root).ok())
+            .find_map(|root| {
+                if resolved == root.as_path() && root.is_file() {
+                    root.file_name().map(Path::new)
+                } else {
+                    resolved.strip_prefix(root).ok()
+                }
+            })
             .ok_or_else(|| ToolError::SandboxEscape(resolved.display().to_string()))?
     };
     if relative.as_os_str().is_empty()
