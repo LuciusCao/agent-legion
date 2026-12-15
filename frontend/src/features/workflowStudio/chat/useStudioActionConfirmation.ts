@@ -13,11 +13,8 @@ import { ConfirmationIdentityUnavailableError } from './studioAgentConfirmationI
 import { useStudioActionConfirmationPreparation } from './useStudioActionConfirmationPreparation'
 import { useStudioConfirmationOwner } from './useStudioConfirmationOwner'
 import { failureMessage } from './studioActionConfirmationErrors'
-import {
-  completeStudioActionConfirmation,
-  recoverStudioActionConfirmation,
-  studioActionConflictIdentity,
-} from './studioActionConfirmationRecovery'
+import { completeStudioActionConfirmation } from './studioActionConfirmationRecovery'
+import { settleStudioActionConfirmationFailure } from './studioActionFailureRecovery'
 
 export function useStudioActionConfirmation({
   request,
@@ -30,6 +27,7 @@ export function useStudioActionConfirmation({
   hasAuthoritativeSnapshot,
   sessionId,
   currentnessKey,
+  homeWorkspaceId,
 }: {
   request: StudioActionRequest
   query: UseQueryResult<StudioActionRequestResponse, Error>
@@ -41,6 +39,7 @@ export function useStudioActionConfirmation({
   hasAuthoritativeSnapshot: boolean
   sessionId: string
   currentnessKey: string
+  homeWorkspaceId: string
 }) {
   const queryClient = useQueryClient()
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -121,15 +120,16 @@ export function useStudioActionConfirmation({
       setReviewedIdentity(null)
       setDialogOpen(false)
       releaseActiveConfirmation()
-      const conflict = studioActionConflictIdentity(cause, sessionId, request)
-      if (conflict) setConflictIdentity(conflict)
-      await recoverStudioActionConfirmation({
+      await settleStudioActionConfirmationFailure({
         cause,
         request,
         sessionId,
         queryClient,
         query,
         access,
+        confirmationKey,
+        homeWorkspaceId,
+        setConflictIdentity,
       })
     } finally {
       inFlight.current = false
@@ -149,6 +149,6 @@ export function useStudioActionConfirmation({
     setError,
     stale,
     contentConflict:
-      conflictIdentity === `${sessionId}:${request.id}:${request.payload_hash}`,
+      conflictIdentity?.startsWith(`${sessionId}:${request.id}:`) ?? false,
   }
 }

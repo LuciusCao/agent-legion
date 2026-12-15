@@ -20,7 +20,13 @@ import type { StudioAuthoringAction } from './studioAgentAuthoringChanges'
 import { useWorkflowDraftQuery } from '../shared/useWorkflowDraftQuery'
 import { WorkflowSkillPreviewPanel } from '../inspector/WorkflowSkillPreviewPanel'
 import { SharedMaterialFileContentDialog } from '../shared/WorkflowStudioSharedMaterialsFileDialog'
+import { WorkflowNodeCodeSection } from '../code-editor/WorkflowNodeCodeSection'
 import { actionKindLabel } from './studioAgentActionRequests'
+import {
+  notifyStudioNodeCodeDraftSaved,
+  STUDIO_NODE_CODE_DRAFT_SAVED_EVENT,
+} from './studioNodeCodeEvents'
+import type { WorkflowNodeRecord } from '../../../types'
 import { useSettingStore } from '../../../stores/settingStore'
 
 const api = vi.hoisted(() => ({
@@ -30,6 +36,7 @@ const api = vi.hoisted(() => ({
   workflow: vi.fn(),
   skill: vi.fn(),
   sharedFile: vi.fn(),
+  nodeCode: vi.fn(),
 }))
 
 vi.mock('../../../api/studioAgentWorkspace', async (importOriginal) => ({
@@ -41,6 +48,7 @@ vi.mock('../../../api/studioAgentWorkspace', async (importOriginal) => ({
 
 vi.mock('../../../api', async (importOriginal) => ({
   ...(await importOriginal<object>()),
+  api: api.nodeCode,
   fetchWorkflowDraft: api.workflow,
   getWorkspaceSharedMaterialFile: api.sharedFile,
 }))
@@ -82,6 +90,45 @@ function WorkflowEditor() {
       {query.data?.definition_yaml ?? '正在读取'}
     </output>
   )
+}
+
+const CODE_NODE: WorkflowNodeRecord = {
+  key: 'transform',
+  label: '内容转换',
+  capability: 'transform',
+  node_type: 'code',
+  after: [],
+  inputs: [],
+  outputs: [],
+}
+
+function codeResponse(name: string, hash: string, draftVersion: number) {
+  const code = `def ${name}():\n    return '${name}'\n`
+  return {
+    origin: 'custom',
+    code,
+    version: 3,
+    has_draft: true,
+    draft_code: code,
+    draft_version: draftVersion,
+    draft_code_hash: hash,
+    max_code_bytes: 131072,
+  }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
+const CODE_ACTION: StudioAuthoringAction = {
+  kind: 'node_code_draft_save',
+  node_key: 'transform',
+  code: "def new_transform():\n    return 'new_transform'\n",
+  expected_draft_hash: 'a'.repeat(64),
 }
 
 function renderConfirmation(
@@ -233,6 +280,116 @@ describe('target-authoring confirmation refreshes real consumers after turn end'
       'target',
       undefined
     )
+  })
+
+  it('reloads the real code consumer, drops stale reads and publishes the new hash', async () => {
+    const initial = codeResponse('old_transform', 'a'.repeat(64), 4)
+    const intermediate = codeResponse(
+      'intermediate_transform',
+      'd'.repeat(64),
+      7
+    )
+    const latest = codeResponse('new_transform', 'b'.repeat(64), 6)
+    const pendingIntermediate = deferred<typeof intermediate>()
+    const pendingLatest = deferred<typeof latest>()
+    let reads = 0
+    api.nodeCode.mockImplementation(
+      (_url: string, init?: { method?: string }) => {
+        if ((init?.method ?? 'GET') !== 'GET') return Promise.resolve({})
+        reads += 1
+        if (reads === 1) return Promise.resolve(initial)
+        if (reads === 2) return pendingIntermediate.promise
+        if (reads === 3) return pendingLatest.promise
+        return Promise.resolve(latest)
+      }
+    )
+    const { confirm } = renderConfirmation(
+      CODE_ACTION,
+      <WorkflowNodeCodeSection node={CODE_NODE} />
+    )
+    expect(await screen.findByText('def old_transform()')).toBeInTheDocument()
+    expect(reads).toBe(1)
+    notifyStudioNodeCodeDraftSaved('home', 'transform')
+    notifyStudioNodeCodeDraftSaved('target', 'other')
+    expect(reads).toBe(1)
+
+    let eventDetail: unknown
+    window.addEventListener(
+      STUDIO_NODE_CODE_DRAFT_SAVED_EVENT,
+      (event) => {
+        eventDetail = (event as CustomEvent).detail
+      },
+      { once: true }
+    )
+    await confirm()
+    await waitFor(() => expect(reads).toBe(2))
+    expect(eventDetail).toEqual({ workspaceId: 'target', nodeKey: 'transform' })
+    expect(JSON.stringify(eventDetail)).not.toContain('new_transform')
+
+    notifyStudioNodeCodeDraftSaved('target', 'transform')
+    await waitFor(() => expect(reads).toBe(3))
+    await act(async () => {
+      pendingLatest.resolve(latest)
+    })
+    expect(await screen.findByText('def new_transform()')).toBeInTheDocument()
+    await act(async () => {
+      pendingIntermediate.resolve(intermediate)
+    })
+    expect(screen.getByText('def new_transform()')).toBeInTheDocument()
+    expect(screen.queryByText('def intermediate_transform()')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '发布' }))
+    const publishDialog = await screen.findByRole('dialog', {
+      name: '发布节点代码',
+    })
+    expect(
+      within(publishDialog).getByLabelText('待发布代码草稿')
+    ).toHaveTextContent("return 'new_transform'")
+    await act(async () => {
+      fireEvent.click(
+        within(publishDialog).getByRole('button', { name: '发布代码' })
+      )
+    })
+    await waitFor(() => expect(publishDialog).not.toBeInTheDocument())
+    const publish = api.nodeCode.mock.calls.find(
+      ([url]) => url === '/api/workspaces/target/nodes/transform/code/publish'
+    )
+    expect(publish).toBeDefined()
+    expect(JSON.parse(String(publish?.[1]?.body))).toEqual({
+      expected_hash: 'b'.repeat(64),
+    })
+  })
+
+  it('preserves unsaved code while blocking a stale edit from saving', async () => {
+    api.nodeCode
+      .mockResolvedValueOnce(codeResponse('old_transform', 'a'.repeat(64), 4))
+      .mockResolvedValue(codeResponse('new_transform', 'b'.repeat(64), 5))
+    const { confirm } = renderConfirmation(
+      CODE_ACTION,
+      <WorkflowNodeCodeSection node={CODE_NODE} />
+    )
+    expect(await screen.findByText('def old_transform()')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '编辑' }))
+    const editor = screen.getByLabelText('节点代码内容')
+    fireEvent.change(editor, { target: { value: '// 未保存输入\n' } })
+
+    await confirm()
+
+    expect(
+      await screen.findByText(/当前输入尚未保存，不能直接覆盖/)
+    ).toBeInTheDocument()
+    expect(editor).toHaveValue('// 未保存输入\n')
+    expect(editor).toBeEnabled()
+    expect(screen.getByRole('button', { name: '保存草稿' })).toBeDisabled()
+    expect(
+      api.nodeCode.mock.calls.filter(
+        ([, init]) =>
+          (init as { method?: string } | undefined)?.method === 'PUT'
+      )
+    ).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect(await screen.findByText('def new_transform()')).toBeInTheDocument()
   })
 
   it('rereads an open shared-material file after confirmation', async () => {

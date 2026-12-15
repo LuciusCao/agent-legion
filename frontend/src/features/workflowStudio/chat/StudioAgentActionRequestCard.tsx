@@ -104,6 +104,7 @@ export function StudioAgentActionRequestCard({
     request,
     sessionId,
     currentnessKey,
+    homeWorkspaceId,
     query,
     queryKey,
     access,

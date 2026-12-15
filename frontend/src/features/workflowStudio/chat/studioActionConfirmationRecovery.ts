@@ -14,6 +14,7 @@ import {
 } from './studioAgentAuthoringChanges'
 import type { StudioWorkspaceAccess } from './studioWorkspaceAccess'
 import { invalidateStudioAuthoringActionQueries } from './studioActionInvalidation'
+import { canRetryStudioActionLease } from './studioActionLeaseRecovery'
 
 export function studioActionConflictIdentity(
   cause: unknown,
@@ -32,6 +33,8 @@ export async function recoverStudioActionConfirmation({
   queryClient,
   query,
   access,
+  confirmationKey,
+  homeWorkspaceId,
 }: {
   cause: unknown
   request: StudioActionRequest
@@ -39,6 +42,8 @@ export async function recoverStudioActionConfirmation({
   queryClient: QueryClient
   query: UseQueryResult<StudioActionRequestResponse, Error>
   access: StudioWorkspaceAccess
+  confirmationKey: string
+  homeWorkspaceId: string
 }) {
   const status = (cause as { status?: unknown })?.status
   if (status === 409) {
@@ -49,7 +54,16 @@ export async function recoverStudioActionConfirmation({
   if (status === 403 || status === 404 || status === 409) {
     await access.refresh()
   }
-  await query.refetch()
+  const refreshed = await query.refetch()
+  if (status !== 409) return false
+  return canRetryStudioActionLease({
+    request,
+    confirmationKey,
+    refreshed,
+    queryClient,
+    homeWorkspaceId,
+    sessionId,
+  })
 }
 
 export async function completeStudioActionConfirmation(

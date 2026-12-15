@@ -441,6 +441,117 @@ describe('target-authoring action cards', () => {
     expect(confirmation).toHaveTextContent('保存时会重新读取并校验权威共享源')
   })
 
+  it.each(['identity', 'version', 'payload'] as const)(
+    'does not retry a confirming 409 after %s changes',
+    async (change) => {
+      const user = userEvent.setup()
+      const action = CASES[0].action
+      let current = makeStudioActionRequest({}, action)
+      api.confirm.mockImplementationOnce((request, key) => {
+        current = makeStudioActionRequest(
+          {
+            status: 'confirming',
+            version:
+              change === 'version' ? request.version + 2 : request.version + 1,
+            confirmation_key:
+              change === 'identity' ? 'different-accepted-key' : key,
+            payload_hash:
+              change === 'payload' ? 'b'.repeat(64) : request.payload_hash,
+          },
+          action
+        )
+        return Promise.reject(
+          Object.assign(new Error('lease still active'), { status: 409 })
+        )
+      })
+      renderCard(action)
+      api.request.mockImplementation(() =>
+        Promise.resolve({ request: current })
+      )
+      const trigger = await screen.findByRole('button', { name: '保存草稿' })
+      await waitFor(() => expect(trigger).toBeEnabled())
+      await user.click(trigger)
+      await user.click(
+        within(screen.getByRole('dialog')).getByRole('button', {
+          name: '保存草稿',
+        })
+      )
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        /内容或操作状态刚有更新/
+      )
+      const retry = await screen.findByRole('button', { name: '继续执行' })
+      await waitFor(() => expect(api.request).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect(retry).toBeDisabled())
+      await user.click(retry)
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(api.confirm).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it('retries an unchanged confirming lease with the same accepted identity', async () => {
+    const user = userEvent.setup()
+    const action = CASES[0].action
+    let current = makeStudioActionRequest({}, action)
+    const attemptedKeys: string[] = []
+    api.confirm.mockImplementation((request, key) => {
+      attemptedKeys.push(key)
+      if (attemptedKeys.length === 1) {
+        current = makeStudioActionRequest(
+          {
+            status: 'confirming',
+            version: request.version + 1,
+            confirmation_key: key,
+          },
+          action
+        )
+        return Promise.reject(
+          Object.assign(new Error('lease still active'), { status: 409 })
+        )
+      }
+      current = makeStudioActionRequest(
+        {
+          status: 'confirmed',
+          version: request.version + 1,
+          confirmation_key: key,
+          confirmed_by: 'user-1',
+          result: {},
+        },
+        action
+      )
+      return Promise.resolve({ request: current })
+    })
+    renderCard(action)
+    api.request.mockImplementation(() => Promise.resolve({ request: current }))
+    const trigger = await screen.findByRole('button', { name: '保存草稿' })
+    await waitFor(() => expect(trigger).toBeEnabled())
+    await user.click(trigger)
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: '保存草稿',
+      })
+    )
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /内容或操作状态刚有更新/
+    )
+    const retry = await screen.findByRole('button', { name: '继续执行' })
+    await waitFor(() => expect(retry).toBeEnabled())
+    expect(api.snapshot).toHaveBeenCalled()
+    await user.click(retry)
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: '继续执行',
+      })
+    )
+
+    expect(await screen.findByText('已保存')).toBeInTheDocument()
+    expect(attemptedKeys).toHaveLength(2)
+    expect(attemptedKeys[1]).toBe(attemptedKeys[0])
+    expect(api.confirm.mock.calls[1][0].status).toBe('confirming')
+    expect(api.confirm.mock.calls[1][0].version).toBe(2)
+  })
+
   it('shows the latest content after 409 and refuses to reuse the old suggestion', async () => {
     const user = userEvent.setup()
     api.confirm.mockRejectedValue(

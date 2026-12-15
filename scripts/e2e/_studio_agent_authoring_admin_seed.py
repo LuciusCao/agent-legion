@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from scripts.e2e._expansion_seed import AcceptanceApi
+from scripts.e2e._studio_agent_admin_code_seed import prepare_admin_code_request
 from scripts.e2e._studio_agent_seed import _scoped_token, _tool_step
 
 ADMIN_AUTHORING_AGENT = "acceptance-studio-admin-refresh-agent"
@@ -83,7 +84,13 @@ def prepare_admin_refresh(
         f"/api/studio-agent/tools/target-workspaces/{ADMIN_WORKFLOW_TARGET}/action-requests",
         {"action": action, "idempotency_key": "acceptance-admin-refresh-v1"},
     )["request"]
-    return {"script": script, "bootstrap_session": bootstrap_session, "request": request}
+    code_request = prepare_admin_code_request(admin, scoped, ADMIN_WORKFLOW_TARGET)
+    return {
+        "script": script,
+        "bootstrap_session": bootstrap_session,
+        "request": request,
+        "code_request": code_request,
+    }
 
 
 def finish_admin_refresh(admin: AcceptanceApi, prepared: dict[str, Any]) -> dict[str, Any]:
@@ -102,6 +109,11 @@ def finish_admin_refresh(admin: AcceptanceApi, prepared: dict[str, Any]) -> dict
             "request_workflow_draft_save",
             prepared["request"],
         ),
+        _tool_step(
+            "call-admin-refresh-code",
+            "request_node_code_draft_save",
+            prepared["code_request"],
+        ),
     ]
     _put_admin_agent(admin, prepared["script"], steps)
     session_id = admin.post(
@@ -117,4 +129,5 @@ def finish_admin_refresh(admin: AcceptanceApi, prepared: dict[str, Any]) -> dict
         "agent_id": ADMIN_AUTHORING_AGENT,
         "workspace_id": ADMIN_WORKFLOW_TARGET,
         "request": prepared["request"],
+        "code_request": prepared["code_request"],
     }

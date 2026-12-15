@@ -16,6 +16,7 @@ export function WorkflowNodeCodeEditor(props: {
   nodeKey: string
   initialCode: string
   busy: boolean
+  saveDisabled?: boolean
   maxCodeBytes?: number
   onSave: (code: string, changeNote: string) => Promise<void>
   onCancel: () => void
@@ -45,7 +46,7 @@ export function WorkflowNodeCodeEditor(props: {
           variant="outlined"
           size="small"
           onClick={() => setConfirmOpen(true)}
-          disabled={props.busy}
+          disabled={props.busy || props.saveDisabled}
         >
           {props.busy ? '保存中...' : '保存草稿'}
         </Button>
@@ -68,6 +69,7 @@ export function WorkflowNodeCodeEditor(props: {
         nodeKey={props.nodeKey}
         open={confirmOpen}
         busy={props.busy}
+        confirmDisabled={props.saveDisabled}
         onClose={() => setConfirmOpen(false)}
         onConfirm={async () => {
           await props.onSave(draft, changeNote)

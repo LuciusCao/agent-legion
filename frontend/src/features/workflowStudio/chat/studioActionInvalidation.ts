@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import type { StudioActionRequest } from '../../../api/studioAgentWorkspace'
 import { extraQueryKeys } from '../../../lib/queryKeysExtra'
 import { invalidateStudioWorkflowQueries } from './studioChatInvalidation'
+import { notifyStudioNodeCodeDraftSaved } from './studioNodeCodeEvents'
 
 export function invalidateStudioAuthoringActionQueries(
   queryClient: QueryClient,
@@ -23,6 +24,10 @@ export function invalidateStudioAuthoringActionQueries(
       null
     )
     void queryClient.invalidateQueries({ queryKey: latest.slice(0, -1) })
+    return
+  }
+  if (action.kind === 'node_code_draft_save') {
+    notifyStudioNodeCodeDraftSaved(target, action.node_key)
     return
   }
   if (action.kind === 'shared_materials_save') {

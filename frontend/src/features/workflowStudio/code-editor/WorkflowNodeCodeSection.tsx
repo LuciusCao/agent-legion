@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { api } from '../../../api'
 import type { components } from '../../../generated/api'
 import { useSettingStore } from '../../../stores/settingStore'
-import { useUiStore } from '../../../stores/uiStore'
 import type { WorkflowNodeRecord } from '../../../types'
 import { WorkflowNodeCodeActions } from './WorkflowNodeCodeActions'
 import { WorkflowNodeCodeEditor } from './WorkflowNodeCodeEditor'
@@ -11,13 +10,13 @@ import { WorkflowNodeCodeVersions } from './WorkflowNodeCodeVersions'
 import inspectorStyles from '../inspector/WorkflowNodeInspector.module.css'
 import styles from './WorkflowNodeCodeSection.module.css'
 import {
-  isConflictError,
   NO_DRAFT_HASH_HINT,
-  nodeCodeErrorMessage,
   nodeCodePublishErrorMessage,
 } from './nodeCodeErrors'
 import { fetchNodeCodeTemplate, nodeCodeUrl } from './workflowNodeCodeLookup'
 import { useWorkflowNodeCodeLoader } from './workflowNodeCodeLoader'
+import { useWorkflowNodeCodeAuthoringRefresh } from './useWorkflowNodeCodeAuthoringRefresh'
+import { useWorkflowNodeCodeRun } from './useWorkflowNodeCodeRun'
 
 type NodeCodeVersionResponse =
   components['schemas']['WorkflowNodeCodeVersionResponse']
@@ -33,7 +32,6 @@ export function WorkflowNodeCodeSection(props: {
   const codeBound = (props.node.node_type ?? 'code') === 'code'
 
   const [editing, setEditing] = useState(false)
-  const [busy, setBusy] = useState(false)
   const [showVersions, setShowVersions] = useState(false)
   const [versionsToken, setVersionsToken] = useState(0)
   const [confirmingReset, setConfirmingReset] = useState(false)
@@ -42,58 +40,34 @@ export function WorkflowNodeCodeSection(props: {
   const { loadState, data, setData, error, setError, reload } =
     useWorkflowNodeCodeLoader(url, codeBound)
 
-  if (!url || !codeBound) return null
+  const { refreshRequired, cancelEditing, saveIfCurrent } =
+    useWorkflowNodeCodeAuthoringRefresh({
+      workspaceId,
+      nodeKey: props.node.key,
+      editing,
+      setEditing,
+      setError,
+      reload,
+    })
 
-  const toast = useUiStore.getState().showToast
-  const run = async (
-    action: () => Promise<unknown>,
-    success: string,
-    errorForFn: (err: unknown) => string = nodeCodeErrorMessage,
-    reloadOnConflict = false
-  ) => {
-    setBusy(true)
-    setError('')
-    try {
-      await action()
-      toast(success, 'success')
+  const { busy, run, runSavingDraft } = useWorkflowNodeCodeRun({
+    setData,
+    reload,
+    setError,
+    onSuccess: () => {
       setEditing(false)
       setConfirmingReset(false)
       setVersionsToken((token) => token + 1)
-      reload()
-    } catch (err) {
-      setError(errorForFn(err))
-      if (reloadOnConflict && isConflictError(err)) reload()
-    } finally {
-      setBusy(false)
-    }
-  }
+    },
+  })
+
+  if (!url || !codeBound) return null
 
   const putDraft = (code: string, changeNote: string | null = null) =>
     api<NodeCodeVersionResponse>(url, {
       method: 'PUT',
       body: JSON.stringify({ code, change_note: changeNote }),
     })
-  // #749 修：保存/从模板创建后同步回填草稿 hash——PUT 响应（code_hash）
-  // 就是刚写入的草稿身份，发布闭包立即拿到新令牌，消灭「保存→立即发布
-  // 拿旧 hash 撞假 409」的窗口（reload 仍后台刷新其余字段）。
-  const runSavingDraft = (
-    action: () => Promise<NodeCodeVersionResponse>,
-    success: string
-  ) =>
-    run(async () => {
-      const saved = await action()
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              has_draft: true,
-              draft_code: saved.code,
-              draft_version: saved.version,
-              draft_code_hash: saved.code_hash,
-            }
-          : prev
-      )
-    }, success)
   const saveDraft = (code: string, changeNote: string) =>
     runSavingDraft(() => putDraft(code, changeNote || null), '草稿已保存')
   const createFromTemplate = () =>
@@ -155,7 +129,7 @@ export function WorkflowNodeCodeSection(props: {
           {error}
         </div>
       )}
-      {loadState === 'ready' && data && (
+      {data && (loadState === 'ready' || editing) && (
         <>
           {editing ? (
             <WorkflowNodeCodeEditor
@@ -164,9 +138,12 @@ export function WorkflowNodeCodeSection(props: {
               nodeKey={props.node.key}
               initialCode={data.draft_code ?? data.code}
               busy={busy}
+              saveDisabled={refreshRequired}
               maxCodeBytes={data.max_code_bytes}
-              onSave={(code, note) => saveDraft(code, note)}
-              onCancel={() => setEditing(false)}
+              onSave={(code, note) =>
+                saveIfCurrent(() => saveDraft(code, note))
+              }
+              onCancel={cancelEditing}
             />
           ) : (
             <WorkflowNodeCodePreview nodeKey={props.node.key} data={data} />

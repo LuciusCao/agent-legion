@@ -6,6 +6,7 @@ export function NodeCodeConfirmationDialog({
   nodeKey,
   open,
   busy,
+  confirmDisabled,
   codePreview,
   latest,
   onClose,
@@ -15,6 +16,7 @@ export function NodeCodeConfirmationDialog({
   nodeKey: string
   open: boolean
   busy: boolean
+  confirmDisabled?: boolean
   codePreview?: string | null
   latest?: boolean
   onClose: () => void
@@ -29,6 +31,7 @@ export function NodeCodeConfirmationDialog({
       busyLabel={publishing ? '发布中…' : '保存中…'}
       confirmColor="primary"
       busy={busy}
+      confirmDisabled={confirmDisabled}
       onClose={onClose}
       onConfirm={onConfirm}
     >
