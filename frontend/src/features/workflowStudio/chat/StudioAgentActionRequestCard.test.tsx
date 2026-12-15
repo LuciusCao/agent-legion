@@ -51,6 +51,7 @@ function renderCard(
           key={request.id}
           initialRequest={request}
           homeWorkspaceId="home"
+          sessionId="session-1"
         />
       </StudioWorkspaceAccessProvider>
     </TestQueryProvider>
@@ -295,6 +296,7 @@ describe('StudioAgentActionRequestCard', () => {
             key={second.id}
             initialRequest={second}
             homeWorkspaceId="home"
+            sessionId="session-2"
           />
         </StudioWorkspaceAccessProvider>
       </TestQueryProvider>
@@ -348,6 +350,7 @@ describe('StudioAgentActionRequestCard', () => {
             key={second.id}
             initialRequest={second}
             homeWorkspaceId="home"
+            sessionId="session-2"
           />
         </StudioWorkspaceAccessProvider>
       </TestQueryProvider>

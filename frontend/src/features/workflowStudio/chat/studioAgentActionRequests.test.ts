@@ -18,12 +18,23 @@ import {
   makeStudioActionRequest,
 } from '../../../testing/studioAgentWorkspaceFixtures'
 import type { ToolCallView } from './studioChatMessages'
+import { actionToolName } from './studioAgentActionReceipt'
+import type { StudioActionRequest } from '../../../api/studioAgentWorkspace'
 
-function call(output: unknown): ToolCallView {
+function call(
+  output: unknown,
+  title?: string,
+  status = 'completed'
+): ToolCallView {
+  const kind = (output as { request?: { action?: { kind?: unknown } } } | null)
+    ?.request?.action?.kind
   return {
     toolCallId: 'call-1',
-    title: 'request_run_create',
-    status: 'completed',
+    title:
+      title ??
+      (typeof kind === 'string' ? actionToolName(kind) : undefined) ??
+      'request_run_create',
+    status,
     rawInput: null,
     outputText: typeof output === 'string' ? output : JSON.stringify(output),
   }
@@ -115,18 +126,226 @@ describe('studio agent action request model', () => {
     })
   })
 
-  it('keeps target authoring out of the tool-card surface in the server slice', () => {
+  it.each([
+    {
+      action: {
+        kind: 'workflow_draft_save',
+        definition_yaml: 'key: flow\nnodes: {}\nedges: []\n',
+        expected_base_generation: 0,
+      },
+      title: '保存 Workflow 草稿',
+      confirmation: '保存草稿',
+    },
+    {
+      action: {
+        kind: 'node_code_draft_save',
+        node_key: 'review',
+        code: 'def run(ctx):\n    return None\n',
+        expected_draft_hash: null,
+      },
+      title: '保存节点代码草稿',
+      confirmation: '保存草稿',
+    },
+    {
+      action: {
+        kind: 'node_prompt_save',
+        node_key: 'review',
+        prompt: '检查最新内容',
+        prompt_mode: 'overwrite',
+        expected_base_generation: 3,
+      },
+      title: '保存节点 Prompt 草稿',
+      confirmation: '保存草稿',
+    },
+    {
+      action: {
+        kind: 'skill_version_save',
+        skill_key: 'target/review',
+        files: [{ path: 'SKILL.md', content: '# Review\n' }],
+        new_tag: 'v2',
+        message: '完善审核说明',
+        expected_head: 'c'.repeat(40),
+      },
+      title: '保存 Skill 本地版本',
+      confirmation: '保存本地版本',
+    },
+    {
+      action: {
+        kind: 'shared_materials_save',
+        files: [{ path: 'map.json', content: '{"materials":[]}' }],
+        expected_snapshot_hash: 'd'.repeat(64),
+        expected_snapshot_generation: 2,
+      },
+      title: '保存共享参考文件',
+      confirmation: '保存共享文件',
+    },
+  ] as const)(
+    'parses $title MCP receipts',
+    ({ action, title, confirmation }) => {
+      const request = makeStudioActionRequest(
+        {},
+        action as StudioActionRequest['action']
+      )
+      expect(actionKindLabel(request)).toBe(title)
+      expect(actionConfirmationLabel(request)).toBe(confirmation)
+      expect(actionRequestFromToolCall(call({ request }))?.action).toEqual(
+        action
+      )
+    }
+  )
+
+  it('uses Unicode code points for authoring field max lengths', () => {
+    const base = {
+      kind: 'skill_version_save',
+      skill_key: 'target/review',
+      files: [{ path: 'SKILL.md', content: '# Review\n' }],
+      new_tag: 'v2',
+      message: 'message',
+      expected_head: 'c'.repeat(40),
+    } satisfies StudioActionRequest['action']
+    const variants: Array<
+      [string, number, (value: string) => StudioActionRequest['action']]
+    > = [
+      [
+        'path',
+        512,
+        (value) => ({
+          ...base,
+          files: [{ path: value, content: 'content' }],
+        }),
+      ],
+      [
+        'content',
+        128 * 1024,
+        (value) => ({
+          ...base,
+          files: [{ path: 'SKILL.md', content: value }],
+        }),
+      ],
+      ['new_tag', 128, (value) => ({ ...base, new_tag: value })],
+      ['message', 4096, (value) => ({ ...base, message: value })],
+    ]
+
+    for (const [field, limit, withValue] of variants) {
+      for (const [count, valid] of [
+        [limit, true],
+        [limit + 1, false],
+      ] as const) {
+        const request = makeStudioActionRequest(
+          {},
+          withValue('\u{1F600}'.repeat(count))
+        )
+        const parsed = actionRequestFromToolCall(call({ request }))
+        expect(parsed !== null, `${field} at ${count} code points`).toBe(valid)
+      }
+    }
+  })
+
+  it.each([
+    {
+      kind: 'workflow_draft_save',
+      definition_yaml: ' ',
+      expected_base_generation: 0,
+    },
+    {
+      kind: 'node_code_draft_save',
+      node_key: 'review',
+      code: '',
+      expected_draft_hash: 'not-a-hash',
+    },
+    {
+      kind: 'node_prompt_save',
+      node_key: 'review',
+      prompt: '',
+      expected_base_generation: -1,
+    },
+    {
+      kind: 'skill_version_save',
+      skill_key: 'target/review',
+      files: [],
+      new_tag: 'v2',
+      message: 'message',
+      expected_head: 'c'.repeat(40),
+    },
+    {
+      kind: 'shared_materials_save',
+      files: [{ path: 'map.json', content: '{}' }],
+      expected_snapshot_hash: 'invalid',
+      expected_snapshot_generation: 2,
+    },
+  ])('rejects malformed authoring receipts', (action) => {
     const request = makeStudioActionRequest(
       {},
+      action as StudioActionRequest['action']
+    )
+    expect(actionRequestFromToolCall(call({ request }))).toBeNull()
+  })
+
+  it('rejects a valid receipt from the wrong tool identity', () => {
+    const request = makeRunCreateRequest()
+    expect(
+      actionRequestFromToolCall(call({ request }, 'request_package_share'))
+    ).toBeNull()
+  })
+
+  it.each(['failed', 'pending', 'in_progress'])(
+    'rejects a receipt from a %s tool call',
+    (status) => {
+      const request = makeRunCreateRequest()
+      expect(
+        actionRequestFromToolCall(call({ request }, undefined, status))
+      ).toBeNull()
+    }
+  )
+
+  it('rejects unknown record fields and unknown authoring payload fields', () => {
+    const request = makeRunCreateRequest() as unknown as Record<string, unknown>
+    request.unexpected = 'not-in-the-contract'
+    expect(actionRequestFromToolCall(call({ request }))).toBeNull()
+
+    const actions: StudioActionRequest['action'][] = [
       {
         kind: 'workflow_draft_save',
         definition_yaml: 'key: flow',
         expected_base_generation: 0,
-      }
-    )
-    expect(actionKindLabel(request)).toBe('定向创作保存请求')
-    expect(actionConfirmationLabel(request)).toBe('确认保存')
-    expect(actionRequestFromToolCall(call({ request }))).toBeNull()
+      },
+      {
+        kind: 'node_code_draft_save',
+        node_key: 'review',
+        code: '',
+        expected_draft_hash: null,
+      },
+      {
+        kind: 'node_prompt_save',
+        node_key: 'review',
+        prompt: 'new',
+        expected_base_generation: 0,
+      },
+      {
+        kind: 'skill_version_save',
+        skill_key: 'target/review',
+        files: [{ path: 'SKILL.md', content: '# Review' }],
+        new_tag: 'v2',
+        message: 'message',
+        expected_head: 'c'.repeat(40),
+      },
+      {
+        kind: 'shared_materials_save',
+        files: [{ path: 'map.json', content: '{}' }],
+        expected_snapshot_hash: 'd'.repeat(64),
+        expected_snapshot_generation: 0,
+      },
+    ]
+    for (const action of actions) {
+      const authoring = makeStudioActionRequest({}, action)
+      const toolCall = call({
+        request: {
+          ...authoring,
+          action: { ...action, unexpected: true },
+        },
+      })
+      expect(actionRequestFromToolCall(toolCall)).toBeNull()
+    }
   })
 
   it('derives planning from the server receipt rather than a timer', () => {

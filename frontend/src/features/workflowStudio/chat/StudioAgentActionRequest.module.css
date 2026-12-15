@@ -88,13 +88,17 @@
 
 .routeSummary {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
   margin-top: 10px;
   overflow: hidden;
   border: 1px solid rgba(224, 224, 224, 0.85);
   border-radius: 6px;
   background: #e0e0e0;
+}
+
+.routeSummaryPair {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 
 .routeEndpoint {

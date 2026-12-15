@@ -40,6 +40,7 @@ export function StudioToolCallMessage({
           key={actionRequest.id}
           initialRequest={actionRequest}
           homeWorkspaceId={workspaceId}
+          sessionId={sessionId}
         />
       )}
       {allowAuthoring &&

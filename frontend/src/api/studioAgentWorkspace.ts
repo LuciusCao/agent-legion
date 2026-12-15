@@ -13,7 +13,7 @@ export type StudioExpansionItems = S['StudioAgentRunExpansionItemsResponse']
 
 const homePath = (workspaceId: string) =>
   `/api/workspaces/${encodeURIComponent(workspaceId)}/studio-chat`
-const targetPath = (workspaceId: string, targetId: string) =>
+export const studioAgentTargetPath = (workspaceId: string, targetId: string) =>
   `${homePath(workspaceId)}/target-workspaces/${encodeURIComponent(targetId)}`
 
 export function fetchStudioAccessibleWorkspaces(
@@ -28,7 +28,10 @@ export function fetchStudioTargetWorkflow(
   targetId: string,
   signal?: AbortSignal
 ): Promise<StudioTargetWorkflow> {
-  return api(`${targetPath(workspaceId, targetId)}/workflow/active`, { signal })
+  return api(
+    `${studioAgentTargetPath(workspaceId, targetId)}/workflow/active`,
+    { signal }
+  )
 }
 
 export function fetchStudioActionRequest(
@@ -86,7 +89,7 @@ export function fetchStudioExpansionItems(
     limit: String(options.limit ?? 100),
   })
   return api(
-    `${targetPath(workspaceId, targetId)}/runs/${encodeURIComponent(runId)}/items?${params}`,
+    `${studioAgentTargetPath(workspaceId, targetId)}/runs/${encodeURIComponent(runId)}/items?${params}`,
     { signal: options.signal }
   )
 }
