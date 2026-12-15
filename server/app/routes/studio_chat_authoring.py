@@ -13,9 +13,13 @@ from server.app.routes.studio_agent_cross_workspace_contracts import (
     StudioAgentTargetNodeCodeResponse,
 )
 from server.app.routes.studio_agent_draft_tools import StudioAgentWorkflowDraftResponse
+from server.app.routes.studio_chat_authoring_contracts import (
+    StudioAgentSkillVersionPreviewResponse,
+)
 from server.app.studio_chat.authoring_access import StudioChatTargetAuthoringReads
 from server.app.studio_chat.service import StudioChatService
 from server.app.studio_chat.session_access import studio_chat_settings
+from server.app.studio_chat.skill_version_preview import preview_skill_version_request
 from server.app.studio_chat.workspace_access import StudioChatWorkspaceAccess
 
 
@@ -61,6 +65,22 @@ def create_studio_chat_authoring_router(service: StudioChatService) -> APIRouter
     ) -> SkillDetailResponse:
         return SkillDetailResponse.model_validate(
             _target(workspace_id, target_workspace_id, user).skill(skill_key)
+        )
+
+    @router.get(
+        "/workspaces/{workspace_id}/studio-chat/target-workspaces/{target_workspace_id}/action-requests/{request_id}/skill-version-preview",
+        response_model=StudioAgentSkillVersionPreviewResponse,
+    )
+    def preview_target_skill_version(
+        workspace_id: str,
+        target_workspace_id: str,
+        request_id: str,
+        user: user_dependency,
+    ) -> StudioAgentSkillVersionPreviewResponse:
+        del workspace_id
+        access = StudioChatWorkspaceAccess(service.db, studio_chat_settings(service))
+        return StudioAgentSkillVersionPreviewResponse.model_validate(
+            preview_skill_version_request(access, target_workspace_id, request_id, user)
         )
 
     @router.get(

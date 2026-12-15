@@ -191,6 +191,29 @@ describe('StudioAgentAuthoringChangesDialog', () => {
     await waitFor(() => expect(api.accessible).toHaveBeenCalledTimes(2))
   })
 
+  it('shows shared sync planning failures without claiming unchanged files', async () => {
+    const user = userEvent.setup()
+    api.snapshot.mockRejectedValue(
+      Object.assign(new Error('Invalid shared materials map'), { status: 422 })
+    )
+    renderDialog({
+      kind: 'skill_version_save',
+      skill_key: 'target/review',
+      files: [{ path: 'SKILL.md', content: '# 新说明\n' }],
+      new_tag: 'v2',
+      message: '更新说明',
+      expected_head: 'c'.repeat(40),
+    })
+    await user.click(screen.getByRole('button', { name: '查看变更' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Invalid shared materials map'
+    )
+    expect(screen.queryByLabelText('SKILL.md变更')).toBeNull()
+    expect(screen.queryByText(/其他未列出的 Skill 文件保持不变/)).toBeNull()
+    expect(screen.queryByText('本次未列出的 Skill 文件保持不变。')).toBeNull()
+  })
+
   it('does not claim a truncated Skill file is unchanged', async () => {
     const user = userEvent.setup()
     api.snapshot.mockResolvedValue({
@@ -209,6 +232,8 @@ describe('StudioAgentAuthoringChangesDialog', () => {
           },
         ],
       },
+      effective_files: [{ path: 'SKILL.md', content: '# 只读到前缀\n' }],
+      synced_paths: [],
     })
     renderDialog({
       kind: 'skill_version_save',

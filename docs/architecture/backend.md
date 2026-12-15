@@ -317,6 +317,7 @@ server/app/
 | GET | `/workspaces/{workspace_id}/studio-chat/target-workspaces/{target_workspace_id}/workflow/draft` | `read_target_workflow_draft` | routes/studio_chat_authoring.py |
 | GET | `/workspaces/{workspace_id}/studio-chat/target-workspaces/{target_workspace_id}/nodes/{node_key}/code` | `read_target_node_code` | routes/studio_chat_authoring.py |
 | GET | `/workspaces/{workspace_id}/studio-chat/target-workspaces/{target_workspace_id}/skills/{skill_key:path}` | `read_target_skill` | routes/studio_chat_authoring.py |
+| GET | `/workspaces/{workspace_id}/studio-chat/target-workspaces/{target_workspace_id}/action-requests/{request_id}/skill-version-preview` | `preview_target_skill_version` | routes/studio_chat_authoring.py |
 | GET | `/workspaces/{workspace_id}/studio-chat/target-workspaces/{target_workspace_id}/skills-shared` | `read_target_shared_materials` | routes/studio_chat_authoring.py |
 | POST | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/permissions/allow-all` | `set_allow_all` | routes/studio_chat_config.py |
 | POST | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/mode` | `set_mode` | routes/studio_chat_config.py |
@@ -709,6 +710,7 @@ server/app/
 | StudioAgentRegistryEntry | BaseModel | id: str, label: str, command: str, args: list[str], source: Literal['manual',... | app/routes/studio_agents_admin_contracts.py |
 | StudioAgentRegistryDocument | BaseModel | api_base: str, agents: list[StudioAgentRegistryEntry] | app/routes/studio_agents_admin_contracts.py |
 | StudioAgentDetection | BaseModel | detected: bool, path: str | None, version: str | None | app/routes/studio_agents_admin_contracts.py |
+| StudioAgentSkillVersionPreviewResponse | BaseModel | skill: SkillDetailResponse, effective_files: list[StudioAgentAuthoringFile], ... | app/routes/studio_chat_authoring_contracts.py |
 | StudioChatAllowAllRequest | BaseModel | enabled: bool | app/routes/studio_chat_config.py |
 | StudioChatSetModeRequest | BaseModel | mode_id: str | app/routes/studio_chat_config.py |
 | StudioChatSetConfigOptionRequest | BaseModel | config_id: str, value: str | app/routes/studio_chat_config.py |

@@ -74,13 +74,17 @@ describe('studio agent workspace API', () => {
           response({ origin: 'none', code: '', has_draft: false })
         )
       }
-      if (url.includes('/skills/')) {
+      if (url.endsWith('/skill-version-preview')) {
         return Promise.resolve(
           response({
-            key: 'target/2/review',
-            ref: 'HEAD',
-            commit: 'c',
-            available: true,
+            skill: {
+              key: 'target/2/review',
+              ref: 'HEAD',
+              commit: 'c',
+              available: true,
+            },
+            effective_files: [{ path: 'SKILL.md', content: '# new' }],
+            synced_paths: ['references/shared.md'],
           })
         )
       }
@@ -134,6 +138,12 @@ describe('studio agent workspace API', () => {
         makeStudioActionRequest({ target_workspace_id: 'target/2' }, action)
       )
       expect(result.kind).toBe(action.kind)
+      if (result.kind === 'skill_version_save') {
+        expect(result.effective_files).toEqual([
+          { path: 'SKILL.md', content: '# new' },
+        ])
+        expect(result.synced_paths).toEqual(['references/shared.md'])
+      }
     }
 
     const prefix =
@@ -144,7 +154,7 @@ describe('studio agent workspace API', () => {
       `${prefix}/nodes/review%2Fnode/code`,
       `${prefix}/workflow/draft`,
       `${prefix}/workflow/active`,
-      `${prefix}/skills/target/2/review`,
+      `${prefix}/action-requests/sar-1/skill-version-preview`,
       `${prefix}/skills-shared`,
     ])
   })

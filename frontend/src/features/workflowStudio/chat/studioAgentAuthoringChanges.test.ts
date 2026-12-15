@@ -179,6 +179,8 @@ describe('Studio target-authoring change model', () => {
             },
           ],
         },
+        effective_files: [{ path: 'SKILL.md', content: '# 新说明\n' }],
+        synced_paths: [],
       }
     )
 
@@ -235,6 +237,12 @@ describe('Studio target-authoring change model', () => {
             },
           ],
         },
+        effective_files: [
+          { path: 'README.md', content: '# 新 README\n' },
+          { path: 'assets/current.txt', content: '不变\n' },
+          { path: 'assets/new.txt', content: '新增\n' },
+        ],
+        synced_paths: [],
       }
     )
 
@@ -249,6 +257,92 @@ describe('Studio target-authoring change model', () => {
     expect(model.changes).not.toContainEqual(
       expect.objectContaining({ path: 'assets/obsolete.txt' })
     )
+  })
+
+  it('includes automatic shared sync writes in the Skill diff exactly once', () => {
+    const model = buildAuthoringChangeModel(
+      request({
+        kind: 'skill_version_save',
+        skill_key: 'target/review',
+        files: [{ path: 'SKILL.md', content: '# 新说明\n' }],
+        new_tag: 'v2',
+        message: '更新说明',
+        expected_head: 'c'.repeat(40),
+      }),
+      {
+        kind: 'skill_version_save',
+        skill: {
+          key: 'target/review',
+          ref: 'latest',
+          commit: 'c'.repeat(40),
+          available: true,
+          files: [
+            {
+              path: 'SKILL.md',
+              size: 8,
+              content: '# 旧说明\n',
+              truncated: false,
+            },
+            {
+              path: 'references/existing.md',
+              size: 8,
+              content: 'Skill 旧副本\n',
+              truncated: false,
+            },
+            {
+              path: 'references/same.md',
+              size: 4,
+              content: '已同步\n',
+              truncated: false,
+            },
+            {
+              path: 'references/keep.md',
+              size: 4,
+              content: '未列出且保留\n',
+              truncated: false,
+            },
+          ],
+        },
+        effective_files: [
+          { path: 'SKILL.md', content: '# 新说明\n' },
+          { path: 'references/existing.md', content: '共享源新内容\n' },
+          { path: 'scripts/new.py', content: 'SHARED = True\n' },
+          { path: 'references/same.md', content: '已同步\n' },
+        ],
+        synced_paths: [
+          'references/existing.md',
+          'scripts/new.py',
+          'references/same.md',
+        ],
+      }
+    )
+
+    const byPath = Object.fromEntries(
+      model.changes.map((change) => [change.path, change])
+    )
+    expect(Object.keys(byPath)).toEqual([
+      'SKILL.md',
+      'references/existing.md',
+      'references/same.md',
+      'scripts/new.py',
+    ])
+    expect(byPath['references/existing.md']).toMatchObject({
+      before: 'Skill 旧副本\n',
+      after: '共享源新内容\n',
+      status: 'modified',
+    })
+    expect(byPath['scripts/new.py'].status).toBe('added')
+    expect(byPath['references/same.md'].status).toBe('unchanged')
+    expect(byPath['references/keep.md']).toBeUndefined()
+    expect(model.context).toContain(
+      '除共享映射同步外，其他未列出的 Skill 文件保持不变。'
+    )
+    expect(
+      model.context.some(
+        (line) =>
+          line.includes('共享映射自动同步') && line.includes('保存时会重新读取')
+      )
+    ).toBe(true)
   })
 
   it('marks Skill diffs incomplete when the current display read is truncated', () => {
@@ -277,6 +371,8 @@ describe('Studio target-authoring change model', () => {
             },
           ],
         },
+        effective_files: [{ path: 'SKILL.md', content: '# same prefix\n' }],
+        synced_paths: [],
       }
     )
 

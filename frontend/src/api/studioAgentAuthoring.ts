@@ -11,7 +11,6 @@ type S = components['schemas']
 
 export type StudioTargetWorkflowDraft = S['StudioAgentWorkflowDraftResponse']
 export type StudioTargetNodeCode = S['StudioAgentTargetNodeCodeResponse']
-export type StudioTargetSkill = S['SkillDetailResponse']
 export type StudioTargetSharedMaterials =
   S['StudioAgentTargetSharedMaterialsResponse']
 export type StudioTargetAuthoringSnapshot =
@@ -21,7 +20,9 @@ export type StudioTargetAuthoringSnapshot =
       active: StudioTargetWorkflow
     }
   | { kind: 'node_code_draft_save'; code: StudioTargetNodeCode }
-  | { kind: 'skill_version_save'; skill: StudioTargetSkill }
+  | ({
+      kind: 'skill_version_save'
+    } & S['StudioAgentSkillVersionPreviewResponse'])
   | { kind: 'shared_materials_save'; shared: StudioTargetSharedMaterials }
 
 export async function fetchStudioTargetAuthoringSnapshot(
@@ -53,14 +54,11 @@ export async function fetchStudioTargetAuthoringSnapshot(
     return { kind: action.kind, code }
   }
   if (action.kind === 'skill_version_save') {
-    const skillKey = action.skill_key
-      .split('/')
-      .map(encodeURIComponent)
-      .join('/')
-    const skill = await api<StudioTargetSkill>(`${target}/skills/${skillKey}`, {
-      signal,
-    })
-    return { kind: action.kind, skill }
+    const preview = await api<S['StudioAgentSkillVersionPreviewResponse']>(
+      `${target}/action-requests/${encodeURIComponent(request.id)}/skill-version-preview`,
+      { signal }
+    )
+    return { kind: action.kind, ...preview }
   }
   if (action.kind === 'shared_materials_save') {
     const shared = await api<StudioTargetSharedMaterials>(

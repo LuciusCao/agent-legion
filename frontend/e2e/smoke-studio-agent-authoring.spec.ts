@@ -283,6 +283,18 @@ async function verifySavedResources(page: Page) {
         path: 'assets/new.txt',
         content: 'Agent 新增 assets 文本\n',
       }),
+      expect.objectContaining({
+        path: 'references/shared-existing.md',
+        content: '共享源覆盖内容\n',
+      }),
+      expect.objectContaining({
+        path: 'scripts/shared-new.py',
+        content: 'SYNCED = True\n',
+      }),
+      expect.objectContaining({
+        path: 'references/shared-same.md',
+        content: '已同步内容\n',
+      }),
     ])
   )
   const shared = await page.request.get(`${prefix(target)}/skills-shared`)
@@ -315,7 +327,7 @@ function writeEvidenceNotes() {
   mkdirSync(directory, { recursive: true })
   writeFileSync(
     `${directory}/NOTES.md`,
-    `# #1636 五类定向创作 UI\n\n状态：已验证（真实 backend/frontend/PostgreSQL、真实 scoped token、fake ACP 回执、真实 Git/共享文件写入）。\n\n- 00：五类建议与独立 409 建议在同一真实会话中逐项呈现，没有整组写入入口。\n- 01：390px Workflow 真实 diff、44px 操作区与 elementFromPoint 命中。\n- 02：长代码行在 390px 下换行、无页面横向溢出，查看/返回焦点恢复。\n- 03：editor 降为 viewer 后可查看但不能保存；04：撤权后读取与写入均失败关闭。\n- 05–09：Workflow、代码、Prompt、Skill、共享材料的统一确认；Skill latest 与共享删除风险可见。\n- 07b：Skill 完整基线中的 root README 与既有 assets 显示为修改，并呈现新旧文本。\n- 10：409 后旧建议禁用并展示最新权威内容；11：取消后无新增效果。\n- 05b：Workflow 在 Chromium 中真实 dblclick 后完成，confirm POST 恰好一次；所有确认框均执行 Tab/Shift+Tab 圈定。\n- 12：五类真实保存结果，包括 README/assets 修改与新增；草稿/本地版本与发布保持分离。\n- 13–14：独立 admin 目标在回合结束后确认，真实 workflow-draft 再次返回且画布节点从旧文本更新为新文本。\n\n桌面 1440×900、移动 390×844，deviceScaleFactor=2。本会话另有新对话往返与确认幂等回放检查。\n`,
+    `# #1636 五类定向创作 UI\n\n状态：已验证（真实 backend/frontend/PostgreSQL、真实 scoped token、fake ACP 回执、真实 Git/共享文件写入）。\n\n- 00：五类建议与独立 409 建议在同一真实会话中逐项呈现，没有整组写入入口。\n- 01：390px Workflow 真实 diff、44px 操作区与 elementFromPoint 命中。\n- 02：长代码行在 390px 下换行、无页面横向溢出，查看/返回焦点恢复。\n- 03：editor 降为 viewer 后可查看但不能保存；04：撤权后读取与写入均失败关闭。\n- 05–09：Workflow、代码、Prompt、Skill、共享材料的统一确认；Skill latest 与共享删除风险可见。\n- 07b：Skill 完整基线中的 root README、既有 assets 与共享映射覆盖显示为修改；自动新增和已同步路径进入同一真实 diff。\n- 10：409 后旧建议禁用并展示最新权威内容；11：取消后无新增效果。\n- 05b：Workflow 在 Chromium 中真实 dblclick 后完成，confirm POST 恰好一次；所有确认框均执行 Tab/Shift+Tab 圈定。\n- 12：五类真实保存结果，包括 README/assets 与共享自动同步写集；草稿/本地版本与发布保持分离。\n- 13–14：独立 admin 目标在回合结束后确认，真实 workflow-draft 再次返回且画布节点从旧文本更新为新文本。\n\n桌面 1440×900、移动 390×844，deviceScaleFactor=2。本会话另有新对话往返与确认幂等回放检查。\n`,
     { encoding: 'utf8', flag: 'wx' }
   )
   writeFileSync(
@@ -433,6 +445,29 @@ test('五类定向创作通过真实消息流、查看变更与统一确认', as
   await expect(skillView.dialog).toContainText('# Agent 更新 README')
   await expect(skillView.dialog).toContainText('当前 assets 文本')
   await expect(skillView.dialog).toContainText('Agent 更新 assets 文本')
+  const sharedOverwrite = skillView.dialog.getByRole('region', {
+    name: 'references/shared-existing.md变更',
+    exact: true,
+  })
+  await expect(sharedOverwrite).toContainText('修改')
+  await expect(sharedOverwrite).toContainText('Skill 旧共享副本')
+  await expect(sharedOverwrite).toContainText('共享源覆盖内容')
+  const sharedAdded = skillView.dialog.getByRole('region', {
+    name: 'scripts/shared-new.py变更',
+    exact: true,
+  })
+  await expect(sharedAdded).toContainText('新增')
+  await expect(sharedAdded).toContainText('SYNCED = True')
+  await expect(
+    skillView.dialog.getByRole('region', {
+      name: 'references/shared-same.md变更',
+      exact: true,
+    })
+  ).toContainText('内容不变')
+  await expect(skillView.dialog).toContainText('共享映射自动同步')
+  await expect(skillView.dialog).toContainText(
+    '保存时会重新读取并校验当时的共享源'
+  )
   await capture(page, '07b-skill-root-assets-diff', '[role="dialog"]')
   await closeChanges(page, skillView.trigger)
 

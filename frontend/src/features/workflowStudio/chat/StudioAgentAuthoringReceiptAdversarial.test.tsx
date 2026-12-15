@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { StudioAgentActionRequestCard } from './StudioAgentActionRequestCard'
 import { StudioWorkspaceAccessProvider } from './studioWorkspaceAccess'
@@ -14,12 +20,17 @@ import type { StudioActionRequest } from '../../../api/studioAgentWorkspace'
 const api = vi.hoisted(() => ({
   accessible: vi.fn(),
   request: vi.fn(),
+  snapshot: vi.fn(),
 }))
 
 vi.mock('../../../api/studioAgentWorkspace', async (importOriginal) => ({
   ...(await importOriginal()),
   fetchStudioAccessibleWorkspaces: api.accessible,
   fetchStudioActionRequest: api.request,
+}))
+
+vi.mock('../../../api/studioAgentAuthoring', () => ({
+  fetchStudioTargetAuthoringSnapshot: api.snapshot,
 }))
 
 const action = {
@@ -110,6 +121,102 @@ describe('authoring receipt adversarial review', () => {
       expect(screen.getByRole('button', { name: '保存本地版本' })).toBeEnabled()
     )
     expect(screen.getByRole('button', { name: '取消操作' })).toBeEnabled()
+  })
+
+  it('shows automatic shared sync in a real pending card after the turn', async () => {
+    const pending = makeStudioActionRequest(
+      { status: 'pending' },
+      {
+        kind: 'skill_version_save',
+        skill_key: 'target/review',
+        files: [{ path: 'SKILL.md', content: '# 新说明\n' }],
+        new_tag: 'v2',
+        message: '更新说明',
+        expected_head: 'c'.repeat(40),
+      }
+    )
+    const parsed = actionRequestFromToolCall(
+      call(pending, 'completed', 'request_skill_version_save')
+    )
+    if (!parsed) throw new Error('Expected the strict pending receipt to parse')
+    api.request.mockResolvedValue({ request: parsed })
+    api.snapshot.mockResolvedValue({
+      kind: 'skill_version_save',
+      skill: {
+        key: 'target/review',
+        ref: 'latest',
+        commit: 'c'.repeat(40),
+        available: true,
+        files: [
+          {
+            path: 'SKILL.md',
+            size: 8,
+            content: '# 旧说明\n',
+            truncated: false,
+          },
+          {
+            path: 'references/existing.md',
+            size: 8,
+            content: 'Skill 旧副本\n',
+            truncated: false,
+          },
+          {
+            path: 'references/same.md',
+            size: 4,
+            content: '已同步\n',
+            truncated: false,
+          },
+        ],
+      },
+      effective_files: [
+        { path: 'SKILL.md', content: '# 新说明\n' },
+        { path: 'references/existing.md', content: '共享源新内容\n' },
+        { path: 'scripts/new.py', content: 'SHARED = True\n' },
+        { path: 'references/same.md', content: '已同步\n' },
+      ],
+      synced_paths: [
+        'references/existing.md',
+        'scripts/new.py',
+        'references/same.md',
+      ],
+    })
+
+    render(
+      <TestQueryProvider>
+        <StudioWorkspaceAccessProvider workspaceId="home">
+          <StudioAgentActionRequestCard
+            initialRequest={parsed}
+            homeWorkspaceId="home"
+            sessionId="session-ended"
+          />
+        </StudioWorkspaceAccessProvider>
+      </TestQueryProvider>
+    )
+    const trigger = await screen.findByRole('button', { name: '查看变更' })
+    await waitFor(() => expect(trigger).toBeEnabled())
+    fireEvent.click(trigger)
+
+    const dialog = await screen.findByRole('dialog')
+    const overwritten = await within(dialog).findByLabelText(
+      'references/existing.md变更'
+    )
+    expect(overwritten).toHaveTextContent('修改')
+    expect(overwritten).toHaveTextContent('Skill 旧副本')
+    expect(overwritten).toHaveTextContent('共享源新内容')
+    expect(
+      within(dialog).getAllByLabelText('references/existing.md变更')
+    ).toHaveLength(1)
+    const added = within(dialog).getByLabelText('scripts/new.py变更')
+    expect(added).toHaveTextContent('新增')
+    expect(added).toHaveTextContent('SHARED = True')
+    expect(
+      within(dialog).getByLabelText('references/same.md变更')
+    ).toHaveTextContent('内容不变')
+    expect(within(dialog).getByLabelText('SKILL.md变更')).toHaveTextContent(
+      '修改'
+    )
+    expect(dialog).toHaveTextContent('共享映射自动同步')
+    expect(dialog).toHaveTextContent('保存时会重新读取并校验当时的共享源')
   })
 
   it('does not show saved from an unconfirmed MCP receipt when the BFF read fails', async () => {

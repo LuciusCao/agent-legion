@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from server.app.auth import skill_access
@@ -25,6 +26,10 @@ class StudioAgentTargetContentReads:
 
     def get_active_workflow(self, target_workspace_id: str) -> dict[str, Any]:
         return self._target_workflow.get_active_workflow(target_workspace_id)
+
+    @property
+    def skill_base_dir(self) -> Path:
+        return self._skills.base_dir
 
     def get_skill(
         self,

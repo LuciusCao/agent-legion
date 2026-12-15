@@ -13,6 +13,7 @@ from scripts.e2e._studio_agent_authoring_admin_seed import (
     finish_admin_refresh,
     prepare_admin_refresh,
 )
+from scripts.e2e._studio_agent_authoring_sync_seed import seed_skill_shared_sync
 from scripts.e2e._studio_agent_seed import (
     FAKE_AGENT,
     HOME_ID,
@@ -21,7 +22,6 @@ from scripts.e2e._studio_agent_seed import (
     _tool_step,
 )
 from server.app.services.skill_shared_snapshot import shared_materials_snapshot
-from server.app.services.skill_shared_swap import write_shared_materials
 from server.app.skills.skill_roots import skills_root
 
 AUTHORING_AGENT = "acceptance-studio-authoring-agent"
@@ -149,6 +149,7 @@ def seed_studio_agent_authoring_environment(
     (skill_repo / "scripts" / "validate_output.py").write_text(
         "raise SystemExit(0)\n", encoding="utf-8"
     )
+    seed_skill_shared_sync(skill_repo)
     _git(skill_repo, "init")
     _git(skill_repo, "add", ".")
     _git(
@@ -163,13 +164,6 @@ def seed_studio_agent_authoring_environment(
     )
     _git(skill_repo, "tag", "v1")
     expected_head = _git(skill_repo, "rev-parse", "HEAD")
-    shared_files = [
-        ("map.json", json.dumps({"version": 1, "materials": []}, separators=(",", ":"))),
-        ("references/old.md", "这份共享参考将在建议中删除\n"),
-    ]
-    write_shared_materials(
-        skills_root() / AUTHORING_TARGET / "_shared", shared_files, skills_root()
-    )
     current_files, snapshot_hash, metadata = shared_materials_snapshot(AUTHORING_TARGET)
     current_map = next(item["content"] for item in current_files if item["path"] == "map.json")
     scoped = AcceptanceApi(base_url)
@@ -244,6 +238,11 @@ def seed_studio_agent_authoring_environment(
                 "files": [
                     {"path": "map.json", "content": current_map},
                     {"path": "references/new.md", "content": "Agent 新增共享参考\n"},
+                    *(
+                        {"path": item["path"], "content": item["content"]}
+                        for item in current_files
+                        if item["path"] not in {"map.json", "references/old.md"}
+                    ),
                 ],
                 "expected_snapshot_hash": snapshot_hash,
                 "expected_snapshot_generation": metadata.generation,

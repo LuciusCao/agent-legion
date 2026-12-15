@@ -378,12 +378,27 @@ export function buildAuthoringChangeModel(
   }
   if (action.kind === 'skill_version_save') {
     if (snapshot.kind !== action.kind) throw new Error('Invalid Skill preview')
+    const syncedPaths = snapshot.synced_paths ?? []
     return {
       current: snapshot.skill.commit === action.expected_head,
       currentLabel: '当前 Skill 内容',
       impact: `只创建本地版本「${action.new_tag}」；固定版本的节点不变，跟随最新版本的节点会在后续执行时使用新版本。不会重新锁定或发布。`,
-      changes: fileChanges(snapshot.skill.files ?? [], action.files, true),
-      context: [action.message, '本次未列出的 Skill 文件保持不变。'],
+      changes: fileChanges(
+        snapshot.skill.files ?? [],
+        snapshot.effective_files,
+        true
+      ),
+      context: [
+        action.message,
+        syncedPaths.length > 0
+          ? '除共享映射同步外，其他未列出的 Skill 文件保持不变。'
+          : '本次未列出的 Skill 文件保持不变。',
+        ...(syncedPaths.length > 0
+          ? [
+              `共享映射自动同步：${syncedPaths.join('、')}。保存时会重新读取并校验当时的共享源。`,
+            ]
+          : []),
+      ],
     }
   }
   if (snapshot.kind !== action.kind)

@@ -13,6 +13,7 @@ from server.app.services.studio_agent_cross_workspace_reads import (
 from server.app.services.studio_agent_target_draft_reads import (
     get_target_workflow_draft,
 )
+from server.app.studio_chat.skill_version_preview import preview_skill_version_content
 
 
 class StudioChatTargetAuthoringReads:
@@ -29,6 +30,9 @@ class StudioChatTargetAuthoringReads:
 
     def skill(self, skill_key: str) -> dict[str, Any]:
         return self._reads.get_skill(self._target, skill_key, for_edit=True)
+
+    def skill_version_preview(self, skill_key: str, files: list[tuple[str, str]]) -> dict[str, Any]:
+        return preview_skill_version_content(self._reads, self._target, skill_key, files)
 
     def shared_materials(self) -> dict[str, Any]:
         files, digest, metadata = shared_materials_snapshot(self._target)
