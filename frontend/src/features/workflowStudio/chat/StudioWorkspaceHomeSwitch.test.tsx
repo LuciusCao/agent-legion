@@ -103,6 +103,38 @@ describe('StudioWorkspaceDiscovery Home switching', () => {
     expect(api.switch).toHaveBeenCalledTimes(2)
   })
 
+  it('keeps the previous cards mounted while session-specific permissions reload', async () => {
+    const user = userEvent.setup()
+    let resolvePermissions!: (value: typeof STUDIO_WORKSPACES) => void
+    api.accessible
+      .mockImplementationOnce(() =>
+        Promise.resolve({ ...STUDIO_WORKSPACES, home_workspace_id: 'home' })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolvePermissions = resolve
+          })
+      )
+    render(<Harness />)
+    const target = (await screen.findByText('区域运营')).closest('article')!
+    await user.click(
+      within(target).getByRole('button', { name: '切到这里创作' })
+    )
+    await waitFor(() => expect(api.accessible).toHaveBeenCalledTimes(2))
+    expect(screen.getByText('区域运营')).toBeVisible()
+    expect(
+      within(target).getByRole('button', { name: '切到这里创作' })
+    ).toBeDisabled()
+
+    resolvePermissions({ ...STUDIO_WORKSPACES, home_workspace_id: 'target' })
+    await waitFor(() =>
+      expect(
+        screen.getByText('当前创作 Workspace').closest('article')
+      ).toHaveTextContent('区域运营')
+    )
+  })
+
   it('keeps other authorized targets available when the current Home is revoked', async () => {
     api.accessible.mockResolvedValue({
       ...STUDIO_WORKSPACES,

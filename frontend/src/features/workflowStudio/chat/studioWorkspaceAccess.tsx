@@ -45,6 +45,7 @@ export function StudioWorkspaceAccessProvider({
     queryFn: ({ signal }) =>
       fetchStudioAccessibleWorkspaces(workspaceId, signal, session?.id),
     enabled,
+    placeholderData: (previous) => previous,
     refetchOnWindowFocus: false,
     retry: false,
   })
