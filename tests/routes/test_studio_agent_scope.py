@@ -185,6 +185,15 @@ _EFFECTING_WRITE_ROUTES: list[tuple[str, str, dict | None]] = [
     ("POST", f"{_CHAT}/sessions/{{session_id}}/archive", None),
     ("POST", f"{_CHAT}/sessions/{{session_id}}/unarchive", None),
     ("POST", f"{_CHAT}/sessions/{{session_id}}/resume", None),
+    (
+        "POST",
+        f"{_CHAT}/sessions/{{session_id}}/home",
+        {
+            "target_workspace_id": "other-workspace",
+            "expected_generation": 1,
+            "intent_id": "scope-home-switch",
+        },
+    ),
     ("POST", f"{_CHAT}/sessions/{{session_id}}/messages", {"text": "hi"}),
     ("POST", f"{_CHAT}/sessions/{{session_id}}/cancel", None),
     ("POST", f"{_CHAT}/sessions/{{session_id}}/permissions/allow-all", {"enabled": True}),

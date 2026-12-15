@@ -20,8 +20,8 @@ alter table studio_chat_sessions
 create table if not exists studio_chat_home_switches (
   session_id text not null references studio_chat_sessions(id) on delete cascade,
   intent_id text not null check(char_length(intent_id) > 0),
-  from_workspace_id text not null references workspaces(id) on delete cascade,
-  target_workspace_id text not null references workspaces(id) on delete cascade,
+  from_workspace_id text not null,
+  target_workspace_id text not null,
   expected_generation bigint not null check(expected_generation > 0),
   generation bigint not null check(generation > 0),
   status text not null check(status in ('switching', 'applied', 'failed')),

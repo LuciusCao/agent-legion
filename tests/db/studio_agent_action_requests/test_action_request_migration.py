@@ -241,7 +241,7 @@ def test_action_request_migration_replays_after_later_rewind(job_db) -> None:
         ).fetchone()
     assert table is not None
     assert migration["name"] == "studio_agent_action_requests"
-    assert latest["name"] == "studio_agent_node_code_acceptance_cascade"
+    assert latest["name"] == MIGRATIONS[-1].name
 
 
 @pytest.mark.fresh_schema

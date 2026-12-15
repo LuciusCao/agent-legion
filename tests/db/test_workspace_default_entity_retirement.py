@@ -52,7 +52,7 @@ def _restore_v62_workspace_shape(conn) -> None:
 
 
 def test_fresh_terminal_shape_drops_default_entity() -> None:
-    assert SCHEMA_VERSION == 116
+    assert SCHEMA_VERSION == 117
     assert any(migration.name == "workspace_default_entity_retirement" for migration in MIGRATIONS)
     with read_connection(TEST_DATABASE_URL) as conn:
         assert not _has_legacy_column(conn)

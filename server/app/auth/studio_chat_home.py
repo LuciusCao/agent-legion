@@ -19,7 +19,7 @@ def require_studio_chat_home_editor(request: Request, user: CurrentUser) -> dict
         session is None
         or session["workspace_id"] != workspace_id
         or session["deleted_at"] is not None
-        or session["archived_at"] is not None
+        or (session["archived_at"] is not None and not request.url.path.endswith("/resume"))
         or (user.get("role") != "admin" and str(session["user_id"]) != str(user["id"]))
     ):
         raise HTTPException(status_code=404, detail="Chat session not found")
