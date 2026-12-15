@@ -287,6 +287,21 @@ def test_velites_command_and_prompt_carry_metadata_only() -> None:
     assert f"path: {MATERIAL_PATH_PLACEHOLDER}" in prompt
     assert "upstream.json" in prompt
     assert PAYLOAD.decode() not in prompt
+    assert "Read this file with the read or bash tool; no other cache entry is readable." in prompt
+
+    visual_manifest = {**manifest, "tools": ["read", "read_media"]}
+    visual_prompt = build_platform_envelope(
+        visual_manifest, job_dir=Path("{job_dir}"), skill_dir=Path("{skill_dir}")
+    )
+    assert (
+        "For PNG/JPEG visual inspection, you must use read_media with the exact declared "
+        "material path above." in visual_prompt
+    )
+    assert (
+        "For other content, use read or bash when enabled; no other cache entry is readable."
+        in visual_prompt
+    )
+    assert "Read this file with the read or bash tool" not in visual_prompt
 
     del manifest[MATERIAL_MANIFEST_KEY]
     legacy = build_platform_envelope(

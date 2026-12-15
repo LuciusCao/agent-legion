@@ -279,6 +279,7 @@ def test_fixed_contact_sheet_reaches_second_provider_request_as_real_image(
 
         events = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
         tool_end = next(event for event in events if event["type"] == "tool_execution_end")
+        assert tool_end["isError"] is False
         image_block = tool_end["result"]["content"][1]
         assert image_block == {
             "type": "image",

@@ -41,7 +41,7 @@ def material_prompt_lines(manifest: dict[str, Any]) -> list[str]:
     material = manifest.get(MATERIAL_MANIFEST_KEY)
     if material is None:
         return []
-    return [
+    lines = [
         "",
         "Declared material input (read-only local file; bytes are not inlined):",
         f"- material_id: {material['material_id']}",
@@ -50,8 +50,18 @@ def material_prompt_lines(manifest: dict[str, Any]) -> list[str]:
         f"- size_bytes: {material['size_bytes']}",
         f"- sha256: {material['sha256']}",
         f"- path: {MATERIAL_PATH_PLACEHOLDER}",
-        "Read this file with the read or bash tool; no other cache entry is readable.",
     ]
+    if "read_media" in manifest.get("tools", []):
+        lines.extend(
+            [
+                "For PNG/JPEG visual inspection, you must use read_media with the exact declared "
+                "material path above.",
+                "For other content, use read or bash when enabled; no other cache entry is readable.",
+            ]
+        )
+    else:
+        lines.append("Read this file with the read or bash tool; no other cache entry is readable.")
+    return lines
 
 
 def validate_material_declarations(
