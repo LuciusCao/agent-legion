@@ -80,8 +80,19 @@ def _sse(chunks: list[dict[str, Any]]) -> bytes:
     return ("\n".join(lines) + "\n").encode()
 
 
+def _image_blocks(value: Any) -> list[dict[str, Any]]:
+    if isinstance(value, list):
+        return [block for item in value for block in _image_blocks(item)]
+    if isinstance(value, dict):
+        blocks = [value] if value.get("type") == "image" else []
+        for child in value.values():
+            blocks.extend(_image_blocks(child))
+        return blocks
+    return []
+
+
 class _ImageGateway:
-    def __init__(self) -> None:
+    def __init__(self, read_path: str = "contact_sheet.png") -> None:
         self.bodies: list[dict[str, Any]] = []
         gateway = self
 
@@ -103,7 +114,7 @@ class _ImageGateway:
                                                     "function": {
                                                         "name": "read_media",
                                                         "arguments": json.dumps(
-                                                            {"path": "contact_sheet.png"}
+                                                            {"path": read_path}
                                                         ),
                                                     },
                                                 }
@@ -162,20 +173,44 @@ class _ImageGateway:
         self._server.server_close()
 
 
+@pytest.mark.parametrize("external_material", [False, True], ids=["cwd", "exact-file-material"])
 def test_fixed_contact_sheet_reaches_second_provider_request_as_real_image(
     tmp_path: Path,
+    external_material: bool,
 ) -> None:
     binary = _velites_binary()
-    gateway = _ImageGateway()
+    image = _contact_sheet_png()
+    job = tmp_path
+    read_path = "contact_sheet.png"
+    material_args: list[str] = []
+    if external_material:
+        job = tmp_path / "job"
+        job.mkdir()
+        cache = tmp_path / "materials_cache" / "ab"
+        cache.mkdir(parents=True)
+        material = cache / "contact_sheet.png"
+        material.write_bytes(image)
+        read_path = str(material)
+        material_args = [
+            "--material",
+            str(material),
+            "--material-id",
+            "mat-1603",
+            "--material-sha256",
+            hashlib.sha256(image).hexdigest(),
+            "--material-size-bytes",
+            str(len(image)),
+        ]
+    else:
+        (job / "contact_sheet.png").write_bytes(image)
+    gateway = _ImageGateway(read_path)
     try:
-        image = _contact_sheet_png()
-        (tmp_path / "contact_sheet.png").write_bytes(image)
         instruction = (
             "Speaker segments: SPEAKER_00 00:00-00:12; SPEAKER_01 00:12-00:25. "
             "Inspect contact_sheet.png. Return speaker→character_id mapping, evidence "
             "frame references and uncertainty; do not hard-guess when evidence is insufficient."
         )
-        (tmp_path / "instruction.md").write_text(instruction, encoding="utf-8")
+        (job / "instruction.md").write_text(instruction, encoding="utf-8")
         models = tmp_path / "models.json"
         models.write_text(
             json.dumps(
@@ -206,12 +241,15 @@ def test_fixed_contact_sheet_reaches_second_provider_request_as_real_image(
             "read,read_media",
             "--session-dir",
             str(session),
-            "--no-sandbox",
-            "@instruction.md",
         ]
+        if external_material:
+            argv.extend(material_args)
+        else:
+            argv.append("--no-sandbox")
+        argv.append("@instruction.md")
         proc = subprocess.run(
             argv,
-            cwd=tmp_path,
+            cwd=job,
             env={**os.environ, "VELITES_MODELS_PATH": str(models)},
             capture_output=True,
             text=True,
@@ -241,6 +279,7 @@ def test_fixed_contact_sheet_reaches_second_provider_request_as_real_image(
 
         events = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
         tool_end = next(event for event in events if event["type"] == "tool_execution_end")
+        assert tool_end["isError"] is False
         image_block = tool_end["result"]["content"][1]
         assert image_block == {
             "type": "image",
@@ -260,7 +299,8 @@ def test_fixed_contact_sheet_reaches_second_provider_request_as_real_image(
         assert answer["mapping"][0]["evidence"] == ["contact_sheet.png#panel-1"]
         assert "insufficient" in answer["uncertainty"]
 
-        public_payloads = proc.stdout + (session / "session.jsonl").read_text(encoding="utf-8")
+        session_payload = (session / "session.jsonl").read_text(encoding="utf-8")
+        public_payloads = proc.stdout + session_payload
         assert "data:image" not in public_payloads
         assert "base64" not in public_payloads
         assert base64.b64encode(image).decode("ascii") not in public_payloads
@@ -272,5 +312,29 @@ def test_fixed_contact_sheet_reaches_second_provider_request_as_real_image(
         assert '"type":"image"' in archived.replace(" ", "")
         assert "base64" not in archived
         assert "data:image" not in archived
+
+        if external_material:
+            archived_events = [json.loads(line) for line in archived.splitlines() if line.strip()]
+            session_messages = [json.loads(line) for line in session_payload.splitlines()]
+            for payload in (events, session_messages, archived_events):
+                assert _image_blocks(payload) == [image_block]
+            result_payloads = [
+                [event["result"] for event in events if event["type"] == "tool_execution_end"],
+                [
+                    message["content"]
+                    for message in session_messages
+                    if message["role"] == "toolResult"
+                ],
+                [
+                    event["result"]
+                    for event in archived_events
+                    if event["type"] == "tool_execution_end"
+                ],
+            ]
+            assert all(len(results) == 1 for results in result_payloads)
+            for results in result_payloads:
+                serialized = json.dumps(results)
+                assert str(material) not in serialized
+                assert str(cache) not in serialized
     finally:
         gateway.close()

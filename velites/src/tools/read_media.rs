@@ -243,7 +243,13 @@ fn safe_relative_path(
     } else {
         read_roots
             .iter()
-            .find_map(|root| resolved.strip_prefix(root).ok())
+            .find_map(|root| {
+                if resolved == root.as_path() && root.is_file() {
+                    root.file_name().map(Path::new)
+                } else {
+                    resolved.strip_prefix(root).ok()
+                }
+            })
             .ok_or_else(|| ToolError::SandboxEscape(resolved.display().to_string()))?
     };
     if relative.as_os_str().is_empty()
@@ -256,6 +262,15 @@ fn safe_relative_path(
         ));
     }
     let display = relative.to_string_lossy().replace('\\', "/");
+    if display.is_empty()
+        || !Path::new(&display)
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+    {
+        return Err(ToolError::InvalidMedia(
+            "read_media could not derive a safe relative path for external metadata".into(),
+        ));
+    }
     if display.len() > MAX_PATH_BYTES {
         return Err(ToolError::InvalidMedia(
             "read_media relative path exceeds the external metadata limit".into(),
