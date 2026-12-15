@@ -360,6 +360,87 @@ describe('target-authoring action cards', () => {
     }
   )
 
+  it('clears a retained sync note on refetch failure and restores it on success', async () => {
+    const user = userEvent.setup()
+    const baseAction = CASES[3].action
+    if (baseAction.kind !== 'skill_version_save')
+      throw new Error('Expected the Skill case')
+    const action = {
+      ...baseAction,
+      files: [
+        { path: 'SKILL.md', content: '# 新说明\n' },
+        { path: 'README.md', content: '# 新 README\n' },
+        { path: 'assets/notes.txt', content: '新 assets\n' },
+        { path: 'assets/new.txt', content: '新增 assets\n' },
+      ],
+    } satisfies SkillAction
+    const snapshot = skillSnapshot(action, [
+      'references/existing.md',
+      'scripts/new.py',
+      'references/same.md',
+    ])
+    api.snapshot
+      .mockResolvedValueOnce(snapshot)
+      .mockRejectedValueOnce(
+        Object.assign(new Error('shared source read failed'), { status: 422 })
+      )
+      .mockResolvedValue(snapshot)
+    renderCard(action)
+    const card = await screen.findByRole('article', {
+      name: '保存 Skill 本地版本',
+    })
+    const reviewButton = within(card).getByRole('button', { name: '查看变更' })
+
+    async function openReview() {
+      await waitFor(() => expect(reviewButton).toBeEnabled())
+      await user.click(reviewButton)
+      return screen.findByRole('dialog')
+    }
+
+    async function closeReview(review: HTMLElement) {
+      await user.click(within(review).getByRole('button', { name: '返回建议' }))
+      await waitFor(() => expect(review).not.toBeInTheDocument())
+      await waitFor(() => expect(reviewButton).toHaveFocus())
+    }
+
+    async function openConfirmation() {
+      const saveButton = within(card).getByRole('button', {
+        name: '保存本地版本',
+      })
+      await waitFor(() => expect(saveButton).toBeEnabled())
+      await user.click(saveButton)
+      return screen.findByRole('dialog')
+    }
+
+    let review = await openReview()
+    await within(review).findByLabelText('SKILL.md变更')
+    expect(review).toHaveTextContent('共享映射自动同步 3 个路径')
+    await user.click(within(review).getByRole('button', { name: '重新读取' }))
+    expect(await within(review).findByRole('alert')).toHaveTextContent(
+      'shared source read failed'
+    )
+    expect(within(review).getByLabelText('SKILL.md变更')).toBeInTheDocument()
+    await closeReview(review)
+
+    let confirmation = await openConfirmation()
+    expect(confirmation).not.toHaveTextContent('共享映射自动同步')
+    expect(confirmation).not.toHaveTextContent('权威共享源')
+    await user.click(within(confirmation).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(confirmation).not.toBeInTheDocument())
+
+    review = await openReview()
+    const reload = within(review).getByRole('button', { name: '重新读取' })
+    await waitFor(() => expect(reload).toBeEnabled())
+    await user.click(reload)
+    await waitFor(() =>
+      expect(review).toHaveTextContent('共享映射自动同步 3 个路径')
+    )
+    await closeReview(review)
+    confirmation = await openConfirmation()
+    expect(confirmation).toHaveTextContent('共享映射自动同步 3 个路径')
+    expect(confirmation).toHaveTextContent('保存时会重新读取并校验权威共享源')
+  })
+
   it('shows the latest content after 409 and refuses to reuse the old suggestion', async () => {
     const user = userEvent.setup()
     api.confirm.mockRejectedValue(

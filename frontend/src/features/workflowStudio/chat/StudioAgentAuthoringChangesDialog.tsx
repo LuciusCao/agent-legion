@@ -147,10 +147,12 @@ export function StudioAgentAuthoringChangesDialog({
     if (model) onCurrentnessChange?.(model.current)
     else if (modelResult.invalid) onCurrentnessChange?.(false)
   }, [model, modelResult.invalid, onCurrentnessChange])
-  const confirmationNote = model?.confirmationNote ?? null
+  const confirmationNote = query.isError
+    ? null
+    : (model?.confirmationNote ?? null)
   useEffect(() => {
     onConfirmationNoteChange?.(confirmationNote)
-  }, [confirmationNote, onConfirmationNoteChange])
+  }, [confirmationNote, query.isError, onConfirmationNoteChange])
   const targetName = actionWorkspaceName(access, request.target_workspace_id)
 
   return (
