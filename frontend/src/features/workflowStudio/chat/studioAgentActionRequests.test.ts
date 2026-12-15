@@ -194,6 +194,53 @@ describe('studio agent action request model', () => {
     }
   )
 
+  it('uses Unicode code points for authoring field max lengths', () => {
+    const base = {
+      kind: 'skill_version_save',
+      skill_key: 'target/review',
+      files: [{ path: 'SKILL.md', content: '# Review\n' }],
+      new_tag: 'v2',
+      message: 'message',
+      expected_head: 'c'.repeat(40),
+    } satisfies StudioActionRequest['action']
+    const variants: Array<
+      [string, number, (value: string) => StudioActionRequest['action']]
+    > = [
+      [
+        'path',
+        512,
+        (value) => ({
+          ...base,
+          files: [{ path: value, content: 'content' }],
+        }),
+      ],
+      [
+        'content',
+        128 * 1024,
+        (value) => ({
+          ...base,
+          files: [{ path: 'SKILL.md', content: value }],
+        }),
+      ],
+      ['new_tag', 128, (value) => ({ ...base, new_tag: value })],
+      ['message', 4096, (value) => ({ ...base, message: value })],
+    ]
+
+    for (const [field, limit, withValue] of variants) {
+      for (const [count, valid] of [
+        [limit, true],
+        [limit + 1, false],
+      ] as const) {
+        const request = makeStudioActionRequest(
+          {},
+          withValue('\u{1F600}'.repeat(count))
+        )
+        const parsed = actionRequestFromToolCall(call({ request }))
+        expect(parsed !== null, `${field} at ${count} code points`).toBe(valid)
+      }
+    }
+  })
+
   it.each([
     {
       kind: 'workflow_draft_save',

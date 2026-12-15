@@ -112,6 +112,10 @@ function validRecord(record: Record<string, unknown>): boolean {
   )
 }
 
+function codePointLength(value: string): number {
+  return Array.from(value).length
+}
+
 function validFiles(action: Record<string, unknown>): boolean {
   if (!Array.isArray(action.files)) return true
   return action.files.every((file) => {
@@ -121,9 +125,9 @@ function validFiles(action: Record<string, unknown>): boolean {
     return (
       strictFields(item, new Set(['path', 'content'])) &&
       typeof item.path === 'string' &&
-      item.path.length <= 512 &&
+      codePointLength(item.path) <= 512 &&
       typeof item.content === 'string' &&
-      item.content.length <= 128 * 1024
+      codePointLength(item.content) <= 128 * 1024
     )
   })
 }
@@ -136,9 +140,9 @@ function validAuthoringPayload(action: Record<string, unknown>): boolean {
   if (kind === 'skill_version_save') {
     return (
       typeof action.new_tag === 'string' &&
-      action.new_tag.length <= 128 &&
+      codePointLength(action.new_tag) <= 128 &&
       typeof action.message === 'string' &&
-      action.message.length <= 4096
+      codePointLength(action.message) <= 4096
     )
   }
   return true

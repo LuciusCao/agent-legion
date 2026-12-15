@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { StudioAgentActionRequestCard } from './StudioAgentActionRequestCard'
 import { StudioWorkspaceAccessProvider } from './studioWorkspaceAccess'
@@ -28,10 +28,14 @@ const action = {
   expected_base_generation: 0,
 } as const
 
-function call(request: unknown, status = 'completed'): ToolCallView {
+function call(
+  request: unknown,
+  status = 'completed',
+  title = 'request_workflow_draft_save'
+): ToolCallView {
   return {
     toolCallId: 'call-authoring',
-    title: 'request_workflow_draft_save',
+    title,
     status,
     rawInput: null,
     outputText: JSON.stringify({ request }),
@@ -65,6 +69,47 @@ describe('authoring receipt adversarial review', () => {
   it('rejects a failed tool call carrying a syntactically valid receipt', () => {
     const request = makeStudioActionRequest({}, action)
     expect(actionRequestFromToolCall(call(request, 'failed'))).toBeNull()
+  })
+
+  it('renders an actionable pending card for 70,000 non-BMP characters', async () => {
+    const unicodeAction = {
+      kind: 'skill_version_save',
+      skill_key: 'target/review',
+      files: [{ path: 'SKILL.md', content: '\u{1F600}'.repeat(70_000) }],
+      new_tag: 'v2',
+      message: 'message',
+      expected_head: 'c'.repeat(40),
+    } satisfies StudioActionRequest['action']
+    const pending = makeStudioActionRequest(
+      { status: 'pending' },
+      unicodeAction
+    )
+    const parsed = actionRequestFromToolCall(
+      call(pending, 'completed', 'request_skill_version_save')
+    )
+    if (!parsed) throw new Error('Expected the strict pending receipt to parse')
+    api.request.mockResolvedValue({ request: parsed })
+
+    render(
+      <TestQueryProvider>
+        <StudioWorkspaceAccessProvider workspaceId="home">
+          <StudioAgentActionRequestCard
+            initialRequest={parsed}
+            homeWorkspaceId="home"
+            sessionId="session-unicode"
+          />
+        </StudioWorkspaceAccessProvider>
+      </TestQueryProvider>
+    )
+
+    const card = await screen.findByRole('article', {
+      name: '保存 Skill 本地版本',
+    })
+    expect(card).toHaveAttribute('data-request-status', 'pending')
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '保存本地版本' })).toBeEnabled()
+    )
+    expect(screen.getByRole('button', { name: '取消操作' })).toBeEnabled()
   })
 
   it('does not show saved from an unconfirmed MCP receipt when the BFF read fails', async () => {
