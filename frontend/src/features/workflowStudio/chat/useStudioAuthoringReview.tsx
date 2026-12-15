@@ -17,10 +17,22 @@ export function useStudioAuthoringReview({
   const suggestionIdentity = `${request.id}:${request.payload_hash}`
   const [openIdentity, setOpenIdentity] = useState<string | null>(null)
   const [outdatedIdentity, setOutdatedIdentity] = useState<string | null>(null)
+  const [confirmationNote, setConfirmationNote] = useState<{
+    identity: string
+    text: string
+  } | null>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const onCurrentnessChange = useCallback(
     (current: boolean) => {
       setOutdatedIdentity(current ? null : suggestionIdentity)
+    },
+    [suggestionIdentity]
+  )
+  const onConfirmationNoteChange = useCallback(
+    (text: string | null) => {
+      setConfirmationNote(
+        text === null ? null : { identity: suggestionIdentity, text }
+      )
     },
     [suggestionIdentity]
   )
@@ -29,6 +41,10 @@ export function useStudioAuthoringReview({
     isAuthoring: authoringRequest !== null,
     open: authoringRequest !== null && openIdentity === suggestionIdentity,
     outdated: outdatedIdentity === suggestionIdentity,
+    confirmationNote:
+      confirmationNote?.identity === suggestionIdentity
+        ? confirmationNote.text
+        : null,
     button: ({
       busy,
       disabled,
@@ -61,6 +77,7 @@ export function useStudioAuthoringReview({
         onClose={() => setOpenIdentity(null)}
         onRestoreFocus={() => triggerRef.current?.focus()}
         onCurrentnessChange={onCurrentnessChange}
+        onConfirmationNoteChange={onConfirmationNoteChange}
       />
     ) : null,
   }

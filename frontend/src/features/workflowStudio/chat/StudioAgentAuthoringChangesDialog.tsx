@@ -98,6 +98,7 @@ export function StudioAgentAuthoringChangesDialog({
   onClose,
   onRestoreFocus,
   onCurrentnessChange,
+  onConfirmationNoteChange,
 }: {
   request: StudioAuthoringRequest
   homeWorkspaceId: string
@@ -106,6 +107,7 @@ export function StudioAgentAuthoringChangesDialog({
   onClose: () => void
   onRestoreFocus: () => void
   onCurrentnessChange?: (current: boolean) => void
+  onConfirmationNoteChange?: (note: string | null) => void
 }) {
   const access = useStudioWorkspaceAccess()
   const queryKey = [
@@ -145,6 +147,10 @@ export function StudioAgentAuthoringChangesDialog({
     if (model) onCurrentnessChange?.(model.current)
     else if (modelResult.invalid) onCurrentnessChange?.(false)
   }, [model, modelResult.invalid, onCurrentnessChange])
+  const confirmationNote = model?.confirmationNote ?? null
+  useEffect(() => {
+    onConfirmationNoteChange?.(confirmationNote)
+  }, [confirmationNote, onConfirmationNoteChange])
   const targetName = actionWorkspaceName(access, request.target_workspace_id)
 
   return (

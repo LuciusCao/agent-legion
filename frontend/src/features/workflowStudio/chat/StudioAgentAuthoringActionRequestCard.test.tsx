@@ -167,6 +167,34 @@ function workflowSnapshot(generation = 7, latest = WORKFLOW) {
   }
 }
 
+type SkillAction = Extract<
+  StudioAuthoringAction,
+  { kind: 'skill_version_save' }
+>
+
+function skillSnapshot(action: SkillAction, syncedPaths: string[]) {
+  return {
+    kind: 'skill_version_save',
+    skill: {
+      key: action.skill_key,
+      ref: 'latest',
+      commit: action.expected_head,
+      available: true,
+      files: action.files.map((file) => ({
+        path: file.path,
+        size: file.content.length,
+        content: `旧 ${file.path}\n`,
+        truncated: false,
+      })),
+    },
+    effective_files: [
+      ...action.files,
+      ...syncedPaths.map((path) => ({ path, content: `共享 ${path}\n` })),
+    ],
+    synced_paths: syncedPaths,
+  }
+}
+
 describe('target-authoring action cards', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -262,6 +290,75 @@ describe('target-authoring action cards', () => {
     await user.click(within(dialog).getByRole('button', { name: '返回建议' }))
     await waitFor(() => expect(trigger).toHaveFocus())
   })
+
+  it.each([
+    { label: 'without', paths: [] as string[] },
+    {
+      label: 'with',
+      paths: ['references/existing.md', 'scripts/new.py', 'references/same.md'],
+    },
+  ])(
+    'keeps the real pending card and confirmation accurate $label shared sync',
+    async ({ paths }) => {
+      const user = userEvent.setup()
+      const baseAction = CASES[3].action
+      if (baseAction.kind !== 'skill_version_save')
+        throw new Error('Expected the Skill case')
+      const action = {
+        ...baseAction,
+        files: [
+          { path: 'SKILL.md', content: '# 新说明\n' },
+          { path: 'README.md', content: '# 新 README\n' },
+          { path: 'assets/notes.txt', content: '新 assets\n' },
+          { path: 'assets/new.txt', content: '新增 assets\n' },
+        ],
+      } satisfies SkillAction
+      api.snapshot.mockResolvedValue(skillSnapshot(action, paths))
+      renderCard(action)
+      const card = await screen.findByRole('article', {
+        name: '保存 Skill 本地版本',
+      })
+      expect(card).toHaveTextContent('Agent 显式建议')
+      expect(card).toHaveTextContent('4 个文件')
+      expect(card).not.toHaveTextContent('其余文件保留')
+
+      const reviewButton = within(card).getByRole('button', {
+        name: '查看变更',
+      })
+      await waitFor(() => expect(reviewButton).toBeEnabled())
+      await user.click(reviewButton)
+      const review = await screen.findByRole('dialog')
+      await within(review).findByLabelText('SKILL.md变更')
+      if (paths.length > 0) {
+        expect(review).toHaveTextContent('共享映射自动同步 3 个路径')
+      } else {
+        expect(review).not.toHaveTextContent('共享映射自动同步')
+      }
+      await user.click(within(review).getByRole('button', { name: '返回建议' }))
+      await waitFor(() => expect(review).not.toBeInTheDocument())
+      await waitFor(() => expect(reviewButton).toHaveFocus())
+
+      const saveButton = within(card).getByRole('button', {
+        name: '保存本地版本',
+      })
+      await waitFor(() => expect(saveButton).toBeEnabled())
+      await user.click(saveButton)
+      const confirmation = await screen.findByRole('dialog')
+      if (paths.length > 0) {
+        await waitFor(() =>
+          expect(confirmation).toHaveTextContent('共享映射自动同步 3 个路径')
+        )
+        expect(confirmation).toHaveTextContent(
+          '保存时会重新读取并校验权威共享源'
+        )
+      } else {
+        expect(confirmation).not.toHaveTextContent('共享映射自动同步')
+        expect(confirmation).not.toHaveTextContent('权威共享源')
+      }
+      expect(confirmation).not.toHaveTextContent('本次修改')
+      expect(confirmation).not.toHaveTextContent('其余文件保留')
+    }
+  )
 
   it('shows the latest content after 409 and refuses to reuse the old suggestion', async () => {
     const user = userEvent.setup()

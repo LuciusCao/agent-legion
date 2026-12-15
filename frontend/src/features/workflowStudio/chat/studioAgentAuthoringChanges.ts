@@ -186,8 +186,8 @@ export function authoringActionDetails(action: StudioAuthoringAction): {
       { label: '本地版本', value: action.new_tag },
       { label: '版本说明', value: action.message, full: true },
       {
-        label: '本次修改',
-        value: `${action.files.length} 个文件；其余文件保留`,
+        label: 'Agent 显式建议',
+        value: `${action.files.length} 个文件`,
       },
     ]
   }
@@ -219,6 +219,7 @@ export type AuthoringChangeModel = {
   impact: string
   changes: AuthoringFileChange[]
   context: string[]
+  confirmationNote?: string
 }
 
 function textChange(
@@ -379,6 +380,10 @@ export function buildAuthoringChangeModel(
   if (action.kind === 'skill_version_save') {
     if (snapshot.kind !== action.kind) throw new Error('Invalid Skill preview')
     const syncedPaths = snapshot.synced_paths ?? []
+    const syncNotice =
+      syncedPaths.length > 0
+        ? `共享映射自动同步 ${syncedPaths.length} 个路径：${syncedPaths.join('、')}。保存时会重新读取并校验权威共享源。`
+        : null
     return {
       current: snapshot.skill.commit === action.expected_head,
       currentLabel: '当前 Skill 内容',
@@ -393,12 +398,9 @@ export function buildAuthoringChangeModel(
         syncedPaths.length > 0
           ? '除共享映射同步外，其他未列出的 Skill 文件保持不变。'
           : '本次未列出的 Skill 文件保持不变。',
-        ...(syncedPaths.length > 0
-          ? [
-              `共享映射自动同步：${syncedPaths.join('、')}。保存时会重新读取并校验当时的共享源。`,
-            ]
-          : []),
+        ...(syncNotice ? [syncNotice] : []),
       ],
+      confirmationNote: syncNotice ?? undefined,
     }
   }
   if (snapshot.kind !== action.kind)

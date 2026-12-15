@@ -258,6 +258,7 @@ export function StudioAgentActionRequestCard({
         onConfirm={confirm}
         onRestoreFocus={restoreTriggerFocus}
         stale={stale}
+        confirmationNote={authoringReview.confirmationNote}
       />
       {authoringReview.dialog}
     </article>

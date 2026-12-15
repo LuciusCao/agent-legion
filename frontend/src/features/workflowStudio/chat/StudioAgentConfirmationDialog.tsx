@@ -18,6 +18,7 @@ export function StudioAgentConfirmationDialog({
   onConfirm,
   onRestoreFocus,
   stale = false,
+  confirmationNote = null,
 }: {
   request: StudioActionRequest
   homeWorkspaceId: string
@@ -27,6 +28,7 @@ export function StudioAgentConfirmationDialog({
   onConfirm: () => void
   onRestoreFocus: () => void
   stale?: boolean
+  confirmationNote?: string | null
 }) {
   const access = useStudioWorkspaceAccess()
   const sourceId =
@@ -53,6 +55,11 @@ export function StudioAgentConfirmationDialog({
           access.nameFor(request.target_workspace_id)
         )}
       </DialogContentText>
+      {confirmationNote && (
+        <DialogContentText sx={{ mt: 1.5 }}>
+          {confirmationNote}
+        </DialogContentText>
+      )}
       <DialogContentText sx={{ mt: 1.5 }}>
         只有你能在当前登录会话中确认；Agent 不能代替你执行。
       </DialogContentText>

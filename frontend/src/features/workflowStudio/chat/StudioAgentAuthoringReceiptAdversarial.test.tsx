@@ -216,7 +216,7 @@ describe('authoring receipt adversarial review', () => {
       '修改'
     )
     expect(dialog).toHaveTextContent('共享映射自动同步')
-    expect(dialog).toHaveTextContent('保存时会重新读取并校验当时的共享源')
+    expect(dialog).toHaveTextContent('保存时会重新读取并校验权威共享源')
   })
 
   it('does not show saved from an unconfirmed MCP receipt when the BFF read fails', async () => {
