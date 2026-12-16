@@ -43,20 +43,16 @@ from server.app.db.schema import SCHEMA_VERSION, init_db
 from server.app.db.transaction import read_connection, write_transaction
 from tests.postgres_support import BASE_DATABASE_URL, TEST_DATABASE_URL, TEST_SCHEMA
 
-# Effects the newest migration (v116, acceptance entity cascade) must leave
-# behind so the undo step rewinds a current-shape database to v115.
+# Effects the newest migration (v118, internal startup attempts) must leave behind
+# so the undo step rewinds a current-shape database to v117.
 _NEWEST_MIGRATION_TABLES: tuple[str, ...] = ()
-_NEWEST_MIGRATION_COLUMNS: tuple[tuple[str, str, str], ...] = ()
-_NEWEST_MIGRATION_INDEXES: tuple[str, ...] = ()
-_NEWEST_MIGRATION_NAME = "studio_agent_node_code_acceptance_cascade"
-_NEWEST_MIGRATION_COLUMNS_RESTORE: tuple[tuple[str, str], ...] = ()
-_NEWEST_MIGRATION_UNDO_DDL: tuple[str, ...] = (
-    "alter table studio_agent_action_node_code_acceptances"
-    " drop constraint studio_agent_action_node_code_acceptances_entity_id_fkey",
-    "alter table studio_agent_action_node_code_acceptances add constraint"
-    " studio_agent_action_node_code_acceptances_entity_id_fkey"
-    " foreign key(entity_id) references versioned_entities(id)",
+_NEWEST_MIGRATION_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("studio_chat_sessions", "startup_attempt_id", "text"),
 )
+_NEWEST_MIGRATION_INDEXES: tuple[str, ...] = ()
+_NEWEST_MIGRATION_NAME = "studio_chat_startup_attempts"
+_NEWEST_MIGRATION_COLUMNS_RESTORE: tuple[tuple[str, str], ...] = ()
+_NEWEST_MIGRATION_UNDO_DDL: tuple[str, ...] = ()
 
 # (table, column, data_type) and (table, index, indexdef) triples.
 _CatalogColumns = set[tuple[str, str, str]]

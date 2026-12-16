@@ -6,6 +6,7 @@ from server.app.services.job_errors import (
     ConflictError,
     CustomNodesDisabledError,
     DraftWorkflowKeyMismatchError,
+    ForbiddenError,
     InvalidOperationError,
     JobServiceError,
     NotFoundError,
@@ -26,6 +27,8 @@ from server.app.services.skill_editing import SkillEditValidationError
 def raise_job_http_error(error: JobServiceError) -> Never:
     if isinstance(error, NotFoundError):
         raise HTTPException(status_code=404, detail=str(error)) from error
+    if isinstance(error, ForbiddenError):
+        raise HTTPException(status_code=403, detail=str(error)) from error
     if isinstance(error, CustomNodesDisabledError):
         raise HTTPException(status_code=403, detail=str(error)) from error
     if isinstance(error, ConflictError):

@@ -1,6 +1,6 @@
 """Shared runtime-establishment path for studio chat sessions.
 
-Split from service.py (file budget): create_session and resume_session both
+Split from service.py (file budget): create, resume and Home switching
 mint the per-session run token, spawn the ACP subprocess handle, wait for
 readiness, and funnel every startup failure through one cleanup path (guarded
 error write, runtime teardown, token revoke). The session-scoped MCP server
@@ -11,21 +11,24 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable
 from typing import Any
 
 from server.app.auth.scoped_tokens import mint_scoped_token
 from server.app.jobs import JobQueries
 from server.app.services.job_errors import InvalidOperationError
 from server.app.settings import Settings
-from server.app.studio_chat.acp_session import AcpSessionCallbacks, AcpSessionHandle
+from server.app.studio_chat.acp_session import AcpSessionHandle
 from server.app.studio_chat.acp_session_config import studio_host_terminal_allowed
 from server.app.studio_chat.background_baseline import CompletionBaseline
 from server.app.studio_chat.callback_check import check_api_base, warn_callback_unreachable
+from server.app.studio_chat.callbacks import ServiceCallbacks
 from server.app.studio_chat.mcp_server_spec import build_mcp_server_spec
 from server.app.studio_chat.registry import StudioAgentRegistryStore
 from server.app.studio_chat.runtime import SessionRuntime
+from server.app.studio_chat.startup_cleanup import cleanup_failed_start
+from server.app.studio_chat.startup_guards import startup_ready_error, startup_registration_fenced
 from server.app.studio_chat.store import StudioChatStore
-from server.app.studio_chat.teardown import revoke_minted_token_quietly, teardown_runtime
 from server.app.studio_chat.terminal_policy import terminal_grant_required
 from server.app.studio_chat.wire_baseline import WireBaseline
 
@@ -41,21 +44,26 @@ def spawn_session_runtime(
     registry: StudioAgentRegistryStore,
     runtimes: dict[str, SessionRuntime],
     runtimes_lock: threading.Lock,
-    callbacks: AcpSessionCallbacks,
+    callbacks: ServiceCallbacks,
     session_id: str,
     agent: dict[str, Any],
     user_id: str,
     workspace_id: str,
     *,
+    startup_attempt_id: str,
+    failure_guard: Callable[[str], None],
     resume_acp_session_id: str | None = None,
     background_baseline: CompletionBaseline | None = None,
     wire_baseline: WireBaseline | None = None,
     store: StudioChatStore | None = None,
+    home_generation: int = 1,
+    ready_hook: Callable[[str], None] | None = None,
+    resume_history: bool = False,
 ) -> AcpSessionHandle:
     """Mint the run token, spawn the agent subprocess, wait for readiness.
 
-    The caller owns the session-row transition into 'starting' (creation INSERT
-    or resume claim); this path raises after one shared cleanup so a failed
+    The caller owns the session-row transition into 'starting' (creation INSERT,
+    resume or Home claim); this path raises after one shared cleanup so a failed
     start never leaves a 'starting' row, a leaked token, or an orphaned runtime.
     Returns the live handle (its ``loaded_existing`` flag tells the resume path
     whether session/load restored the prior context).
@@ -68,8 +76,8 @@ def spawn_session_runtime(
         # process — inside the try so any surprise still runs the cleanup.
         api_base = str(registry.get()["api_base"])
         callback_problem = check_api_base(api_base)
-        # The run token is bound to this session's workspace (schema v45):
-        # the tool surface then refuses other workspaces for it.
+        # The run token binds the current Home (schema v45/v117):
+        # the tool surface refuses other workspaces for it.
         token = mint_scoped_token(db, user_id, origin="run", workspace_id=workspace_id)
         handle = AcpSessionHandle(
             command=str(agent["command"]),
@@ -87,7 +95,10 @@ def spawn_session_runtime(
             terminal_grant_required=lambda: terminal_grant_required(db),
         )
         handle.host_terminal_allowed = lambda: studio_host_terminal_allowed(db, session_id)
-        runtime = SessionRuntime(handle, token)
+        runtime = SessionRuntime(handle, token, home_generation)
+        runtime.startup_attempt_id = startup_attempt_id
+        runtime.resume_transcript_pending = resume_history
+        callbacks.ready_hook = ready_hook
         runtime.background_baseline, runtime.wire_baseline = background_baseline, wire_baseline
         # #694: arm the replay-suppression window only when this spawn will
         # actually attempt session/load — kimi replays the loaded history as
@@ -107,13 +118,7 @@ def spawn_session_runtime(
             # row under the same lock close_session writes under, and never
             # register (or start) a runtime for a closed, soft-deleted or
             # archived row.
-            row = db.get_studio_chat_session(session_id)
-            fenced = (
-                row is None
-                or row.get("deleted_at") is not None
-                or row.get("archived_at") is not None
-                or row["status"] == "closed"
-            )
+            fenced = startup_registration_fenced(db, session_id, startup_attempt_id)
             if not fenced:
                 runtimes[session_id] = callbacks.runtime = runtime
         if fenced:
@@ -123,18 +128,17 @@ def spawn_session_runtime(
         handle.start()
         if not handle.ready_event.wait(timeout=SESSION_START_TIMEOUT_SECONDS):
             raise InvalidOperationError("Studio agent failed to start (timeout)")
-        session = db.get_studio_chat_session(session_id)
-        if session is None or session["status"] != "idle":
-            detail = (session or {}).get("error_detail") or "agent startup failed"
-            raise InvalidOperationError(f"Studio agent failed to start: {detail}")
+        ready_error = startup_ready_error(db, session_id, startup_attempt_id)
+        if ready_error is not None:
+            raise InvalidOperationError(f"Studio agent failed to start: {ready_error}")
         if store is not None:
             warn_callback_unreachable(store, session_id, api_base, callback_problem)
         return handle
     except Exception as exc:
         # One cleanup path for every startup failure: no half-applied
         # 'starting' row, no leaked token, no orphaned runtime. The status
-        # write is guarded (#158): a close that raced the startup window
-        # already owns the final 'closed' state.
+        # write is attempt-owned: a close or successor that raced the startup
+        # window owns the final state; Home additionally guards intent/generation.
         # #204 broad-except audit: the catch stays broad because the outcome
         # space is genuinely mixed — expected startup refusals
         # (InvalidOperationError for agent-not-available / start timeout) AND
@@ -144,17 +148,7 @@ def spawn_session_runtime(
         # route layer). This mirrors the #233 pattern: compensate broad,
         # classify never.
         detail = str(exc) or exc.__class__.__name__
-        db.update_studio_chat_session_if(
-            session_id, status_not_in=("closed",), status="error", error_detail=detail[:500]
+        cleanup_failed_start(
+            db, runtimes, runtimes_lock, session_id, runtime, token, detail, failure_guard
         )
-        if runtime is None:
-            # The handle never materialized: nothing to tear down, but a
-            # minted token must not leak (token is None when the mint
-            # itself failed).
-            if token is not None:
-                revoke_minted_token_quietly(db, token, session_id)
-        else:
-            # expected pins this attempt's own runtime: a fenced (never
-            # registered) runtime must not pop whatever the registry holds.
-            teardown_runtime(db, runtimes, runtimes_lock, session_id, runtime, expected=runtime)
         raise

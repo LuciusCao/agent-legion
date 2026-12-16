@@ -20,7 +20,14 @@ def require_live_run_token(
     with runtime.lock:
         if runtime.closed or backend.runtime(session_id) is not runtime:
             raise ConflictError("Chat session is not running on this server")
-        alive = backend.db.get_scoped_token_user(hash_token(runtime.token)) is not None
+        token_user = backend.db.get_scoped_token_user(hash_token(runtime.token))
+        session = backend.db.get_studio_chat_session(session_id)
+        alive = bool(
+            token_user is not None
+            and session is not None
+            and token_user.get("scoped_workspace_id") == session["home_workspace_id"]
+            and runtime.home_generation == int(session["home_generation"])
+        )
         if runtime.closed or backend.runtime(session_id) is not runtime:
             raise ConflictError("Chat session is not running on this server")
         if alive:

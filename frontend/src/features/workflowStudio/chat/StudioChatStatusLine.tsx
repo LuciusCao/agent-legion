@@ -36,6 +36,8 @@ export function StatusLine({ message, cancelSuperseded = false }: Props) {
         ? '会话已关闭'
         : event === 'session_resumed'
           ? '会话已恢复，可继续对话'
-          : detail || event
+          : event === 'home_switched'
+            ? 'Home Workspace 已切换，历史与上下文已保留'
+            : detail || event
   return <div className={styles.statusLine}>{text}</div>
 }

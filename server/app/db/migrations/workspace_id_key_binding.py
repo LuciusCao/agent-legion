@@ -79,6 +79,8 @@ def _child_tables(conn: Any) -> list[str]:
         join information_schema.constraint_column_usage ccu
           on tc.constraint_name = ccu.constraint_name
         where tc.constraint_type = 'FOREIGN KEY'
+          and tc.constraint_schema = current_schema()
+          and ccu.constraint_schema = current_schema()
           and ccu.table_name = 'workspaces'
         order by tc.table_name
         """

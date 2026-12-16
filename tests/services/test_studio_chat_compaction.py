@@ -103,6 +103,9 @@ def direct(job_db, settings):
     runtime = SessionRuntime(
         _StubHandle(), token=mint_scoped_token(job_db, user_id, workspace_id=workspace_id)
     )
+    runtime.startup_attempt_id = job_db.get_studio_chat_startup_state(session_id)[
+        "startup_attempt_id"
+    ]
     # The direct-session pattern never goes through on_ready, which is where
     # the marker gate's kimi identity gets stamped (#694 review R2-P2) —
     # default the fixture to a kimi session; tests for the non-kimi gate

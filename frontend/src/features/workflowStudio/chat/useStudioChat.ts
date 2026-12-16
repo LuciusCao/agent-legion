@@ -25,15 +25,13 @@ import {
 import { lastRunCancelled } from './studioChatCancelVisibility'
 import { mergeMessages } from './studioChatRefill'
 import { useStudioChatResume } from './useStudioChatResume'
-import {
-  isStudioChatBusy,
-  useStudioChatRunTiming,
-} from './useStudioChatRunTiming'
+import { useStudioChatRunTiming } from './useStudioChatRunTiming'
 import { useStudioChatSessionMemory } from './useStudioChatSessionMemory'
 import { useStudioChatSessionActions } from './useStudioChatSessionActions'
 import { useStudioChatStartSession } from './useStudioChatStartSession'
 import { useStudioChatHistory } from './useStudioChatHistory'
 import { useStudioChatViews } from './useStudioChatViews'
+import { useStudioSessionSnapshot } from './useStudioSessionSnapshot'
 
 /** Studio「Agent 助手」对话面板的状态与动作：会话/消息经 REST 拉取，
  * 实时更新走 SSE（message 按 id upsert，session 为状态快照）；SSE
@@ -41,8 +39,10 @@ import { useStudioChatViews } from './useStudioChatViews'
 export function useStudioChat(workspaceId: string | undefined) {
   const queryClient = useQueryClient()
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
+  const activeSessionIdRef = useRef<string | null>(null)
   const [messages, setMessagesState] = useState<ChatMessage[]>([])
-  const [session, setSession] = useState<StudioChatSessionRecord | null>(null)
+  const { session, setSession, applyHomeSwitch } =
+    useStudioSessionSnapshot(activeSessionIdRef)
   const [actionError, setActionError] = useState<string | null>(null)
   // 权威 messagesRef（#1305 复验 codex r2 P1）：所有消息写入必须经此包装——
   // 入队即同步落地 ref，ref 恒等于「已提交 state + 已排队 updater」，事件
@@ -55,7 +55,6 @@ export function useStudioChat(workspaceId: string | undefined) {
       typeof action === 'function' ? action(messagesRef.current) : action
     setMessagesState(action)
   }, [])
-  const activeSessionIdRef = useRef<string | null>(null)
   // 会话选择代次（#1237 codex P2-1）：A→B→A 切换后 sessionId 守卫失效
   // （重新选中的还是 A），异步加载回调须同时校验代次——每次选择变化
   // （含 workspace 切换清空）在入口 effect 递增。
@@ -89,8 +88,7 @@ export function useStudioChat(workspaceId: string | undefined) {
   })
 
   // run 计时：会话状态快照进出 busy 状态时记开始/用时，切换会话重置。
-  const sessionStatus = session?.status ?? null
-  const runTiming = useStudioChatRunTiming(sessionStatus, activeSessionId)
+  const { busy, runTiming } = useStudioChatRunTiming(session, activeSessionId)
 
   const refillMessages = useCallback(
     async (fromSeq?: number) => {
@@ -150,7 +148,7 @@ export function useStudioChat(workspaceId: string | undefined) {
     return () => {
       stale = true
     }
-  }, [workspaceId, activeSessionId, setMessages])
+  }, [workspaceId, activeSessionId, setMessages, setSession])
 
   // 会话快照兜底：列表/事件不可达时以 sessions 查询里的行为准。
   useEffect(() => {
@@ -158,9 +156,8 @@ export function useStudioChat(workspaceId: string | undefined) {
     const fromList = sessionsQuery.data?.find(
       (row) => row.id === activeSessionId
     )
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 用已加载的会话列表回填快照
     if (fromList) setSession(fromList)
-  }, [activeSessionId, session, sessionsQuery.data])
+  }, [activeSessionId, session, sessionsQuery.data, setSession])
 
   useEffect(() => {
     if (!workspaceId || !activeSessionId || typeof EventSource === 'undefined')
@@ -290,7 +287,7 @@ export function useStudioChat(workspaceId: string | undefined) {
         queryKey: queryKeys.studioChatSessions(resumed.workspace_id),
       })
     },
-    [queryClient]
+    [queryClient, setSession]
   )
   const { resume, resuming } = useStudioChatResume(
     workspaceId,
@@ -319,8 +316,6 @@ export function useStudioChat(workspaceId: string | undefined) {
     activeSessionId,
     setActiveSessionId
   )
-
-  const busy = session ? isStudioChatBusy(session.status) : false
 
   // #1120 PR-4：滚动到顶自动加载更早消息（状态机在姊妹 hook）。
   const { hasMoreHistory, loadOlderHistory } = useStudioChatHistory({
@@ -360,6 +355,7 @@ export function useStudioChat(workspaceId: string | undefined) {
     resume,
     resuming,
     selectSession: setActiveSessionId,
+    applyHomeSwitch,
     startSession,
     send,
     cancel,

@@ -4,11 +4,8 @@ import { useStudioChat } from './useStudioChat'
 import { useStudioContextSync } from './useStudioContextSync'
 import { useStudioDraftSync } from './useStudioDraftSync'
 import { useStudioChatSessionManage } from './useStudioChatSessionManage'
-import { StudioChatWorkspaceView } from './StudioChatWorkspaceView'
-import {
-  StudioWorkspaceAccessProvider,
-  useStudioWorkspaceAccess,
-} from './studioWorkspaceAccess'
+import { StudioChatAccessView } from './StudioChatAccessView'
+import { StudioWorkspaceAccessProvider } from './studioWorkspaceAccess'
 import shellStyles from './AgentChatPanel.module.css'
 
 type Props = {
@@ -21,20 +18,14 @@ type Props = {
 
 export function StudioChatPanel(props: Props) {
   const workspaceId = useSettingStore((s) => s.workspaceId) ?? undefined
-  const defer = !props.memberMode
   if (!workspaceId) {
     return <div className={shellStyles.emptyState}>未选择 workspace</div>
   }
-  return (
-    <StudioWorkspaceAccessProvider workspaceId={workspaceId} defer={defer}>
-      <StudioChatPanelBody {...props} workspaceId={workspaceId} />
-    </StudioWorkspaceAccessProvider>
-  )
+  return <StudioChatPanelBody {...props} workspaceId={workspaceId} />
 }
 
 function StudioChatPanelBody(props: Props & { workspaceId: string }) {
   const { workspaceId } = props
-  const access = useStudioWorkspaceAccess()
   const chat = useStudioChat(workspaceId)
   const manage = useStudioChatSessionManage(workspaceId, chat.selectSession)
   useStudioContextSync(
@@ -70,16 +61,22 @@ function StudioChatPanelBody(props: Props & { workspaceId: string }) {
   }
 
   return (
-    <StudioChatWorkspaceView
-      chat={chat}
-      manage={manage}
+    <StudioWorkspaceAccessProvider
       workspaceId={workspaceId}
-      selectedAgentId={selectedAgentId}
-      onSelectAgent={setChosenAgentId}
-      onApplyWorkflowDraft={props.onApplyWorkflowDraft}
-      onSelectNode={props.onSelectNode}
-      memberMode={props.memberMode}
-      readOnly={props.memberMode && access.homeRole === 'viewer'}
-    />
+      defer={!props.memberMode}
+      session={chat.session}
+      onHomeSwitched={chat.applyHomeSwitch}
+    >
+      <StudioChatAccessView
+        chat={chat}
+        manage={manage}
+        workspaceId={workspaceId}
+        selectedAgentId={selectedAgentId}
+        onSelectAgent={setChosenAgentId}
+        onApplyWorkflowDraft={props.onApplyWorkflowDraft}
+        onSelectNode={props.onSelectNode}
+        memberMode={props.memberMode}
+      />
+    </StudioWorkspaceAccessProvider>
   )
 }

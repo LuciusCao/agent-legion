@@ -315,7 +315,7 @@ class StudioAgentJobToolsService:
         session = self._job_db.get_studio_chat_session(session_id)
         if session is None or not self._may_read_session(session, user):
             raise NotFoundError("Chat session not found")
-        workspace_id = str(session["workspace_id"])
+        workspace_id = str(session["home_workspace_id"])
         self._job_in_workspace_or_404(workspace_id, job_id)
         detail = self._detail_payload(job_id)
         focus = node_key or detail["job"].get("active_node_key")

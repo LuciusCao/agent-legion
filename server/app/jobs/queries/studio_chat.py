@@ -10,35 +10,14 @@ from __future__ import annotations
 
 import json
 from typing import Any
-from uuid import uuid4
 
-from server.app.jobs.queries.studio_chat_resume import (
-    _CAP_LOCK_KEY,
-    StudioChatResumeQueriesMixin,
-)
+from server.app.jobs.queries.studio_chat_create import StudioChatCreateQueriesMixin
+from server.app.jobs.queries.studio_chat_home import StudioChatHomeQueriesMixin
+from server.app.jobs.queries.studio_chat_records import _SESSION_COLUMNS, _session_record
+from server.app.jobs.queries.studio_chat_resume import StudioChatResumeQueriesMixin
 from server.app.jobs.queries.studio_chat_retention import StudioChatRetentionQueriesMixin
+from server.app.jobs.queries.studio_chat_startup import StudioChatStartupQueriesMixin
 from server.app.jobs.queries.studio_chat_visibility import StudioChatVisibilityQueriesMixin
-
-_SESSION_COLUMNS = (
-    "id, workspace_id, user_id, agent_id, title, status, acp_session_id,"
-    " capability_snapshot_json, session_modes_json, config_options_json,"
-    " allow_all_permissions, mcp_status,"
-    " selected_node_key, draft_yaml, usage_json, compacting,"
-    " error_detail, created_at, updated_at, closed_at, deleted_at, archived_at"
-)
-
-
-def _session_record(row: Any) -> dict[str, Any]:
-    record = dict(row)
-    record["capability_snapshot"] = json.loads(record.pop("capability_snapshot_json") or "{}")
-    # NULL means "agent does not advertise the capability" (#368) — distinct
-    # from an advertised-but-empty list, so no default-to-{} coercion here.
-    modes_json, options_json = record.pop("session_modes_json"), record.pop("config_options_json")
-    record["session_modes"] = json.loads(modes_json) if modes_json is not None else None
-    record["config_options"] = json.loads(options_json) if options_json is not None else None
-    usage_json = record.pop("usage_json")
-    record["usage"] = json.loads(usage_json) if usage_json is not None else None
-    return record
 
 
 def _build_session_updates(fields: dict[str, Any]) -> dict[str, Any]:
@@ -71,36 +50,15 @@ def _build_session_updates(fields: dict[str, Any]) -> dict[str, Any]:
 
 
 class StudioChatQueriesMixin(
-    StudioChatResumeQueriesMixin, StudioChatVisibilityQueriesMixin, StudioChatRetentionQueriesMixin
+    StudioChatCreateQueriesMixin,
+    StudioChatHomeQueriesMixin,
+    StudioChatResumeQueriesMixin,
+    StudioChatStartupQueriesMixin,
+    StudioChatVisibilityQueriesMixin,
+    StudioChatRetentionQueriesMixin,
 ):
     """CRUD for studio_chat_sessions (messages/resume/visibility stamps via
     inherited mixins)."""
-
-    def create_studio_chat_session(
-        self, workspace_id: str, user_id: str, agent_id: str, *, max_active: int | None = None
-    ) -> str | None:
-        """Insert a session row; with ``max_active``, None when the cap is hit.
-
-        The cap check and the INSERT share one transaction under a
-        transaction-scoped advisory lock (#158): a plain count-then-insert
-        would let concurrent creators all observe a below-cap count and each
-        spawn an agent subprocess.
-        """
-        session_id = uuid4().hex
-        with self.connect() as conn:
-            if max_active is not None:
-                conn.execute("select pg_advisory_xact_lock(hashtext(%s))", (_CAP_LOCK_KEY,))
-                row = conn.execute(
-                    "select count(*) as n from studio_chat_sessions where status in ('starting', 'idle', 'running', 'awaiting_permission')",
-                ).fetchone()
-                if row is not None and int(row["n"]) >= max_active:
-                    return None
-            conn.execute(
-                "insert into studio_chat_sessions(id, workspace_id, user_id, agent_id)"
-                " values (%s, %s, %s, %s)",
-                (session_id, workspace_id, user_id, agent_id),
-            )
-        return session_id
 
     def list_zombie_studio_chat_sessions(self, *, hidden: bool = False) -> list[dict[str, Any]]:
         """Visible or hidden rows whose persisted state may need reconciliation."""
@@ -167,6 +125,7 @@ class StudioChatQueriesMixin(
         error_detail_is: str | None = None,
         visible_only: bool | str = False,
         archived_at_is: Any = None,
+        startup_attempt_id: str | None = None,
         **fields: Any,
     ) -> bool:
         """Guarded update: apply only while the current status matches (#158).
@@ -204,6 +163,9 @@ class StudioChatQueriesMixin(
             clauses.append("deleted_at is null and archived_at is null")
         clauses.extend(("archived_at=%s",) if archived_at_is is not None else ())
         params.extend((archived_at_is,) if archived_at_is is not None else ())
+        if startup_attempt_id is not None:
+            clauses.append("startup_attempt_id=%s")
+            params.append(startup_attempt_id)
         with self.connect() as conn:
             row = conn.execute(
                 f"update studio_chat_sessions set {assignments}, updated_at=current_timestamp where {' and '.join(clauses)} returning id",

@@ -72,7 +72,7 @@ def handle_permission_request(
         if is_staging_read_only_tool_call(
             tool_call,
             options,
-            workspace_id=str(session.get("workspace_id") or ""),
+            workspace_id=str(session.get("home_workspace_id") or ""),
             cwd=runtime.handle.cwd,
         ):
             return auto_approve(backend, session_id, tool_call, options, decision="auto_read_only")

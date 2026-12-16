@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, cast
 
 from server.app.studio_chat.callback_guard import owned_callback
+from server.app.studio_chat.callback_ready import start_ready_runtime
 from server.app.studio_chat.permissions import handle_permission_request
 
 if TYPE_CHECKING:
@@ -24,19 +26,15 @@ class ServiceCallbacks:
         # on_exit pins this runtime identity so a stale exit from the OLD
         # thread cannot tear down a newer runtime registered by resume (ABA).
         self.runtime: SessionRuntime | None = None
+        self.ready_hook: Callable[[str], None] | None = None
 
     @owned_callback
     def on_ready(self, capabilities: dict[str, Any], opened: OpenedAcpSession) -> None:
+        runtime = cast("SessionRuntime", self.runtime)
+        pending = runtime.loading or runtime.resume_transcript_pending
+        runtime.resume_transcript_pending = pending and not runtime.handle.loaded_existing
         self._service._on_ready(self._session_id, capabilities, opened)
-        from server.app.studio_chat.background_wakeup import start_watcher
-        from server.app.studio_chat.unprompted_turns import start_unprompted_watcher
-
-        if self.runtime is not None:
-            start_watcher(self._service, self._session_id, self.runtime, opened.acp_session_id)
-            # #938: Kimi Code turns launched by the agent itself bypass ACP.
-            start_unprompted_watcher(
-                self._service, self._session_id, self.runtime, opened.acp_session_id
-            )
+        start_ready_runtime(self, opened.acp_session_id)
 
     @owned_callback
     def on_update(self, update: dict[str, Any]) -> None:

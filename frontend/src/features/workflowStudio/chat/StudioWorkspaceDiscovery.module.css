@@ -92,6 +92,11 @@
   border-color: #bbdefb;
 }
 
+.homeCard:focus-visible {
+  outline: 2px solid #1976d2;
+  outline-offset: 2px;
+}
+
 .workspaceTitle {
   flex-wrap: wrap;
   gap: 5px;

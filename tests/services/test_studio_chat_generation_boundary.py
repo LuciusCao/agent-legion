@@ -19,7 +19,11 @@ def context():
     runtime = SessionRuntime(Mock(), "dead-token")
     service.runtime.return_value = runtime
     service.db.get_scoped_token_user.return_value = None
-    service.db.get_studio_chat_session.return_value = {"status": "idle"}
+    service.db.get_studio_chat_session.return_value = {
+        "status": "idle",
+        "home_workspace_id": "home",
+        "home_generation": 1,
+    }
     service.db.list_studio_chat_messages.return_value = []
     callbacks = ServiceCallbacks(service, "session")
     callbacks.runtime = runtime
@@ -72,6 +76,20 @@ def test_every_late_callback_is_fenced(context, retired):
     assert service.store.mock_calls == []
     invalidate_run_token(service, "session", runtime)
     runtime.handle.request_stop.assert_not_called()
+
+
+def test_home_generation_mismatch_rejects_otherwise_live_token(context):
+    service, runtime, _callbacks = context
+    runtime.home_generation = 1
+    service.db.get_scoped_token_user.return_value = {"scoped_workspace_id": "home"}
+    service.db.get_studio_chat_session.return_value = {
+        "status": "idle",
+        "home_workspace_id": "home",
+        "home_generation": 2,
+    }
+    with pytest.raises(ConflictError, match="继续对话"):
+        require_live_run_token(service, "session", runtime)
+    runtime.handle.request_stop.assert_called_once_with()
 
 
 def test_unknown_token_status_does_not_invalidate(context):

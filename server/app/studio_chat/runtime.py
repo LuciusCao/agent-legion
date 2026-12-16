@@ -24,10 +24,10 @@ class PendingPermission:
 class SessionRuntime:
     """Live (in-memory) state for one chat session; never persisted."""
 
-    def __init__(self, handle: AcpSessionHandle, token: str) -> None:
+    def __init__(self, handle: AcpSessionHandle, token: str, home_generation: int = 1) -> None:
         self.handle = handle
         # Raw scoped token, held only to revoke on close; never leaves memory.
-        self.token = token
+        self.token, self.home_generation = token, home_generation
         # RLock, not Lock: send_message's turn-start critical section (#694
         # review R2-P1) calls helpers that take the same lock on the same
         # thread (prompt preparation and credential checks).
@@ -62,9 +62,9 @@ class SessionRuntime:
         # see tool_call_coalesce.clear_tool_call_ownership).
         self.tool_call_messages: dict[str, str] = {}
         self.mcp_observed = self.mcp_hint_shown = False
-        # Set by resume_session when the fresh agent could not reload the
-        # prior ACP session: the first post-resume prompt gets the persisted
-        # transcript prepended (consumed and cleared in send_message).
+        # Armed for resume/Home before startup, including sessions without an
+        # ACP id, then narrowed under the runtime lock at on_ready. The first
+        # post-resume prompt consumes the persisted transcript once.
         self.resume_transcript_pending = False
         # Whether the one-time advisory mcp_unverified hint was already
         # posted for this session (per-session, not per-turn).
@@ -75,7 +75,7 @@ class SessionRuntime:
         # flag). Live-token checks and failed notices do NOT set it, so
         # death is always detected on the first tool_call after it happens.
         # Guarded by ``lock`` like every notification-path field.
-        self.token_keepalive_done = False
+        self.startup_attempt_id, self.token_keepalive_done = "", False
         # Agent config switching (#368, PR #393 review): config_lock
         # serializes the whole validate→forward→write-back span of a switch
         # (held across the RPC — never take it on the notification path);

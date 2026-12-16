@@ -35,7 +35,7 @@ DRAFT_EVENT_KIND = "draft"
 
 _SESSION_GATE = (
     "with live as (select id from studio_chat_sessions"
-    " where id=%s and workspace_id=%s and status = any(%s)"
+    " where id=%s and home_workspace_id=%s and status = any(%s)"
     " and deleted_at is null and archived_at is null for share)"
 )
 _INSERT = (

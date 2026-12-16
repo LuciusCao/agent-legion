@@ -70,9 +70,9 @@ def member_tool_call_error(
         session = job_db.get_studio_chat_session(session_id)
         if session is None or str(session["user_id"]) != str(user["id"]):
             return 404, "Chat session not found"
-        if workspace_id and str(session["workspace_id"]) != workspace_id:
+        if workspace_id and str(session["home_workspace_id"]) != workspace_id:
             return 404, "Chat session not found"
-        workspace_id = str(session["workspace_id"])
+        workspace_id = str(session["home_workspace_id"])
     if not workspace_id:
         return 403, "Studio member tool access requires a workspace binding"
     role = job_db.get_workspace_role(workspace_id, str(user["id"]))

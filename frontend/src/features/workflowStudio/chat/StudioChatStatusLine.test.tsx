@@ -110,6 +110,14 @@ describe('StatusLine', () => {
     expect(container).toHaveTextContent('会话已关闭')
   })
 
+  it('renders Home switching without exposing the internal event name', () => {
+    render(<StatusLine message={statusMessage('home_switched')} />)
+    expect(
+      screen.getByText('Home Workspace 已切换，历史与上下文已保留')
+    ).toBeInTheDocument()
+    expect(screen.queryByText('home_switched')).not.toBeInTheDocument()
+  })
+
   it('renders empty_turn as a warning with the backend detail (#694)', () => {
     render(
       <StatusLine

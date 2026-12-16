@@ -307,10 +307,8 @@ server/app/
 | POST | `/admin/studio-agents/redetect` | `redetect_studio_agents` | routes/studio_agents_admin.py |
 | GET | `/workspaces/{workspace_id}/studio-chat/agents` | `list_agents` | routes/studio_chat.py |
 | POST | `/workspaces/{workspace_id}/studio-chat/sessions` | `create_session` | routes/studio_chat.py |
-| GET | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}` | `get_session` | routes/studio_chat.py |
 | DELETE | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}` | `close_session` | routes/studio_chat.py |
 | POST | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/resume` | `resume_session` | routes/studio_chat.py |
-| GET | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/messages` | `list_messages` | routes/studio_chat.py |
 | POST | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/messages` | `send_message` | routes/studio_chat.py |
 | POST | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/cancel` | `cancel_turn` | routes/studio_chat.py |
 | POST | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/permissions/{request_id}` | `answer_permission` | routes/studio_chat.py |
@@ -324,12 +322,15 @@ server/app/
 | POST | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/config-options` | `set_config_option` | routes/studio_chat_config.py |
 | PUT | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/context` | `update_context` | routes/studio_chat_context.py |
 | GET | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/events` | `session_events` | routes/studio_chat_events.py |
+| POST | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/home` | `switch_home` | routes/studio_chat_home.py |
 | GET | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/messages/{message_id}` | `get_message` | routes/studio_chat_message_read.py |
 | GET | `/workspaces/{workspace_id}/studio-chat/sessions` | `list_sessions` | routes/studio_chat_session_list.py |
 | PATCH | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}` | `rename_session` | routes/studio_chat_session_manage.py |
 | POST | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/delete` | `delete_session` | routes/studio_chat_session_manage.py |
 | POST | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/archive` | `archive_session` | routes/studio_chat_session_manage.py |
 | POST | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/unarchive` | `unarchive_session` | routes/studio_chat_session_manage.py |
+| GET | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}` | `get_session` | routes/studio_chat_session_read.py |
+| GET | `/workspaces/{workspace_id}/studio-chat/sessions/{session_id}/messages` | `list_messages` | routes/studio_chat_session_read.py |
 | GET | `/workspaces/{workspace_id}/studio-chat/accessible-workspaces` | `list_accessible_workspaces` | routes/studio_chat_workspace.py |
 | GET | `/workspaces/{workspace_id}/studio-chat/target-workspaces/{target_workspace_id}/workflow/active` | `read_target_workflow` | routes/studio_chat_workspace.py |
 | GET | `/workspaces/{workspace_id}/studio-chat/action-requests/{request_id}` | `read_action_request` | routes/studio_chat_workspace.py |
@@ -717,7 +718,8 @@ server/app/
 | StudioChatAgentOption | BaseModel | id: str, label: str | app/routes/studio_chat_contracts.py |
 | StudioChatAgentsResponse | BaseModel | agents: list[StudioChatAgentOption] | app/routes/studio_chat_contracts.py |
 | StudioChatSessionCreateRequest | BaseModel | agent_id: str, title: str | app/routes/studio_chat_contracts.py |
-| StudioChatSessionRecord | BaseModel | id: str, workspace_id: str, user_id: str, agent_id: str, title: str, status: ... | app/routes/studio_chat_contracts.py |
+| StudioChatSessionRecord | BaseModel | id: str, workspace_id: str, home_workspace_id: str, home_generation: int, use... | app/routes/studio_chat_contracts.py |
+| StudioChatHomeSwitchRequest | BaseModel | target_workspace_id: str, expected_generation: int, intent_id: str | app/routes/studio_chat_contracts.py |
 | StudioChatSessionUpdateRequest | BaseModel | title: str | app/routes/studio_chat_contracts.py |
 | StudioChatSessionDeleteResponse | BaseModel | deleted: str | app/routes/studio_chat_contracts.py |
 | StudioChatSessionResponse | BaseModel | session: StudioChatSessionRecord | app/routes/studio_chat_contracts.py |

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable
 
 from server.app.auth.scoped_tokens import revoke_scoped_token
 from server.app.jobs import JobQueries
@@ -75,20 +76,31 @@ def teardown_runtime(
     for timer in timers:
         if timer is not None:
             timer.cancel()
-    if close_handle:
-        runtime.handle.close()
     try:
-        revoke_scoped_token(db, runtime.token)
-    except Exception:
-        # #204 broad-except audit: teardown safety net. The session is being
-        # discarded either way — the registry entry is already popped and the
-        # subprocess is already being closed above — so the revoke failing
-        # must not mask whatever the caller is propagating (startup failure,
-        # shutdown loop). Scoped tokens carry their own TTL, and expired
-        # tokens are purged by the workflow maintenance sweep, so a leaked
-        # revoke self-heals eventually; the warning is the operator signal.
-        logger.warning("failed to revoke studio chat token for %s", session_id)
+        if close_handle:
+            runtime.handle.close()
+    finally:
+        try:
+            revoke_scoped_token(db, runtime.token)
+        except Exception:
+            # #204 broad-except audit: teardown safety net. The session is being
+            # discarded either way — the registry entry is already popped and the
+            # subprocess is already being closed above — so the revoke failing
+            # must not mask whatever the caller is propagating (startup failure,
+            # shutdown loop). Scoped tokens carry their own TTL, and expired
+            # tokens are purged by the workflow maintenance sweep, so a leaked
+            # revoke self-heals eventually; the warning is the operator signal.
+            logger.warning("failed to revoke studio chat token for %s", session_id)
     return owned
+
+
+def fail_runtime_start(
+    db: JobQueries,
+    session_id: str,
+    detail: str,
+    failure_guard: Callable[[str], None],
+) -> None:
+    failure_guard(detail)
 
 
 def revoke_minted_token_quietly(db: JobQueries, token: str, session_id: str) -> None:

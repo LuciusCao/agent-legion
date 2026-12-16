@@ -32,16 +32,20 @@ def build_session_context(
     session = job_db.get_studio_chat_session(session_id)
     if session is None or not _may_read_session(job_db, session, user):
         raise NotFoundError("Chat session not found")
+    home_workspace_id = str(session["home_workspace_id"])
+    canvas_is_home = home_workspace_id == str(session["workspace_id"])
     return {
-        "workspace_id": session["workspace_id"],
-        "selected_node_key": session.get("selected_node_key"),
-        "draft_yaml": session.get("draft_yaml"),
+        "workspace_id": home_workspace_id,
+        # Canvas mirrors belong to the route workspace; never relabel them as
+        # the new Home after a switch. They remain persisted for switch-back.
+        "selected_node_key": session.get("selected_node_key") if canvas_is_home else None,
+        "draft_yaml": session.get("draft_yaml") if canvas_is_home else None,
         # #1226 八轮复审 P1：会话行推送的 draft_yaml 与代次分属两条写入/读取
         # 通道（推送写会话行、代次另读代次表）——另读的当前代次配给推送时刻
         # 的旧 YAML 会让 agent 拿错配 base 静默覆盖未见草稿。上下文不再携带
         # 代次：save_workflow_draft 的 CAS base 一律从 get_workflow_draft 的
         # 原子状态读（内容 + 代次同一快照，六轮 P1）取。
-        "workflow": _active_workflow_summary(job_db, str(session["workspace_id"])),
+        "workflow": _active_workflow_summary(job_db, home_workspace_id),
     }
 
 
