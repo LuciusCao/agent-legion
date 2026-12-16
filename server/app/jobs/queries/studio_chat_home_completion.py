@@ -13,7 +13,8 @@ _FAILURE_DETAIL = "Home workspace switch failed; resume to retry"
 
 def _locked_claim(conn: Any, session_id: str, intent_id: str) -> tuple[Any, Any]:
     row = conn.execute(
-        f"select {_SESSION_COLUMNS} from studio_chat_sessions where id=%s for update",
+        f"select {_SESSION_COLUMNS}, startup_attempt_id from studio_chat_sessions"
+        " where id=%s for update",
         (session_id,),
     ).fetchone()
     intent = conn.execute(
@@ -46,6 +47,7 @@ class StudioChatHomeCompletionQueriesMixin(ConnectionQueriesMixin):
         generation: int,
         acp_session_id: str | None,
         user_id: str,
+        startup_attempt_id: str,
     ) -> dict[str, Any] | None:
         """Authorize and commit the still-owned ready generation in one transaction."""
         authorization_error: JobServiceError | None = None
@@ -60,6 +62,7 @@ class StudioChatHomeCompletionQueriesMixin(ConnectionQueriesMixin):
                 or int(intent["expected_generation"]) != expected_generation
                 or int(intent["generation"]) != generation
                 or row["status"] != "idle"
+                or row["startup_attempt_id"] != startup_attempt_id
                 or int(row["home_generation"]) != expected_generation
                 or row["home_workspace_id"] != intent["from_workspace_id"]
                 or row["acp_session_id"] != acp_session_id
@@ -117,6 +120,7 @@ class StudioChatHomeCompletionQueriesMixin(ConnectionQueriesMixin):
         intent_id: str,
         from_workspace_id: str,
         expected_generation: int,
+        startup_attempt_id: str,
     ) -> bool:
         """Fail only the exact uncommitted claim; applied and successor claims are read-only."""
         with self.connect() as conn:
@@ -127,7 +131,8 @@ class StudioChatHomeCompletionQueriesMixin(ConnectionQueriesMixin):
                 and intent["status"] == "switching"
                 and intent["from_workspace_id"] == from_workspace_id
                 and int(intent["expected_generation"]) == expected_generation
-                and row["status"] == "starting"
+                and row["status"] in {"starting", "idle"}
+                and row["startup_attempt_id"] == startup_attempt_id
                 and row["home_workspace_id"] == from_workspace_id
                 and int(row["home_generation"]) == expected_generation
             )

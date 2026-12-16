@@ -30,6 +30,7 @@ from .studio_chat import migrate_studio_chat_tables  # noqa: F401
 from .studio_chat_context import migrate_studio_chat_context  # noqa: F401
 from .studio_chat_draft import migrate_studio_chat_draft  # noqa: F401
 from .studio_chat_home_switch import migrate_studio_chat_home_switch  # noqa: F401
+from .studio_chat_startup_attempts import migrate_studio_chat_startup_attempts  # noqa: F401
 from .studio_publish_requests import migrate_studio_publish_requests  # noqa: F401
 from .versioned_entities import migrate_versioned_entities  # noqa: F401
 from .workflow_catalog_retirement import migrate_workflow_catalog_retirement  # noqa: F401

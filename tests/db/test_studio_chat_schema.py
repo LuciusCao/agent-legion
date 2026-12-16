@@ -43,6 +43,7 @@ def test_studio_chat_tables_exist() -> None:
         "workspace_id",
         "home_workspace_id",
         "home_generation",
+        "startup_attempt_id",
         "user_id",
         "agent_id",
         "title",
@@ -96,7 +97,7 @@ def test_v42_database_upgrades_via_init_db() -> None:
     # statements must create the tables (the migrations module replays the
     # same DDL as the idempotent fallback).
     with write_transaction(TEST_DATABASE_URL) as conn:
-        conn.execute("delete from schema_migrations where version=%s", (SCHEMA_VERSION,))
+        conn.execute("delete from schema_migrations where version >= 117")
         # v76's studio_publish_requests references studio_chat_sessions; drop
         # it before the sessions table (the schema replay recreates all three).
         conn.execute("drop table if exists studio_publish_requests")

@@ -33,6 +33,7 @@ def test_migration_package_exports_every_registered_function() -> None:
         "migrate_studio_chat_context",
         "migrate_studio_chat_draft",
         "migrate_studio_chat_home_switch",
+        "migrate_studio_chat_startup_attempts",
         "migrate_studio_chat_tables",
         "migrate_studio_publish_requests",
         "migrate_versioned_entities",

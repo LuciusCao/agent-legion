@@ -1184,3 +1184,7 @@ create table if not exists approval_decisions (
 );
 create index if not exists idx_approval_decisions_job_node
   on approval_decisions(job_id, node_key, created_at desc);
+
+-- Schema v118 (#1636): internal startup identity; never exposed in session DTOs.
+alter table studio_chat_sessions
+  add column if not exists startup_attempt_id text not null default gen_random_uuid()::text;

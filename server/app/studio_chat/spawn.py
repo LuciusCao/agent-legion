@@ -27,6 +27,7 @@ from server.app.studio_chat.mcp_server_spec import build_mcp_server_spec
 from server.app.studio_chat.registry import StudioAgentRegistryStore
 from server.app.studio_chat.runtime import SessionRuntime
 from server.app.studio_chat.startup_cleanup import cleanup_failed_start
+from server.app.studio_chat.startup_guards import startup_ready_error, startup_registration_fenced
 from server.app.studio_chat.store import StudioChatStore
 from server.app.studio_chat.terminal_policy import terminal_grant_required
 from server.app.studio_chat.wire_baseline import WireBaseline
@@ -49,13 +50,14 @@ def spawn_session_runtime(
     user_id: str,
     workspace_id: str,
     *,
+    startup_attempt_id: str,
+    failure_guard: Callable[[str], None],
     resume_acp_session_id: str | None = None,
     background_baseline: CompletionBaseline | None = None,
     wire_baseline: WireBaseline | None = None,
     store: StudioChatStore | None = None,
     home_generation: int = 1,
     ready_hook: Callable[[str], None] | None = None,
-    failure_guard: Callable[[], None] | None = None,
     resume_history: bool = False,
 ) -> AcpSessionHandle:
     """Mint the run token, spawn the agent subprocess, wait for readiness.
@@ -94,6 +96,7 @@ def spawn_session_runtime(
         )
         handle.host_terminal_allowed = lambda: studio_host_terminal_allowed(db, session_id)
         runtime = SessionRuntime(handle, token, home_generation)
+        runtime.startup_attempt_id = startup_attempt_id
         runtime.resume_transcript_pending = resume_history
         callbacks.ready_hook = ready_hook
         runtime.background_baseline, runtime.wire_baseline = background_baseline, wire_baseline
@@ -115,34 +118,27 @@ def spawn_session_runtime(
             # row under the same lock close_session writes under, and never
             # register (or start) a runtime for a closed, soft-deleted or
             # archived row.
-            row = db.get_studio_chat_session(session_id)
-            fenced = (
-                row is None
-                or row.get("deleted_at") is not None
-                or row.get("archived_at") is not None
-                or row["status"] == "closed"
-            )
+            fenced = startup_registration_fenced(db, session_id, startup_attempt_id)
             if not fenced:
                 runtimes[session_id] = callbacks.runtime = runtime
         if fenced:
             raise InvalidOperationError(
-                "Chat session was closed, deleted or archived before startup"
+                "Chat session was closed, deleted, archived or superseded before startup"
             )
         handle.start()
         if not handle.ready_event.wait(timeout=SESSION_START_TIMEOUT_SECONDS):
             raise InvalidOperationError("Studio agent failed to start (timeout)")
-        session = db.get_studio_chat_session(session_id)
-        if session is None or session["status"] != "idle":
-            detail = (session or {}).get("error_detail") or "agent startup failed"
-            raise InvalidOperationError(f"Studio agent failed to start: {detail}")
+        ready_error = startup_ready_error(db, session_id, startup_attempt_id)
+        if ready_error is not None:
+            raise InvalidOperationError(f"Studio agent failed to start: {ready_error}")
         if store is not None:
             warn_callback_unreachable(store, session_id, api_base, callback_problem)
         return handle
     except Exception as exc:
         # One cleanup path for every startup failure: no half-applied
         # 'starting' row, no leaked token, no orphaned runtime. The status
-        # write is guarded (#158): a close that raced the startup window owns
-        # the final state; Home delegates to its intent/generation-owned CAS.
+        # write is attempt-owned: a close or successor that raced the startup
+        # window owns the final state; Home additionally guards intent/generation.
         # #204 broad-except audit: the catch stays broad because the outcome
         # space is genuinely mixed — expected startup refusals
         # (InvalidOperationError for agent-not-available / start timeout) AND

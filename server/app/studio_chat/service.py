@@ -28,12 +28,12 @@ from typing import TYPE_CHECKING, Any
 
 from server.app.events.bus import EventBus
 from server.app.jobs import JobQueries
-from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
+from server.app.services.job_errors import ConflictError, NotFoundError
 from server.app.settings import Settings
 from server.app.studio_chat.admission import send_message
 from server.app.studio_chat.availability import AgentAvailabilityProbe
 from server.app.studio_chat.background_wakeup import cancel_wakeup
-from server.app.studio_chat.callbacks import ServiceCallbacks
+from server.app.studio_chat.create import create_chat_session
 from server.app.studio_chat.home_switch import StudioChatHomeServiceMixin
 from server.app.studio_chat.lifecycle import ServiceLifecycle, starting_operation
 from server.app.studio_chat.message_pages import get_message, list_messages_page
@@ -46,7 +46,6 @@ from server.app.studio_chat.session_access import StudioChatSessionAccessMixin
 from server.app.studio_chat.session_archive import archive_session, unarchive_session
 from server.app.studio_chat.session_close import close_session
 from server.app.studio_chat.session_delete import delete_session
-from server.app.studio_chat.spawn import spawn_session_runtime
 from server.app.studio_chat.store import StudioChatStore
 from server.app.studio_chat.teardown import teardown_runtime
 from server.app.studio_chat.turn_watchdog import cancel_handle
@@ -134,41 +133,7 @@ class StudioChatService(StudioChatHomeServiceMixin, StudioChatSessionAccessMixin
 
     @starting_operation
     def create_session(self, workspace_id: str, user_id: str, agent_id: str) -> dict[str, Any]:
-        agent = self._registry.find_agent(agent_id)
-        if agent is None:
-            raise InvalidOperationError(f"Unknown studio agent: {agent_id}")
-        command = str(agent["command"])
-        if not self._probe.available(command):
-            raise InvalidOperationError(
-                f"Studio agent '{agent_id}' is not available on this host"
-                f" (command not found: {command})"
-            )
-        # The cap check rides the same transaction as the INSERT under an
-        # advisory lock (#158 review): a separate count-then-insert would let
-        # concurrent creators all pass and each spawn a subprocess.
-        session_id = self._db.create_studio_chat_session(
-            workspace_id, user_id, agent_id, max_active=MAX_ACTIVE_STUDIO_CHAT_SESSIONS
-        )
-        if session_id is None:
-            raise ConflictError(
-                f"Too many active studio chat sessions (limit {MAX_ACTIVE_STUDIO_CHAT_SESSIONS});"
-                " close an existing session first"
-            )
-        spawn_session_runtime(
-            self._db,
-            self._settings,
-            self._registry,
-            self._runtimes,
-            self._runtimes_lock,
-            ServiceCallbacks(self, session_id),
-            session_id,
-            agent,
-            user_id,
-            workspace_id,
-            store=self.store,
-        )
-        self.store.publish_session(session_id)
-        return self.get_session(session_id)
+        return create_chat_session(self, workspace_id, user_id, agent_id)
 
     def retention_days(self) -> int:
         """Instance chat retention window (#1041; 0 = disabled), read fresh."""

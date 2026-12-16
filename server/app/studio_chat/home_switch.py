@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from server.app.auth.studio_agent_workspace_access import current_workspace_role
 from server.app.services.input_validation import has_control_characters
 from server.app.services.job_errors import ConflictError, ForbiddenError, NotFoundError
 from server.app.studio_chat.background_baseline import capture_resume_baseline
 from server.app.studio_chat.callbacks import ServiceCallbacks
+from server.app.studio_chat.home_failure import home_startup_hooks, settle_home_failure
 from server.app.studio_chat.lifecycle import starting_operation
 from server.app.studio_chat.session_orphan import reject_orphaned_session
 from server.app.studio_chat.spawn import spawn_session_runtime
@@ -62,15 +64,9 @@ def switch_home(
     if runtime is None:
         reject_orphaned_session(service, session_id, session)
 
-    def fail_claim() -> None:
-        service.db.fail_studio_chat_home_switch(
-            session_id,
-            intent_id,
-            str(session["home_workspace_id"]),
-            expected_generation,
-        )
-
+    attempt_id = uuid4().hex
     claim_acquired = False
+    runtime_cleanup_required = False
     refresh(runtime)
     try:
         with runtime.lock:
@@ -89,6 +85,7 @@ def switch_home(
                 intent_id,
                 target_workspace_id,
                 expected_generation,
+                startup_attempt_id=attempt_id,
             )
             outcome = claimed["outcome"]
             if outcome == "not_found":
@@ -103,7 +100,17 @@ def switch_home(
                 return dict(claimed["session"])
             if outcome != "claimed":
                 raise ConflictError("Home switch was not accepted")
+            commit_ready, fail_claim = home_startup_hooks(
+                service,
+                session_id,
+                intent_id,
+                target_workspace_id,
+                str(user["id"]),
+                claimed,
+                attempt_id,
+            )
             claim_acquired = True
+            runtime_cleanup_required = True
             # Removing this generation before releasing its lock fences late ACP
             # callbacks; teardown still owns the blocking close outside the lock.
             with service._runtimes_lock:
@@ -119,6 +126,7 @@ def switch_home(
             str(service._settings.root_dir), session["acp_session_id"]
         )
         service.teardown_runtime(session_id, runtime, expected=runtime)
+        runtime_cleanup_required = False
         agent = service._registry.find_agent(str(session["agent_id"]))
         if agent is None:
             raise ConflictError(f"Unknown studio agent: {session['agent_id']}")
@@ -129,19 +137,6 @@ def switch_home(
             args=[str(arg) for arg in agent.get("args", [])],
             env=None,
         )
-
-        def commit_ready(opened_acp_session_id: str) -> None:
-            completed = service.db.complete_studio_chat_home_switch(
-                session_id,
-                intent_id,
-                target_workspace_id,
-                expected_generation,
-                generation,
-                opened_acp_session_id,
-                str(user["id"]),
-            )
-            if completed is None:
-                raise ConflictError("Home switch lost its runtime or generation claim")
 
         spawn_session_runtime(
             service.db,
@@ -154,6 +149,7 @@ def switch_home(
             agent,
             str(user["id"]),
             target_workspace_id,
+            startup_attempt_id=attempt_id,
             resume_acp_session_id=session["acp_session_id"],
             resume_history=True,
             background_baseline=background_baseline,
@@ -163,12 +159,17 @@ def switch_home(
             failure_guard=fail_claim,
             store=service.store,
         )
-    except Exception:
+    except Exception as exc:
         # #204 broad-except audit: only this attempt's acquired claim may become
         # a resumable error/failed intent; the original exception propagates.
         if claim_acquired:
-            fail_claim()
-            service.store.publish_session(session_id)
+            settle_home_failure(
+                service,
+                session_id,
+                runtime if runtime_cleanup_required else None,
+                exc,
+                fail_claim,
+            )
         raise
     service.store.append_message_if_live(
         session_id,

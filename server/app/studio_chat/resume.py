@@ -10,13 +10,13 @@ forwards into ``service._on_*``; tests monkeypatch ``service._registry``).
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from server.app.services.job_errors import ConflictError
 from server.app.studio_chat.background_baseline import capture_resume_baseline
-from server.app.studio_chat.callbacks import ServiceCallbacks
 from server.app.studio_chat.empty_turn_retry import retry_empty_turn
 from server.app.studio_chat.resume_preflight import require_resumable_agent
-from server.app.studio_chat.spawn import spawn_session_runtime
+from server.app.studio_chat.resume_spawn import spawn_session_runtime
 from server.app.studio_chat.wire_baseline import capture_wire_baseline
 
 if TYPE_CHECKING:
@@ -84,8 +84,12 @@ def resume_session(
     # tests monkeypatching it keep working.
     max_active = service_module.MAX_ACTIVE_STUDIO_CHAT_SESSIONS
     baseline = capture_resume_baseline(str(service._settings.root_dir), session["acp_session_id"])
+    attempt_id = uuid4().hex
     if not service.db.claim_studio_chat_resume(
-        session_id, max_active=max_active, from_statuses=from_statuses
+        session_id,
+        max_active=max_active,
+        from_statuses=from_statuses,
+        startup_attempt_id=attempt_id,
     ):
         current = service.db.get_studio_chat_session(session_id) or {}
         if current.get("archived_at") is not None:
@@ -117,22 +121,7 @@ def resume_session(
         env=None,
     )
     spawn_session_runtime(
-        service.db,
-        service._settings,
-        service._registry,
-        service._runtimes,
-        service._runtimes_lock,
-        ServiceCallbacks(service, session_id),
-        session_id,
-        agent,
-        user_id,
-        str(claimed["home_workspace_id"]),
-        resume_acp_session_id=claimed["acp_session_id"],
-        resume_history=True,
-        home_generation=int(claimed["home_generation"]),
-        background_baseline=baseline,
-        wire_baseline=wire_baseline,
-        store=service.store,
+        service, session_id, user_id, claimed, agent, attempt_id, baseline, wire_baseline
     )
     # A close that raced the spawn owns the final state: the misleading
     # session_resumed row must not land on an already-closed timeline.

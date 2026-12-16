@@ -59,8 +59,8 @@ class AcpEventHandlers:
         self, session_id: str, capabilities: dict[str, Any], opened: OpenedAcpSession
     ) -> None:
         # A close that raced the startup window already owns the final status;
-        # readiness must not resurrect a closed (or failed) session. The guard
-        # rides the UPDATE itself (#158): a re-read-then-write would leave a
+        # readiness must not resurrect a closed, failed or superseded session.
+        # Status plus the persistent startup attempt ride the UPDATE itself:
         # check-and-set window for close to land in between. The agent config
         # surface fields (#368) ride the same UPDATE (session_config.py).
         compaction.note_ready(
@@ -69,6 +69,7 @@ class AcpEventHandlers:
         self._backend.db.update_studio_chat_session_if(
             session_id,
             status_not_in=("closed", "error"),
+            startup_attempt_id=getattr(self._backend.runtime(session_id), "startup_attempt_id", ""),
             status="idle",
             # #694: a fresh process inherits no compaction window; the row
             # mirror may still carry the old process's flag.

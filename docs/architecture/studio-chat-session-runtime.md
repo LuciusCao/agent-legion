@@ -41,6 +41,23 @@ best-effort database cleanup behavior is unchanged: a failed status write is
 logged and repaired by startup reconciliation, and failed token revocation is
 logged with token TTL as the fallback.
 
+### 持久 startup attempt 与资源结算（#1636，schema v118）
+
+每次 create/resume/Home 启动都有独立 `studio_chat_sessions.startup_attempt_id`。create 的 INSERT、resume 的 from-statuses CAS 与 Home 的 claim CAS 分别写入调用方持有的新 id；close 保留旧 id，但后续 resume 一定换新 id，所以 close→新 resume 的 starting→starting ABA 也不能借旧 id 写回。该 id 不属于 Home generation，不进入 `_SESSION_COLUMNS`、公开 DTO 或日志。
+
+| 边界 | 所有权判据与结果 |
+|---|---|
+| create / resume / Home claim | 在权威 INSERT/CAS 中持久化本次 attempt；resume 即使同 Home、同 generation 也换 attempt |
+| runtime 注册 | registry lock 内要求可见、starting 且持久 attempt 等于本 spawn；旧 startup 不得注册或启动 |
+| 普通 ready | 同一 UPDATE 同时核验 attempt 与非 closed/error，旧 ready 不改写 successor 的 ACP/config 字段 |
+| Home ready commit | 在既有 intent/from/generation/ACP 条件之外核验同一 attempt |
+| startup 失败 | spawn 强制携带 attempt 和失败回调；create/resume 以 attempt CAS 写 error，Home 以 attempt + intent/from/generation CAS 写 error/failed；applied 或 successor 均为零写入 |
+| 进程/token | cleanup 只按 `expected=runtime` 回收本代；补偿失败记录 traceback 后仍进入 finally 回收，close 自身失败也不跳过 token revoke |
+
+Home 从 claim 成功起承担旧 runtime 的回收责任，正常 teardown 成功后才解除。摘除 registry 后的 publish、post-commit 补偿异常和其他启动退出都不能跳过该责任。资源清理异常不伪装成成功；保留原启动异常并记录次生故障，后续 startup reconciliation 可继续修复持久状态。
+
+`tests/services/test_studio_chat_startup_ownership.py` 强制 create→Home、late resume→A→B→C、同 Home 连续 resume、close→新 resume starting ABA，以及 publish + post-commit 补偿故障；断言真实 process 退出、token 不可认证、旧 Home 可 resume/prompt、successor 可继续使用。mutation 分别删除 attempt 谓词与 teardown 调用，以上用例会重新变红。
+
 ### Home 切换的启动边界（#1636，STUDIO-HOME-001）
 
 Home 切换是 create/resume 之外的第三种启动操作，经 `StudioChatHomeServiceMixin` 进入同一 `ServiceLifecycle.starting()`，所以 shutdown 会等待切换完成后再快照并清理 runtime。session 的 `workspace_id` 仅作不可变路由/列表锚点，当前创作归属由持久化 `home_workspace_id + home_generation` 表示。

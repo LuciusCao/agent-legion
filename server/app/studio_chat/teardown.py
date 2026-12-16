@@ -76,19 +76,21 @@ def teardown_runtime(
     for timer in timers:
         if timer is not None:
             timer.cancel()
-    if close_handle:
-        runtime.handle.close()
     try:
-        revoke_scoped_token(db, runtime.token)
-    except Exception:
-        # #204 broad-except audit: teardown safety net. The session is being
-        # discarded either way — the registry entry is already popped and the
-        # subprocess is already being closed above — so the revoke failing
-        # must not mask whatever the caller is propagating (startup failure,
-        # shutdown loop). Scoped tokens carry their own TTL, and expired
-        # tokens are purged by the workflow maintenance sweep, so a leaked
-        # revoke self-heals eventually; the warning is the operator signal.
-        logger.warning("failed to revoke studio chat token for %s", session_id)
+        if close_handle:
+            runtime.handle.close()
+    finally:
+        try:
+            revoke_scoped_token(db, runtime.token)
+        except Exception:
+            # #204 broad-except audit: teardown safety net. The session is being
+            # discarded either way — the registry entry is already popped and the
+            # subprocess is already being closed above — so the revoke failing
+            # must not mask whatever the caller is propagating (startup failure,
+            # shutdown loop). Scoped tokens carry their own TTL, and expired
+            # tokens are purged by the workflow maintenance sweep, so a leaked
+            # revoke self-heals eventually; the warning is the operator signal.
+            logger.warning("failed to revoke studio chat token for %s", session_id)
     return owned
 
 
@@ -96,14 +98,9 @@ def fail_runtime_start(
     db: JobQueries,
     session_id: str,
     detail: str,
-    failure_guard: Callable[[], None] | None,
+    failure_guard: Callable[[str], None],
 ) -> None:
-    if failure_guard is not None:
-        failure_guard()
-        return
-    db.update_studio_chat_session_if(
-        session_id, status_not_in=("closed",), status="error", error_detail=detail[:500]
-    )
+    failure_guard(detail)
 
 
 def revoke_minted_token_quietly(db: JobQueries, token: str, session_id: str) -> None:

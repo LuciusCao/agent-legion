@@ -75,7 +75,7 @@ class SessionRuntime:
         # flag). Live-token checks and failed notices do NOT set it, so
         # death is always detected on the first tool_call after it happens.
         # Guarded by ``lock`` like every notification-path field.
-        self.token_keepalive_done = False
+        self.startup_attempt_id, self.token_keepalive_done = "", False
         # Agent config switching (#368, PR #393 review): config_lock
         # serializes the whole validate→forward→write-back span of a switch
         # (held across the RPC — never take it on the notification path);

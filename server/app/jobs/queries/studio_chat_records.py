@@ -1,4 +1,4 @@
-"""Shared session-row projection for chat and Home-switch queries."""
+"""Public session projection; internal startup_attempt_id is deliberately excluded."""
 
 from __future__ import annotations
 

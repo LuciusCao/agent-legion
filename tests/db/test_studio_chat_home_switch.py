@@ -1,4 +1,4 @@
-"""Schema v117 and transactional Home-switch intent coverage."""
+"""Schema v117/v118 and transactional Home-switch intent coverage."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from server.app.db.schema import SCHEMA_VERSION, init_db
+from server.app.db.schema import init_db
 from server.app.db.transaction import read_connection, write_transaction
 from server.app.services.job_errors import ForbiddenError, NotFoundError
 from tests.helpers.pg_waits import backend_pid, wait_until_blocked_by
@@ -26,11 +26,12 @@ def _session(job_db, *, status="idle"):
 
 
 @pytest.mark.fresh_schema
-def test_v116_sessions_upgrade_with_stable_origin_and_initial_home(job_db) -> None:
+def test_v116_sessions_upgrade_with_home_and_startup_identity(job_db) -> None:
     session_id, workspace, _target, _user = _session(job_db)
     with write_transaction(TEST_DATABASE_URL) as conn:
-        conn.execute("delete from schema_migrations where version=%s", (SCHEMA_VERSION,))
+        conn.execute("delete from schema_migrations where version >= 117")
         conn.execute("drop table studio_chat_home_switches")
+        conn.execute("alter table studio_chat_sessions drop column startup_attempt_id")
         conn.execute("alter table studio_chat_sessions drop column home_workspace_id")
         conn.execute("alter table studio_chat_sessions drop column home_generation")
 
@@ -40,20 +41,31 @@ def test_v116_sessions_upgrade_with_stable_origin_and_initial_home(job_db) -> No
     assert session["workspace_id"] == workspace
     assert session["home_workspace_id"] == workspace
     assert session["home_generation"] == 1
+    assert "startup_attempt_id" not in session
     with read_connection(TEST_DATABASE_URL) as conn:
-        migration = conn.execute(
-            "select name from schema_migrations where version=%s", (SCHEMA_VERSION,)
+        raw = conn.execute(
+            "select startup_attempt_id from studio_chat_sessions where id=%s", (session_id,)
         ).fetchone()
-    assert migration["name"] == "studio_chat_home_switch"
+        migrations = conn.execute(
+            "select version, name from schema_migrations where version >= 117"
+        ).fetchall()
+    assert raw["startup_attempt_id"]
+    assert {row["version"]: row["name"] for row in migrations} == {
+        117: "studio_chat_home_switch",
+        118: "studio_chat_startup_attempts",
+    }
 
 
 def test_home_switch_claim_replay_completion_and_switch_back(job_db) -> None:
     session_id, workspace, target, user = _session(job_db)
-    first = job_db.claim_studio_chat_home_switch(session_id, workspace, "intent-a-b", target, 1)
+    first = job_db.claim_studio_chat_home_switch(
+        session_id, workspace, "intent-a-b", target, 1, startup_attempt_id="attempt-a-b"
+    )
     assert first["outcome"] == "claimed"
     assert first["generation"] == 2
     assert first["session"]["home_workspace_id"] == workspace
     assert first["session"]["status"] == "starting"
+    assert job_db.get_studio_chat_startup_state(session_id)["startup_attempt_id"] == "attempt-a-b"
 
     replay = job_db.claim_studio_chat_home_switch(session_id, workspace, "intent-a-b", target, 1)
     assert replay["outcome"] == "replay"
@@ -73,30 +85,33 @@ def test_home_switch_claim_replay_completion_and_switch_back(job_db) -> None:
 
     job_db.update_studio_chat_session(session_id, status="idle", acp_session_id="acp-b")
     completed = job_db.complete_studio_chat_home_switch(
-        session_id, "intent-a-b", target, 1, 2, "acp-b", user
+        session_id, "intent-a-b", target, 1, 2, "acp-b", user, "attempt-a-b"
     )
     assert completed["home_workspace_id"] == target
     assert completed["home_generation"] == 2
     assert completed["workspace_id"] == workspace
     assert (
         job_db.complete_studio_chat_home_switch(
-            session_id, "intent-a-b", target, 1, 2, "acp-b", user
+            session_id, "intent-a-b", target, 1, 2, "acp-b", user, "attempt-a-b"
         )
         is None
     )
 
-    back = job_db.claim_studio_chat_home_switch(session_id, workspace, "intent-b-a", workspace, 2)
+    back = job_db.claim_studio_chat_home_switch(
+        session_id, workspace, "intent-b-a", workspace, 2, startup_attempt_id="attempt-b-a"
+    )
     assert back["outcome"] == "claimed"
     assert back["generation"] == 3
+    assert job_db.get_studio_chat_startup_state(session_id)["startup_attempt_id"] == "attempt-b-a"
     job_db.update_studio_chat_session(session_id, status="idle", acp_session_id="acp-a")
     restored = job_db.complete_studio_chat_home_switch(
-        session_id, "intent-b-a", workspace, 2, 3, "acp-a", user
+        session_id, "intent-b-a", workspace, 2, 3, "acp-a", user, "attempt-b-a"
     )
     assert restored["home_workspace_id"] == workspace
     assert restored["home_generation"] == 3
     assert (
         job_db.complete_studio_chat_home_switch(
-            session_id, "intent-a-b", target, 1, 2, "acp-b", user
+            session_id, "intent-a-b", target, 1, 2, "acp-b", user, "attempt-a-b"
         )
         is None
     )
@@ -146,7 +161,14 @@ def test_same_home_intent_is_a_persistent_noop(job_db) -> None:
 )
 def test_ready_commit_rechecks_target_role(job_db, revocation, error_type) -> None:
     session_id, workspace, target, user = _session(job_db)
-    job_db.claim_studio_chat_home_switch(session_id, workspace, "revoked", target, 1)
+    job_db.claim_studio_chat_home_switch(
+        session_id,
+        workspace,
+        "revoked",
+        target,
+        1,
+        startup_attempt_id=f"attempt-{revocation}",
+    )
     job_db.update_studio_chat_session(session_id, status="idle", acp_session_id="acp-b")
     if revocation == "viewer":
         job_db.upsert_workspace_member(target, user, "viewer")
@@ -156,7 +178,9 @@ def test_ready_commit_rechecks_target_role(job_db, revocation, error_type) -> No
         job_db.delete_workspace(target)
 
     with pytest.raises(error_type):
-        job_db.complete_studio_chat_home_switch(session_id, "revoked", target, 1, 2, "acp-b", user)
+        job_db.complete_studio_chat_home_switch(
+            session_id, "revoked", target, 1, 2, "acp-b", user, f"attempt-{revocation}"
+        )
 
     current = job_db.get_studio_chat_session(session_id)
     assert current["home_workspace_id"] == workspace
@@ -167,14 +191,21 @@ def test_ready_commit_rechecks_target_role(job_db, revocation, error_type) -> No
 
 def test_ready_commit_waits_for_inflight_revocation_and_observes_it(job_db) -> None:
     session_id, workspace, target, user = _session(job_db)
-    job_db.claim_studio_chat_home_switch(session_id, workspace, "locked-revoke", target, 1)
+    job_db.claim_studio_chat_home_switch(
+        session_id,
+        workspace,
+        "locked-revoke",
+        target,
+        1,
+        startup_attempt_id="attempt-locked-revoke",
+    )
     job_db.update_studio_chat_session(session_id, status="idle", acp_session_id="acp-b")
     outcome: dict[str, object] = {}
 
     def complete() -> None:
         try:
             outcome["result"] = job_db.complete_studio_chat_home_switch(
-                session_id, "locked-revoke", target, 1, 2, "acp-b", user
+                session_id, "locked-revoke", target, 1, 2, "acp-b", user, "attempt-locked-revoke"
             )
         except Exception as exc:  # noqa: BLE001 - asserted in the main thread
             outcome["error"] = exc

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from uuid import uuid4
 
 from server.app.jobs.queries.studio_chat_home_completion import (
     StudioChatHomeCompletionQueriesMixin,
@@ -30,6 +31,7 @@ class StudioChatHomeQueriesMixin(StudioChatHomeCompletionQueriesMixin):
         intent_id: str,
         target_workspace_id: str,
         expected_generation: int,
+        startup_attempt_id: str | None = None,
     ) -> dict[str, Any]:
         """Serialize one session's intents; replay never reapplies an old migration."""
         with self.connect() as conn:
@@ -57,6 +59,7 @@ class StudioChatHomeQueriesMixin(StudioChatHomeCompletionQueriesMixin):
                     return {"outcome": "intent_conflict"}
                 return {"outcome": "replay", "session": session}
 
+            attempt_id = startup_attempt_id or uuid4().hex
             current_generation = int(session["home_generation"])
             current_home = str(session["home_workspace_id"])
             if current_generation != expected_generation:
@@ -89,8 +92,9 @@ class StudioChatHomeQueriesMixin(StudioChatHomeCompletionQueriesMixin):
             if not applied:
                 conn.execute(
                     "update studio_chat_sessions set status='starting', error_detail='',"
-                    " closed_at=null, updated_at=current_timestamp where id=%s",
-                    (session_id,),
+                    " startup_attempt_id=%s, closed_at=null, updated_at=current_timestamp"
+                    " where id=%s",
+                    (attempt_id, session_id),
                 )
                 session = _session_record(
                     conn.execute(
@@ -103,4 +107,5 @@ class StudioChatHomeQueriesMixin(StudioChatHomeCompletionQueriesMixin):
                 "session": session,
                 "generation": generation,
                 "from_workspace_id": current_home,
+                "attempt_id": attempt_id,
             }

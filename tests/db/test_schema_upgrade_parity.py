@@ -43,15 +43,14 @@ from server.app.db.schema import SCHEMA_VERSION, init_db
 from server.app.db.transaction import read_connection, write_transaction
 from tests.postgres_support import BASE_DATABASE_URL, TEST_DATABASE_URL, TEST_SCHEMA
 
-# Effects the newest migration (v117, durable Home switch) must leave behind
-# so the undo step rewinds a current-shape database to v116.
-_NEWEST_MIGRATION_TABLES: tuple[str, ...] = ("studio_chat_home_switches",)
+# Effects the newest migration (v118, internal startup attempts) must leave behind
+# so the undo step rewinds a current-shape database to v117.
+_NEWEST_MIGRATION_TABLES: tuple[str, ...] = ()
 _NEWEST_MIGRATION_COLUMNS: tuple[tuple[str, str, str], ...] = (
-    ("studio_chat_sessions", "home_workspace_id", "text"),
-    ("studio_chat_sessions", "home_generation", "bigint"),
+    ("studio_chat_sessions", "startup_attempt_id", "text"),
 )
 _NEWEST_MIGRATION_INDEXES: tuple[str, ...] = ()
-_NEWEST_MIGRATION_NAME = "studio_chat_home_switch"
+_NEWEST_MIGRATION_NAME = "studio_chat_startup_attempts"
 _NEWEST_MIGRATION_COLUMNS_RESTORE: tuple[tuple[str, str], ...] = ()
 _NEWEST_MIGRATION_UNDO_DDL: tuple[str, ...] = ()
 
