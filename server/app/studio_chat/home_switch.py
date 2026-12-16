@@ -155,6 +155,7 @@ def switch_home(
             str(user["id"]),
             target_workspace_id,
             resume_acp_session_id=session["acp_session_id"],
+            resume_history=True,
             background_baseline=background_baseline,
             wire_baseline=wire_baseline,
             home_generation=generation,

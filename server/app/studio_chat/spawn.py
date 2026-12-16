@@ -18,7 +18,6 @@ from server.app.auth.scoped_tokens import mint_scoped_token
 from server.app.jobs import JobQueries
 from server.app.services.job_errors import InvalidOperationError
 from server.app.settings import Settings
-from server.app.studio_chat import teardown as teardown_module
 from server.app.studio_chat.acp_session import AcpSessionHandle
 from server.app.studio_chat.acp_session_config import studio_host_terminal_allowed
 from server.app.studio_chat.background_baseline import CompletionBaseline
@@ -27,6 +26,7 @@ from server.app.studio_chat.callbacks import ServiceCallbacks
 from server.app.studio_chat.mcp_server_spec import build_mcp_server_spec
 from server.app.studio_chat.registry import StudioAgentRegistryStore
 from server.app.studio_chat.runtime import SessionRuntime
+from server.app.studio_chat.startup_cleanup import cleanup_failed_start
 from server.app.studio_chat.store import StudioChatStore
 from server.app.studio_chat.terminal_policy import terminal_grant_required
 from server.app.studio_chat.wire_baseline import WireBaseline
@@ -56,6 +56,7 @@ def spawn_session_runtime(
     home_generation: int = 1,
     ready_hook: Callable[[str], None] | None = None,
     failure_guard: Callable[[], None] | None = None,
+    resume_history: bool = False,
 ) -> AcpSessionHandle:
     """Mint the run token, spawn the agent subprocess, wait for readiness.
 
@@ -93,6 +94,7 @@ def spawn_session_runtime(
         )
         handle.host_terminal_allowed = lambda: studio_host_terminal_allowed(db, session_id)
         runtime = SessionRuntime(handle, token, home_generation)
+        runtime.resume_transcript_pending = resume_history
         callbacks.ready_hook = ready_hook
         runtime.background_baseline, runtime.wire_baseline = background_baseline, wire_baseline
         # #694: arm the replay-suppression window only when this spawn will
@@ -149,19 +151,8 @@ def spawn_session_runtime(
         # converted, so the two stay distinguishable to the caller and the
         # route layer). This mirrors the #233 pattern: compensate broad,
         # classify never.
-        teardown_module.fail_runtime_start(
-            db, session_id, str(exc) or exc.__class__.__name__, failure_guard
+        detail = str(exc) or exc.__class__.__name__
+        cleanup_failed_start(
+            db, runtimes, runtimes_lock, session_id, runtime, token, detail, failure_guard
         )
-        if runtime is None:
-            # The handle never materialized: nothing to tear down, but a
-            # minted token must not leak (token is None when the mint
-            # itself failed).
-            if token is not None:
-                teardown_module.revoke_minted_token_quietly(db, token, session_id)
-        else:
-            # expected pins this attempt's own runtime: a fenced (never
-            # registered) runtime must not pop whatever the registry holds.
-            teardown_module.teardown_runtime(
-                db, runtimes, runtimes_lock, session_id, runtime, expected=runtime
-            )
         raise

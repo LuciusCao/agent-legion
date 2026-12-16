@@ -2443,6 +2443,7 @@
     "server/app/studio_chat/session_settle.py": 39,
     "server/app/studio_chat/skill_version_preview.py": 51,
     "server/app/studio_chat/spawn.py": 90,
+    "server/app/studio_chat/startup_cleanup.py": 36,
     "server/app/studio_chat/store.py": 70,
     "server/app/studio_chat/streaming.py": 35,
     "server/app/studio_chat/task_metadata_files.py": 43,

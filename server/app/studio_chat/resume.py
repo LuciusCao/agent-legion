@@ -128,6 +128,7 @@ def resume_session(
         user_id,
         str(claimed["home_workspace_id"]),
         resume_acp_session_id=claimed["acp_session_id"],
+        resume_history=True,
         home_generation=int(claimed["home_generation"]),
         background_baseline=baseline,
         wire_baseline=wire_baseline,
