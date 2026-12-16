@@ -44,6 +44,7 @@ use super::{CompletionRequest, Provider, ProviderError};
 
 mod aggregate;
 mod builders;
+mod stream_error;
 mod wire;
 
 use crate::events::{Message, RequestTiming, Role, StopReason};
