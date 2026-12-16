@@ -123,7 +123,7 @@ def spawn_session_runtime(
                 runtimes[session_id] = callbacks.runtime = runtime
         if fenced:
             raise InvalidOperationError(
-                "Chat session was closed, deleted, archived or superseded before startup"
+                "Chat session was closed, deleted or archived before startup"
             )
         handle.start()
         if not handle.ready_event.wait(timeout=SESSION_START_TIMEOUT_SECONDS):
