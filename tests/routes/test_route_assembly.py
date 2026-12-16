@@ -6,6 +6,7 @@ import pytest
 from fastapi import APIRouter
 
 from server.app.auth.studio_authoring import require_studio_authoring
+from server.app.auth.studio_chat_session_read import require_studio_chat_session_read
 from server.app.auth.workspace_access import (
     require_job_workspace_access,
     require_workspace_access,
@@ -56,6 +57,7 @@ _FACTORY_NAMES = [
     "create_studio_agent_context_router",
     "create_studio_agent_tokens_router",
     "create_studio_agents_admin_router",
+    "create_studio_chat_session_read_router",
     "create_studio_chat_router",
 ]
 
@@ -107,7 +109,11 @@ def test_route_assembly_preserves_mount_order_and_auth_scope(monkeypatch) -> Non
         return create
 
     for name in _FACTORY_NAMES:
-        if name == "create_package_shares_router":
+        if name == "create_studio_chat_session_read_router":
+            from server.app.routes import studio_chat_session_read as session_read
+
+            monkeypatch.setattr(session_read, name, fake_factory(name))
+        elif name == "create_package_shares_router":
             from server.app.routes import package_shares_registration as registration
 
             monkeypatch.setattr(registration, name, fake_factory(name))
@@ -171,6 +177,10 @@ def test_route_assembly_preserves_mount_order_and_auth_scope(monkeypatch) -> Non
             require_workspace_access,
             require_studio_authoring,
         ]
+    assert _dependencies(router, "/api/create_studio_chat_session_read_router") == [
+        require_studio_chat_session_read,
+        require_studio_authoring,
+    ]
     assert _dependencies(router, "/api/create_shared_resource_share_router") == []
     assert _dependencies(router, "/api/create_package_shares_router") == []
     assert _dependencies(router, "/api/create_studio_agent_cross_workspace_tools_router") == []

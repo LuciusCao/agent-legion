@@ -420,8 +420,7 @@ def test_create_session_with_unknown_agent_is_400(client, tmp_path) -> None:
 
 
 def test_scoped_token_reads_are_bound_to_session_workspace(client, tmp_path) -> None:
-    """#158: a workspace-bound run token may read its own workspace's chat
-    data but gets 403 on any other workspace the initiating user can see."""
+    """Inventory keeps origin binding; a wrong-origin session id is a 404."""
     script_path = _register_fake_agent(client, tmp_path)
     workspace_a = _create_workspace(client, "WS A")
     workspace_b = _create_workspace(client, "WS B")
@@ -446,12 +445,12 @@ def test_scoped_token_reads_are_bound_to_session_workspace(client, tmp_path) -> 
         assert client.get(f"{url_a}/messages", headers=scoped).status_code == 200
         base_b = f"/api/workspaces/{workspace_b}/studio-chat"
         assert client.get(f"{base_b}/sessions", headers=scoped).status_code == 403
-        assert client.get(_session_url(workspace_b, session_id), headers=scoped).status_code == 403
+        assert client.get(_session_url(workspace_b, session_id), headers=scoped).status_code == 404
         assert (
             client.get(
                 _session_url(workspace_b, session_id) + "/messages", headers=scoped
             ).status_code
-            == 403
+            == 404
         )
     finally:
         client.delete(url_a)

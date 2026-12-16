@@ -1,6 +1,6 @@
 """Shared runtime-establishment path for studio chat sessions.
 
-Split from service.py (file budget): create_session and resume_session both
+Split from service.py (file budget): create, resume and Home switching
 mint the per-session run token, spawn the ACP subprocess handle, wait for
 readiness, and funnel every startup failure through one cleanup path (guarded
 error write, runtime teardown, token revoke). The session-scoped MCP server
@@ -18,6 +18,7 @@ from server.app.auth.scoped_tokens import mint_scoped_token
 from server.app.jobs import JobQueries
 from server.app.services.job_errors import InvalidOperationError
 from server.app.settings import Settings
+from server.app.studio_chat import teardown as teardown_module
 from server.app.studio_chat.acp_session import AcpSessionHandle
 from server.app.studio_chat.acp_session_config import studio_host_terminal_allowed
 from server.app.studio_chat.background_baseline import CompletionBaseline
@@ -27,7 +28,6 @@ from server.app.studio_chat.mcp_server_spec import build_mcp_server_spec
 from server.app.studio_chat.registry import StudioAgentRegistryStore
 from server.app.studio_chat.runtime import SessionRuntime
 from server.app.studio_chat.store import StudioChatStore
-from server.app.studio_chat.teardown import revoke_minted_token_quietly, teardown_runtime
 from server.app.studio_chat.terminal_policy import terminal_grant_required
 from server.app.studio_chat.wire_baseline import WireBaseline
 
@@ -55,11 +55,12 @@ def spawn_session_runtime(
     store: StudioChatStore | None = None,
     home_generation: int = 1,
     ready_hook: Callable[[str], None] | None = None,
+    failure_guard: Callable[[], None] | None = None,
 ) -> AcpSessionHandle:
     """Mint the run token, spawn the agent subprocess, wait for readiness.
 
-    The caller owns the session-row transition into 'starting' (creation INSERT
-    or resume claim); this path raises after one shared cleanup so a failed
+    The caller owns the session-row transition into 'starting' (creation INSERT,
+    resume or Home claim); this path raises after one shared cleanup so a failed
     start never leaves a 'starting' row, a leaked token, or an orphaned runtime.
     Returns the live handle (its ``loaded_existing`` flag tells the resume path
     whether session/load restored the prior context).
@@ -138,8 +139,8 @@ def spawn_session_runtime(
     except Exception as exc:
         # One cleanup path for every startup failure: no half-applied
         # 'starting' row, no leaked token, no orphaned runtime. The status
-        # write is guarded (#158): a close that raced the startup window
-        # already owns the final 'closed' state.
+        # write is guarded (#158): a close that raced the startup window owns
+        # the final state; Home delegates to its intent/generation-owned CAS.
         # #204 broad-except audit: the catch stays broad because the outcome
         # space is genuinely mixed — expected startup refusals
         # (InvalidOperationError for agent-not-available / start timeout) AND
@@ -148,18 +149,19 @@ def spawn_session_runtime(
         # converted, so the two stay distinguishable to the caller and the
         # route layer). This mirrors the #233 pattern: compensate broad,
         # classify never.
-        detail = str(exc) or exc.__class__.__name__
-        db.update_studio_chat_session_if(
-            session_id, status_not_in=("closed",), status="error", error_detail=detail[:500]
+        teardown_module.fail_runtime_start(
+            db, session_id, str(exc) or exc.__class__.__name__, failure_guard
         )
         if runtime is None:
             # The handle never materialized: nothing to tear down, but a
             # minted token must not leak (token is None when the mint
             # itself failed).
             if token is not None:
-                revoke_minted_token_quietly(db, token, session_id)
+                teardown_module.revoke_minted_token_quietly(db, token, session_id)
         else:
             # expected pins this attempt's own runtime: a fenced (never
             # registered) runtime must not pop whatever the registry holds.
-            teardown_runtime(db, runtimes, runtimes_lock, session_id, runtime, expected=runtime)
+            teardown_module.teardown_runtime(
+                db, runtimes, runtimes_lock, session_id, runtime, expected=runtime
+            )
         raise

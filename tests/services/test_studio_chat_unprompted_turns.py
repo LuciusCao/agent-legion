@@ -11,10 +11,11 @@ from __future__ import annotations
 import json
 import os
 import time
+from types import SimpleNamespace
 
 import pytest
 
-from server.app.studio_chat import unprompted_turns
+from server.app.studio_chat import home_switch, unprompted_turns
 from server.app.studio_chat.kimi_wire import WireTail, locate_wire
 from server.app.studio_chat.unprompted_turns import UnpromptedTurnProjector
 from server.app.studio_chat.wire_baseline import WireBaseline, capture_wire_baseline
@@ -547,3 +548,61 @@ def test_failed_baseline_never_replays_history(held_watcher, tmp_path, monkeypat
     with path.open("a") as handle:
         handle.writelines(json.dumps(record) + "\n" for record in CRON_TURN)
     assert "CRON-REPORT-938: 定时检查完成" in _texts(poll())
+
+
+def test_home_switch_persists_turn_written_during_session_load(
+    chat, job_db, kimi_home, monkeypatch
+):
+    service, bus, register, workspace, user = chat
+    job_db.upsert_workspace_member(workspace, user, "editor")
+    target = job_db.create_workspace(name="Home B", workspace_id="home_b")["id"]
+    job_db.upsert_workspace_member(target, user, "editor")
+    _HeldThread.targets = []
+    monkeypatch.setattr(unprompted_turns, "threading", SimpleNamespace(Thread=_HeldThread))
+    register({**LOAD_SCRIPT_938, "kimi_wire": {"home": str(kimi_home)}})
+    session = service.create_session(workspace, user, "fake-agent")
+    session_id = session["id"]
+    wire = locate_wire([kimi_home], "session_938")
+    assert wire is not None
+
+    original_refresh = home_switch.refresh
+
+    def refresh_then_write_history(runtime) -> None:
+        original_refresh(runtime)
+        with wire.open("a") as handle:
+            handle.writelines(json.dumps(record) + "\n" for record in TASK_TURN)
+
+    monkeypatch.setattr(home_switch, "refresh", refresh_then_write_history)
+    register(
+        {
+            **LOAD_SCRIPT_938,
+            "kimi_wire": {"home": str(kimi_home)},
+            "wire_before_load_reply": CRON_TURN,
+        }
+    )
+    switched = service.switch_home(
+        session_id,
+        workspace,
+        {"id": user, "role": "member"},
+        target,
+        1,
+        "wire-a-b",
+    )
+    assert switched["home_workspace_id"] == target
+    runtime = service.runtime(session_id)
+    assert runtime.handle.loaded_existing
+    assert runtime.wire_baseline is not None
+    assert len(_HeldThread.targets) == 2
+
+    runtime.background_stop.set()
+    _HeldThread.targets[-1]()
+    texts = _agent_texts(service, session_id)
+    assert "CRON-REPORT-938: 定时检查完成" in texts
+    assert "REPORT-938: 子代理已完成，结果 42" not in texts
+    assert [m["content"]["origin"] for m in _receipts(service, session_id)] == ["cron_job"]
+    published = [
+        payload["message"]["content"].get("text")
+        for _channel, payload in list(bus.events)
+        if payload.get("type") == "message"
+    ]
+    assert "CRON-REPORT-938: 定时检查完成" in published

@@ -45,13 +45,13 @@ logged with token TTL as the fallback.
 
 Home 切换是 create/resume 之外的第三种启动操作，经 `StudioChatHomeServiceMixin` 进入同一 `ServiceLifecycle.starting()`，所以 shutdown 会等待切换完成后再快照并清理 runtime。session 的 `workspace_id` 仅作不可变路由/列表锚点，当前创作归属由持久化 `home_workspace_id + home_generation` 表示。
 
-切换先在 runtime lock 内重查 idle 与无活动/排队/compaction/自发回合，再以 session 行锁登记唯一 intent 并 Claim `idle→starting`。旧 runtime 在释放 lock 前从 registry 摘除并标记 closed，随后才执行既有的有界 close/token revoke；因此迟到 callback、draft event 与旧 token 都不能进入新代次。新 runtime 直接以 target 绑定 token 和原 ACP session id 启动。
+切换先在 runtime lock 内重查 idle 与无活动/排队/compaction/自发回合，再以 session 行锁登记唯一 intent 并 Claim `idle→starting`。只有实际取得本次 claim 的请求可执行失败补偿；锁内发现旧 runtime closed 的并发败者不得改写胜者的 session/intent。旧 runtime 在释放 lock 前从 registry 摘除并标记 closed，随后才执行既有的有界 close/token revoke；因此迟到 callback、draft event 与旧 token 都不能进入新代次。新 runtime 以 target 绑定 token 和原 ACP session id 启动，并复用 resume 的 completion 与 wire baseline：completion 在旧 runtime 回收前捕获，wire 在回收后捕获，加载期间完成的任务/cron turn 不会被新 watcher 当作历史跳过。
 
 `ServiceCallbacks.on_ready` 先完成普通 readiness 写入，再执行一次性 ready hook：只有当前 intent、旧 Home 代次、ready 状态和实际打开的 ACP session id 全部匹配，才在一个 DB 事务里提交新 Home/新代次并把 intent 标为 applied。ready hook 先于 completion/unprompted watcher，杜绝 watcher 在新 Home 尚未提交时开回合。提交前失败进入旧 Home 的可恢复 error；commit 已成功后的异常按新 Home 的错误生命周期处理，绝不逆向覆盖。resume 总是读取最新 Home/代次 mint token。
 
 ### Quality Impact（服务层）
 
-`tests/services/test_studio_chat_home_runtime.py` 以真实 ACP 覆盖 session/load 往返、同 intent 回放、runtime/typed token 代次、进行中和隐藏工作、失败恢复及旧 callback。`tests/services/test_studio_chat_generation_boundary.py` 另以存活但 Home/代次失配的 token 做对抗用例。DB 层由 `tests/db/test_studio_chat_home_switch.py` 与 schema parity 覆盖。
+`tests/services/test_studio_chat_home_runtime.py` 以真实 ACP 覆盖 session/load 往返、同 intent 回放、未认领并发败者、A→B→C 迟到失败、ready 后首条转录、ready 撤权恢复、runtime/typed token 代次、进行中和隐藏工作及旧 callback。`tests/services/test_studio_chat_generation_boundary.py` 另以存活但 Home/代次失配的 token 做对抗用例。DB 层由 `tests/db/test_studio_chat_home_switch.py` 与 schema parity 覆盖；加载期 completion/wire 分别由 `test_studio_chat_background_boundaries.py`、`test_studio_chat_unprompted_turns.py` 的 Home 等价用例覆盖。
 
 `tests/services/test_studio_chat_shutdown_races.py` pauses real create/resume
 operations before token minting and after registration, then starts concurrent

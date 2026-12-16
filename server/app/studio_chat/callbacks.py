@@ -30,6 +30,9 @@ class ServiceCallbacks:
 
     @owned_callback
     def on_ready(self, capabilities: dict[str, Any], opened: OpenedAcpSession) -> None:
+        runtime = self.runtime
+        assert runtime is not None  # owned_callback already checked it
+        runtime.resume_transcript_pending = runtime.loading and not runtime.handle.loaded_existing
         self._service._on_ready(self._session_id, capabilities, opened)
         start_ready_runtime(self, opened.acp_session_id)
 

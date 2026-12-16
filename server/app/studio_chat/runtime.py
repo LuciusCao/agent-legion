@@ -62,9 +62,9 @@ class SessionRuntime:
         # see tool_call_coalesce.clear_tool_call_ownership).
         self.tool_call_messages: dict[str, str] = {}
         self.mcp_observed = self.mcp_hint_shown = False
-        # Set by resume_session when the fresh agent could not reload the
-        # prior ACP session: the first post-resume prompt gets the persisted
-        # transcript prepended (consumed and cleared in send_message).
+        # Set under the runtime lock at on_ready when the fresh agent could not
+        # reload the prior ACP session: the first post-resume prompt gets the
+        # persisted transcript prepended (consumed and cleared in send_message).
         self.resume_transcript_pending = False
         # Whether the one-time advisory mcp_unverified hint was already
         # posted for this session (per-session, not per-turn).

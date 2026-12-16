@@ -116,7 +116,7 @@ def resume_session(
         args=[str(arg) for arg in agent.get("args", [])],
         env=None,
     )
-    handle = spawn_session_runtime(
+    spawn_session_runtime(
         service.db,
         service._settings,
         service._registry,
@@ -133,10 +133,6 @@ def resume_session(
         wire_baseline=wire_baseline,
         store=service.store,
     )
-    runtime = service.runtime(session_id)
-    if runtime is not None and not handle.loaded_existing:
-        with runtime.lock:
-            runtime.resume_transcript_pending = True
     # A close that raced the spawn owns the final state: the misleading
     # session_resumed row must not land on an already-closed timeline.
     latest = service.db.get_studio_chat_session(session_id) or {}

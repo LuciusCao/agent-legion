@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import pytest
+from fastapi.responses import StreamingResponse
 
+from server.app.auth.scoped_tokens import mint_scoped_token
 from server.app.auth.sessions import hash_token
 from tests.helpers import studio_chat_session_routes as helpers
 
@@ -28,6 +30,14 @@ def _switch(client, workspace_id: str, session_id: str, target: str, generation:
             "intent_id": intent,
         },
     )
+
+
+def _assert_session_reads(client, url: str, message_id: str, headers, status: int) -> None:
+    for suffix in ("", "/messages", f"/messages/{message_id}"):
+        response = client.get(url + suffix, headers=headers)
+        assert response.status_code == status, response.text
+    with client.stream("GET", f"{url}/events", headers=headers) as response:
+        assert response.status_code == status
 
 
 def _wait_idle(client, workspace_id: str, session_id: str) -> None:
@@ -250,3 +260,63 @@ def test_expired_terminal_requests_and_closed_session_stay_closed(client, job_db
     assert current["status"] == "closed"
     assert current["home_workspace_id"] == "home_a"
     assert current["home_generation"] == 3
+
+
+def test_current_home_token_reads_origin_session_surface_across_switch_back(
+    client, job_db, tmp_path, monkeypatch
+) -> None:
+    async def empty_event_stream(_request, _channel):
+        return StreamingResponse(iter(()), media_type="text/event-stream")
+
+    monkeypatch.setattr(client.app.state.job_event_manager, "connect", empty_event_stream)
+    script_path = helpers.register_fake_agent(client, tmp_path)
+    _workspace(client, "home_a", "Home A")
+    _workspace(client, "home_b", "Home B")
+    owner, owner_id = helpers.member_client(client, "home-read-owner")
+    outsider, outsider_id = helpers.member_client(client, "home-read-outsider")
+    for workspace_id in ("home_a", "home_b"):
+        job_db.upsert_workspace_member(workspace_id, owner_id, "editor")
+        job_db.upsert_workspace_member(workspace_id, outsider_id, "editor")
+    session_id = helpers.create_session(owner, "home_a")
+    sent = owner.post(
+        f"{helpers.url('home_a', session_id)}/messages", json={"text": "stable history"}
+    )
+    assert sent.status_code == 200
+    message_id = sent.json()["message"]["id"]
+    _wait_idle(owner, "home_a", session_id)
+    origin_url = helpers.url("home_a", session_id)
+    old_token_headers = helpers.scoped_headers(script_path)
+
+    assert _switch(owner, "home_a", session_id, "home_b", 1, "read-a-b").status_code == 200
+    home_b_headers = helpers.scoped_headers(script_path)
+    _assert_session_reads(owner, origin_url, message_id, old_token_headers, 401)
+    _assert_session_reads(owner, origin_url, message_id, home_b_headers, 200)
+    _assert_session_reads(owner, helpers.url("home_b", session_id), message_id, home_b_headers, 404)
+
+    outsider_token = mint_scoped_token(job_db, outsider_id, origin="run", workspace_id="home_b")
+    outsider_headers = {"Authorization": f"Bearer {outsider_token}"}
+    _assert_session_reads(outsider, origin_url, message_id, outsider_headers, 404)
+
+    assert (
+        owner.get("/api/workspaces/home_a/studio-chat/sessions", headers=home_b_headers).status_code
+        == 403
+    )
+    assert (
+        owner.get("/api/workspaces/home_a/studio-chat/agents", headers=home_b_headers).status_code
+        == 403
+    )
+    target_list = owner.get("/api/workspaces/home_b/studio-chat/sessions", headers=home_b_headers)
+    assert target_list.status_code == 200
+    assert target_list.json()["sessions"] == []
+
+    job_db.delete_workspace_member("home_b", owner_id)
+    _assert_session_reads(owner, origin_url, message_id, home_b_headers, 404)
+    job_db.upsert_workspace_member("home_b", owner_id, "editor")
+
+    assert _switch(owner, "home_a", session_id, "home_a", 2, "read-b-a").status_code == 200
+    restored_headers = helpers.scoped_headers(script_path)
+    _assert_session_reads(owner, origin_url, message_id, restored_headers, 200)
+    _assert_session_reads(owner, origin_url, message_id, home_b_headers, 401)
+
+    job_db.delete_workspace_member("home_a", owner_id)
+    _assert_session_reads(owner, origin_url, message_id, {}, 404)

@@ -1,10 +1,12 @@
-"""Durable Home-switch intent, CAS and completion queries (#1636)."""
+"""Durable Home-switch intent registration and claim CAS (#1636)."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from server.app.jobs.queries.connection import ConnectionQueriesMixin
+from server.app.jobs.queries.studio_chat_home_completion import (
+    StudioChatHomeCompletionQueriesMixin,
+)
 from server.app.jobs.queries.studio_chat_records import _SESSION_COLUMNS, _session_record
 
 
@@ -12,7 +14,7 @@ def _home_switch_record(row: Any) -> dict[str, Any]:
     return dict(row)
 
 
-class StudioChatHomeQueriesMixin(ConnectionQueriesMixin):
+class StudioChatHomeQueriesMixin(StudioChatHomeCompletionQueriesMixin):
     def get_studio_chat_home_switch(self, session_id: str, intent_id: str) -> dict[str, Any] | None:
         with self._connect_read() as conn:
             row = conn.execute(
@@ -102,61 +104,3 @@ class StudioChatHomeQueriesMixin(ConnectionQueriesMixin):
                 "generation": generation,
                 "from_workspace_id": current_home,
             }
-
-    def complete_studio_chat_home_switch(
-        self,
-        session_id: str,
-        intent_id: str,
-        target_workspace_id: str,
-        expected_generation: int,
-        generation: int,
-        acp_session_id: str | None,
-    ) -> dict[str, Any] | None:
-        """Commit Home only for the ready ACP session and the still-claimed generation."""
-        with self.connect() as conn:
-            row = conn.execute(
-                f"select {_SESSION_COLUMNS} from studio_chat_sessions where id=%s for update",
-                (session_id,),
-            ).fetchone()
-            intent = conn.execute(
-                "select * from studio_chat_home_switches"
-                " where session_id=%s and intent_id=%s for update",
-                (session_id, intent_id),
-            ).fetchone()
-            if (
-                row is None
-                or intent is None
-                or intent["status"] != "switching"
-                or intent["target_workspace_id"] != target_workspace_id
-                or int(intent["expected_generation"]) != expected_generation
-                or int(intent["generation"]) != generation
-                or row["status"] != "idle"
-                or int(row["home_generation"]) != expected_generation
-                or row["home_workspace_id"] != intent["from_workspace_id"]
-                or row["acp_session_id"] != acp_session_id
-            ):
-                return None
-            conn.execute(
-                "update studio_chat_sessions set home_workspace_id=%s,"
-                " home_generation=%s, updated_at=current_timestamp where id=%s",
-                (target_workspace_id, generation, session_id),
-            )
-            conn.execute(
-                "update studio_chat_home_switches set status='applied',"
-                " resolved_at=current_timestamp where session_id=%s and intent_id=%s",
-                (session_id, intent_id),
-            )
-            row = conn.execute(
-                f"select {_SESSION_COLUMNS} from studio_chat_sessions where id=%s",
-                (session_id,),
-            ).fetchone()
-        return _session_record(row)
-
-    def fail_studio_chat_home_switch(self, session_id: str, intent_id: str) -> None:
-        with self.connect() as conn:
-            conn.execute(
-                "update studio_chat_home_switches set status='failed',"
-                " resolved_at=current_timestamp"
-                " where session_id=%s and intent_id=%s and status='switching'",
-                (session_id, intent_id),
-            )

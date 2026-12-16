@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable
 
 from server.app.auth.scoped_tokens import revoke_scoped_token
 from server.app.jobs import JobQueries
@@ -89,6 +90,20 @@ def teardown_runtime(
         # revoke self-heals eventually; the warning is the operator signal.
         logger.warning("failed to revoke studio chat token for %s", session_id)
     return owned
+
+
+def fail_runtime_start(
+    db: JobQueries,
+    session_id: str,
+    detail: str,
+    failure_guard: Callable[[], None] | None,
+) -> None:
+    if failure_guard is not None:
+        failure_guard()
+        return
+    db.update_studio_chat_session_if(
+        session_id, status_not_in=("closed",), status="error", error_detail=detail[:500]
+    )
 
 
 def revoke_minted_token_quietly(db: JobQueries, token: str, session_id: str) -> None:

@@ -7,11 +7,13 @@ from typing import TYPE_CHECKING, Any
 from server.app.auth.studio_agent_workspace_access import current_workspace_role
 from server.app.services.input_validation import has_control_characters
 from server.app.services.job_errors import ConflictError, ForbiddenError, NotFoundError
+from server.app.studio_chat.background_baseline import capture_resume_baseline
 from server.app.studio_chat.callbacks import ServiceCallbacks
 from server.app.studio_chat.lifecycle import starting_operation
 from server.app.studio_chat.session_orphan import reject_orphaned_session
 from server.app.studio_chat.spawn import spawn_session_runtime
 from server.app.studio_chat.unprompted_queue import holding, refresh
+from server.app.studio_chat.wire_baseline import capture_wire_baseline
 
 if TYPE_CHECKING:
     from server.app.studio_chat.service import StudioChatService
@@ -59,6 +61,16 @@ def switch_home(
     runtime = service.runtime(session_id)
     if runtime is None:
         reject_orphaned_session(service, session_id, session)
+
+    def fail_claim() -> None:
+        service.db.fail_studio_chat_home_switch(
+            session_id,
+            intent_id,
+            str(session["home_workspace_id"]),
+            expected_generation,
+        )
+
+    claim_acquired = False
     refresh(runtime)
     try:
         with runtime.lock:
@@ -91,6 +103,7 @@ def switch_home(
                 return dict(claimed["session"])
             if outcome != "claimed":
                 raise ConflictError("Home switch was not accepted")
+            claim_acquired = True
             # Removing this generation before releasing its lock fences late ACP
             # callbacks; teardown still owns the blocking close outside the lock.
             with service._runtimes_lock:
@@ -102,10 +115,20 @@ def switch_home(
             service.store.publish_session(session_id)
 
         generation = int(claimed["generation"])
+        background_baseline = capture_resume_baseline(
+            str(service._settings.root_dir), session["acp_session_id"]
+        )
         service.teardown_runtime(session_id, runtime, expected=runtime)
         agent = service._registry.find_agent(str(session["agent_id"]))
         if agent is None:
             raise ConflictError(f"Unknown studio agent: {session['agent_id']}")
+        wire_baseline = capture_wire_baseline(
+            str(service._settings.root_dir),
+            session["acp_session_id"],
+            command=str(agent["command"]),
+            args=[str(arg) for arg in agent.get("args", [])],
+            env=None,
+        )
 
         def commit_ready(opened_acp_session_id: str) -> None:
             completed = service.db.complete_studio_chat_home_switch(
@@ -115,11 +138,12 @@ def switch_home(
                 expected_generation,
                 generation,
                 opened_acp_session_id,
+                str(user["id"]),
             )
             if completed is None:
                 raise ConflictError("Home switch lost its runtime or generation claim")
 
-        handle = spawn_session_runtime(
+        spawn_session_runtime(
             service.db,
             service._settings,
             service._registry,
@@ -131,25 +155,19 @@ def switch_home(
             str(user["id"]),
             target_workspace_id,
             resume_acp_session_id=session["acp_session_id"],
+            background_baseline=background_baseline,
+            wire_baseline=wire_baseline,
             home_generation=generation,
             ready_hook=commit_ready,
+            failure_guard=fail_claim,
             store=service.store,
         )
-        current_runtime = service.runtime(session_id)
-        if current_runtime is not None and not handle.loaded_existing:
-            with current_runtime.lock:
-                current_runtime.resume_transcript_pending = True
     except Exception:
-        # #204 broad-except audit: every claimed-start failure must leave a
-        # resumable error and a failed intent; the original exception propagates.
-        service.db.update_studio_chat_session_if(
-            session_id,
-            status_in=("starting",),
-            status="error",
-            error_detail="Home workspace switch failed; resume to retry",
-        )
-        service.db.fail_studio_chat_home_switch(session_id, intent_id)
-        service.store.publish_session(session_id)
+        # #204 broad-except audit: only this attempt's acquired claim may become
+        # a resumable error/failed intent; the original exception propagates.
+        if claim_acquired:
+            fail_claim()
+            service.store.publish_session(session_id)
         raise
     service.store.append_message_if_live(
         session_id,

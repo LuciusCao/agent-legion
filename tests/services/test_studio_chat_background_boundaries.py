@@ -119,3 +119,48 @@ def test_resume_observes_tasks_finishing_during_load(
         runtime.turn_open = True
         cursor.step(service, sid, runtime)
         assert cursor.pending == ({"in-flight"} if load_existing else set())
+
+
+@pytest.mark.parametrize("load_existing", [False, True])
+def test_home_switch_observes_tasks_finishing_during_load(
+    chat, job_db, tmp_path, monkeypatch, load_existing
+):
+    service, _bus, register, workspace, user = chat
+    job_db.upsert_workspace_member(workspace, user, "editor")
+    target = job_db.create_workspace(name="Home B", workspace_id="home_b")["id"]
+    job_db.upsert_workspace_member(target, user, "editor")
+    monkeypatch.setenv("KIMI_SHARE_DIR", str(tmp_path / "kimi"))
+    monkeypatch.setattr(wake, "POLL_SECONDS", 60)
+    register(resume_tests.LOAD_SCRIPT, agent_id="kimi-test")
+    sid = service.create_session(workspace, user, "kimi-test")["id"]
+    old_acp = service.get_session(sid)["acp_session_id"]
+    root = task_root(str(service._settings.root_dir), old_acp)
+    write_task(root, "historical", "completed", session_id=old_acp)
+    write_task(root, "in-flight", "running", session_id=old_acp)
+    script = resume_tests.LOAD_SCRIPT if load_existing else resume_tests.LOAD_FAILING_SCRIPT
+    register(script, agent_id="kimi-test")
+    open_session = acp_session.open_acp_session
+
+    async def finish_during_load(*args, **kwargs):
+        write_task(root, "in-flight", "completed", session_id=old_acp)
+        return await open_session(*args, **kwargs)
+
+    monkeypatch.setattr(acp_session, "open_acp_session", finish_during_load)
+    switched = service.switch_home(
+        sid,
+        workspace,
+        {"id": user, "role": "member"},
+        target,
+        1,
+        "baseline-a-b",
+    )
+    assert switched["home_workspace_id"] == target
+    runtime = service.runtime(sid)
+    assert runtime.handle.loaded_existing is load_existing
+    assert runtime.background_baseline.finished == frozenset({"historical"})
+    cursor = runtime.background_cursor
+    assert ("in-flight" in cursor.seen) is not load_existing
+    with runtime.lock:
+        runtime.turn_open = True
+        cursor.step(service, sid, runtime)
+        assert cursor.pending == ({"in-flight"} if load_existing else set())

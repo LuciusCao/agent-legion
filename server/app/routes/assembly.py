@@ -38,6 +38,7 @@ from .studio_agent_tokens import create_studio_agent_tokens_router
 from .studio_agent_tools import create_studio_agent_tools_router
 from .studio_agents_admin import create_studio_agents_admin_router
 from .studio_chat import create_studio_chat_router
+from .studio_chat_session_read import mount_studio_chat_session_reads
 from .token_usage_pricing import create_token_usage_pricing_router
 from .worker import create_worker_router
 from .workflow_node_codes import create_workflow_node_codes_router
@@ -166,10 +167,10 @@ def assemble_router(deps: RouterDeps) -> APIRouter:
     mount_studio_agent_target_routers(router, deps)
     secured(create_studio_agent_context_router(deps.job_db))
     secured(create_studio_agent_tokens_router(deps.job_db))
-    if deps.studio_chat_service is not None:
+    if chat_service is not None:
         router.include_router(create_studio_agents_admin_router(deps.job_db))
-        chat = create_studio_chat_router(deps.studio_chat_service, deps.job_event_manager)
-        studio_secured(chat)
+        mount_studio_chat_session_reads(router, chat_service, deps.job_event_manager)
+        studio_secured(create_studio_chat_router(chat_service))
     job_group = APIRouter(dependencies=[Depends(require_job_workspace_access)])
     include_job_routes(
         job_group,

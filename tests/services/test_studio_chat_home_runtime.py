@@ -11,9 +11,10 @@ import pytest
 
 from server.app.auth.scoped_tokens import authenticate_scoped_token
 from server.app.auth.sessions import hash_token
-from server.app.services.job_errors import ConflictError
+from server.app.services.job_errors import ConflictError, InvalidOperationError
 from server.app.services.studio_chat_context import build_session_context
-from server.app.studio_chat import home_switch
+from server.app.studio_chat import home_switch, spawn
+from server.app.studio_chat.resume_context import RESUME_TRANSCRIPT_HEADER
 from tests.helpers import studio_chat_fixtures, wait_for_predicate
 
 chat = studio_chat_fixtures.chat
@@ -228,3 +229,238 @@ def test_failed_switch_keeps_old_home_and_resume_enables_new_intent(
     )
     assert switched["home_workspace_id"] == target
     assert switched["home_generation"] == 2
+
+
+def test_late_failure_after_apply_cannot_damage_a_newer_switch(chat, job_db, monkeypatch) -> None:
+    service, _bus, register, workspace, user_id = chat
+    job_db.upsert_workspace_member(workspace, user_id, "editor")
+    target_b = _target(job_db, "home_b", user_id)
+    target_c = _target(job_db, "home_c", user_id, "Home C")
+    register(studio_chat_fixtures.TEXT_SCRIPT)
+    session = service.create_session(workspace, user_id, "fake-agent")
+    session_id = session["id"]
+
+    first_spawn_at_warning = threading.Event()
+    release_first_spawn = threading.Event()
+    delay_enabled = threading.Event()
+    first_thread: list[threading.Thread] = []
+
+    def delayed_warning(*args, **kwargs):
+        if delay_enabled.is_set() and threading.current_thread() is first_thread[0]:
+            first_spawn_at_warning.set()
+            assert release_first_spawn.wait(timeout=30)
+            raise RuntimeError("late failure from the first switch")
+
+    monkeypatch.setattr(spawn, "warn_callback_unreachable", delayed_warning)
+    delay_enabled.set()
+    errors: list[Exception] = []
+
+    def first_switch() -> None:
+        try:
+            service.switch_home(session_id, workspace, _user(user_id), target_b, 1, "late-a-b")
+        except Exception as exc:  # noqa: BLE001 - asserted in the main thread
+            errors.append(exc)
+
+    thread = threading.Thread(target=first_switch)
+    first_thread.append(thread)
+    thread.start()
+    try:
+        assert first_spawn_at_warning.wait(timeout=20)
+        applied = service.get_session(session_id)
+        assert (applied["home_workspace_id"], applied["home_generation"]) == (target_b, 2)
+
+        second = service.switch_home(
+            session_id, workspace, _user(user_id), target_c, 2, "later-b-c"
+        )
+        assert second["home_workspace_id"] == target_c
+        assert second["home_generation"] == 3
+        second_runtime = service.runtime(session_id)
+    finally:
+        release_first_spawn.set()
+        thread.join(timeout=30)
+    assert not thread.is_alive()
+    assert len(errors) == 1 and isinstance(errors[0], RuntimeError)
+
+    current = service.get_session(session_id)
+    assert current["home_workspace_id"] == target_c
+    assert current["home_generation"] == 3
+    assert current["status"] == "idle"
+    assert service.runtime(session_id) is second_runtime
+    assert not second_runtime.closed
+    assert job_db.get_studio_chat_home_switch(session_id, "late-a-b")["status"] == "applied"
+    assert job_db.get_studio_chat_home_switch(session_id, "later-b-c")["status"] == "applied"
+    service.send_message(session_id, workspace, "C is still usable")
+    _wait_idle(service, session_id)
+
+
+@pytest.mark.parametrize("same_intent", [True, False])
+def test_concurrent_loser_cannot_fail_the_claim_winner(
+    chat, job_db, monkeypatch, same_intent
+) -> None:
+    service, _bus, register, workspace, user_id = chat
+    job_db.upsert_workspace_member(workspace, user_id, "editor")
+    target = _target(job_db, "home_b", user_id)
+    register(studio_chat_fixtures.TEXT_SCRIPT)
+    session = service.create_session(workspace, user_id, "fake-agent")
+    session_id = session["id"]
+
+    both_hold_old_runtime = threading.Barrier(2)
+    teardown_started = threading.Event()
+    release_teardown = threading.Event()
+    loser_done = threading.Event()
+    errors: list[Exception] = []
+
+    def synchronized_refresh(runtime) -> None:
+        both_hold_old_runtime.wait(timeout=30)
+
+    original_teardown = service.teardown_runtime
+
+    def paused_teardown(*args, **kwargs):
+        if not teardown_started.is_set():
+            teardown_started.set()
+            assert release_teardown.wait(timeout=30)
+        return original_teardown(*args, **kwargs)
+
+    monkeypatch.setattr(home_switch, "refresh", synchronized_refresh)
+    monkeypatch.setattr(service, "teardown_runtime", paused_teardown)
+
+    def run_switch() -> None:
+        intent = "shared-claim" if same_intent else f"intent-{threading.current_thread().name}"
+        try:
+            service.switch_home(session_id, workspace, _user(user_id), target, 1, intent)
+        except Exception as exc:  # noqa: BLE001 - asserted in the main thread
+            errors.append(exc)
+            loser_done.set()
+
+    threads = [threading.Thread(target=run_switch, name=name) for name in ("first", "second")]
+    for thread in threads:
+        thread.start()
+    try:
+        assert teardown_started.wait(timeout=20)
+        assert loser_done.wait(timeout=20)
+        current = service.get_session(session_id)
+        assert current["status"] == "starting"
+        if same_intent:
+            intent = job_db.get_studio_chat_home_switch(session_id, "shared-claim")
+            assert intent["status"] == "switching"
+    finally:
+        release_teardown.set()
+        for thread in threads:
+            thread.join(timeout=30)
+    assert all(not thread.is_alive() for thread in threads)
+    assert len(errors) == 1
+    assert isinstance(errors[0], ConflictError)
+    assert "runtime changed" in str(errors[0])
+    current = service.get_session(session_id)
+    assert current["status"] == "idle"
+    assert current["home_workspace_id"] == target
+    assert current["home_generation"] == 2
+
+
+def test_first_prompt_after_ready_before_spawn_return_receives_transcript(
+    chat, job_db, monkeypatch
+) -> None:
+    service, _bus, register, workspace, user_id = chat
+    job_db.upsert_workspace_member(workspace, user_id, "editor")
+    target = _target(job_db, "home_b", user_id)
+    script_path = register(studio_chat_fixtures.TEXT_SCRIPT)
+    session = service.create_session(workspace, user_id, "fake-agent")
+    session_id = session["id"]
+    service.send_message(session_id, workspace, "history before ready")
+    _wait_idle(service, session_id)
+
+    ready_for_send = threading.Event()
+    release_spawn = threading.Event()
+    switching_thread: list[threading.Thread] = []
+
+    def pause_before_spawn_return(*args, **kwargs):
+        if threading.current_thread() is switching_thread[0]:
+            ready_for_send.set()
+            assert release_spawn.wait(timeout=30)
+
+    monkeypatch.setattr(spawn, "warn_callback_unreachable", pause_before_spawn_return)
+    errors: list[Exception] = []
+
+    def run_switch() -> None:
+        try:
+            service.switch_home(session_id, workspace, _user(user_id), target, 1, "transcript-a-b")
+        except Exception as exc:  # noqa: BLE001 - asserted in the main thread
+            errors.append(exc)
+
+    thread = threading.Thread(target=run_switch)
+    switching_thread.append(thread)
+    thread.start()
+    try:
+        assert ready_for_send.wait(timeout=20)
+        assert service.get_session(session_id)["status"] == "idle"
+        service.send_message(session_id, workspace, "first prompt races spawn return")
+        _wait_idle(service, session_id)
+    finally:
+        release_spawn.set()
+        thread.join(timeout=30)
+    assert not thread.is_alive()
+    assert errors == []
+
+    prompts = [
+        block.get("text", "")
+        for entry in _read_sink(script_path)
+        if entry.get("received", {}).get("method") == "session/prompt"
+        for block in entry["received"]["params"].get("prompt", [])
+    ]
+    assert RESUME_TRANSCRIPT_HEADER in prompts[-1]
+    assert "用户：history before ready" in prompts[-1]
+    assert prompts[-1].endswith("first prompt races spawn return")
+
+
+@pytest.mark.parametrize("revocation", ["viewer", "non-member", "deleted"])
+def test_target_revocation_at_ready_preserves_old_home_and_reclaims_runtime(
+    chat, job_db, monkeypatch, revocation
+) -> None:
+    service, _bus, register, workspace, user_id = chat
+    job_db.upsert_workspace_member(workspace, user_id, "editor")
+    target = _target(job_db, "home_b", user_id)
+    register(studio_chat_fixtures.TEXT_SCRIPT)
+    session = service.create_session(workspace, user_id, "fake-agent")
+    session_id = session["id"]
+
+    minted_tokens: list[str] = []
+    original_mint = spawn.mint_scoped_token
+
+    def record_mint(*args, **kwargs):
+        token = original_mint(*args, **kwargs)
+        minted_tokens.append(token)
+        return token
+
+    original_spawn = home_switch.spawn_session_runtime
+
+    def revoke_then_spawn(*args, **kwargs):
+        if revocation == "viewer":
+            job_db.upsert_workspace_member(target, user_id, "viewer")
+        elif revocation == "non-member":
+            job_db.delete_workspace_member(target, user_id)
+        else:
+            job_db.delete_workspace(target)
+        return original_spawn(*args, **kwargs)
+
+    monkeypatch.setattr(spawn, "mint_scoped_token", record_mint)
+    monkeypatch.setattr(home_switch, "spawn_session_runtime", revoke_then_spawn)
+    with pytest.raises(InvalidOperationError, match="failed to start"):
+        service.switch_home(
+            session_id, workspace, _user(user_id), target, 1, f"revoked-{revocation}"
+        )
+
+    current = service.get_session(session_id)
+    assert current["home_workspace_id"] == workspace
+    assert current["home_generation"] == 1
+    assert current["status"] == "error"
+    intent = job_db.get_studio_chat_home_switch(session_id, f"revoked-{revocation}")
+    assert intent["status"] == "failed"
+    assert service.runtime(session_id) is None
+    assert job_db.get_scoped_token_user(hash_token(minted_tokens[-1])) is None
+
+    monkeypatch.setattr(home_switch, "spawn_session_runtime", original_spawn)
+    resumed = service.resume_session(session_id, workspace, user_id)
+    assert resumed["status"] == "idle"
+    assert resumed["home_workspace_id"] == workspace
+    service.send_message(session_id, workspace, "old Home remains usable")
+    _wait_idle(service, session_id)
