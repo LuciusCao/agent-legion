@@ -1,8 +1,11 @@
 import { useCallback, useRef, useState } from 'react'
 import { switchStudioChatHome } from '../../../api/studioAgentHomeSwitch'
 import type { StudioChatSessionRecord } from './studioChatApi'
-
-type Intent = { id: string; generation: number }
+import {
+  isFailedIntentConflict,
+  newHomeSwitchIntent,
+  type Intent,
+} from './homeSwitchIntent'
 
 export function useStudioHomeSwitch({
   workspaceId,
@@ -32,26 +35,38 @@ export function useStudioHomeSwitch({
       try {
         let intent = intents.current.get(key)
         if (!intent || intent.generation !== session.home_generation) {
-          intent = {
-            id: window.crypto.randomUUID(),
-            generation: session.home_generation,
-          }
+          intent = newHomeSwitchIntent(session.home_generation)
           intents.current.set(key, intent)
         }
-        const response = await switchStudioChatHome(workspaceId, session.id, {
-          target_workspace_id: targetWorkspaceId,
-          expected_generation: intent.generation,
-          intent_id: intent.id,
-        })
-        if (onApplied(response.session)) intents.current.delete(key)
-      } catch (cause) {
-        const error = cause instanceof Error ? cause : new Error('切换失败')
-        const status = (error as Error & { status?: unknown }).status
-        if (status === 403 || status === 404 || status === 409) {
-          intents.current.delete(key)
-          refresh()
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          try {
+            const response = await switchStudioChatHome(
+              workspaceId,
+              session.id,
+              {
+                target_workspace_id: targetWorkspaceId,
+                expected_generation: intent.generation,
+                intent_id: intent.id,
+              }
+            )
+            if (onApplied(response.session)) intents.current.delete(key)
+            return
+          } catch (cause) {
+            const error = cause instanceof Error ? cause : new Error('切换失败')
+            if (attempt === 0 && isFailedIntentConflict(error)) {
+              intent = newHomeSwitchIntent(intent.generation)
+              intents.current.set(key, intent)
+              continue
+            }
+            const status = (error as Error & { status?: unknown }).status
+            if (status === 403 || status === 404 || status === 409) {
+              intents.current.delete(key)
+              refresh()
+            }
+            setSwitchError(error)
+            return
+          }
         }
-        setSwitchError(error)
       } finally {
         switchingRef.current = false
         setSwitchingWorkspaceId(null)

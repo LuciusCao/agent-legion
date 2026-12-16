@@ -229,3 +229,34 @@ def test_ready_commit_waits_for_inflight_revocation_and_observes_it(job_db) -> N
     assert current["home_generation"] == 1
     assert current["status"] == "error"
     assert job_db.get_studio_chat_home_switch(session_id, "locked-revoke")["status"] == "failed"
+
+
+def test_failed_claim_race_is_distinct_and_new_intent_can_claim(job_db) -> None:
+    session_id, workspace, target, _user = _session(job_db)
+    first = job_db.claim_studio_chat_home_switch(
+        session_id,
+        workspace,
+        "failed-race",
+        target,
+        1,
+        startup_attempt_id="attempt-failed-race",
+    )
+    assert first["outcome"] == "claimed"
+    assert job_db.fail_studio_chat_home_switch(
+        session_id, "failed-race", workspace, 1, "attempt-failed-race"
+    )
+
+    raced = job_db.claim_studio_chat_home_switch(session_id, workspace, "failed-race", target, 1)
+    assert raced["outcome"] == "intent_failed"
+
+    job_db.update_studio_chat_session(session_id, status="idle")
+    replacement = job_db.claim_studio_chat_home_switch(
+        session_id,
+        workspace,
+        "replacement-intent",
+        target,
+        1,
+        startup_attempt_id="attempt-replacement",
+    )
+    assert replacement["outcome"] == "claimed"
+    assert replacement["generation"] == 2

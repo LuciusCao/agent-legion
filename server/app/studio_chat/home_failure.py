@@ -13,6 +13,11 @@ if TYPE_CHECKING:
     from server.app.studio_chat.service import StudioChatService
 
 
+class HomeSwitchIntentFailedError(ConflictError):
+    def __init__(self) -> None:
+        super().__init__("Home switch intent failed; retry with a new intent")
+
+
 def home_failure_guard(
     service: StudioChatService,
     session_id: str,

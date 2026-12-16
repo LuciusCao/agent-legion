@@ -8,9 +8,9 @@ from uuid import uuid4
 from server.app.auth.studio_agent_workspace_access import current_workspace_role
 from server.app.services.input_validation import has_control_characters
 from server.app.services.job_errors import ConflictError, ForbiddenError, NotFoundError
+from server.app.studio_chat import home_failure
 from server.app.studio_chat.background_baseline import capture_resume_baseline
 from server.app.studio_chat.callbacks import ServiceCallbacks
-from server.app.studio_chat.home_failure import home_startup_hooks, settle_home_failure
 from server.app.studio_chat.lifecycle import starting_operation
 from server.app.studio_chat.session_orphan import reject_orphaned_session
 from server.app.studio_chat.spawn import spawn_session_runtime
@@ -56,6 +56,8 @@ def switch_home(
     existing = service.db.get_studio_chat_home_switch(session_id, intent_id)
     if existing is not None:
         _validate_intent(existing, target_workspace_id, expected_generation)
+        if existing["status"] == "failed":
+            raise home_failure.HomeSwitchIntentFailedError()
         return session
     _require_target_editor(service, target_workspace_id, user)
     if session["status"] in {"closed", "error"}:
@@ -92,6 +94,8 @@ def switch_home(
                 raise NotFoundError("Chat session not found")
             if outcome == "intent_conflict":
                 raise ConflictError("Home switch intent was already used with different parameters")
+            if outcome == "intent_failed":
+                raise home_failure.HomeSwitchIntentFailedError()
             if outcome == "generation_conflict":
                 raise ConflictError("Home workspace changed; reload before switching")
             if outcome == "busy":
@@ -100,7 +104,7 @@ def switch_home(
                 return dict(claimed["session"])
             if outcome != "claimed":
                 raise ConflictError("Home switch was not accepted")
-            commit_ready, fail_claim = home_startup_hooks(
+            commit_ready, fail_claim = home_failure.home_startup_hooks(
                 service,
                 session_id,
                 intent_id,
@@ -163,7 +167,7 @@ def switch_home(
         # #204 broad-except audit: only this attempt's acquired claim may become
         # a resumable error/failed intent; the original exception propagates.
         if claim_acquired:
-            settle_home_failure(
+            home_failure.settle_home_failure(
                 service,
                 session_id,
                 runtime if runtime_cleanup_required else None,

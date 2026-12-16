@@ -214,11 +214,8 @@ def test_failed_switch_keeps_old_home_and_resume_enables_new_intent(
     assert service.runtime(session["id"]) is None
     intent = job_db.get_studio_chat_home_switch(session["id"], "failed-switch")
     assert intent["status"] == "failed"
-    replay = service.switch_home(
-        session["id"], workspace, _user(user_id), target, 1, "failed-switch"
-    )
-    assert replay["status"] == "error"
-    assert replay["home_workspace_id"] == workspace
+    with pytest.raises(ConflictError, match="new intent"):
+        service.switch_home(session["id"], workspace, _user(user_id), target, 1, "failed-switch")
 
     monkeypatch.setattr(home_switch, "spawn_session_runtime", original_spawn)
     resumed = service.resume_session(session["id"], workspace, user_id)

@@ -320,3 +320,52 @@ def test_current_home_token_reads_origin_session_surface_across_switch_back(
 
     job_db.delete_workspace_member("home_a", owner_id)
     _assert_session_reads(owner, origin_url, message_id, {}, 404)
+
+
+def test_failed_intent_has_focused_conflict_and_new_intent_succeeds(
+    client, job_db, tmp_path
+) -> None:
+    helpers.register_fake_agent(client, tmp_path)
+    _workspace(client, "home_a", "Home A")
+    _workspace(client, "home_b", "Home B")
+    owner, owner_id = helpers.member_client(client, "failed-replay-owner")
+    for workspace_id in ("home_a", "home_b"):
+        job_db.upsert_workspace_member(workspace_id, owner_id, "editor")
+    session_id = helpers.create_session(owner, "home_a")
+    claim = job_db.claim_studio_chat_home_switch(
+        session_id,
+        "home_a",
+        "failed-replay",
+        "home_b",
+        1,
+        startup_attempt_id="attempt-failed-replay",
+    )
+    assert claim["outcome"] == "claimed"
+    assert job_db.fail_studio_chat_home_switch(
+        session_id, "failed-replay", "home_a", 1, "attempt-failed-replay"
+    )
+    resumed = owner.post(f"{helpers.url('home_a', session_id)}/resume")
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["session"]["status"] == "idle"
+
+    failed = _switch(owner, "home_a", session_id, "home_b", 1, "failed-replay")
+    assert failed.status_code == 409
+    assert failed.json()["detail"]["code"] == "home_switch_intent_failed"
+    assert "new intent" in failed.json()["detail"]["message"]
+
+    drift = _switch(owner, "home_a", session_id, "home_b", 2, "failed-replay")
+    stale = _switch(owner, "home_a", session_id, "home_b", 2, "generic-stale")
+    for response in (drift, stale):
+        assert response.status_code == 409
+        assert response.json()["detail"] != {
+            "code": "home_switch_intent_failed",
+            "message": "Home switch intent failed; retry with a new intent",
+        }
+
+    switched = _switch(owner, "home_a", session_id, "home_b", 1, "replacement-intent")
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["session"]["home_workspace_id"] == "home_b"
+    assert switched.json()["session"]["home_generation"] == 2
+    applied = _switch(owner, "home_a", session_id, "home_b", 1, "replacement-intent")
+    assert applied.status_code == 200
+    assert applied.json()["session"]["home_generation"] == 2

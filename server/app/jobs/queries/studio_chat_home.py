@@ -57,6 +57,8 @@ class StudioChatHomeQueriesMixin(StudioChatHomeCompletionQueriesMixin):
                     or int(existing["expected_generation"]) != expected_generation
                 ):
                     return {"outcome": "intent_conflict"}
+                if existing["status"] == "failed":
+                    return {"outcome": "intent_failed"}
                 return {"outcome": "replay", "session": session}
 
             attempt_id = startup_attempt_id or uuid4().hex

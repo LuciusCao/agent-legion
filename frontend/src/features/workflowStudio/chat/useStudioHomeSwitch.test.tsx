@@ -89,6 +89,7 @@ describe('useStudioHomeSwitch', () => {
       })
     )
     await act(async () => result.current.switchHome('target'))
+    expect(api.switch).toHaveBeenCalledTimes(1)
     expect(refresh).toHaveBeenCalledTimes(1)
     await act(async () => result.current.switchHome('target'))
     expect(api.switch).toHaveBeenCalledTimes(2)
@@ -96,6 +97,83 @@ describe('useStudioHomeSwitch', () => {
       api.switch.mock.calls[1][2].intent_id
     )
     expect(result.current.switchError).toBeNull()
+  })
+
+  it('replaces a confirmed failed intent once in the same click', async () => {
+    const refresh = vi.fn()
+    const session = makeStudioChatSession()
+    api.switch
+      .mockRejectedValueOnce(
+        Object.assign(new Error('failed startup'), {
+          status: 409,
+          detail: {
+            code: 'home_switch_intent_failed',
+            message: 'Home switch intent failed; retry with a new intent',
+          },
+        })
+      )
+      .mockResolvedValueOnce({
+        session: makeStudioChatSession({
+          home_workspace_id: 'target',
+          home_generation: 2,
+        }),
+      })
+    const onApplied = vi.fn().mockReturnValue(true)
+    const { result } = renderHook(() =>
+      useStudioHomeSwitch({
+        workspaceId: 'home',
+        session,
+        onApplied,
+        refresh,
+      })
+    )
+
+    await act(async () => result.current.switchHome('target'))
+
+    expect(api.switch).toHaveBeenCalledTimes(2)
+    const first = api.switch.mock.calls[0][2]
+    const second = api.switch.mock.calls[1][2]
+    expect(first.intent_id).toBe('intent-1')
+    expect(second.intent_id).toBe('intent-2')
+    expect(second.expected_generation).toBe(first.expected_generation)
+    expect(onApplied).toHaveBeenCalledTimes(1)
+    expect(onApplied.mock.calls[0][0].home_workspace_id).toBe('target')
+    expect(result.current.switchError).toBeNull()
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('reuses the replacement id when its network outcome is uncertain', async () => {
+    const session = makeStudioChatSession()
+    api.switch
+      .mockRejectedValueOnce(
+        Object.assign(new Error('failed startup'), {
+          status: 409,
+          detail: { code: 'home_switch_intent_failed' },
+        })
+      )
+      .mockRejectedValueOnce(new Error('network lost'))
+      .mockResolvedValueOnce({
+        session: makeStudioChatSession({
+          home_workspace_id: 'target',
+          home_generation: 2,
+        }),
+      })
+    const { result } = renderHook(() =>
+      useStudioHomeSwitch({
+        workspaceId: 'home',
+        session,
+        onApplied: vi.fn().mockReturnValue(true),
+        refresh: vi.fn(),
+      })
+    )
+
+    await act(async () => result.current.switchHome('target'))
+    expect(result.current.switchError?.message).toBe('network lost')
+    await act(async () => result.current.switchHome('target'))
+
+    const replacement = api.switch.mock.calls[1][2]
+    expect(replacement.intent_id).toBe('intent-2')
+    expect(api.switch.mock.calls[2][2]).toEqual(replacement)
   })
 
   it('refuses a running session before any API call', async () => {
