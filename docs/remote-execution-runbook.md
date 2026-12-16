@@ -282,10 +282,13 @@ mixed-fleet compatibility and upgrade order.
   | **v0.7.14 – v0.7.18** (v5) | **broken** (#547) | **broken** (#547) | works | works | **broken** (#843 row above: 400 → drop → re-run) | registration refused, exit 2 (host_protocol_version v5 < v6) | registration refused, exit 2 (host_protocol_version v5 < v7) |
   | **v0.7.19** (v5) | **broken** (#547) | **broken** (#547) | works | works (v1 header shape; the #843 dual-shape read) | works (result metadata v2) | registration refused, exit 2 (host_protocol_version v5 < v6) | registration refused, exit 2 (host_protocol_version v5 < v7) |
   | **v0.8.0 – v0.8.6** (v6) | **broken** (#547) | **broken** (#547) | works; material-etag-gated jobs stay queued for pre-v6 Workers | works (v1 header shape; the #843 dual-shape read); material-etag-gated jobs stay queued for pre-v6 Workers | works (result metadata v2); material-etag-gated jobs stay queued for pre-v6 Workers | works (material ETag consumption-side verification) | registration refused, exit 2 (host_protocol_version v6 < v7) |
-  | **v0.9.0** (v7, current) | **broken** (#547) | **broken** (#547) | works; material-etag-gated jobs stay queued for pre-v6 Workers | works (v1 header shape; the #843 dual-shape read); material-etag-gated jobs stay queued for pre-v6 Workers | works (result metadata v2); material-etag-gated jobs stay queued for pre-v6 Workers | works (material ETag consumption-side verification); shared-resource code claims stay queued | works (material ETag verification plus exact-pinned shared resources) |
+  | **v0.9.0** (v7) | **broken** (#547) | **broken** (#547) | works; material-etag-gated jobs stay queued for pre-v6 Workers | works (v1 header shape; the #843 dual-shape read); material-etag-gated jobs stay queued for pre-v6 Workers | works (result metadata v2); material-etag-gated jobs stay queued for pre-v6 Workers | works (material ETag consumption-side verification); shared-resource code claims stay queued | works (material ETag verification plus exact-pinned shared resources) |
 
-  On a v0.9.0 Host, **every** pre-v7 Worker column also has
-  `shared_resource_protocol_too_old` for resource-bearing code claims: those
+  The matrix above covers releases through v0.9.0/v7. The current pairing is
+  Host v0.9.1, worker-v0.9.1 and velites-v0.5.13 (protocol v9): v9 Workers
+  require a v9 Host; pre-v9 Workers keep claims that do not declare the new
+  Agent-material input. On a v0.9.0+ Host, **every** pre-v7 Worker column also
+  has `shared_resource_protocol_too_old` for resource-bearing code claims: those
   requests stay queued rather than executing with empty resources, while
   non-resource nodes retain the behavior shown in the matrix. A v9 Host adds
   `agent_material_protocol_too_old` only for direct-start velites Agent nodes that

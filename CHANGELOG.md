@@ -2,6 +2,56 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to [Semantic Versioning](https://semver.org/) once 1.0.0 is released.
 
+## [0.9.1] - 2026-12-16
+
+本版完成「工作流输入与 Agent 能力」主题：批量任务操作、Agent 普通材料与图片输入、跨 workspace 定向创作和会话内 Home 切换形成完整工作流，同时统一 Studio 高风险操作的确认交互。Host/main 落版 0.9.1，Worker 落版 0.9.1、协议前进到 v9，velites 落版 0.5.13；schema 从 v112 前进到 v118。
+
+### Added
+
+- 批量任务操作界面（#1589）：批量审批与终止合并到同一对话框，低频操作收进 More 菜单，主操作保持可见；支持按状态暂停/继续、逐 job 结果、筛选与跨页排除，未知选择总数不再伪装成精确数量，双击、冻结 202 操作与同步结果语义不变。
+- velites Agent 单个普通材料输入（#1614，Worker 协议 v9）：start 后直接连接的 Agent 可经 `material: true` 读取当前 job 的一个普通 material，无需代码节点逐层转发；Host/Worker 复用冻结 hash/size、内容寻址缓存、ETag/upload generation 与 presigned 通道，只暴露只读安全路径，缺材料、身份漂移、路径污染或越权均 fail-closed。pre-v9 Worker 不会静默漏读，声明材料的 claim 保持 queued。
+- velites 图片输入（#1603）：新增 opt-in `read_media` 工具和图片 content block，OpenAI-compatible 与 Anthropic provider 分别发送对应多模态消息；保留文本 `read`、默认工具 tier 和未启用 workflow 的既有行为，图片白名单、解码与请求大小有明确上限，路径逃逸、非图片、损坏和超限输入均明确失败，材料读取按精确授权根目录解析。
+- Studio 跨 workspace 定向创作与 Home 切换（#1636，schema v114–v118）：Agent 按当前登录用户的实时权限读取其他可访问 workspace，workflow、节点代码、prompt、发布清单等定向写入继续经 full-session 人工确认；会话可在 Workspace 权限页签切换创作 Home，保留原会话、历史与 ACP 上下文并支持 A→B→A。持久 Home 代次与独立 startup attempt 共同阻止旧回调、旧 ready/failure、旧 token 和迟到前端响应污染 successor，失败切换回收进程/token，确认失败的 intent 使用新身份重试。
+
+### Changed
+
+- Studio 统一确认交互（#1639）：Workflow 发布、节点代码、发布清单与 Agent 定向写入复用「操作入口→确认对话框→结果」路径，普通用户无需理解 request ID、payload hash、confirmation key 等协议概念；保留 full-session、payload/hash、generation、TTL、CAS、撤权复核与重复提交防护，破坏性操作仍在同一对话框显式选择。
+- 发布包可读目录（#1622）：包内按 job 标题组织目录并处理重名、路径分隔符和 Windows 保留设备名，同时保留稳定 job 身份用于审计与恢复，不再要求用户仅凭内部 ID 辨认内容。
+- 祖先产物输入验证与文档（#1633）：补充 `inputs` 跨层祖先产物读取的确定性验证和使用说明，避免把平台能力误解为必须逐层传递；不改变既有调度或物化语义。
+
+### Fixed
+
+- 筛选后的批量审批（#1588）：筛选全选、明确选择与排除集合在审批入口和确认阶段使用同一冻结身份，未知或非空选择不再被误当作空集合，后端既有权限与逐 job 门禁不变。
+
+### Removed
+
+- Workspace「默认实体类型」（#1613）：移除已退役的设置 dropdown、`default_entity` 配置读写与遗留链路，实体类型不再由 workspace 默认字段驱动；历史数据迁移与旧配置校验按退役边界处理。
+
+### Security
+
+- Workspace Skill 路径归属（#1641）：skill 目录解析按 canonical workspace 根校验，仓库根 symlink 不能把其他 workspace 的技能读进当前作用域，合法本地 in-place Git skill 的既有解析与版本锁定不变。
+- Studio 跨 workspace 权限与资源回收（#1636）：读取、切换和确认分别核对 origin、owner、Home 绑定与实时 membership，viewer、non-member、旧 token 和 scoped 写旁路均 fail-closed；启动或切换失败不会遗留仍可认证的旧进程。
+
+### Maintenance
+
+- 历史 issue 对账与治理（#1467 等）：清理已到期的工具目录预算豁免，旧的大材料、依赖通道和 env profile 讨论按现行实现与产品方向归位；这些关闭不被表述为本版新增了对应未交付功能。
+
+### 升级注意
+
+- **数据库：** 正式 v0.9.0/schema v112 可直升 v0.9.1/schema v118；新增默认实体退役、Studio 定向写入、Home 切换与启动 attempt 持久化，迁移只向前且无 down migration。仍在 v0.8.6 的实例应先按 v0.9.0 的完整升级链评估并备份，不能跳过中间迁移。
+- **备份与回滚：** 升级前按 `docs/backup-restore-runbook.md` 在同一维护窗口备份 PostgreSQL、完整对象存储 bucket、vault key、部署配置、skill root 和实例特有的本地唯一副本；回滚须停 Host/Worker 与写入，整体恢复与目标版本匹配的集合，不让旧二进制读取 schema v118 数据。
+- **三件套与协议：** 本次发布 `v0.9.1`、`worker-v0.9.1`、`velites-v0.5.13`，三条线均有实际源码差异。先升 Host 并确认健康，再逐台升 Worker 和配套 velites；v9 Worker 需要 v9 Host。pre-v9 Worker 的未声明材料 Agent 任务及既有能力不受影响，声明 `material: true` 的 Agent 任务等待 v9 Worker；共享资源的 v7 特性门禁继续有效，不要用提高 `min_protocol_version` 替代功能升级。
+- **图片能力边界：** `read_media` 是图片而非通用音视频读取接口，只有所选 provider/model 真正支持对应视觉输入时才有视觉理解能力；不支持时须明确失败，不能把文本链成功当作已看图。
+- **一键安装：** `scripts/install-worker.sh`、standalone/pull Compose 默认钉到 worker 0.9.1 / velites 0.5.13；须等对应双架构 Worker 镜像与 velites 三平台产物可用后再按默认版本安装/升级，重复执行继续保留控制卷、模型配置、显式资源 limits 与 pending upload。
+- **frontend：** 独立版本线保持 0.4.0-alpha，不随仓库三件套锁步 bump，也不单独发布 npm 包。
+- **验收与发布前置：** 本版 UI 改动已有分项真实环境/浏览器验收，包含批量操作、材料与图片输入、统一确认和 Home 切换；落版 PR 合并后仍须在该 main 精确 SHA 上取得 Nightly Gate 全绿，再创建三个 tag 与 Releases。本发布流程不执行生产部署。
+
+### 已知后续
+
+- **#440/#936：** capability 兼容字段、历史 Agent 只读/replay、route-less legacy fallback 与 routes 表退役仍未完成，本版不关闭 Epic。
+- **#1615：** 自定义节点第三方依赖交付保持挂起，本地独立部署非 Python 服务仍是现行选择，本版不恢复该方向。
+- **原生 Linux：** #39/#1049 的原生非 root systemd、宿主长期安全策略与真实 Host/Worker 迁移回滚验收仍未完成，本版不宣称原生 Linux 生产支持。
+
 ## [0.9.0] - 2026-12-07
 
 本版把 0.8.7–0.8.9 已完成但未单独发布的变化与 Artifacts Release 合并交付：workspace 发布清单、不可变发布包、跨 workspace 分享、共享资源、目标 run expansion 与 Studio Agent 人工确认操作形成可追溯链路，同时收口节点执行配置、Worker 结果恢复及 Studio 安全与并发边界。Host/main 与 Worker 落版 0.9.0，velites 落版 0.5.12；schema 从 v104 前进到 v112，Worker 协议从 v6 前进到 v7。
