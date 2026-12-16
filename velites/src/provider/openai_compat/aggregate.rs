@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use super::super::ProviderError;
 use super::classify_transport_error;
+use super::stream_error::classify_stream_error;
 use crate::events::{ContentBlock, Usage};
 
 /// Aggregated state of one completion, built up from SSE chunks (or filled
@@ -178,7 +179,7 @@ impl Aggregated {
 
     pub(super) fn apply_chunk(&mut self, chunk: &Value) -> Result<(), ProviderError> {
         if let Some(detail) = extract_error_detail(chunk) {
-            return Err(ProviderError::Call(format!("stream error: {detail}")));
+            return Err(classify_stream_error(chunk, &detail));
         }
         if let Some(usage) = chunk.get("usage") {
             self.usage = parse_usage(usage);

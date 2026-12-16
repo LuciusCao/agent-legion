@@ -62,7 +62,7 @@ velites/                 # Cargo crate（本仓库根下新目录）
     contract.rs          # 输出契约引擎（#443）
     contract_gate.rs     # 契约关卡/validate 子命令 glue（#443，自 contract.rs 预算拆分）
     provider/            # mod/media/retry/stub + anthropic.rs、anthropic/wire.rs
-                         # + openai_compat/（mod、aggregate、wire、builders）
+                         # + openai_compat/（mod、aggregate、stream_error、wire、builders）
                          # media 只在 provider 请求体内编码图片，不进入事件/session 序列化
     skill.rs             # SKILL.md 加载
     budget.rs            # 预算治理
@@ -397,7 +397,12 @@ fail-closed 报错，内置节点不受影响。
   SSE 健壮性：传输错误沿 source chain 暴露根因（reqwest 顶层 Display 会抹平为
   "error decoding response body"）；`data:` 载荷 JSON 解析失败按瞬时流损坏处理
   （transient，可重试），不作确定性失败；行拼装按字节缓冲，跨 chunk 的多字节
-  UTF-8 不会被切坏。
+  UTF-8 不会被切坏。HTTP 200 SSE 流内的 OpenAI `error` object 按信号分类：
+  `error.code` / `error.type` 或明确文本表明鉴权失败、invalid request、unknown model、
+  context-length 错误时为 `Call` 并 fail-fast；generic 或未知 code/type 默认 `Transient`，
+  复用既有有上限 backoff/retry，重试成功后只保留成功 attempt 的内容。该默认值只适用于
+  SSE 流内 OpenAI `error` object；HTTP 200 非流式 error body、gateway `code/msg`
+  （包括 SSE 方言）与 HTTP 非 2xx 响应仍按原有确定性语义处理。
 - 网关兼容性（2026-08-01 回放事故定位）：无 tool_calls 的 assistant 消息**禁止**
   发 `content: null`——gateway 收到后先回 200 再立即掐断连接（0 字节），重试
   无果；thinking-only 消息（thinking 不回传）序列化降级为 `""`。

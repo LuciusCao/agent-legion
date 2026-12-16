@@ -2621,6 +2621,7 @@
     "velites/src/provider/openai_compat/builders.rs": 22,
     "velites/src/provider/openai_compat/mod.rs": 456,
     "velites/src/provider/openai_compat/sse_line_tests.rs": 46,
+    "velites/src/provider/openai_compat/stream_error.rs": 118,
     "velites/src/provider/openai_compat/wire.rs": 151,
     "velites/src/provider/retry.rs": 199,
     "velites/src/provider/stub.rs": 84,
