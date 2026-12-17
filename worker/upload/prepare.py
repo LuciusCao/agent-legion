@@ -19,8 +19,6 @@ from __future__ import annotations
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from shared.output_truncation import OutputTruncation
-from shared.pi_model_error import model_error_for_exit
 from worker.state_evidence import (
     dump_prep_evidence,
     prep_failure_message,
@@ -37,6 +35,7 @@ from worker.upload.degraded_archive import (
 from worker.upload.report_policy import declared_ceiling_rejection
 from worker.upload.result_metadata import MAX_ERROR_MESSAGE_CHARS, exit_verdict
 from worker.upload.secret_registry import secret_snapshot
+from worker.upload.terminal_model_error import TerminalModelError
 
 if TYPE_CHECKING:
     from worker.upload.queue import UploadTask
@@ -140,13 +139,14 @@ def prepare_result(task: UploadTask) -> tuple[dict[str, Any], Path, list[str]]:
     # not ride the compressed events.jsonl to the Host renderer) — through
     # ONE immutable registry snapshot (#844: the retired separate
     # secret_spans / max_secret_chars reads raced register_secrets).
-    # 崩溃/超时（非 0 退出）下 model_error 归因让位给退出码归因；唯一例外是
-    # exit 1 且带明确 Provider 鉴权签名（#1502），保留原文供 Host 分类。
+    # 崩溃/超时（非 0 退出）下 model_error 归因让位给退出码归因；exit 1
+    # 仅保留明确 Provider 鉴权签名（#1502），或最终 assistant errorMessage
+    # 与正常 agent_end.error 相互印证的终态模型错误（#845）。
     # #952: the same pass counts per-call output truncations (stopReason=length).
     snapshot = secret_snapshot()
-    truncation = OutputTruncation()
+    terminal = TerminalModelError()
     scanned_model_error, scanned_original, scanned_tail, primary_scanned = scan_primary_events(
-        events, evidence_dir, snapshot, truncation.observe
+        events, evidence_dir, snapshot, terminal.observe
     )
     # 空文件以成功 stat(size=0) 显式完成扫描；非空扫描须实际读到字节，
     # 扫描前缺失或整趟扫描失败均不能把后续清理误记成扫描后降级。
@@ -164,9 +164,7 @@ def prepare_result(task: UploadTask) -> tuple[dict[str, Any], Path, list[str]]:
     # a truncated run whose outputs all landed still completes, and model
     # errors / budget exhaustion / contract violations / crashes / timeouts
     # keep their attribution (exclusion rules: OutputTruncation.failure).
-    failure = truncation.failure(task.expected_outputs, outputs, task.exit_code) or (
-        model_error_for_exit(task.exit_code, scanned_model_error)
-    )
+    failure = terminal.failure(task.expected_outputs, outputs, task.exit_code, scanned_model_error)
     result_status, error = exit_verdict(task.exit_code, failure, stderr_tail)
     metadata = {
         "status": result_status,
@@ -181,10 +179,10 @@ def prepare_result(task: UploadTask) -> tuple[dict[str, Any], Path, list[str]]:
     # NOT rewritten (e.g. the continuation turn recovered and the run
     # completed, or the remediation turn ended untruncated). Optional and
     # tolerated-absent on the Host side (older Workers never send it).
-    if truncation.count:
+    if terminal.truncation.count:
         metadata["output_truncation"] = {
-            "count": truncation.count,
-            "last_stop": truncation.last_stop,
+            "count": terminal.truncation.count,
+            "last_stop": terminal.truncation.last_stop,
         }
     # #748: agent_stderr_tail rides the report metadata (not just the
     # archive) so the DB row + external error_summary surface the crash

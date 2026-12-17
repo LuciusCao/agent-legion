@@ -36,9 +36,13 @@ def is_provider_auth_error(message: str | None) -> bool:
     )
 
 
-def model_error_for_exit(exit_code: int, message: str | None) -> str | None:
-    """Use exit-0 model errors and explicit Provider auth errors on exit 1."""
-    if exit_code == 0 or (exit_code == 1 and is_provider_auth_error(message)):
+def model_error_for_exit(
+    exit_code: int, message: str | None, *, agent_end_confirmed: bool = False
+) -> str | None:
+    """Use exit-0 errors, Provider auth errors, or confirmed terminal exit-1 errors."""
+    if exit_code == 0 or (
+        exit_code == 1 and (is_provider_auth_error(message) or agent_end_confirmed)
+    ):
         return message
     return None
 

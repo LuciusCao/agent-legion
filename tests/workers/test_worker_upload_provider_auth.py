@@ -61,11 +61,13 @@ def test_provider_auth_error_survives_output_contract_exit(tmp_path: Path, messa
         "provider call failed: HTTP 400: invalid request: API key quota exceeded",
     ],
 )
-def test_non_auth_model_error_keeps_output_contract_exit(tmp_path: Path, message: str) -> None:
+def test_terminal_non_auth_model_error_survives_output_contract_exit(
+    tmp_path: Path, message: str
+) -> None:
     report = _report_with_model_error(tmp_path / "work", message)
 
     assert report["status"] == "failed"
-    assert report["error_message"] == "Agent process exited 1"
+    assert report["error_message"] == message
 
 
 @pytest.mark.parametrize(
