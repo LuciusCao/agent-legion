@@ -18,7 +18,7 @@ from server.app.mcp_server.target_audit import (
     record_target_home,
     target_request_audit,
 )
-from server.app.services.input_validation import has_control_characters
+from server.app.services.input_validation import has_control_characters, is_utf8_encodable
 
 _MEMBER_READ_TOOLS = _HOME_TOOL_NAMES.difference(_MEMBER_AUTHORING_TOOLS)
 _LOCAL_STAGING_ARGUMENTS = frozenset({"output_path", "files_path"})
@@ -69,7 +69,7 @@ def member_tool_call_error(
         target = arguments.get("target_workspace_id") if isinstance(arguments, dict) else None
         if not isinstance(target, str) or not target.strip():
             return 403, "Explicit target workspace is required"
-        if has_control_characters(target):
+        if has_control_characters(target) or not is_utf8_encodable(target):
             return 404, "Workspace not found"
         target_role = job_db.get_workspace_role(target, str(user["id"]))
         if target_role is None:
@@ -139,9 +139,11 @@ async def handle_member_request(
         payload = json.loads(request_body or b"{}")
     except (UnicodeDecodeError, json.JSONDecodeError):
         payload = None
-    with target_request_audit(payload, user, scope):
+    with target_request_audit(payload, user, scope) as target_is_valid:
         error = None
-        if (
+        if target_is_valid is False and user.get("role") == "admin":
+            error = 404, "Workspace not found"
+        elif (
             isinstance(payload, dict)
             and user.get("role") != "admin"
             and payload.get("method") == "tools/call"

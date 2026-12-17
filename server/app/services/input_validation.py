@@ -9,6 +9,14 @@ def has_control_characters(value: str) -> bool:
     return any(ord(character) < 0x20 or character == "\x7f" for character in value)
 
 
+def is_utf8_encodable(value: str) -> bool:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def require_valid_skill_key(skill_key: str) -> None:
     if has_control_characters(skill_key):
         raise NotFoundError("Invalid skill key")
