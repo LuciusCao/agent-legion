@@ -10,11 +10,24 @@ back through the /api/studio-agent/tools/* route layer.
 from __future__ import annotations
 
 import json
+import logging
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
 
-from server.app.auth.scoped_tokens import mint_scoped_token, revoke_scoped_token
+import httpx
+
+from server.app.auth.scoped_tokens import (
+    authenticate_scoped_token,
+    mint_scoped_token,
+    revoke_scoped_token,
+)
+from server.app.auth.sessions import hash_token
 from server.app.mcp_server.config import SESSION_ID_HEADER
 from server.app.mcp_server.tool_client import ToolClient
+from server.app.services.workflow_revisions import WorkflowRevisionService
 from server.app.studio_chat.registry import StudioAgentRegistryStore
+from tests.helpers import load_builtin_definition
 
 MCP_URL = "/api/studio-agent/mcp"
 
@@ -49,8 +62,16 @@ def _mint(
     return mint_scoped_token(job_db, user_id, scope=scope, origin="run", workspace_id=workspace_id)
 
 
-def _post(client, token: str, payload: dict, session_id: str | None = None, mcp_session=None):
+def _post(
+    client,
+    token: str,
+    payload: dict,
+    session_id: str | None = None,
+    mcp_session=None,
+    extra_headers=None,
+):
     headers = {"Authorization": f"Bearer {token}", **_ACCEPT, **_HOST}
+    headers.update(extra_headers or {})
     if session_id is not None:
         headers[SESSION_ID_HEADER] = session_id
     if mcp_session is not None:
@@ -65,8 +86,8 @@ def _sse_data(response) -> dict:
     raise AssertionError(f"no SSE data frame in response: {response.text!r}")
 
 
-def _open_session(client, token: str) -> str:
-    response = _post(client, token, _INITIALIZE)
+def _open_session(client, token: str, session_id: str | None = None) -> str:
+    response = _post(client, token, _INITIALIZE, session_id=session_id)
     assert response.status_code == 200, response.text
     result = _sse_data(response)["result"]
     assert result["serverInfo"]["name"] == "agent-legion-studio"
@@ -75,10 +96,112 @@ def _open_session(client, token: str) -> str:
         client,
         token,
         {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        session_id=session_id,
         mcp_session=mcp_session,
     )
     assert notified.status_code == 202, notified.text
     return mcp_session
+
+
+def _publish_workflow(job_db, workspace_id: str) -> None:
+    definition = replace(
+        load_builtin_definition("education_video_problems_generation"),
+        key=workspace_id,
+        label=f"Workflow {workspace_id}",
+    )
+    WorkflowRevisionService(job_db).ensure_active_revision(workspace_id, definition)
+
+
+def _publish_secret_workflow(job_db, workspace_id: str, secret: str) -> None:
+    from server.app.services.node_code_seeding import seed_workspace_node_code
+    from server.app.services.node_codes import NodeCodeService
+    from server.app.services.workflow_draft_publish import publish_workflow_draft
+
+    node_key = "intake_knowledge_points"
+    seed_workspace_node_code(
+        NodeCodeService(job_db),
+        workspace_id,
+        workspace_id,
+        node_key,
+        (Path(__file__).parents[2] / "workflow_nodes/example_intake.py").read_text(
+            encoding="utf-8"
+        ),
+        "HTTP MCP secret-canary seed",
+    )
+    definition_yaml = f"""
+key: {workspace_id}
+label: Secret workflow
+nodes:
+  intake_knowledge_points:
+    type: code
+    capability: intake_knowledge_points
+    config_schema:
+      type: object
+      properties:
+        credential:
+          type: string
+          secret_ref: true
+    config:
+      credential: {secret}
+    outputs: [knowledge_point.json]
+"""
+    ok, errors = publish_workflow_draft(job_db, workspace_id, definition_yaml)
+    assert (ok, errors) == (True, [])
+
+
+def _use_test_loopback(client, monkeypatch) -> None:
+    api_base = "http://127.0.0.1:8000"
+    real_async_client = httpx.AsyncClient
+
+    class LoopbackClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def request(self, method, url, json=None, headers=None):
+            transport = httpx.ASGITransport(app=client.app)
+            async with real_async_client(transport=transport, base_url=api_base) as loopback:
+                response = await loopback.request(method, url, json=json, headers=headers)
+            return SimpleNamespace(status_code=response.status_code, text=response.text)
+
+    monkeypatch.setattr("server.app.mcp_server.tool_client.httpx.AsyncClient", LoopbackClient)
+
+
+def _member_with_token(job_db, username: str, memberships: dict[str, str]) -> tuple[str, str]:
+    user_id = str(job_db.create_user(username, password_hash=None, role="member")["id"])
+    for workspace_id, role in memberships.items():
+        job_db.upsert_workspace_member(workspace_id, user_id, role)
+    return user_id, mint_scoped_token(job_db, user_id, workspace_id="dialogue_home")
+
+
+def _tool_call(
+    client,
+    token: str,
+    mcp_session: str,
+    name: str,
+    arguments: dict,
+    *,
+    session_id=None,
+    extra_headers=None,
+):
+    return _post(
+        client,
+        token,
+        {
+            "jsonrpc": "2.0",
+            "id": 30,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        },
+        session_id=session_id,
+        mcp_session=mcp_session,
+        extra_headers=extra_headers,
+    )
 
 
 def test_mcp_endpoint_rejects_missing_token(anon_client) -> None:
@@ -352,3 +475,225 @@ def test_member_tool_calls_fail_closed_before_rest_and_local_staging(
         mcp_session=editor_session,
     )
     assert revoked.status_code == 404
+
+
+def test_home_viewer_target_editor_can_create_pending_request_through_real_mcp(
+    client, job_db, monkeypatch
+) -> None:
+    for workspace_id in ("dialogue_home", "dialogue_target"):
+        created = client.post("/api/workspaces", json={"id": workspace_id, "name": workspace_id})
+        assert created.status_code == 200, created.text
+    _publish_workflow(job_db, "dialogue_target")
+    _user_id, token = _member_with_token(
+        job_db,
+        "home-viewer-target-editor",
+        {"dialogue_home": "viewer", "dialogue_target": "editor"},
+    )
+    _use_test_loopback(client, monkeypatch)
+    mcp_session = _open_session(client, token)
+
+    response = _tool_call(
+        client,
+        token,
+        mcp_session,
+        "request_run_create",
+        {
+            "target_workspace_id": "dialogue_target",
+            "items": [{"type": "text", "filename": "one.txt", "content": "one"}],
+            "idempotency_key": "home-viewer-target-editor-v1",
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    result = _sse_data(response)["result"]
+    request = json.loads(result["content"][0]["text"])["request"]
+    assert request["target_workspace_id"] == "dialogue_target"
+    assert request["status"] == "pending"
+
+
+def test_real_mcp_same_token_and_session_reads_a_b_a_then_applies_role_changes(
+    client, job_db, monkeypatch, caplog
+) -> None:
+    caplog.set_level(logging.INFO, logger="agent_legion.studio_agent_target_audit")
+    for workspace_id in ("dialogue_home", "dialogue_a", "dialogue_b"):
+        created = client.post("/api/workspaces", json={"id": workspace_id, "name": workspace_id})
+        assert created.status_code == 200, created.text
+        _publish_workflow(job_db, workspace_id)
+    user_id, token = _member_with_token(
+        job_db,
+        "fixed-home-dialogue",
+        {"dialogue_home": "viewer", "dialogue_a": "viewer", "dialogue_b": "editor"},
+    )
+    chat_session = job_db.create_studio_chat_session("dialogue_home", user_id, "agent-x")
+    _use_test_loopback(client, monkeypatch)
+    mcp_session = _open_session(client, token, session_id=chat_session)
+
+    reads = []
+    for target in ("dialogue_a", "dialogue_b", "dialogue_a"):
+        response = _tool_call(
+            client,
+            token,
+            mcp_session,
+            "get_target_active_workflow",
+            {"target_workspace_id": target},
+            session_id=chat_session,
+        )
+        assert response.status_code == 200, response.text
+        text = _sse_data(response)["result"]["content"][0]["text"]
+        reads.append(json.loads(text))
+        assert token not in response.text
+        assert hash_token(token) not in response.text
+    assert [row["revision"]["workspace_id"] for row in reads] == [
+        "dialogue_a",
+        "dialogue_b",
+        "dialogue_a",
+    ]
+    for row, target in zip(reads, ("dialogue_a", "dialogue_b", "dialogue_a"), strict=True):
+        assert f"key: {target}" in row["definition_yaml"]
+    session = job_db.get_studio_chat_session(chat_session)
+    assert session["home_workspace_id"] == "dialogue_home"
+    identity = authenticate_scoped_token(job_db, token)
+    assert identity["id"] == user_id
+    assert identity["scoped_workspace_id"] == "dialogue_home"
+
+    job_db.upsert_workspace_member("dialogue_b", user_id, "viewer")
+    demoted = _tool_call(
+        client,
+        token,
+        mcp_session,
+        "request_run_create",
+        {
+            "target_workspace_id": "dialogue_b",
+            "items": [{"type": "text", "filename": "one.txt", "content": "one"}],
+            "idempotency_key": "demoted-target-v1",
+        },
+        session_id=chat_session,
+    )
+    assert demoted.status_code == 403
+
+    job_db.delete_workspace_member("dialogue_a", user_id)
+    revoked = _tool_call(
+        client,
+        token,
+        mcp_session,
+        "get_target_active_workflow",
+        {"target_workspace_id": "dialogue_a"},
+        session_id=chat_session,
+    )
+    assert revoked.status_code == 404
+    home = _tool_call(
+        client,
+        token,
+        mcp_session,
+        "get_active_workflow",
+        {"workspace_id": "dialogue_home"},
+        session_id=chat_session,
+    )
+    assert home.status_code == 200, home.text
+    home_result = json.loads(_sse_data(home)["result"]["content"][0]["text"])
+    assert home_result["revision"]["workspace_id"] == "dialogue_home"
+    events = [record.target_audit for record in caplog.records if hasattr(record, "target_audit")]
+    assert [
+        (event["target_workspace_id"], event["result"], event["status"]) for event in events
+    ] == [
+        ("dialogue_a", "success", 200),
+        ("dialogue_b", "success", 200),
+        ("dialogue_a", "success", 200),
+        ("dialogue_b", "denied", 403),
+        ("dialogue_a", "denied", 404),
+    ]
+    assert all(event["initiating_user_id"] == user_id for event in events)
+    assert all(event["home_workspace_id"] == "dialogue_home" for event in events)
+    assert token not in caplog.text
+    assert hash_token(token) not in caplog.text
+    assert "authorization" not in caplog.text.lower()
+    assert "cookie" not in caplog.text.lower()
+
+
+def test_mcp_transport_200_preserves_downstream_rest_error_in_audit(
+    client, job_db, monkeypatch, caplog
+) -> None:
+    caplog.set_level(logging.INFO, logger="agent_legion.studio_agent_target_audit")
+    for workspace_id in ("dialogue_home", "dialogue_target"):
+        created = client.post("/api/workspaces", json={"id": workspace_id, "name": workspace_id})
+        assert created.status_code == 200, created.text
+    _user_id, token = _member_with_token(
+        job_db,
+        "downstream-error-audit",
+        {"dialogue_home": "viewer", "dialogue_target": "viewer"},
+    )
+    _use_test_loopback(client, monkeypatch)
+    mcp_session = _open_session(client, token)
+
+    response = _tool_call(
+        client,
+        token,
+        mcp_session,
+        "get_target_action_request",
+        {"target_workspace_id": "dialogue_target", "request_id": "unknown-request"},
+    )
+
+    assert response.status_code == 200, response.text
+    text = _sse_data(response)["result"]["content"][0]["text"]
+    assert text.startswith("HTTP 404: ")
+    (event,) = [record.target_audit for record in caplog.records if hasattr(record, "target_audit")]
+    assert event["operation"] == "get_target_action_request"
+    assert event["result"] == "http_error"
+    assert event["status"] == 404
+    assert token not in caplog.text
+    assert hash_token(token) not in caplog.text
+
+
+def test_target_credentials_cookie_secret_and_digest_stay_out_of_audit_content_and_errors(
+    client, job_db, monkeypatch, caplog
+) -> None:
+    caplog.set_level(logging.INFO, logger="agent_legion.studio_agent_target_audit")
+    for workspace_id in ("dialogue_home", "dialogue_target"):
+        created = client.post("/api/workspaces", json={"id": workspace_id, "name": workspace_id})
+        assert created.status_code == 200, created.text
+    secret = "mcp-canary-secret"
+    _publish_secret_workflow(job_db, "dialogue_target", secret)
+    _user_id, token = _member_with_token(
+        job_db,
+        "credential-canaries",
+        {"dialogue_home": "viewer", "dialogue_target": "editor"},
+    )
+    cookie = "mcp-canary-cookie"
+    authorization = f"Bearer {token}"
+    canaries = (token, hash_token(token), cookie, authorization, secret)
+    _use_test_loopback(client, monkeypatch)
+    mcp_session = _open_session(client, token)
+
+    response = _tool_call(
+        client,
+        token,
+        mcp_session,
+        "get_target_active_workflow",
+        {"target_workspace_id": "dialogue_target"},
+        extra_headers={"Cookie": f"session={cookie}"},
+    )
+    assert response.status_code == 200, response.text
+    content = _sse_data(response)["result"]["content"][0]["text"]
+    active = json.loads(content)
+    node = next(
+        row for row in active["workflow"]["nodes"] if row["key"] == "intake_knowledge_points"
+    )
+    assert node["config"]["credential"] == {"secret_set": True}
+    for canary in canaries:
+        assert canary not in response.text
+        assert canary not in caplog.text
+
+    error = _tool_call(
+        client,
+        token,
+        mcp_session,
+        "get_target_action_request",
+        {"target_workspace_id": "dialogue_target", "request_id": "missing"},
+        extra_headers={"Cookie": f"session={cookie}"},
+    )
+    assert error.status_code == 200, error.text
+    error_text = _sse_data(error)["result"]["content"][0]["text"]
+    assert error_text.startswith("HTTP 404: ")
+    for canary in canaries:
+        assert canary not in error_text
+        assert canary not in caplog.text

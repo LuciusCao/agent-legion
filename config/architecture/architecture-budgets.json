@@ -1744,6 +1744,7 @@
     "server/app/mcp_server/skill_tool_common.py": 20,
     "server/app/mcp_server/skill_tools.py": 42,
     "server/app/mcp_server/studio_tools.py": 27,
+    "server/app/mcp_server/target_audit.py": 137,
     "server/app/mcp_server/tool_client.py": 37,
     "server/app/mcp_server/tool_names.py": 48,
     "server/app/mcp_server/workflow_tools.py": 42,

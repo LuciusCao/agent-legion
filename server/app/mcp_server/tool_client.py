@@ -21,6 +21,10 @@ from typing import Any
 import httpx
 
 from server.app.mcp_server.config import SESSION_ID_HEADER, McpServerConfig
+from server.app.mcp_server.target_audit import (
+    record_target_request_failed,
+    record_target_rest_result,
+)
 
 REQUEST_TIMEOUT_SECONDS = 30
 # sync_shared_materials (#673, codex P1 on #674): a propagation batch is
@@ -73,7 +77,9 @@ class ToolClient:
                     headers=self._headers,
                 )
         except httpx.HTTPError as exc:
+            record_target_request_failed()
             return f"request failed: {exc}"
+        record_target_rest_result(response.status_code)
         if 200 <= response.status_code < 300:
             return response.text
         return f"HTTP {response.status_code}: {response.text}"
