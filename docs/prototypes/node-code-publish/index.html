@@ -1,0 +1,579 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>节点代码发布确认 · #1659</title>
+  <style>
+    * { box-sizing: border-box; }
+    :root {
+      color: #1a1c1e; background: #f4f5f7;
+      font-family: Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
+      font-synthesis: none;
+    }
+    body { margin: 0; }
+    button, textarea, select { font: inherit; }
+    button, summary { -webkit-tap-highlight-color: transparent; }
+    button:focus-visible, summary:focus-visible, textarea:focus-visible, select:focus-visible, [tabindex="-1"]:focus-visible { outline: 2px solid #1976d2; outline-offset: 2px; }
+    button:disabled { cursor: default; }
+    h1, h2, h3, p, dl, dd { margin: 0; }
+    code, pre { font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; }
+    [hidden] { display: none !important; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+    .svg-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+    .icon { display: block; width: 20px; height: 20px; flex: 0 0 20px; fill: currentColor; }
+    .icon-small { width: 16px; height: 16px; flex-basis: 16px; }
+    .prototype-shell { max-width: 1360px; margin: 0 auto; padding: 20px; }
+    .product { position: relative; display: flex; flex-direction: column; height: calc(100dvh - 40px); min-height: 720px; max-height: 940px; overflow: hidden; border: 1px solid #e0e0e0; border-radius: 10px; background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.07); }
+    .topbar { display: flex; flex: none; align-items: center; gap: 10px; min-height: 56px; padding: 10px 18px; border-bottom: 1px solid #e8e8e8; background: #fff; }
+    .topbar-title { font-size: 15px; font-weight: 600; }
+    .topbar-workspace { color: #616161; font-size: 12px; }
+    .topbar-spacer { flex: 1; }
+    .role-badge, .status-chip, .soft-chip { display: inline-flex; align-items: center; width: fit-content; min-height: 22px; padding: 2px 8px; border-radius: 999px; background: #e8f5e9; color: #1b5e20; font-size: 11px; line-height: 16px; white-space: nowrap; }
+    .role-badge.viewer { background: #f1f3f4; color: #5f6368; }
+    .status-chip { background: #fff4e0; color: #805500; }
+    .status-chip.published { background: #e8f5e9; color: #1b5e20; }
+    .status-chip.blocked, .status-chip.expired { background: #ffebee; color: #a50e0e; }
+    .soft-chip { background: #f1f3f4; color: #5f6368; }
+    .workspace-body { display: flex; flex: 1; min-height: 0; }
+    .canvas-pane { position: relative; flex: 0 0 300px; min-width: 0; overflow: hidden; border-right: 1px solid #e5e5e5; background: #f7f8fa; }
+    .canvas-head { position: relative; z-index: 1; margin: 14px; padding: 12px; border: 1px solid #e0e0e0; border-radius: 8px; background: rgba(255,255,255,.95); box-shadow: 0 2px 6px rgba(0,0,0,.05); }
+    .canvas-head-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .canvas-head strong { font-size: 13px; }
+    .canvas-head p { margin-top: 7px; color: #616161; font-size: 11px; line-height: 1.6; }
+    .flow-canvas { position: absolute; inset: 150px 0 0; }
+    .flow-node { position: absolute; left: 50%; width: 176px; padding: 12px; transform: translateX(-50%); border: 1px solid #c6cbd3; border-radius: 8px; background: #fff; color: #424242; font-size: 12px; text-align: center; box-shadow: 0 2px 5px rgba(0,0,0,.04); }
+    .flow-node small { display: block; margin-top: 4px; color: #74777f; font-size: 10px; }
+    .flow-node.node-b { top: 18px; border-color: #90caf9; }
+    .flow-node.node-c { top: 142px; }
+    .flow-node.node-d { top: 266px; }
+    .flow-line { position: absolute; left: 50%; width: 2px; height: 48px; background: #c6cbd3; }
+    .flow-line.one { top: 92px; }
+    .flow-line.two { top: 216px; }
+    .canvas-foot { position: absolute; right: 14px; bottom: 14px; left: 14px; padding: 10px 11px; border-radius: 7px; background: #eceff1; color: #546e7a; font-size: 11px; line-height: 1.6; }
+    .agent-panel { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; background: #fff; }
+    .agent-header { display: flex; flex: none; align-items: center; gap: 8px; min-height: 46px; padding: 8px 14px; border-bottom: 1px solid #eeeeee; }
+    .agent-header .icon { color: #1976d2; }
+    .agent-header strong { font-size: 14px; }
+    .agent-header span { color: #74777f; font-size: 11px; }
+    .mobile-workflow { display: none; }
+    .messages { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 14px 12px; scroll-behavior: smooth; }
+    .message-column { display: flex; flex-direction: column; gap: 12px; width: min(900px, 100%); margin: 0 auto; }
+    .bubble-user { align-self: flex-end; max-width: 88%; padding: 9px 13px; border-radius: 12px 12px 4px 12px; background: #1976d2; color: #fff; font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
+    .bubble-agent { align-self: flex-start; max-width: 96%; color: #37474f; font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
+    .request-card { min-width: 0; padding: 14px; border: 1px solid #bbdefb; border-radius: 10px; background: #f5f9ff; color: #424242; }
+    .request-card[data-status="published"] { border-color: #a5d6a7; background: #f7fcf7; }
+    .request-card[data-status="blocked"], .request-card[data-status="expired"] { border-color: #ffcdd2; background: #fffafa; }
+    .card-heading { display: flex; align-items: flex-start; gap: 9px; }
+    .card-heading > .icon { margin-top: 1px; color: #1976d2; }
+    .card-heading-main { flex: 1; min-width: 0; }
+    .card-title { color: #0d47a1; font-size: 15px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+    .card-subtitle { margin-top: 3px; color: #607d8b; font-size: 11px; line-height: 1.55; }
+    .card-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 14px; margin-top: 12px; padding: 10px 11px; border: 1px solid #dbe7f3; border-radius: 7px; background: rgba(255,255,255,.8); }
+    .meta-item { min-width: 0; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
+    .meta-item dt { color: #74777f; }
+    .meta-item dd { color: #263238; font-weight: 500; }
+    .diff-summary { margin-top: 11px; color: #37474f; font-size: 12px; line-height: 1.65; }
+    .diff-count { display: inline-flex; gap: 5px; margin-left: 6px; white-space: nowrap; }
+    .added { color: #1b5e20; }
+    .removed { color: #a50e0e; }
+    .version-details, .audit-details { margin-top: 10px; border: 1px solid #dbe7f3; border-radius: 7px; background: rgba(255,255,255,.72); }
+    .version-details > summary, .audit-details > summary { min-height: 34px; padding: 7px 10px; color: #1565c0; font-size: 11px; line-height: 20px; cursor: pointer; overflow-wrap: anywhere; }
+    .version-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0 10px 10px; }
+    .version-box { min-width: 0; padding: 9px; border-radius: 6px; background: #f5f5f5; }
+    .version-box.latest { background: #edf4fb; }
+    .version-box h3 { color: #43474e; font-size: 11px; font-weight: 600; }
+    .version-number { margin-top: 3px; color: #1a1c1e; font-size: 14px; font-weight: 600; }
+    .hash-line { display: block; margin-top: 5px; color: #616161; font-size: 10px; line-height: 1.55; overflow-wrap: anywhere; word-break: break-all; }
+    .expected-note { grid-column: 1 / -1; color: #616161; font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
+    .risk-note, .card-feedback, .workflow-reminder, .dialog-note { display: flex; align-items: flex-start; gap: 7px; margin-top: 10px; padding: 9px 10px; border: 1px solid #ffe0b2; border-radius: 7px; background: #fff8ec; color: #6d4c00; font-size: 11px; line-height: 1.65; overflow-wrap: anywhere; }
+    .risk-note .icon, .card-feedback .icon, .workflow-reminder .icon, .dialog-note .icon { margin-top: 1px; }
+    .card-feedback.neutral { border-color: #dbe7f3; background: #f5f9ff; color: #455a64; }
+    .card-feedback.success, .dialog-note.success { border-color: #a5d6a7; background: #f1f8e9; color: #2e7d32; }
+    .card-feedback.error, .dialog-note.error { border-color: #ffcdd2; background: #fff5f5; color: #a50e0e; }
+    .pending-note { margin-top: 9px; color: #607d8b; font-size: 11px; line-height: 1.6; }
+    .card-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid #dbe7f3; }
+    .primary-button, .secondary-button, .text-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 5px 14px; border: 1px solid #1976d2; border-radius: 6px; background: #1976d2; color: #fff; font-size: 12px; line-height: 20px; text-align: center; cursor: pointer; }
+    .secondary-button { border-color: #c9cdd2; background: #fff; color: #37474f; }
+    .text-button { min-height: 30px; padding: 4px 7px; border-color: transparent; background: transparent; color: #1565c0; }
+    .primary-button:disabled, .secondary-button:disabled, .text-button:disabled { opacity: .48; cursor: default; }
+    .permission-hint { flex: 1 1 100%; color: #616161; font-size: 11px; line-height: 1.55; text-align: left; }
+    .multi-intro { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; color: #616161; font-size: 11px; }
+    .multi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .multi-grid .request-card { display: flex; flex-direction: column; }
+    .multi-grid .card-actions { margin-top: auto; }
+    .multi-grid .card-meta { grid-template-columns: minmax(0, 1fr); }
+    .multi-grid .version-body { grid-template-columns: minmax(0, 1fr); }
+    .multi-grid .expected-note { grid-column: auto; }
+    .workflow-reminder { display: block; border-color: #ffcc80; background: #fff8e1; color: #654a00; }
+    .reminder-heading { display: flex; align-items: flex-start; gap: 8px; }
+    .reminder-heading strong { color: #5d4300; font-size: 13px; }
+    .reminder-body { margin-top: 7px; font-size: 12px; line-height: 1.7; }
+    .reminder-list { margin: 7px 0 0; padding-left: 20px; font-size: 11px; line-height: 1.7; }
+    .workflow-reminder .card-actions { border-top-color: #f2d8a0; }
+    .workflow-reminder.resolved { border-color: #a5d6a7; background: #f1f8e9; color: #2e7d32; }
+    .composer { display: flex; flex: none; align-items: flex-end; gap: 8px; padding: 10px 14px 7px; border-top: 1px solid #f0f0f0; }
+    .composer textarea { flex: 1; min-width: 0; min-height: 42px; max-height: 90px; resize: vertical; border: 1px solid #c9cdd2; border-radius: 7px; padding: 9px 10px; color: #1a1c1e; font-size: 12px; line-height: 1.5; }
+    .composer textarea:disabled { background: #f5f5f5; color: #757575; }
+    .composer-hint { flex: none; padding: 0 14px 9px; color: #74777f; font-size: 10px; line-height: 1.5; }
+    .toast { position: absolute; z-index: 20; right: 16px; bottom: 16px; max-width: min(520px, calc(100% - 32px)); padding: 11px 13px; border-radius: 8px; background: #1a1c1e; color: #fff; box-shadow: 0 5px 16px rgba(0,0,0,.24); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+    .toast.error { background: #8e1414; }
+    .demo-lab { margin-top: 14px; border: 1px dashed #b8bdc5; border-radius: 8px; background: #fafafa; }
+    .demo-lab > summary { padding: 12px 14px; color: #616161; font-size: 12px; cursor: pointer; }
+    .demo-body { padding: 0 14px 14px; }
+    .demo-note { margin-bottom: 12px; color: #616161; font-size: 11px; line-height: 1.6; }
+    .demo-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px 12px; }
+    .demo-field { display: flex; flex-direction: column; gap: 4px; color: #43474e; font-size: 11px; }
+    .demo-field select, .demo-reset, .security-body select, .security-body button { min-height: 34px; padding: 5px 9px; border: 1px solid #bdbdbd; border-radius: 5px; background: #fff; color: #424242; font-size: 12px; }
+    .demo-reset, .security-body button { cursor: pointer; }
+    .security-harness { margin-top: 12px; padding-top: 10px; border-top: 1px solid #e0e0e0; }
+    .security-harness > summary { color: #616161; font-size: 11px; cursor: pointer; }
+    .security-body { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
+    .security-body label { display: flex; flex-direction: column; gap: 4px; color: #616161; font-size: 10px; }
+    .security-output { flex: 1 1 360px; color: #43474e; font-size: 11px; line-height: 1.6; }
+    .prototype-note { margin-top: 10px; color: #74777f; font-size: 11px; line-height: 1.6; text-align: center; }
+    dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); margin: auto; padding: 0; overflow: hidden; border: 0; border-radius: 8px; background: #fff; color: #1a1c1e; box-shadow: 0 12px 32px rgba(0,0,0,.26); }
+    dialog::backdrop { background: rgba(0,0,0,.45); }
+    .dialog-shell { display: flex; flex-direction: column; max-height: calc(100dvh - 48px); }
+    .dialog-title { padding: 20px 24px 8px; font-size: 20px; font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
+    .dialog-content { min-height: 0; overflow-y: auto; padding: 8px 24px 18px; color: #43474e; font-size: 13px; line-height: 1.7; }
+    .dialog-summary { overflow-wrap: anywhere; }
+    .dialog-target { margin-top: 10px; padding: 10px 11px; border-radius: 7px; background: #f5f5f5; color: #43474e; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+    .dialog-note { font-size: 12px; }
+    .dialog-note strong { display: block; margin-bottom: 3px; }
+    .dialog-note:focus { outline: 2px solid #1976d2; outline-offset: 2px; }
+    .dialog-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 24px 18px; border-top: 1px solid #f0f0f0; }
+    .dialog-actions .button { display: inline-flex; align-items: center; justify-content: center; min-height: 38px; padding: 7px 17px; border: 1px solid #c3c6cf; border-radius: 6px; background: #fff; color: #1a1c1e; font-size: 12px; font-weight: 500; cursor: pointer; }
+    .dialog-actions .button.contained { border-color: #1976d2; background: #1976d2; color: #fff; }
+    .dialog-actions .button:disabled { opacity: .48; }
+    .busy-status { margin-top: 10px; color: #1565c0; font-size: 12px; }
+    .diff-dialog { width: min(780px, calc(100vw - 32px)); }
+    .diff-code { margin: 12px 0 0; padding: 12px; overflow: auto; border: 1px solid #e0e0e0; border-radius: 7px; background: #f6f8fa; color: #424242; font-size: 11px; line-height: 1.75; white-space: pre; }
+    .diff-code span { display: block; min-width: max-content; }
+    .diff-code .add { color: #1b5e20; background: #edf7ed; }
+    .diff-code .remove { color: #a50e0e; background: #fff1f0; }
+    .diff-legend { margin-top: 8px; color: #616161; font-size: 11px; }
+    @media (max-width: 1100px) {
+      .canvas-pane { flex-basis: 250px; }
+      .multi-grid { grid-template-columns: minmax(0, 1fr); }
+      .multi-grid .card-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .multi-grid .version-body { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 760px) {
+      .prototype-shell { padding: 0; }
+      .product { height: 100dvh; min-height: 640px; max-height: none; border: 0; border-radius: 0; }
+      .topbar { min-height: 52px; padding: 9px 12px; }
+      .topbar-title { font-size: 14px; }
+      .topbar-workspace { font-size: 11px; }
+      .canvas-pane { display: none; }
+      .agent-header { min-height: 42px; padding: 7px 10px; }
+      .agent-header span { display: none; }
+      .mobile-workflow { display: block; padding: 7px 11px; border-bottom: 1px solid #eeeeee; background: #fafafa; color: #616161; font-size: 11px; }
+      .messages { padding: 12px 9px 9px; }
+      .bubble-user, .bubble-agent { font-size: 12px; }
+      .request-card { padding: 12px; }
+      .card-heading { gap: 7px; }
+      .card-title { font-size: 14px; }
+      .card-meta, .multi-grid .card-meta { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+      .version-body, .multi-grid .version-body { grid-template-columns: minmax(0, 1fr); }
+      .expected-note { grid-column: auto; }
+      .card-actions { align-items: stretch; flex-direction: column-reverse; }
+      .card-actions .primary-button, .card-actions .secondary-button, .card-actions .text-button { width: 100%; min-height: 44px; }
+      .version-details > summary, .audit-details > summary { min-height: 44px; padding-top: 11px; padding-bottom: 11px; }
+      .composer { padding-right: 9px; padding-left: 9px; }
+      .composer .primary-button { min-height: 44px; }
+      .composer-hint { padding-right: 9px; padding-left: 9px; }
+      .toast { right: 8px; bottom: 8px; max-width: calc(100% - 16px); }
+      dialog, .diff-dialog { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); }
+      .dialog-shell { max-height: calc(100dvh - 24px); }
+      .dialog-title { padding: 17px 18px 7px; font-size: 19px; }
+      .dialog-content { padding: 8px 18px 14px; }
+      .dialog-actions { padding: 11px 18px 15px; }
+      .dialog-actions .button { flex: 1 1 0; min-height: 44px; padding-right: 10px; padding-left: 10px; }
+      .demo-lab { margin: 10px; }
+      .demo-controls { display: grid; grid-template-columns: minmax(0, 1fr); }
+      .demo-field select, .demo-reset { width: 100%; min-height: 44px; }
+      .security-body button, .security-body select { min-height: 44px; }
+    }
+  </style>
+</head>
+<body>
+  <svg class="svg-sprite" aria-hidden="true">
+    <symbol id="i-agent" viewBox="0 0 24 24"><path d="M11 2h2v3h4a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3h4zM8 9a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm8 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm-7 7h6v2H9z"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8.7 6.7-5.3 5.3 5.3 5.3 1.4-1.4-3.9-3.9 3.9-3.9zm6.6 0-1.4 1.4 3.9 3.9-3.9 3.9 1.4 1.4 5.3-5.3z"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 2 1 21h22zm1 14h-2v2h2zm0-7h-2v6h2z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 15-5-5 1.4-1.4L10 14.2l7.6-7.6L19 8z"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M12 4.5C6.5 4.5 2.3 9.3 1 12c1.3 2.7 5.5 7.5 11 7.5S21.7 14.7 23 12c-1.3-2.7-5.5-7.5-11-7.5zm0 12.5a5 5 0 1 1 0-10 5 5 0 0 1 0 10z"/></symbol>
+    <symbol id="i-publish" viewBox="0 0 24 24"><path d="M5 20h14v-2H5zM11 16h2V7l3.5 3.5 1.4-1.4L12 3.2 6.1 9.1l1.4 1.4L11 7z"/></symbol>
+  </svg>
+
+  <main class="prototype-shell">
+    <section class="product" id="product" aria-label="节点代码发布确认原型">
+      <header class="topbar">
+        <span class="topbar-title">Workflow Studio</span><span class="topbar-workspace">Workspace A</span><span class="topbar-spacer"></span><span class="role-badge" id="roleBadge">可编辑</span>
+      </header>
+      <div class="workspace-body">
+        <aside class="canvas-pane" aria-label="Workflow A 画布">
+          <div class="canvas-head"><div class="canvas-head-row"><strong>Workflow A</strong><span class="soft-chip">v12 已发布</span></div><p>节点代码独立发布。Workflow 更新不会替代你确认代码草稿。</p></div>
+          <div class="flow-canvas" aria-hidden="true"><div class="flow-node node-b">节点 B · 整理文本<small>code · text.normalize</small></div><div class="flow-line one"></div><div class="flow-node node-c">节点 C · 校验结果<small>code · result.validate</small></div><div class="flow-line two"></div><div class="flow-node node-d">节点 D · 格式化输出<small>code · output.format</small></div></div>
+          <p class="canvas-foot">当前画布只提供上下文。发布操作在 Agent 对话中逐项完成。</p>
+        </aside>
+        <section class="agent-panel" aria-label="Agent 助手">
+          <header class="agent-header"><svg class="icon" aria-hidden="true"><use href="#i-agent"/></svg><strong>Agent 助手</strong><span>代码发布请求</span></header>
+          <div class="mobile-workflow">Workflow A · v12 已发布 · 节点代码独立确认</div>
+          <div class="messages" id="messages">
+            <div class="message-column">
+              <div class="bubble-user">请发布节点 B 的代码草稿。</div>
+              <div class="bubble-agent">我已核对节点 B 当前生效代码和待发布草稿，并准备好差异摘要。你确认前，生效代码不会改变。</div>
+              <article class="request-card" id="card-B" aria-labelledby="title-B"></article>
+              <div class="bubble-user">再检查节点 C 和节点 D，我想分别审阅后发布。</div>
+              <div class="bubble-agent">已为两个节点分别准备请求。每张卡独立核对、独立确认；一张卡的发布结果不会改变另一张。</div>
+              <div class="multi-intro"><span>2 个独立发布请求</span><span class="soft-chip">逐项确认</span></div>
+              <section class="multi-grid" id="multiRequests" aria-label="多节点独立发布请求">
+                <article class="request-card" id="card-C" aria-labelledby="title-C"></article>
+                <article class="request-card" id="card-D" aria-labelledby="title-D"></article>
+              </section>
+              <aside class="workflow-reminder" id="workflowReminder" aria-label="Workflow 与代码版本提醒"></aside>
+              <div id="followups"></div>
+            </div>
+          </div>
+          <form class="composer" id="composerForm"><textarea id="composerInput" aria-label="消息输入" placeholder="继续询问代码差异或发布状态…"></textarea><button class="primary-button" id="sendButton" type="submit">发送</button></form>
+          <p class="composer-hint" id="composerHint">Agent 只能准备发布请求；最终发布由你在对应卡片中逐项确认。</p>
+        </section>
+      </div>
+      <div class="toast" id="toast" role="status" tabindex="-1" hidden></div>
+    </section>
+
+    <details class="demo-lab" id="demoLab">
+      <summary>原型演练与离线安全检查（不属于产品界面）</summary>
+      <div class="demo-body">
+        <p class="demo-note">这里只切换权限和确认时的服务端竞态。单节点、多节点与 Workflow 提醒始终位于上方真实对话路径中。</p>
+        <div class="demo-controls" aria-label="原型演练控制">
+          <label class="demo-field">当前权限<select id="roleSelect"><option value="editor">成员 · 可编辑</option><option value="viewer">成员 · 仅查看</option></select></label>
+          <label class="demo-field">下一次确认遇到<select id="conditionSelect"><option value="normal">正常完成</option><option value="hash-mismatch">expected_draft_hash 不匹配</option><option value="draft-replaced">草稿被替换</option><option value="capability-changed">capability 已变化</option><option value="expired">请求已过期</option><option value="error">暂时发布失败</option><option value="revoked">确认前撤权</option></select></label>
+          <button class="demo-reset" id="resetPrototype" type="button">重置原型</button>
+        </div>
+        <details class="security-harness" id="securityHarness"><summary>离线安全回归（协议术语仅在此区出现）</summary><div class="security-body"><label>校验节点<select id="securityTarget"><option value="B">节点 B</option><option value="C">节点 C</option><option value="D">节点 D</option></select></label><button id="scopedAttempt" type="button">模拟 scoped token 直接发布</button><button id="replayConfirm" type="button">模拟重复确认</button><output class="security-output" id="securityResult" role="status">尚未运行；此区不产生真实业务操作。</output></div></details>
+      </div>
+    </details>
+    <p class="prototype-note">离线原型使用通用虚构数据；不调用服务，不产生真实发布。</p>
+  </main>
+
+  <dialog id="actionDialog" aria-labelledby="actionDialogTitle" aria-describedby="actionDialogDescription"></dialog>
+  <dialog id="diffDialog" class="diff-dialog" aria-labelledby="diffDialogTitle"></dialog>
+  <div class="sr-only" id="announcer" aria-live="polite" aria-atomic="true"></div>
+
+  <script>
+    'use strict';
+    const $ = (selector, root = document) => root.querySelector(selector);
+    const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+    const STORAGE_KEY = 'agent-legion-prototype-1659-v1';
+    const icon = (name) => `<svg class="icon icon-small" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+    const escapeHtml = (value) => String(value).replace(/[&<>'"]/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[character]);
+    const shortHash = (hash) => `${hash.slice(0, 4)}…${hash.slice(-4)}`;
+    const disabled = (condition) => condition ? ' disabled' : '';
+    const NODE_DATA = {
+      B: {
+        name: '节点 B', task: '整理文本', capability: 'text.normalize', activeVersion: 3,
+        activeHash: 'fd4bb8c4a0846c0664f7bbaa444e8a6aa693f9332602869f08766331f566c6b1',
+        draftVersion: 4, draftHash: '8dc065a0f2f3101202ab05b08defc7b1b1573d0b1414313fab66cc2e67abdf2d',
+        summary: '增加空输入检查，并统一换行符；保留原有输出字段。', additions: 18, deletions: 4,
+        latest: { draftVersion: 5, draftHash: '31384a3c905189b62a7fe0054c04845d01cf4be223df8ec8d29255999f955c97', summary: '最新草稿同时去除首尾空白，并保留此前的空输入检查。', additions: 21, deletions: 4, diff: [['context', 'def run(ctx):'], ['remove', '-    text = ctx.input["text"]'], ['add', '+    text = ctx.input.get("text", "").strip()'], ['add', '+    if not text:'], ['add', '+        return {"text": ""}'], ['context', '     normalized = normalize(text)'], ['context', '     return {"text": normalized}']] },
+        replaced: { draftVersion: 6, draftHash: '60e62e9c5f840c4cb97cdb40b33eec02b30b806407f6f779dcf0dc4ec5b778d7', summary: '替换后的草稿保留原始换行，只处理空输入与首尾空白。', additions: 15, deletions: 6, diff: [['context', 'def run(ctx):'], ['remove', '-    text = ctx.input["text"]'], ['add', '+    text = ctx.input.get("text", "").strip()'], ['add', '+    if not text:'], ['add', '+        return {"text": ""}'], ['remove', '-    normalized = normalize(text)'], ['remove', '-    return {"text": normalized}'], ['add', '+    return {"text": text}']] },
+        diff: [
+          ['context', 'def run(ctx):'], ['remove', '-    text = ctx.input["text"]'], ['add', '+    text = ctx.input.get("text", "")'], ['add', '+    if not text.strip():'], ['add', '+        return {"text": ""}'], ['context', '     normalized = normalize(text)'], ['context', '     return {"text": normalized}']
+        ]
+      },
+      C: {
+        name: '节点 C', task: '校验结果', capability: 'result.validate', activeVersion: 7,
+        activeHash: 'eeeb3247aaaf12314fdd312cd705dba8b0fa16cb1756fd3b7bde4c1ede40fd6a',
+        draftVersion: 8, draftHash: '3646884d084246728a77d3513d18662b02e1d707518d6497400885e10182de28',
+        summary: '补充必填字段校验，并返回可定位的错误说明。', additions: 12, deletions: 3,
+        latest: { draftVersion: 9, draftHash: 'b52a0ce90ee54efaa6846276b0aa91cb2067b33b97f7617db84cdcbdc0b9', summary: '最新草稿同时检查空字段与字段类型。', additions: 16, deletions: 3, diff: [['context', 'def validate(result):'], ['remove', '-    return bool(result)'], ['add', '+    if not isinstance(result.get("text"), str):'], ['add', '+        return {"valid": False, "field": "text", "reason": "type"}'], ['add', '+    if not result["text"]:'], ['add', '+        return {"valid": False, "field": "text", "reason": "required"}'], ['add', '+    return {"valid": True}']] },
+        replaced: { draftVersion: 10, draftHash: 'c81f774ee9744dd3b3b28a1c98c4204afca1a97a44d04a95e1c7a55d3c01', summary: '替换后的草稿只保留必填字段检查。', additions: 9, deletions: 5, diff: [['context', 'def validate(result):'], ['remove', '-    return bool(result)'], ['add', '+    if not result.get("text"):'], ['add', '+        return {"valid": False, "field": "text"}'], ['add', '+    return {"valid": True}']] },
+        diff: [['context', 'def validate(result):'], ['remove', '-    return bool(result)'], ['add', '+    if not result.get("text"):'], ['add', '+        return {"valid": False, "field": "text"}'], ['add', '+    return {"valid": True}']]
+      },
+      D: {
+        name: '节点 D', task: '格式化输出', capability: 'output.format', activeVersion: 2,
+        activeHash: '7f13c7c5a1739175ffc53986a64c340a4c1fb051a35eec4eecccfc48fff6abc2',
+        draftVersion: 3, draftHash: 'a92d7970bc924bbb31530abc2f59cc726b47ee1727e2a5a361740b59f250c13d',
+        summary: '统一缩进与末尾换行，避免相同内容产生不同输出。', additions: 9, deletions: 2,
+        latest: { draftVersion: 4, draftHash: 'd48c02b6d8844aa29193d9c56840d5e9b8f3a3c4ee70b5f974de3a6c4e02', summary: '最新草稿增加空列表格式化检查。', additions: 12, deletions: 2, diff: [['context', 'def format_output(lines):'], ['remove', '-    return "\\n".join(lines)'], ['add', '+    if not lines:'], ['add', '+        return ""'], ['add', '+    body = "\\n".join(line.rstrip() for line in lines)'], ['add', '+    return body + "\\n"']] },
+        replaced: { draftVersion: 5, draftHash: 'e93ab8aa6fc74903a1d5c49a085327f2a210b8e146dd95f67a3d78bb9e03', summary: '替换后的草稿仅统一末尾换行。', additions: 6, deletions: 4, diff: [['context', 'def format_output(lines):'], ['remove', '-    return "\\n".join(lines)'], ['add', '+    return "\\n".join(lines) + "\\n"']] },
+        diff: [['context', 'def format_output(lines):'], ['remove', '-    return "\\n".join(lines)'], ['add', '+    body = "\\n".join(line.rstrip() for line in lines)'], ['add', '+    return body + "\\n"']]
+      }
+    };
+    const initialNode = (id) => ({
+      ...structuredClone(NODE_DATA[id]), originalActiveVersion: NODE_DATA[id].activeVersion, originalActiveHash: NODE_DATA[id].activeHash,
+      status: 'pending', hasUnpublished: true, effectCount: 0, duplicateCount: 0, feedback: null, result: null,
+      requestGeneration: 1, latestReviewed: false, latestCapability: null
+    });
+    const initialState = () => ({ role: 'editor', condition: 'normal', nodes: { B: initialNode('B'), C: initialNode('C'), D: initialNode('D') }, activeNode: null, dialogMode: 'confirm', dialogReview: null, dialogIssue: null, dialogError: false, busy: false, toast: null, triggerId: null });
+    let state = initialState();
+    let completionTimer = null;
+    let diffNodeId = null;
+    let diffTriggerId = null;
+
+    function restore() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
+        for (const id of Object.keys(NODE_DATA)) {
+          const node = saved.nodes?.[id];
+          if (!node || !['pending', 'published', 'blocked', 'expired'].includes(node.status)) continue;
+          state.nodes[id] = { ...state.nodes[id], ...node, feedback: null };
+        }
+      } catch { }
+    }
+    function persist() {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ nodes: state.nodes })); } catch { }
+    }
+    function announce(message) { $('#announcer').textContent = ''; requestAnimationFrame(() => { $('#announcer').textContent = message; }); }
+    function versionDetails(node, dialog = false) {
+      const published = node.status === 'published';
+      const beforeVersion = published ? node.originalActiveVersion : node.activeVersion;
+      const beforeHash = published ? node.originalActiveHash : node.activeHash;
+      const afterVersion = published ? node.activeVersion : node.draftVersion;
+      const afterHash = published ? node.activeHash : node.draftHash;
+      const summary = published ? `当前生效 v${node.activeVersion} · 与已确认草稿一致` : `当前 v${node.activeVersion} → 待发布草稿 v${node.draftVersion}`;
+      return `<details class="version-details"><summary>${escapeHtml(summary)} · 查看版本与 hash</summary><div class="version-body"><section class="version-box"><h3>${published ? '发布前生效' : '当前生效'}</h3><p class="version-number">v${beforeVersion}</p><code class="hash-line">SHA-256 ${beforeHash}</code></section><section class="version-box latest"><h3>${published ? '当前生效 / 已发布' : '待发布草稿'}</h3><p class="version-number">v${afterVersion}</p><code class="hash-line">SHA-256 ${afterHash}</code></section>${!published ? `<p class="expected-note">确认绑定的 expected_draft_hash：<code>${afterHash}</code>。确认时会重新核对，内容变化不会按旧请求发布。</p>` : `<p class="expected-note">本次发布返回的生效 version/code hash 与这里一致。</p>`}</div></details>`;
+    }
+    function feedbackHtml(feedback) {
+      if (!feedback) return '';
+      const symbol = feedback.tone === 'success' ? 'check' : 'alert';
+      return `<div class="card-feedback ${feedback.tone}" role="${feedback.tone === 'error' ? 'alert' : 'status'}">${icon(symbol)}<span>${escapeHtml(feedback.text)}</span></div>`;
+    }
+    function renderCard(id) {
+      const node = state.nodes[id];
+      const card = $(`#card-${id}`);
+      const viewer = state.role === 'viewer';
+      const statusLabel = { pending: '待确认', published: '已发布', blocked: '暂不可发布', expired: '已过期' }[node.status];
+      const unavailable = viewer || state.busy;
+      let action = '';
+      if (node.status === 'published') action = `<button class="secondary-button" id="result-${id}" type="button" data-result="${id}">查看发布结果</button>`;
+      else if (node.status === 'expired') action = `<button class="secondary-button" id="reprepare-${id}" type="button" data-reprepare="${id}"${disabled(state.busy)}>重新准备发布请求</button>`;
+      else if (node.status === 'blocked') action = `<button class="primary-button" id="publish-${id}" type="button" disabled>暂不可发布</button>`;
+      else action = `<button class="primary-button" id="publish-${id}" type="button" data-publish="${id}" aria-describedby="${viewer ? `permission-${id}` : `pending-${id}`}" title="${viewer ? '你在 Workspace A 中仅可查看，不能发布代码' : ''}"${disabled(unavailable)}>${state.activeNode === id && state.busy ? '发布中…' : '发布代码'}</button>`;
+      const defaultFeedback = node.status === 'published' ? { tone: 'success', text: node.result } : node.status === 'pending' ? null : node.feedback;
+      card.dataset.status = node.status;
+      card.dataset.effectCount = String(node.effectCount);
+      card.dataset.duplicateCount = String(node.duplicateCount);
+      card.dataset.activeVersion = String(node.activeVersion);
+      card.dataset.activeHash = node.activeHash;
+      card.dataset.draftVersion = String(node.draftVersion);
+      card.dataset.draftHash = node.draftHash;
+      card.dataset.expectedDraftHash = node.draftHash;
+      card.dataset.capability = node.capability;
+      card.dataset.hasUnpublished = String(node.hasUnpublished);
+      card.dataset.requestGeneration = String(node.requestGeneration);
+      card.innerHTML = `<div class="card-heading">${icon('code')}<div class="card-heading-main"><h2 class="card-title" id="title-${id}" tabindex="-1">发布${node.name}的代码</h2><p class="card-subtitle">${node.task} · Workflow A</p></div><span class="status-chip ${node.status}">${statusLabel}</span></div><dl class="card-meta"><div class="meta-item"><dt>目标 Workspace</dt><dd>Workspace A</dd></div><div class="meta-item"><dt>节点</dt><dd>${node.name} · ${node.task}</dd></div><div class="meta-item"><dt>capability</dt><dd><code>${escapeHtml(node.latestCapability ?? node.capability)}</code>${node.latestCapability ? `（原请求 ${escapeHtml(node.capability)}）` : ''}</dd></div><div class="meta-item"><dt>操作类型</dt><dd>节点代码发布</dd></div></dl><p class="diff-summary">${escapeHtml(node.summary)}<span class="diff-count"><span class="added">+${node.additions}</span><span class="removed">−${node.deletions}</span></span></p>${versionDetails(node)}<div class="risk-note">${icon('alert')}<span>只发布${node.name}；之后的新执行使用这份代码。不会发布 Workflow A 或其他节点。</span></div>${feedbackHtml(defaultFeedback ?? node.feedback)}${node.status === 'pending' && !node.feedback ? `<p class="pending-note" id="pending-${id}">等待你确认；当前生效 v${node.activeVersion} 保持不变，草稿仍可继续编辑。</p>` : ''}<div class="card-actions"><button class="secondary-button" id="diff-${id}" type="button" data-diff="${id}"${disabled(state.busy)}>${icon('eye')}查看代码差异</button>${action}${viewer ? `<p class="permission-hint" id="permission-${id}">你在 Workspace A 中仅可查看，可以审阅差异，但不能发布。</p>` : ''}</div>`;
+    }
+    function renderReminder() {
+      const pending = Object.keys(NODE_DATA).filter((id) => state.nodes[id].hasUnpublished);
+      const reminder = $('#workflowReminder');
+      reminder.dataset.pendingNodes = pending.join(',');
+      if (!pending.length) {
+        reminder.classList.add('resolved');
+        reminder.innerHTML = `<div class="reminder-heading">${icon('check')}<strong>Workflow 与相关代码已对齐</strong></div><p class="reminder-body">Workflow A v12 与本次相关节点代码均已发布。每次代码发布都是独立确认的结果。</p>`;
+        return;
+      }
+      reminder.classList.remove('resolved');
+      reminder.innerHTML = `<div class="reminder-heading">${icon('alert')}<strong>Workflow 已更新，相关代码仍有未发布草稿</strong></div><p class="reminder-body">新任务会使用 Workflow A v12；以下代码仍保持各自当前生效版本。代码不会随 Workflow 自动发布，需要你逐项核对并确认。</p><ul class="reminder-list">${pending.map((id) => `<li>${state.nodes[id].name} · ${state.nodes[id].task}：草稿 v${state.nodes[id].draftVersion} 待发布</li>`).join('')}</ul><div class="card-actions"><button class="secondary-button" id="locateDraft" type="button" data-locate="${pending[0]}">查看待发布代码</button></div>`;
+    }
+    function renderToast() {
+      const toast = $('#toast');
+      toast.hidden = !state.toast;
+      toast.classList.toggle('error', state.toast?.tone === 'error');
+      if (state.toast) toast.textContent = state.toast.message;
+    }
+    function issueContent(node, issue) {
+      if (issue === 'capability-changed') return { title: '节点 capability 已变化', text: `原请求绑定 ${node.capability}，当前节点为 ${node.latestCapability}。旧请求已失效，本次没有发布；草稿仍保留，可继续编辑。请先重新核对节点配置。` };
+      if (issue === 'expired') return { title: '发布请求已过期', text: '本次没有发布，当前生效代码不变。草稿仍保留并可继续编辑；返回卡片后可重新准备请求，再由你独立确认。' };
+      if (issue === 'revoked') return { title: '当前无法访问 Workspace A', text: '确认时权限已变化，本次没有发布。草稿与当前生效代码均保持不变。' };
+      return { title: '暂时无法发布', text: '本次没有发布任何代码，草稿和你的输入都已保留。你可以稍后重试，或取消后继续编辑草稿。' };
+    }
+    function renderDialog() {
+      if (!state.activeNode) return;
+      const node = state.nodes[state.activeNode];
+      const dialog = $('#actionDialog');
+      dialog.dataset.node = state.activeNode;
+      dialog.dataset.mode = state.dialogMode;
+      dialog.dataset.busy = String(state.busy);
+      if (state.dialogMode === 'result') {
+        dialog.innerHTML = `<div class="dialog-shell"><h2 class="dialog-title" id="actionDialogTitle" tabindex="-1">${node.name}发布结果</h2><div class="dialog-content"><p class="dialog-summary" id="actionDialogDescription">${escapeHtml(node.result)}</p><div class="dialog-note success" role="status">${icon('check')}<span>当前生效 v${node.activeVersion} · <code>${shortHash(node.activeHash)}</code>。同一请求的重复确认只返回这份结果，不会新增发布效果。</span></div>${versionDetails(node, true)}</div><div class="dialog-actions"><button class="button contained" type="button" data-dialog-close>返回对话</button></div></div>`;
+        return;
+      }
+      const issue = state.dialogIssue ? issueContent(node, state.dialogIssue) : state.dialogError ? issueContent(node, 'error') : null;
+      const review = state.dialogReview === 'hash-mismatch' ? { title: '草稿内容在你确认前又发生了变化', text: `expected_draft_hash 不匹配，本次没有发布。已载入最新草稿 v${node.draftVersion}（${shortHash(node.draftHash)}），请重新检查差异与版本后再确认。` } : state.dialogReview === 'draft-replaced' ? { title: '原草稿已被另一份草稿替换', text: `本次没有发布被替换的旧内容。已载入最新草稿 v${node.draftVersion}（${shortHash(node.draftHash)}），原请求不能继续；请按最新内容重新确认。` } : null;
+      const confirmLabel = state.busy ? '发布中…' : review ? '确认最新草稿' : state.dialogError ? '重试发布' : '发布代码';
+      dialog.innerHTML = `<div class="dialog-shell"><h2 class="dialog-title" id="actionDialogTitle" tabindex="-1">发布${node.name}的代码</h2><div class="dialog-content"><p class="dialog-summary" id="actionDialogDescription">将发布 Workspace A / Workflow A 中${node.name}的当前草稿。之后的新执行会使用这份代码；本次只操作${node.name}。</p><div class="dialog-target">节点：${node.name} · ${node.task}<br>capability：<code>${escapeHtml(node.capability)}</code><br>操作类型：节点代码发布</div>${review ? `<div class="dialog-note" id="dialogReviewAlert" role="alert" tabindex="-1">${icon('alert')}<span><strong>${review.title}</strong>${escapeHtml(review.text)} 最新草稿仍可继续编辑。</span></div>` : ''}${issue ? `<div class="dialog-note error" id="dialogErrorAlert" role="alert" tabindex="-1">${icon('alert')}<span><strong>${issue.title}</strong>${escapeHtml(issue.text)}</span></div>` : ''}${versionDetails(node, true)}<div class="dialog-note">${icon('alert')}<span>只发布${node.name}，不会同时发布 Workflow A、${Object.keys(NODE_DATA).filter((id) => id !== state.activeNode).map((id) => state.nodes[id].name).join('或')}。Agent 不能代替你确认。</span></div>${state.busy ? `<p class="busy-status" role="status">正在发布${node.name}，请等待结果；确认与取消已暂时锁定。</p>` : ''}</div><div class="dialog-actions"><button class="button" type="button" data-dialog-close${disabled(state.busy)}>取消</button>${state.dialogIssue ? '' : `<button class="button contained" id="dialogConfirm" type="button" data-dialog-confirm${disabled(state.busy)}>${confirmLabel}</button>`}</div></div>`;
+    }
+    function renderAll() {
+      $('#roleBadge').textContent = state.role === 'viewer' ? '仅查看' : '可编辑';
+      $('#roleBadge').classList.toggle('viewer', state.role === 'viewer');
+      $('#roleSelect').value = state.role;
+      $('#conditionSelect').value = state.condition;
+      for (const id of Object.keys(NODE_DATA)) renderCard(id);
+      renderReminder();
+      renderToast();
+      renderDialog();
+      $('#composerInput').disabled = state.role === 'viewer' || state.busy;
+      $('#sendButton').disabled = state.role === 'viewer' || state.busy;
+      $('#composerInput').placeholder = state.role === 'viewer' ? '当前仅可查看' : '继续询问代码差异或发布状态…';
+      $('#composerHint').textContent = state.role === 'viewer' ? '你可以查看代码与版本，但只有可编辑成员能确认发布。' : 'Agent 只能准备发布请求；最终发布由你在对应卡片中逐项确认。';
+      $$('.demo-controls select, .demo-controls button, .security-body button, .security-body select').forEach((control) => { control.disabled = state.busy; });
+    }
+    function focusDialog(selector) { requestAnimationFrame(() => { const target = $(selector, $('#actionDialog')); if (target) target.focus(); }); }
+    function openConfirm(id, trigger) {
+      const node = state.nodes[id];
+      if (state.busy || state.activeNode || state.role === 'viewer' || node.status !== 'pending') return;
+      state.activeNode = id; state.dialogMode = 'confirm'; state.dialogReview = null; state.dialogIssue = null; state.dialogError = false; state.toast = null; state.triggerId = trigger.id;
+      renderAll(); $('#actionDialog').showModal(); focusDialog('#dialogConfirm'); announce(`已打开发布${node.name}的确认框，尚未发布`);
+    }
+    function openResult(id, trigger) {
+      if (state.busy || state.activeNode) return;
+      state.activeNode = id; state.dialogMode = 'result'; state.triggerId = trigger.id; state.toast = null;
+      renderAll(); $('#actionDialog').showModal(); focusDialog('[data-dialog-close]'); announce('已打开原发布结果，没有新增发布');
+    }
+    function closeDialog() {
+      if (state.busy || !state.activeNode) return;
+      const id = state.activeNode;
+      const node = state.nodes[id];
+      if (state.dialogMode === 'confirm' && node.status === 'pending' && !state.dialogError) node.feedback = { tone: 'neutral', text: `已取消本次确认，未发布${node.name}；当前生效 v${node.activeVersion} 不变，草稿仍可继续编辑。` };
+      $('#actionDialog').close();
+      state.activeNode = null; state.dialogReview = null; state.dialogIssue = null; state.dialogError = false;
+      renderAll();
+      requestAnimationFrame(() => {
+        const preferred = node.status === 'expired' ? $(`#reprepare-${id}`) : node.status === 'blocked' ? $(`#diff-${id}`) : $(`#result-${id}`) ?? $(`#publish-${id}`) ?? $(`#diff-${id}`);
+        if (preferred && !preferred.disabled) preferred.focus(); else $('#roleBadge').focus();
+      });
+      announce(node.status === 'pending' ? '已取消，未发布；草稿仍可编辑' : '已返回对话，没有新增发布');
+    }
+    function finishExecution() {
+      completionTimer = null;
+      if (!state.activeNode) return;
+      const id = state.activeNode;
+      const node = state.nodes[id];
+      if (node.status !== 'pending' || state.role === 'viewer') return;
+      if (['hash-mismatch', 'draft-replaced'].includes(state.condition) && !node.latestReviewed) {
+        const latest = state.condition === 'hash-mismatch' ? node.latest : node.replaced;
+        node.draftVersion = latest.draftVersion; node.draftHash = latest.draftHash; node.summary = latest.summary; node.additions = latest.additions; node.deletions = latest.deletions; node.diff = structuredClone(latest.diff);
+        node.latestReviewed = true; node.requestGeneration += 1;
+        node.feedback = { tone: 'neutral', text: `${state.condition === 'hash-mismatch' ? '草稿 hash 已变化' : '原草稿已被替换'}；已载入最新 v${node.draftVersion}，旧内容未发布。请重新核对。` };
+        state.dialogReview = state.condition; state.busy = false;
+        persist(); renderAll(); focusDialog('#dialogReviewAlert'); announce('草稿已变化，本次没有发布；请复核最新内容'); return;
+      }
+      if (state.condition === 'capability-changed') {
+        node.latestCapability = `${node.capability}.strict`; node.status = 'blocked'; node.feedback = { tone: 'error', text: `capability 已从 ${node.capability} 变为 ${node.latestCapability}，本次未发布；草稿仍可编辑。` };
+        state.dialogIssue = 'capability-changed'; state.busy = false; persist(); renderAll(); focusDialog('#dialogErrorAlert'); announce('capability 已变化，本次没有发布'); return;
+      }
+      if (state.condition === 'expired') {
+        node.status = 'expired'; node.feedback = { tone: 'error', text: '发布请求已过期，本次未发布；草稿保留，可重新准备请求或继续编辑。' };
+        state.dialogIssue = 'expired'; state.busy = false; persist(); renderAll(); focusDialog('#dialogErrorAlert'); announce('请求已过期，本次没有发布'); return;
+      }
+      if (state.condition === 'revoked') {
+        node.status = 'blocked'; node.feedback = { tone: 'error', text: '确认前权限已撤销，本次未发布；当前生效代码与草稿均未改变。' };
+        state.dialogIssue = 'revoked'; state.busy = false; persist(); renderAll(); focusDialog('#dialogErrorAlert'); announce('权限已变化，本次没有发布'); return;
+      }
+      if (state.condition === 'error') {
+        node.feedback = { tone: 'error', text: `暂时无法发布${node.name}，本次没有发布；草稿仍可继续编辑。` };
+        state.dialogError = true; state.busy = false; renderAll(); focusDialog('#dialogErrorAlert'); announce('暂时无法发布，本次没有发布；草稿保留'); return;
+      }
+      node.originalActiveVersion = node.activeVersion; node.originalActiveHash = node.activeHash;
+      node.activeVersion = node.draftVersion; node.activeHash = node.draftHash;
+      node.status = 'published'; node.hasUnpublished = false; node.effectCount += 1;
+      node.result = `${node.name}代码已发布为 v${node.activeVersion}，当前生效 hash ${shortHash(node.activeHash)}；之后的新执行会使用它。`;
+      node.feedback = { tone: 'success', text: node.result };
+      state.busy = false; state.toast = { tone: 'success', message: node.result };
+      $('#actionDialog').close(); state.activeNode = null; state.dialogReview = null; state.dialogIssue = null; state.dialogError = false;
+      persist(); renderAll(); requestAnimationFrame(() => $('#toast').focus()); announce(`${node.result}；仅执行一次`);
+    }
+    function confirmExecution() {
+      if (!state.activeNode || state.busy || state.dialogMode !== 'confirm' || state.dialogIssue) return;
+      state.busy = true; state.dialogError = false; state.toast = null; renderAll(); focusDialog('#actionDialogTitle');
+      completionTimer = setTimeout(finishExecution, 380);
+    }
+    function reprepare(id) {
+      const node = state.nodes[id];
+      if (node.status !== 'expired' || state.busy) return;
+      node.status = 'pending'; node.requestGeneration += 1; node.latestReviewed = false; node.feedback = { tone: 'neutral', text: `已重新准备${node.name}的发布请求，草稿 v${node.draftVersion} 仍需你确认；当前生效代码未改变。` };
+      state.condition = 'normal'; state.toast = { tone: 'success', message: `${node.name}的新请求已准备好，尚未发布。` };
+      persist(); renderAll(); requestAnimationFrame(() => $(`#publish-${id}`).focus()); announce('新请求已准备好，尚未发布');
+    }
+    function renderDiff(id) {
+      const node = state.nodes[id];
+      const dialog = $('#diffDialog');
+      dialog.innerHTML = `<div class="dialog-shell"><h2 class="dialog-title" id="diffDialogTitle" tabindex="-1">${node.name}代码差异</h2><div class="dialog-content"><p class="dialog-summary">Workspace A / Workflow A · ${node.name} · ${node.task}</p><div class="dialog-target">对比当前生效 v${node.status === 'published' ? node.originalActiveVersion : node.activeVersion} 与${node.status === 'published' ? '已发布' : '待发布草稿'} v${node.draftVersion}<br>capability：<code>${escapeHtml(node.latestCapability ?? node.capability)}</code><br>${escapeHtml(node.summary)}</div><pre class="diff-code" aria-label="节点代码 diff">${node.diff.map(([tone, line]) => `<span class="${tone === 'add' ? 'add' : tone === 'remove' ? 'remove' : ''}">${escapeHtml(line)}</span>`).join('')}</pre><p class="diff-legend"><span class="added">+${node.additions} 行新增</span> · <span class="removed">−${node.deletions} 行删除</span>；此处只读，不会保存或发布。</p>${versionDetails(node, true)}</div><div class="dialog-actions"><button class="button contained" id="diffClose" type="button" data-diff-close>返回请求</button></div></div>`;
+    }
+    function openDiff(id, trigger) {
+      if (state.busy || state.activeNode) return;
+      diffNodeId = id; diffTriggerId = trigger.id; renderDiff(id); $('#diffDialog').showModal(); focusDiff(); announce(`已打开${state.nodes[id].name}代码差异，尚未发布`);
+    }
+    function focusDiff() { requestAnimationFrame(() => $('#diffClose').focus()); }
+    function closeDiff() {
+      if (!diffNodeId) return;
+      $('#diffDialog').close(); const trigger = $(`#${diffTriggerId}`); diffNodeId = null; diffTriggerId = null;
+      requestAnimationFrame(() => trigger?.focus()); announce('已返回发布请求，没有保存或发布');
+    }
+    function trapDialogFocus(dialog) {
+      dialog.addEventListener('keydown', (event) => {
+        if (event.key !== 'Tab') return;
+        const focusable = $$('button:not([disabled]), summary, [tabindex="0"]', dialog).filter((element) => element.getClientRects().length > 0);
+        const title = $('.dialog-title', dialog);
+        if (!focusable.length) { event.preventDefault(); title?.focus(); return; }
+        const first = focusable[0], last = focusable[focusable.length - 1], active = document.activeElement;
+        if (event.shiftKey && (active === first || !dialog.contains(active))) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && (active === last || !dialog.contains(active))) { event.preventDefault(); first.focus(); }
+      });
+    }
+    function resetPrototype(announceReset = true) {
+      if (state.busy) return;
+      if (completionTimer) clearTimeout(completionTimer); completionTimer = null;
+      if ($('#actionDialog').open) $('#actionDialog').close(); if ($('#diffDialog').open) $('#diffDialog').close();
+      try { localStorage.removeItem(STORAGE_KEY); } catch { }
+      state = initialState(); diffNodeId = null; diffTriggerId = null; $('#followups').innerHTML = ''; $('#composerInput').value = '';
+      $('#securityResult').textContent = '尚未运行；此区不产生真实业务操作。'; $('#securityResult').removeAttribute('data-new-effects'); $('#securityResult').removeAttribute('data-effect-count');
+      renderAll(); if (announceReset) announce('原型已重置，所有请求均为待确认，尚未发布');
+    }
+
+    document.addEventListener('click', (event) => {
+      const publish = event.target.closest('button[data-publish]'); if (publish && !publish.disabled) { openConfirm(publish.dataset.publish, publish); return; }
+      const result = event.target.closest('button[data-result]'); if (result) { openResult(result.dataset.result, result); return; }
+      const diff = event.target.closest('button[data-diff]'); if (diff && !diff.disabled) { openDiff(diff.dataset.diff, diff); return; }
+      const reprepareButton = event.target.closest('button[data-reprepare]'); if (reprepareButton) { reprepare(reprepareButton.dataset.reprepare); return; }
+      const locate = event.target.closest('button[data-locate]'); if (locate) { const target = $(`#title-${locate.dataset.locate}`); target.scrollIntoView({ block: 'center', behavior: 'smooth' }); target.focus({ preventScroll: true }); announce('已定位到待发布代码，尚未打开发布确认'); }
+    });
+    $('#actionDialog').addEventListener('cancel', (event) => { event.preventDefault(); if (!state.busy) closeDialog(); });
+    $('#actionDialog').addEventListener('click', (event) => {
+      if (event.target === $('#actionDialog') && !state.busy) { closeDialog(); return; }
+      if (event.target.closest('[data-dialog-close]')) { closeDialog(); return; }
+      if (event.target.closest('[data-dialog-confirm]')) confirmExecution();
+    });
+    $('#diffDialog').addEventListener('cancel', (event) => { event.preventDefault(); closeDiff(); });
+    $('#diffDialog').addEventListener('click', (event) => { if (event.target === $('#diffDialog') || event.target.closest('[data-diff-close]')) closeDiff(); });
+    trapDialogFocus($('#actionDialog')); trapDialogFocus($('#diffDialog'));
+    $('#roleSelect').addEventListener('change', (event) => { const role = event.target.value; resetPrototype(false); state.role = role; renderAll(); announce(role === 'viewer' ? '已切换为仅查看；可以审阅差异，发布入口已禁用' : '已切换为可编辑'); });
+    $('#conditionSelect').addEventListener('change', (event) => { state.condition = event.target.value; renderAll(); });
+    $('#resetPrototype').addEventListener('click', () => resetPrototype());
+    $('#scopedAttempt').addEventListener('click', () => {
+      const id = $('#securityTarget').value; const node = state.nodes[id]; const output = $('#securityResult');
+      output.dataset.newEffects = '0'; output.dataset.effectCount = String(node.effectCount);
+      output.textContent = `已拒绝：scoped token 只能创建待确认请求，不能直接发布${node.name}。当前生效 v${node.activeVersion} · ${shortHash(node.activeHash)} 不变，新增发布效果 0。`;
+      announce(output.textContent);
+    });
+    $('#replayConfirm').addEventListener('click', () => {
+      const id = $('#securityTarget').value; const node = state.nodes[id]; const output = $('#securityResult');
+      output.dataset.newEffects = '0'; output.dataset.effectCount = String(node.effectCount);
+      if (node.status === 'published') { node.duplicateCount += 1; persist(); renderCard(id); output.textContent = `重复确认已返回${node.name}原发布结果：v${node.activeVersion} · ${shortHash(node.activeHash)}；新增发布效果 0。`; }
+      else output.textContent = `${node.name}尚无已发布结果；待确认请求不会被执行，新增发布效果 0。`;
+      announce(output.textContent);
+    });
+    $('#composerForm').addEventListener('submit', (event) => {
+      event.preventDefault(); const input = $('#composerInput'); if (input.disabled || !input.value.trim()) return;
+      const question = input.value.trim(); input.value = '';
+      $('#followups').innerHTML += `<div class="bubble-user">${escapeHtml(question)}</div><div class="bubble-agent">我可以继续帮你核对草稿和差异。实际发布仍需在对应节点卡片中独立确认。</div>`;
+      $('#messages').scrollTop = $('#messages').scrollHeight; announce('已补充一条离线对话，没有发布');
+    });
+    restore(); renderAll();
+  </script>
+</body>
+</html>
