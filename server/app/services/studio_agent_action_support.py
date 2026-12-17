@@ -16,11 +16,6 @@ from server.app.services.job_errors import ConflictError, InvalidOperationError,
 logger = logging.getLogger(__name__)
 
 
-def node_code_publish_result(node_key: str, row: dict[str, Any]) -> dict[str, Any]:
-    version, digest = int(row["version"]), str(row["code_hash"])
-    return {"node_key": node_key, "node_code_version": version, "node_code_hash": digest}
-
-
 def recover_node_code_publish(tools: Any, row: dict, action: dict) -> tuple[dict | None, bool]:
     try:
         accepting = json.loads(str(row["result_json"] or "{}")).get("accepting") is True
@@ -29,16 +24,20 @@ def recover_node_code_publish(tools: Any, row: dict, action: dict) -> tuple[dict
     if not accepting:
         return None, False
     target, node_key = str(row["target_workspace_id"]), str(action["node_key"])
-    published = tools._service().get_effective_code(target, target, node_key)
+    expected = action["expected_draft_hash"]
+    versions = tools._service().list_versions(target, target, node_key)
+    published = next((c for c in versions if c["status"] == "published"), None)
     if (
         published is not None
         and published["created_by"] != "system"
-        and published["code_hash"] == action["expected_draft_hash"]
+        and published["code_hash"] == expected
         and published["published_at"] >= row["created_at"]
     ):
-        return node_code_publish_result(node_key, published), True
-    state = tools.get_state(target, target, node_key)
-    if state.get("draft_code_hash") == action["expected_draft_hash"]:
+        return tools._service().action_result(node_key, published), True
+    retry = any(c["status"] == "draft" and c["code_hash"] == expected for c in versions)
+    if retry and not any(
+        c["published_at"] and c["published_at"] >= row["created_at"] for c in versions
+    ):
         return None, False
     raise ConflictError("Node code publish outcome is uncertain; recovery is required")
 

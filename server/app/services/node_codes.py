@@ -125,18 +125,21 @@ class NodeCodeService:
         return _to_row(entity)
 
     def get_effective_code(
-        self, workspace_id: str, workflow_key: str, node_key: str
+        self, workspace_id: str | None, workflow_key: str, node_key: str
     ) -> dict[str, Any] | None:
         """Return the workspace's published version row, or None."""
         self._require_enabled()
         entity = self._store.get_published(_entity_key(workflow_key, node_key), workspace_id)
         return _to_row(entity) if entity else None
 
+    @staticmethod
+    def action_result(node_key: str, row: dict[str, Any]) -> dict[str, Any]:
+        version, digest = int(row["version"]), str(row["code_hash"])
+        return {"node_key": node_key, "node_code_version": version, "node_code_hash": digest}
+
     def get_global_published(self, workflow_key: str, node_key: str) -> dict[str, Any] | None:
         """Return a legacy global published row, or None (migration only)."""
-        self._require_enabled()
-        entity = self._store.get_published(_entity_key(workflow_key, node_key), None)
-        return _to_row(entity) if entity else None
+        return self.get_effective_code(None, workflow_key, node_key)
 
     def get_code_by_version(
         self, workspace_id: str | None, workflow_key: str, node_key: str, version: int
@@ -152,9 +155,7 @@ class NodeCodeService:
         """Return the global (workspace-NULL) row at *version*, or None."""
         return self.get_code_by_version(None, workflow_key, node_key, version)
 
-    def list_versions(
-        self, workspace_id: str, workflow_key: str, node_key: str
-    ) -> list[dict[str, Any]]:
+    def list_versions(self, workspace_id: str, workflow_key: str, node_key: str) -> list[dict]:
         self._require_enabled()
         entities = self._store.list_versions(_entity_key(workflow_key, node_key), workspace_id)
         return [_to_row(entity) for entity in entities]

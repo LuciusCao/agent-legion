@@ -45,9 +45,7 @@ class StudioAgentNodeCodeTools:
             # Start nodes never execute: treat them as unknown so no orphan
             # node-code draft can be saved for them.
             return None
-        if code_only and node.node_type != "code":
-            return None
-        return node.capability
+        return None if code_only and node.node_type != "code" else node.capability
 
     def _reject_start_node(self, workspace_id: str, workflow_key: str, node_key: str) -> None:
         """404 only for start nodes of the active revision (never execute, no
@@ -92,7 +90,7 @@ class StudioAgentNodeCodeTools:
             workspace_id, workflow_key, node_key, code, created_by, change_note
         )
 
-    def validate_request(self, target: str, action: dict[str, Any], revision: Any = None) -> None:
+    def validate_request(self, target: str, action: dict, revision=None, draft=True) -> None:
         node_key = str(action["node_key"])
         revision = revision or self._job_db.get_active_workflow_revision(target, target)
         capability = self._revision_node_capability(revision, node_key, code_only=True)
@@ -100,9 +98,10 @@ class StudioAgentNodeCodeTools:
             raise NotFoundError(f"Unknown workflow code node: {node_key}")
         if capability != action["expected_capability"]:
             raise ConflictError("Node capability changed; reload and retry")
-        draft_hash = self.get_state(target, target, node_key).get("draft_code_hash")
-        if draft_hash != action["expected_draft_hash"]:
-            raise ConflictError("Node code draft hash changed; reload and retry")
+        if draft:
+            draft_hash = self.get_state(target, target, node_key).get("draft_code_hash")
+            if draft_hash != action["expected_draft_hash"]:
+                raise ConflictError("Node code draft hash changed; reload and retry")
 
     def execute(self, row: dict[str, Any], action: dict[str, Any]) -> dict[str, Any]:
         target, node_key = str(row["target_workspace_id"]), str(action["node_key"])
@@ -110,10 +109,10 @@ class StudioAgentNodeCodeTools:
 
         def guard(conn: Any) -> None:
             revision = self._job_db.read_active_workflow_revision_on(conn, target, target)
-            self.validate_request(target, action, revision)
+            self.validate_request(target, action, revision, draft=False)
 
         published = self._service().publish(target, target, node_key, expected, guard)
-        return action_support.node_code_publish_result(node_key, published)
+        return self._service().action_result(node_key, published)
 
     recover = action_support.recover_node_code_publish
 

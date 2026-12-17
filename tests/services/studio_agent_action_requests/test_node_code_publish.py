@@ -146,6 +146,27 @@ def test_pre_execute_recovery_with_equal_effective_hash_still_publishes_draft(
     )
 
 
+def test_execute_with_pool_size_one_uses_only_guard_connection(
+    job_db, settings, monkeypatch
+) -> None:
+    from server.app.jobs import JobQueries
+    from server.app.services.studio_agent_node_codes import StudioAgentNodeCodeTools
+
+    _workspace(job_db)
+    draft = _draft(job_db)
+    monkeypatch.setenv("AGENT_LEGION_DB_POOL_MAX_SIZE", "1")
+    dsn = f"{job_db.dsn_identity}&application_name=node_publish_execute_pool1"
+    queries = JobQueries(dsn, settings.data_dir / "jobs")
+    tools = StudioAgentNodeCodeTools(queries, settings)
+
+    result = tools.execute({"target_workspace_id": TARGET}, _action(draft))
+
+    assert result["node_code_version"] == draft["version"]
+    assert result["node_code_hash"] == draft["code_hash"]
+    effective = NodeCodeService(queries).get_effective_code(TARGET, TARGET, NODE)
+    assert effective["version"] == draft["version"]
+
+
 def test_execute_hash_cas_race_returns_pending_and_preserves_competing_draft(
     client, job_db, monkeypatch
 ) -> None:
@@ -225,9 +246,7 @@ def test_execute_revision_race_is_rejected_without_changing_code_versions(
     assert job_db.get_studio_agent_action_request(request["id"])["status"] == "pending"
 
 
-def test_recovery_rejects_effective_row_replaced_between_snapshot_reads(
-    client, job_db, monkeypatch
-) -> None:
+def test_recovery_rejects_replaced_effective_snapshot(client, job_db, monkeypatch) -> None:
     _workspace(job_db)
     draft = _draft(job_db)
     scoped = _scoped(client, job_db)
@@ -242,20 +261,20 @@ def test_recovery_rejects_effective_row_replaced_between_snapshot_reads(
     with pytest.raises(RuntimeError, match="node publish receipt crashed"):
         _confirm(client, request)
     monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", original_resolve)
-    original_get = NodeCodeService.get_effective_code
+    original_list = NodeCodeService.list_versions
     replaced = False
     after_replace = []
 
-    def replace_before_effective(self, workspace_id, workflow_key, node_key):
+    def replace_before_snapshot(self, workspace_id, workflow_key, node_key):
         nonlocal replaced, after_replace
         if not replaced:
             later = _draft(job_db, OTHER_CODE)
             NodeCodeService.publish(self, workspace_id, workflow_key, node_key, later["code_hash"])
             replaced = True
             after_replace = _versions(job_db)
-        return original_get(self, workspace_id, workflow_key, node_key)
+        return original_list(self, workspace_id, workflow_key, node_key)
 
-    monkeypatch.setattr(NodeCodeService, "get_effective_code", replace_before_effective)
+    monkeypatch.setattr(NodeCodeService, "list_versions", replace_before_snapshot)
     _expire_lease(job_db, request["id"])
 
     recovered = _confirm(client, request)
@@ -362,3 +381,37 @@ def test_recovery_conflicts_instead_of_reverting_a_later_publish(
         NodeCodeService(job_db).get_effective_code(TARGET, TARGET, NODE)["code_hash"]
         == later["code_hash"]
     )
+
+
+@pytest.mark.parametrize("transition", ["publish", "archive"])
+def test_receipt_crash_then_later_transition_and_same_content_draft_stays_confirming(
+    client, job_db, monkeypatch, transition: str
+) -> None:
+    _workspace(job_db)
+    draft = _draft(job_db)
+    scoped = _scoped(client, job_db)
+    request = _create(scoped, _action(draft), f"recovery-later-{transition}").json()["request"]
+    app_db = client.app.state.job_db
+    original = app_db.resolve_studio_agent_action_request
+
+    def crash_resolve(*args, **kwargs):
+        raise RuntimeError("node publish receipt crashed")
+
+    monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", crash_resolve)
+    with pytest.raises(RuntimeError, match="node publish receipt crashed"):
+        _confirm(client, request)
+    if transition == "publish":
+        later = _draft(job_db, OTHER_CODE)
+        NodeCodeService(job_db).publish(TARGET, TARGET, NODE, later["code_hash"])
+    else:
+        NodeCodeService(job_db).archive_all(TARGET, TARGET, NODE)
+    _draft(job_db, DRAFT_CODE)
+    before_recovery = _versions(job_db)
+    monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", original)
+    _expire_lease(job_db, request["id"])
+
+    recovered = _confirm(client, request)
+
+    assert recovered.status_code == 409, recovered.text
+    assert job_db.get_studio_agent_action_request(request["id"])["status"] == "confirming"
+    assert _versions(job_db) == before_recovery
