@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Studio 目标操作确认中心 · #1663</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <svg class="svg-sprite" aria-hidden="true">
+    <symbol id="i-grid" viewBox="0 0 24 24"><path d="M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 15-5-5 1.4-1.4L10 14.2l7.6-7.6L19 8z"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 5h-2v6l5 3 1-1.7-4-2.4z"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="m13 5-1.4 1.4 4.6 4.6H4v2h12.2l-4.6 4.6L13 19l7-7z"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m11 5 1.4 1.4L7.8 11H20v2H7.8l4.6 4.6L11 19l-7-7z"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1 7h2v6h-2zm0-4h2v2h-2z"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 2 1 21h22zm1 14h-2v2h2zm0-7h-2v6h2z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M17.7 6.3A8 8 0 1 0 20 12h-2a6 6 0 1 1-1.8-4.3L13 11h7V4z"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 3h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 1-2zm2 5v2h12V8zm0 4v2h8v-2z"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 2h8l5 5v15H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm7 2v4h4zM8 12v2h8v-2zm0 4v2h6v-2z"/></symbol>
+    <symbol id="i-flow" viewBox="0 0 24 24"><path d="M5 3h6v6H5zm8 11h6v6h-6zM7 9h2v3h6v2h2v-2h2v5h-2v-3H9v3H7z"/></symbol>
+  </svg>
+
+  <main class="prototype-shell">
+    <section id="product" class="product" data-view="target" data-home="B" data-page="A" data-role="owner-editor" aria-label="Studio 目标操作确认原型">
+      <header class="studio-header">
+        <div class="studio-brand">
+          <span class="brand-mark"><svg class="icon"><use href="#i-grid"/></svg></span>
+          <div class="brand-copy">
+            <div><strong id="pageWorkspace">课程生产 A</strong><span class="brand-divider">/</span><span>Studio</span></div>
+            <span id="pageSubtitle">操作确认</span>
+          </div>
+        </div>
+        <div class="context-chips" aria-label="当前 Studio 上下文">
+          <span id="homeContext" class="context-chip"><span class="context-dot"></span>当前创作：内容策划 B</span>
+          <span id="sessionContext" class="context-chip">对话：本地化发布准备</span>
+          <span id="agentContext" class="context-chip agent-online">Agent 可用</span>
+        </div>
+      </header>
+
+      <div class="studio-body">
+        <aside class="side-nav" aria-label="Studio 导航">
+          <div class="nav-workspace">
+            <span>当前页面</span>
+            <strong id="navWorkspace">课程生产 A</strong>
+          </div>
+          <nav>
+            <span class="nav-item"><svg class="icon"><use href="#i-flow"/></svg>Workflow</span>
+            <span class="nav-item"><svg class="icon"><use href="#i-file"/></svg>发布清单</span>
+            <span class="nav-item active" aria-current="page"><svg class="icon"><use href="#i-check"/></svg>操作确认<span id="navPendingCount" class="nav-count">3</span></span>
+            <span class="nav-item"><svg class="icon"><use href="#i-clock"/></svg>任务记录</span>
+          </nav>
+          <div class="nav-footer">
+            <svg class="icon"><use href="#i-info"/></svg>
+            <p>这里汇总当前页面 Workspace 中由你发起的操作。</p>
+          </div>
+        </aside>
+
+        <section class="main-stage">
+          <div class="mobile-nav" aria-label="Studio 移动导航">
+            <span>Workflow</span><span>发布清单</span><span class="active" aria-current="page">操作确认</span>
+          </div>
+
+          <section id="targetView" class="view target-view" aria-labelledby="centerTitle">
+            <div id="originBar" class="origin-bar" hidden>
+              <button id="backToOrigin" class="text-button back-button" type="button"><svg class="icon"><use href="#i-back"/></svg><span>返回原对话</span></button>
+              <span id="originDescription">返回后仍保留当前创作 Workspace，不会切换页面所属 Workspace。</span>
+            </div>
+
+            <header class="center-header">
+              <div class="center-heading">
+                <p class="eyebrow"><span id="targetEyebrow">课程生产 A</span><span aria-hidden="true">·</span>页面级操作中心</p>
+                <h1 id="centerTitle">操作确认 <span id="pendingCount" class="heading-count">3</span></h1>
+                <p>核对并处理你在这个 Workspace 发起的操作。无需切换当前创作 Workspace，也不依赖选中的对话或 Agent 状态。</p>
+              </div>
+              <button id="refreshCenter" class="button secondary refresh-button" type="button"><svg class="icon"><use href="#i-refresh"/></svg>重新读取</button>
+            </header>
+
+            <div id="contextNotice" class="independence-note"><svg class="icon"><use href="#i-info"/></svg><span>当前创作是「内容策划 B」，这里始终是「课程生产 A」。处理操作不会改变当前创作。</span></div>
+
+            <div id="dedupNotice" class="notice info" role="status" hidden>
+              <svg class="icon"><use href="#i-info"/></svg>
+              <div><strong>已复用原来的待确认操作</strong><p>相同内容已经存在，本次没有新建记录。请继续处理这项操作。</p></div>
+              <button id="dismissDedup" class="icon-button" type="button" aria-label="关闭复用提示"><svg class="icon"><use href="#i-close"/></svg></button>
+            </div>
+
+            <div class="filter-tabs" role="tablist" aria-label="操作记录筛选">
+              <button id="tab-active" class="filter-tab" type="button" role="tab" aria-selected="true" aria-controls="requestPanel" tabindex="0" data-filter="active">待处理 <span id="activeTabCount">3</span></button>
+              <button id="tab-all" class="filter-tab" type="button" role="tab" aria-selected="false" aria-controls="requestPanel" tabindex="-1" data-filter="all">全部记录</button>
+              <button id="tab-closed" class="filter-tab" type="button" role="tab" aria-selected="false" aria-controls="requestPanel" tabindex="-1" data-filter="closed">已结束</button>
+            </div>
+
+            <div id="requestPanel" class="request-panel" role="tabpanel" aria-labelledby="tab-active" tabindex="0">
+              <div id="requestList" class="request-list"></div>
+            </div>
+          </section>
+
+          <section id="conversationView" class="view conversation-view" aria-labelledby="conversationTitle" hidden>
+            <header class="conversation-header">
+              <div>
+                <p class="eyebrow">内容策划 B<span aria-hidden="true">·</span>原对话</p>
+                <h1 id="conversationTitle">本地化发布准备</h1>
+                <p>Agent 在这里准备操作，实际确认始终位于目标 Workspace 的操作确认中心。</p>
+              </div>
+              <button id="openCenterFromChat" class="button secondary" type="button">打开课程生产 A 的操作确认<svg class="icon"><use href="#i-arrow"/></svg></button>
+            </header>
+
+            <div class="message-scroll">
+              <div class="message-column">
+                <div id="sourceUserMessage" class="message user-message">请更新课程生产 A 的发布清单，加入课程介绍和学习目标。先不要发布。</div>
+                <div id="sourceAgentMessage" class="message agent-message"><strong>已准备好这项更新</strong><p>需要你在课程生产 A 中核对并确认。我不会替你执行，也不会改变当前创作 Workspace。</p></div>
+                <article id="sourceRequestCard" class="source-request-card" aria-label="Agent 准备的操作"></article>
+                <div id="sourceDedup" class="notice info source-dedup" role="status" hidden>
+                  <svg class="icon"><use href="#i-info"/></svg>
+                  <div><strong>相同内容已经待确认</strong><p>已复用原来的操作，没有新建记录。打开后可继续核对。</p><button id="openReusedRequest" class="button primary" type="button">打开待确认项<svg class="icon"><use href="#i-arrow"/></svg></button></div>
+                </div>
+                <div id="followupMessages" class="followup-messages"></div>
+              </div>
+            </div>
+
+            <div class="composer-area">
+              <label class="sr-only" for="composerInput">继续提问</label>
+              <textarea id="composerInput" rows="2" placeholder="继续补充要求…"></textarea>
+              <button id="sendMessage" class="button primary" type="button">发送</button>
+            </div>
+            <p id="composerHint" class="composer-hint">发送只生成此原型的本地回复，不会调用 Agent 或创建操作。</p>
+          </section>
+        </section>
+      </div>
+      <div id="toast" class="toast" role="status" hidden></div>
+    </section>
+
+    <details id="demoLab" class="demo-lab">
+      <summary>原型演练与异常场景（不属于生产 UI）</summary>
+      <div class="demo-body">
+        <p class="demo-note">所有名称、操作和结果均为通用虚构数据。场景只改变本地静态状态，不访问生产 API。404 / 409 等协议名只保留在此演练区。</p>
+        <div class="demo-controls">
+          <label>页面与当前创作
+            <select id="contextSelect">
+              <option value="cross">home=B / page=A</option>
+              <option value="same">home=A / page=A</option>
+              <option value="offline">无选中会话 / Agent 不可用</option>
+              <option value="long">长 Workspace 与操作内容</option>
+            </select>
+          </label>
+          <label>当前用户与目标权限
+            <select id="roleSelect">
+              <option value="owner-editor">发起者 / 可编辑</option>
+              <option value="owner-viewer">发起者 / 仅查看</option>
+              <option value="non-owner">非发起者 / 可编辑</option>
+              <option value="revoked">发起者 / 已撤权</option>
+            </select>
+          </label>
+          <label>读取场景
+            <select id="readSelect">
+              <option value="normal">正常集合</option>
+              <option value="confirming">确认中</option>
+              <option value="missing">深链接 404</option>
+            </select>
+          </label>
+          <label>下一次确认结果
+            <select id="faultSelect">
+              <option value="normal">正常完成</option>
+              <option value="error">暂时失败，可重试</option>
+              <option value="conflict">内容变化 409</option>
+              <option value="revoked">确认时撤权</option>
+            </select>
+          </label>
+          <button id="resetPrototype" class="button secondary" type="button">重置原型</button>
+        </div>
+        <div class="demo-paths">
+          <button id="demoOpenSource" class="text-button" type="button">打开原对话入口</button>
+          <button id="demoOpenDeepLink" class="text-button" type="button">打开目标深链接</button>
+          <button id="demoOpenHistory" class="text-button" type="button">查看历史重复</button>
+        </div>
+      </div>
+    </details>
+    <p class="prototype-note">离线静态原型 · 无生产写 API · 无批量或自动确认 · 无隐式当前创作切换</p>
+  </main>
+
+  <dialog id="actionDialog" aria-labelledby="dialogTitle" aria-describedby="dialogDescription" tabindex="-1">
+    <div class="dialog-shell">
+      <h2 id="dialogTitle" class="dialog-title"></h2>
+      <div id="dialogDescription" class="dialog-content"></div>
+      <div class="dialog-actions">
+        <button id="dialogCancel" class="button secondary" type="button">取消</button>
+        <button id="dialogConfirm" class="button primary" type="button">确认</button>
+      </div>
+    </div>
+  </dialog>
+  <div id="liveRegion" class="sr-only" aria-live="polite"></div>
+</body>
+</html>
