@@ -140,21 +140,19 @@ pub async fn run(cli: Cli) -> anyhow::Result<u8> {
         ))
     };
 
-    let model = match cli.model.clone() {
-        Some(model) => model,
-        None if cli.provider == "stub" => "stub".to_string(),
-        None => {
-            return Err(anyhow!(
-                "--provider {} requires --model <model-id>",
-                cli.provider
-            ))
-        }
-    };
-
     let config = agent::AgentConfig {
         name: cli.name.clone(),
         provider_name: cli.provider.clone(),
-        model,
+        model: match cli.model.clone() {
+            Some(model) => model,
+            None if cli.provider == "stub" => "stub".to_string(),
+            None => {
+                return Err(anyhow!(
+                    "--provider {} requires --model <model-id>",
+                    cli.provider
+                ))
+            }
+        },
         thinking: cli.thinking.clone(),
         system_prompt,
         instruction,
@@ -197,12 +195,13 @@ pub async fn run(cli: Cli) -> anyhow::Result<u8> {
                 }
                 match resolved.api {
                     models::ApiKind::OpenAiCompletions => {
+                        let output_cap = cli.max_output_tokens.or(resolved.model.max_output_tokens);
                         let provider = provider::openai_compat::OpenAiCompatProvider::new(
                             resolved.name,
                             resolved.base_url,
                             resolved.api_key,
                         )?
-                        .with_max_output_tokens(cli.max_output_tokens)
+                        .with_max_output_tokens(output_cap)
                         .with_output_tokens_param(resolved.model.output_tokens_param)
                         .with_image_input(image_input);
                         run_real_provider(config, provider, cli.max_retries, &mut sink).await

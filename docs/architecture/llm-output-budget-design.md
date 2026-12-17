@@ -9,7 +9,7 @@
 回复里 thinking 占绝大部分，思考长度由模型决定，越过单次输出上限
 （`max_tokens`）后回复被截断，节点失败；同一输入重跑时成时败。
 
-## 2. 现状事实链（落地前）
+## 2. P0 前事实链（历史）
 
 | 环节 | 现状 |
 |------|------|
@@ -30,10 +30,12 @@
    `max_tokens` 相同的节点可调参数解析链（config_schema defaults → 节点
    `config` → workspace 覆盖，intake 冻结，经 `manifest["config"]` 下发），
    `server/app/workflows/velites_command.py` 映射为 `--max-output-tokens N`；
-   velites 侧该值覆盖 models.json 的 `maxOutputTokens`（Anthropic），并在
-   OpenAI 兼容路径作为请求体 `max_tokens` 下发（未配置时保持原样不发；推理模型
+   velites 两种 provider 都按「节点/CLI 显式值 → models.json `maxOutputTokens`」解析
+   单次输出上限（OpenAI 的 registry 默认值消费由 #771 补齐）。OpenAI 兼容路径把解析结果
+   作为请求体 `max_tokens` 下发；两者都未配置时不带上限字段并沿用服务端默认。推理模型
    可在 models.json 模型条目声明 `outputTokensParam: max_completion_tokens` 改用该字段，
-   #1093，见 [velites-model-registry.md](velites-model-registry.md)）。
+   对显式值与 registry 默认值同样生效（#1093，见
+   [velites-model-registry.md](velites-model-registry.md)）。Anthropic 保持既有 8192 兜底。
    与累计预算 `max_tokens`（整个 run 的 usage 累计）是两回事。节点声明示例：
 
    ```yaml
@@ -233,15 +235,17 @@ Anthropic 路径已有按档位的 `thinkingBudgets`；OpenAI 兼容路径只有
 ## Quality Impact
 
 - 正确性：归因只在「触顶 + 声明产物缺失」时改写失败原因，不改变任何 run 的
-  成败判定；新参数未配置时 velites 请求体与 argv 均与改动前逐字节一致。#865
-  续写只改写发往模型的历史副本（session 镜像与事件流保留原始截断消息），
-  不改归因规则；续写轮占用既有预算，连续触顶达上限即回落原收尾路径。
+  成败判定；新参数未配置时 argv 不变，新参数与 registry `maxOutputTokens` 均未配置时
+  OpenAI 请求体保持原样（#771）。#865 续写只改写发往模型的历史副本（session 镜像与
+  事件流保留原始截断消息），不改归因规则；续写轮占用既有预算，连续触顶达上限即回落
+  原收尾路径。
 - 可观测性：失败原因、失败分类、job 日志三处都能直接看出是触顶；#865 另加
   stderr 逐次留痕（turn + 输出 token 数）与 result metadata
   `output_truncation {count, last_stop}`（Host 落 outcome_json）。
 - 测试：Python 侧覆盖 argv 映射、事件扫描计数、按上方决策表逐行参数化的归因
   分支、失败分类与日志渲染、metadata 上报与 Host 白名单解析；Rust 侧覆盖 CLI
-  解析、OpenAI 请求体、续写轮的上下文清理/注入/上限/预算记账
+  解析、真实 CLI + 临时 models.json + 本地 MockServer 的 registry 默认/CLI 覆盖/方言/
+  缺省请求体矩阵（#771）、续写轮的上下文清理/注入/上限/预算记账
   （tests/agent_loop.rs）与真实二进制 + stub fixture 的端到端触顶形态
   （tests/truncation_continuation.rs）。
 - 风险：旧 velites 二进制不认识 `--max-output-tokens` flag，仅影响显式声明该键
