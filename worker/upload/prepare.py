@@ -141,10 +141,11 @@ def prepare_result(task: UploadTask) -> tuple[dict[str, Any], Path, list[str]]:
     # secret_spans / max_secret_chars reads raced register_secrets).
     # 崩溃/超时（非 0 退出）下 model_error 归因让位给退出码归因；exit 1
     # 仅保留明确 Provider 鉴权签名（#1502），或最终 assistant errorMessage
-    # 与正常 agent_end.error 相互印证的终态模型错误（#845）。
+    # 与正常 agent_end.error 相互印证的终态模型错误（#845）。pending restore
+    # 的压缩/脱敏副本是有损证据，不得据此重新确认非鉴权终态模型错误。
     # #952: the same pass counts per-call output truncations (stopReason=length).
     snapshot = secret_snapshot()
-    terminal = TerminalModelError()
+    terminal = TerminalModelError(restored=task.max_archive_bytes_restored)
     scanned_model_error, scanned_original, scanned_tail, primary_scanned = scan_primary_events(
         events, evidence_dir, snapshot, terminal.observe
     )
