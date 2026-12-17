@@ -8,36 +8,19 @@ from typing import Any
 import anyio
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from server.app.mcp_server.cross_workspace_authoring_tool_names import (
-    TARGET_AUTHORING_REQUEST_TOOL_NAMES,
+from server.app.mcp_server.target_audit import (
+    _HOME_TOOL_NAMES,
+    _MEMBER_AUTHORING_TOOLS,
+    _TARGET_READ_TOOL_NAMES,
+    _TARGET_REQUEST_TOOL_NAMES,
+    _TARGET_TOOL_NAMES,
+    record_target_denied,
+    record_target_home,
+    target_request_audit,
 )
-from server.app.mcp_server.tool_names import AGENT_LEGION_MCP_TOOL_NAMES
+from server.app.services.input_validation import has_control_characters, is_utf8_encodable
 
-_MEMBER_REQUEST_TOOLS = frozenset(
-    {
-        "request_release_manifest_update",
-        "request_release_package_create",
-        "request_package_share",
-        "request_run_create",
-        "request_run_expansion_resume",
-    }
-).union(TARGET_AUTHORING_REQUEST_TOOL_NAMES)
-_MEMBER_AUTHORING_TOOLS = frozenset(
-    {
-        "save_node_code_draft",
-        "save_skill_version",
-        "create_skill",
-        "save_shared_materials",
-        "sync_shared_materials",
-        "save_node_prompt",
-        "request_workflow_publish",
-        "save_workflow_draft",
-        "save_preview_panel_draft",
-    }
-)
-_MEMBER_READ_TOOLS = AGENT_LEGION_MCP_TOOL_NAMES.difference(
-    _MEMBER_AUTHORING_TOOLS, _MEMBER_REQUEST_TOOLS
-)
+_MEMBER_READ_TOOLS = _HOME_TOOL_NAMES.difference(_MEMBER_AUTHORING_TOOLS)
 _LOCAL_STAGING_ARGUMENTS = frozenset({"output_path", "files_path"})
 LOCAL_STAGING_MEMBER_ERROR = "Local staging is unavailable to workspace members"
 
@@ -75,15 +58,33 @@ def member_tool_call_error(
         workspace_id = str(session["home_workspace_id"])
     if not workspace_id:
         return 403, "Studio member tool access requires a workspace binding"
+    record_target_home(workspace_id)
     role = job_db.get_workspace_role(workspace_id, str(user["id"]))
     if role is None:
         return 404, "Workspace not found"
     params = payload.get("params")
     name = str(params.get("name") or "") if isinstance(params, dict) else ""
-    allowed = _MEMBER_READ_TOOLS if role == "viewer" else _MEMBER_READ_TOOLS | _MEMBER_REQUEST_TOOLS
+    arguments = params.get("arguments") if isinstance(params, dict) else None
+    if name in _TARGET_TOOL_NAMES:
+        target = arguments.get("target_workspace_id") if isinstance(arguments, dict) else None
+        if not isinstance(target, str) or not target.strip():
+            return 403, "Explicit target workspace is required"
+        if has_control_characters(target) or not is_utf8_encodable(target):
+            return 404, "Workspace not found"
+        target_role = job_db.get_workspace_role(target, str(user["id"]))
+        if target_role is None:
+            return 404, "Workspace not found"
+        allowed = (
+            _TARGET_READ_TOOL_NAMES
+            if target_role == "viewer"
+            else _TARGET_READ_TOOL_NAMES | _TARGET_REQUEST_TOOL_NAMES
+        )
+    elif name in _HOME_TOOL_NAMES:
+        allowed = _MEMBER_READ_TOOLS
+    else:
+        return 403, "Insufficient workspace role"
     if name not in allowed:
         return 403, "Insufficient workspace role"
-    arguments = params.get("arguments") if isinstance(params, dict) else None
     if isinstance(arguments, dict) and any(
         arguments.get(key) is not None for key in _LOCAL_STAGING_ARGUMENTS
     ):
@@ -138,16 +139,20 @@ async def handle_member_request(
         payload = json.loads(request_body or b"{}")
     except (UnicodeDecodeError, json.JSONDecodeError):
         payload = None
-    error = None
-    if (
-        isinstance(payload, dict)
-        and user.get("role") != "admin"
-        and payload.get("method") == "tools/call"
-    ):
-        error = await anyio.to_thread.run_sync(
-            member_tool_call_error, job_db, user, session_id, payload
-        )
-    if error is not None:
-        await send_member_json_error(send, *error)
-        return
-    await app(scope, replay, send)
+    with target_request_audit(payload, user, scope) as target_is_valid:
+        error = None
+        if target_is_valid is False and user.get("role") == "admin":
+            error = 404, "Workspace not found"
+        elif (
+            isinstance(payload, dict)
+            and user.get("role") != "admin"
+            and payload.get("method") == "tools/call"
+        ):
+            error = await anyio.to_thread.run_sync(
+                member_tool_call_error, job_db, user, session_id, payload
+            )
+        if error is not None:
+            record_target_denied(error[0])
+            await send_member_json_error(send, *error)
+            return
+        await app(scope, replay, send)

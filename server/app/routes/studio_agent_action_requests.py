@@ -35,6 +35,7 @@ from server.app.routes.studio_agent_cross_workspace_tools import (
     create_studio_agent_cross_workspace_tools_router,
     require_studio_agent_target_workspace,
 )
+from server.app.services.input_validation import has_control_characters, is_utf8_encodable
 from server.app.services.job_errors import JobServiceError
 from server.app.services.job_selection_resolver import EmptyJobSelectionError
 from server.app.services.materials import MaterialStorageUnavailableError
@@ -48,7 +49,6 @@ from server.app.services.studio_agent_action_requests import (
     StudioAgentActionRequestForbiddenError,
     StudioAgentActionRequestsService,
 )
-from server.app.services.studio_agent_cross_workspace_reads import has_control_characters
 from server.app.services.studio_agent_release_reads import StudioAgentReleaseReads
 from server.app.settings import Settings
 
@@ -58,7 +58,7 @@ def require_studio_agent_target_editor(
     request: Request,
     user: Annotated[dict[str, Any], Depends(require_studio_agent_scope)],
 ) -> dict[str, Any]:
-    if has_control_characters(target_workspace_id):
+    if has_control_characters(target_workspace_id) or not is_utf8_encodable(target_workspace_id):
         raise HTTPException(status_code=404, detail="Workspace not found")
     job_db = request.app.state.job_db
     role = current_workspace_role(job_db, target_workspace_id, user)

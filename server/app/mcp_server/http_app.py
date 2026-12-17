@@ -30,6 +30,7 @@ from server.app.jobs import JobQueries
 from server.app.mcp_server.config import McpServerConfig
 from server.app.mcp_server.member_access import handle_member_request
 from server.app.mcp_server.server import create_mcp_server
+from server.app.mcp_server.target_audit import activate_target_audit
 
 # Mounted at MCP_MOUNT_PATH inside the FastAPI app; the FastMCP route keeps
 # its default inner path, so agents connect to MCP_URL_PATH.
@@ -78,7 +79,7 @@ class _ScopedTokenAuthApp:
             )
             await send({"type": "http.response.body", "body": body})
             return
-        if user.get("role") != "admin" and scope.get("method") == "POST":
+        if scope.get("method") == "POST":
             await handle_member_request(
                 self._app,
                 self._db,
@@ -113,6 +114,7 @@ def create_studio_mcp_http_app(
         request = mcp.get_context().request_context.request
         if request is None:
             raise RuntimeError("studio MCP HTTP transport has no active request")
+        activate_target_audit(request.scope)
         api_base = await anyio.to_thread.run_sync(api_base_resolver)
         return McpServerConfig.from_headers(request.headers, api_base=api_base)
 
