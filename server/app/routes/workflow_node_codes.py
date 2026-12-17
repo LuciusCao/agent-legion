@@ -93,7 +93,10 @@ def create_workflow_node_codes_router(job_db: JobQueries, settings: Settings) ->
             if published["created_by"] == "system":
                 return _response(origin="builtin", code=str(published["code"]))
             return _response(
-                origin="custom", code=str(published["code"]), version=int(published["version"])
+                origin="custom",
+                code=str(published["code"]),
+                version=int(published["version"]),
+                code_hash=str(published["code_hash"]),
             )
         # No workspace-published version: start from the SDK template.
         return _response(origin="none", code="")

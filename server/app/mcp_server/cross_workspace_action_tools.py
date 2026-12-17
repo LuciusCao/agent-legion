@@ -1,4 +1,4 @@
-"""Release/run target reads and pending-only Studio Agent action tools (#1569)."""
+"""Target reads and pending-only release/run/node-code action tools."""
 
 from __future__ import annotations
 
@@ -182,6 +182,26 @@ def register_cross_workspace_action_tools(mcp: FastMCP, client_factory: ClientFa
             "run_id": run_id,
             "planning_content_hash": planning_content_hash,
             "items_total": items_total,
+        }
+        return await _post_action(client, target_workspace_id, action, idempotency_key, ttl_seconds)
+
+    @mcp.tool(structured_output=False)
+    async def request_node_code_publish(
+        target_workspace_id: str,
+        node_key: str,
+        expected_draft_hash: str,
+        expected_capability: str,
+        idempotency_key: str,
+        ttl_seconds: int = 3600,
+    ) -> str:
+        """Park a code-node draft publish request bound to its exact draft hash
+        and capability. Only full-session owner confirmation can publish."""
+        _, client = await client_factory()
+        action = {
+            "kind": "node_code_publish",
+            "node_key": node_key,
+            "expected_draft_hash": expected_draft_hash,
+            "expected_capability": expected_capability,
         }
         return await _post_action(client, target_workspace_id, action, idempotency_key, ttl_seconds)
 

@@ -5,7 +5,12 @@ import {
   validStudioAuthoringAction,
 } from './studioAgentAuthoringChanges'
 
-const TOOL_BY_KIND: Record<StudioActionRequest['action']['kind'], string> = {
+type ReceiptToolKind = Exclude<
+  StudioActionRequest['action']['kind'],
+  'node_code_publish'
+>
+
+const TOOL_BY_KIND: Record<ReceiptToolKind, string> = {
   release_manifest_update: 'request_release_manifest_update',
   release_package_create: 'request_release_package_create',
   package_share_create: 'request_package_share',
@@ -149,7 +154,7 @@ function validAuthoringPayload(action: Record<string, unknown>): boolean {
 }
 
 export function actionToolName(kind: string): string | undefined {
-  return TOOL_BY_KIND[kind as StudioActionRequest['action']['kind']]
+  return TOOL_BY_KIND[kind as ReceiptToolKind]
 }
 
 export function validActionReceipt(

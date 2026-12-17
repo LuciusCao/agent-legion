@@ -1,18 +1,49 @@
-"""Heartbeat and identifier validation for Studio Agent action requests."""
+"""Heartbeat, identifier validation and publish recovery for action requests."""
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
+from server.app.services.input_validation import has_control_characters
 from server.app.services.job_artifact_names import is_plausible_job_id
-from server.app.services.job_errors import InvalidOperationError, NotFoundError
-from server.app.services.studio_agent_cross_workspace_reads import has_control_characters
+from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
 
 logger = logging.getLogger(__name__)
+
+
+class NodeCodePublishConflictError(ConflictError):
+    pass
+
+
+def node_code_publish_result(node_key: str, row: dict[str, Any]) -> dict[str, Any]:
+    version, digest = int(row["version"]), str(row["code_hash"])
+    return {"node_key": node_key, "node_code_version": version, "node_code_hash": digest}
+
+
+def recover_node_code_publish(tools: Any, row: dict, action: dict) -> tuple[dict | None, bool]:
+    try:
+        accepting = json.loads(str(row["result_json"] or "{}")).get("accepting") is True
+    except (AttributeError, TypeError, json.JSONDecodeError):
+        raise ConflictError("Node code publish acceptance integrity check failed") from None
+    if not accepting:
+        return None, False
+    target, node_key = str(row["target_workspace_id"]), str(action["node_key"])
+    state = tools.get_state(target, target, node_key)
+    if (
+        state.get("origin") == "custom"
+        and state.get("code_hash") == action["expected_draft_hash"]
+        and (published := tools._service().get_effective_code(target, target, node_key)) is not None
+        and published["published_at"] >= row["created_at"]
+    ):
+        return node_code_publish_result(node_key, published), True
+    if state.get("draft_code_hash") == action["expected_draft_hash"]:
+        return None, False
+    raise ConflictError("Node code publish outcome is uncertain; recovery is required")
 
 
 @contextmanager

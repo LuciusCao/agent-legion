@@ -6,6 +6,9 @@ import psycopg
 import pytest
 
 from server.app.db.migration_chain import MIGRATIONS
+from server.app.db.migrations.studio_agent_node_code_publish import (
+    migrate_studio_agent_node_code_publish,
+)
 from server.app.db.schema import SCHEMA_VERSION, init_db
 
 ACTION_REQUEST_SCHEMA_VERSION = next(
@@ -276,3 +279,44 @@ def test_authoring_kind_check_upgrades_from_v113(job_db) -> None:
     )
     assert created is True
     assert row["kind"] == "workflow_draft_save"
+
+
+@pytest.mark.fresh_schema
+def test_node_code_publish_kind_upgrades_from_v118_and_stays_fail_closed(job_db) -> None:
+    workspace_id = _workspace(job_db)
+    legacy, _ = _create(job_db, workspace_id, "legacy", kind="workflow_draft_save")
+    with job_db.write() as conn:
+        conn.execute(
+            "alter table studio_agent_action_requests"
+            " drop constraint studio_agent_action_requests_kind_check"
+        )
+        conn.execute(
+            "alter table studio_agent_action_requests add constraint"
+            " studio_agent_action_requests_kind_check check(kind in"
+            " ('release_manifest_update', 'release_package_create', 'package_share_create',"
+            " 'run_create', 'run_expansion_resume', 'workflow_draft_save',"
+            " 'node_code_draft_save', 'node_prompt_save', 'skill_version_save',"
+            " 'shared_materials_save'))"
+        )
+        conn.execute("delete from schema_migrations where version>=119")
+    with pytest.raises(psycopg.errors.CheckViolation):
+        _create(job_db, workspace_id, "before-v119", kind="node_code_publish")
+
+    init_db(job_db.dsn_identity)
+
+    row, created = _create(job_db, workspace_id, "after-v119", kind="node_code_publish")
+    assert created is True
+    assert row["kind"] == "node_code_publish"
+    assert (
+        job_db.get_studio_agent_action_request(str(legacy["id"]))["kind"] == "workflow_draft_save"
+    )
+    with job_db.write() as conn:
+        migrate_studio_agent_node_code_publish(conn)
+    init_db(job_db.dsn_identity)
+    with job_db.read() as conn:
+        migration = conn.execute(
+            "select count(*) as n from schema_migrations where version=119"
+        ).fetchone()
+    assert migration["n"] == 1
+    with pytest.raises(psycopg.errors.CheckViolation):
+        _create(job_db, workspace_id, "unknown-kind", kind="not_registered")

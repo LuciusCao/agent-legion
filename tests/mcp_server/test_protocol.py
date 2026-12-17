@@ -2,9 +2,9 @@
 
 Spawns ``python -m server.app.mcp_server`` over stdio like a real MCP host
 would, pointed at a local stub HTTP backend (no platform database involved):
-handshake, tools/list discovers the 55 tools, and a tools/call round-trip
+handshake, tools/list discovers the 63 tools, and a tools/call round-trip
 proves the scoped token reaches the backend and the response comes back as
-text. A second spawn without a session binding lists 53 tools (#660: the two
+text. A second spawn without a session binding lists 61 tools (#660: the two
 session-bound tools only register when a chat session is bound).
 """
 
@@ -138,6 +138,7 @@ def test_mcp_stdio_handshake_and_tool_call(stub_backend: str) -> None:
                 "read_artifact",
                 "read_target_artifact",
                 "request_node_code_draft_save",
+                "request_node_code_publish",
                 "request_node_prompt_save",
                 "request_package_share",
                 "request_release_manifest_update",
@@ -191,7 +192,7 @@ def test_mcp_stdio_handshake_and_tool_call(stub_backend: str) -> None:
     asyncio.run(asyncio.wait_for(run(), timeout=60))
 
 
-def test_mcp_stdio_without_session_lists_60_tools(stub_backend: str) -> None:
+def test_mcp_stdio_without_session_lists_61_tools(stub_backend: str) -> None:
     # #660 phase C: a static config without AGENT_LEGION_MCP_SESSION_ID never
     # registers the two session-bound tools (external self-service setups).
     async def run() -> None:
@@ -211,7 +212,7 @@ def test_mcp_stdio_without_session_lists_60_tools(stub_backend: str) -> None:
             await session.initialize()
             tools = await session.list_tools()
             names = {tool.name for tool in tools.tools}
-            assert len(names) == 60
+            assert len(names) == 61
             assert "get_studio_context" not in names
             assert "get_job_context" not in names
 

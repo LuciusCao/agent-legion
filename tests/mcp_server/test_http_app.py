@@ -281,6 +281,7 @@ def test_initialize_and_tool_listing(client, job_db) -> None:
         "read_artifact",
         "read_target_artifact",
         "request_node_code_draft_save",
+        "request_node_code_publish",
         "request_node_prompt_save",
         "request_package_share",
         "request_release_manifest_update",
@@ -422,6 +423,19 @@ def test_member_tool_calls_fail_closed_before_rest_and_local_staging(
             },
             403,
         ),
+        (
+            viewer_token,
+            viewer_session,
+            "request_node_code_publish",
+            {
+                "target_workspace_id": "member_home",
+                "node_key": "intake_knowledge_points",
+                "expected_draft_hash": "a" * 64,
+                "expected_capability": "intake_knowledge_points",
+                "idempotency_key": "viewer-node-publish-v1",
+            },
+            403,
+        ),
     )
     for index, (token, mcp_session, name, arguments, status) in enumerate(dangerous_calls, 10):
         response = _post(
@@ -509,6 +523,66 @@ def test_home_viewer_target_editor_can_create_pending_request_through_real_mcp(
     request = json.loads(result["content"][0]["text"])["request"]
     assert request["target_workspace_id"] == "dialogue_target"
     assert request["status"] == "pending"
+
+
+def test_node_code_publish_real_mcp_parks_pending_without_publishing(
+    client, job_db, monkeypatch
+) -> None:
+    from server.app.services.node_codes import NodeCodeService
+
+    for workspace_id in ("dialogue_home", "dialogue_target"):
+        created = client.post("/api/workspaces", json={"id": workspace_id, "name": workspace_id})
+        assert created.status_code == 200, created.text
+    _publish_workflow(job_db, "dialogue_target")
+    service = NodeCodeService(job_db)
+    draft = service.save_draft(
+        "dialogue_target",
+        "dialogue_target",
+        "intake_knowledge_points",
+        "def run(ctx):\n    return {'pending': True}\n",
+        "user:agent",
+    )
+    before = [
+        (row["version"], row["status"], row["code_hash"])
+        for row in service.list_versions(
+            "dialogue_target", "dialogue_target", "intake_knowledge_points"
+        )
+    ]
+    _user_id, token = _member_with_token(
+        job_db,
+        "node-publish-loopback",
+        {"dialogue_home": "viewer", "dialogue_target": "editor"},
+    )
+    _use_test_loopback(client, monkeypatch)
+    mcp_session = _open_session(client, token)
+
+    response = _tool_call(
+        client,
+        token,
+        mcp_session,
+        "request_node_code_publish",
+        {
+            "target_workspace_id": "dialogue_target",
+            "node_key": "intake_knowledge_points",
+            "expected_draft_hash": draft["code_hash"],
+            "expected_capability": "intake_knowledge_points",
+            "idempotency_key": "node-publish-loopback-v1",
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    result = _sse_data(response)["result"]
+    request = json.loads(result["content"][0]["text"])["request"]
+    assert request["status"] == "pending"
+    assert request["action"]["kind"] == "node_code_publish"
+    assert request["action"]["expected_draft_hash"] == draft["code_hash"]
+    after = [
+        (row["version"], row["status"], row["code_hash"])
+        for row in service.list_versions(
+            "dialogue_target", "dialogue_target", "intake_knowledge_points"
+        )
+    ]
+    assert after == before
 
 
 def test_real_mcp_same_token_and_session_reads_a_b_a_then_applies_role_changes(

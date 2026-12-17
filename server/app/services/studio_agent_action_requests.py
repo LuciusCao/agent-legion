@@ -18,19 +18,17 @@ from server.app.db.rowmap import iso_optional
 from server.app.jobs.queries.job_filtering import JobListFilter
 from server.app.jobs.queries.package_shares import PackageShareQueries
 from server.app.jobs.queries.workspace_release_manifests import release_manifest_hash
+from server.app.services import studio_agent_action_support as action_support
 from server.app.services.job_artifact_names import canonical_downloadable_artifact_names
 from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
 from server.app.services.job_selection_resolver import EmptyJobSelectionError
-from server.app.services.studio_agent_action_support import (
-    _claim_heartbeat,
-    validate_action_identifiers,
-)
 from server.app.services.studio_agent_authoring_requests import (
     AUTHORING_ACTION_KINDS,
     AUTHORING_PRE_EFFECT_ERRORS,
     StudioAgentAuthoringRequests,
 )
 from server.app.services.studio_agent_cross_workspace_reads import has_control_characters
+from server.app.services.studio_agent_node_codes import StudioAgentNodeCodeTools
 from server.app.services.studio_agent_release_reads import StudioAgentReleaseReads
 from server.app.services.studio_agent_run_requests import (
     StudioAgentRunRequests,
@@ -39,6 +37,10 @@ from server.app.services.studio_agent_run_requests import (
 from server.app.services.workspace_release_manifests import WorkspaceReleaseManifestsService
 
 _ROLE_RANK = {"viewer": 1, "editor": 2, "admin": 3}
+_ACTION_KINDS = AUTHORING_ACTION_KINDS | {"node_code_publish"}
+_NODE_CODE_CONFLICT = action_support.NodeCodePublishConflictError
+_PRE_EFFECT = AUTHORING_PRE_EFFECT_ERRORS + (EmptyJobSelectionError, _NODE_CODE_CONFLICT)
+_ActionDomain = StudioAgentAuthoringRequests | StudioAgentNodeCodeTools
 
 
 class StudioAgentActionRequestForbiddenError(Exception):
@@ -72,6 +74,10 @@ class StudioAgentActionRequestsService:
         self._reads = StudioAgentReleaseReads(job_db, job_packages, run_service)
         self._runs = StudioAgentRunRequests(job_db, run_service)
         self._authoring = StudioAgentAuthoringRequests(job_db, settings)
+        self._node_codes = StudioAgentNodeCodeTools(job_db, settings)
+
+    def _domain(self, action: dict[str, Any]) -> _ActionDomain:
+        return self._node_codes if action["kind"] == "node_code_publish" else self._authoring
 
     def _canonical_action(self, value: Any) -> tuple[dict[str, Any], str]:
         action = self._action_validator(value).model_dump(
@@ -182,10 +188,10 @@ class StudioAgentActionRequestsService:
         return self._record(row)
 
     def _validate_request(self, target_workspace_id: str, action: dict[str, Any]) -> None:
-        validate_action_identifiers(action)
+        action_support.validate_action_identifiers(action)
         kind = action["kind"]
-        if kind in AUTHORING_ACTION_KINDS:
-            self._authoring.validate_request(target_workspace_id, action)
+        if kind in _ACTION_KINDS:
+            self._domain(action).validate_request(target_workspace_id, action)
             return
         if kind in ("release_manifest_update", "release_package_create"):
             manifest = self._reads.get_manifest(target_workspace_id)
@@ -221,8 +227,8 @@ class StudioAgentActionRequestsService:
     ) -> tuple[dict[str, Any] | None, bool]:
         target = str(row["target_workspace_id"])
         kind = action["kind"]
-        if kind in AUTHORING_ACTION_KINDS:
-            return self._authoring.recover(row, action)
+        if kind in _ACTION_KINDS:
+            return self._domain(action).recover(row, action)
         if kind == "release_manifest_update":
             expected_hash = release_manifest_hash(action["artifact_names"])
             history = WorkspaceReleaseManifestsService(self._job_db).list_revisions(target)
@@ -258,8 +264,8 @@ class StudioAgentActionRequestsService:
     def _preflight(self, row: dict[str, Any], action: dict[str, Any]) -> None:
         target = str(row["target_workspace_id"])
         kind = action["kind"]
-        if kind in AUTHORING_ACTION_KINDS:
-            self._authoring.preflight(row, action)
+        if kind in _ACTION_KINDS:
+            self._domain(action).validate_request(str(row["target_workspace_id"]), action)
             return
         if kind == "release_manifest_update":
             manifest = self._reads.get_manifest(target)
@@ -297,8 +303,13 @@ class StudioAgentActionRequestsService:
         kind = action["kind"]
         target = str(row["target_workspace_id"])
         created_by = self._created_by(row)
-        if kind in AUTHORING_ACTION_KINDS:
-            return self._authoring.execute(row, action)
+        if kind == "node_code_publish":
+            try:
+                return self._node_codes.execute(row, action)
+            except ConflictError as exc:
+                raise _NODE_CODE_CONFLICT(str(exc)) from exc
+        if kind in _ACTION_KINDS:
+            return self._domain(action).execute(row, action)
         if kind == "release_manifest_update":
             manifest = WorkspaceReleaseManifestsService(self._job_db).update(
                 target,
@@ -370,7 +381,7 @@ class StudioAgentActionRequestsService:
     def confirm(self, request_id: str, payload: Any, user: dict[str, Any]) -> dict[str, Any]:
         row = self._get(request_id)
         action = self._action(row)
-        if action["kind"] in AUTHORING_ACTION_KINDS and row["requested_by"] != str(user["id"]):
+        if action["kind"] in _ACTION_KINDS and row["requested_by"] != str(user["id"]):
             raise NotFoundError("Action request not found")
         self._authorize(str(row["target_workspace_id"]), action, user)
         confirmation_key = payload.confirmation_key.strip()
@@ -391,7 +402,7 @@ class StudioAgentActionRequestsService:
             raise ConflictError("Action request cannot be confirmed in its current state")
         effect_started = False
         try:
-            with _claim_heartbeat(self._job_db, request_id, claim_token):
+            with action_support._claim_heartbeat(self._job_db, request_id, claim_token):
                 if action["kind"] == "run_create":
                     effect_started = True
                     prepared = self._runs.recover(claimed)
@@ -407,7 +418,7 @@ class StudioAgentActionRequestsService:
                         effect_started = False
                         self._preflight(claimed, action)
                         effect_started = True
-                        if action["kind"] in AUTHORING_ACTION_KINDS:
+                        if action["kind"] in _ACTION_KINDS:
                             marked = self._job_db.mark_studio_agent_action_accepting(
                                 request_id, claim_token
                             )
@@ -427,17 +438,13 @@ class StudioAgentActionRequestsService:
             # #204 broad-except audit: domain pipelines span DB, filesystem and
             # S3 failures. Only the isolated preflight stage is safely retryable;
             # marker recovery, mark_accepting, execution and receipt resolution
-            # stay confirming for fail-closed lease recovery. EmptyJobSelectionError
-            # and the authoring execute wrapper's proven pre-effect CAS conflict
-            # or fully rolled-back validation failure also reset to pending;
+            # stay confirming for fail-closed lease recovery. EmptyJobSelectionError,
+            # authoring and node-code execute wrappers' proven pre-effect CAS
+            # conflicts or fully rolled-back validation failures reset to pending;
             # retired workflow payloads likewise have no domain effect.
             # The original exception is always re-raised.
             if not isinstance(exc, UnknownRunAcceptanceError) and (
-                not effect_started
-                or isinstance(
-                    exc,
-                    (EmptyJobSelectionError, *AUTHORING_PRE_EFFECT_ERRORS),
-                )
+                not effect_started or isinstance(exc, _PRE_EFFECT)
             ):
                 self._job_db.rollback_studio_agent_action_request(
                     request_id, claim_token, type(exc).__name__
@@ -447,7 +454,7 @@ class StudioAgentActionRequestsService:
     def cancel(self, request_id: str, payload: Any, user: dict[str, Any]) -> dict[str, Any]:
         row = self._get(request_id)
         action = self._action(row)
-        if action["kind"] in AUTHORING_ACTION_KINDS and row["requested_by"] != str(user["id"]):
+        if action["kind"] in _ACTION_KINDS and row["requested_by"] != str(user["id"]):
             raise NotFoundError("Action request not found")
         self._authorize(str(row["target_workspace_id"]), action, user)
         if row["status"] == "cancelled" and row["payload_hash"] == payload.expected_payload_hash:
