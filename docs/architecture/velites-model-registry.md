@@ -24,7 +24,11 @@ velites 的单一事实源是 `~/.velites/models.json`（`VELITES_MODELS_PATH` �
       "api": "openai-completions",
       "baseUrl": "https://api.openai.com/v1",
       "apiKey": "$OPENAI_API_KEY",
-      "models": [{"id": "o3-mini", "outputTokensParam": "max_completion_tokens"}]
+      "models": [{
+        "id": "o3-mini",
+        "maxOutputTokens": 32000,
+        "outputTokensParam": "max_completion_tokens"
+      }]
     },
     "anthropic": {
       "api": "anthropic-messages",
@@ -43,13 +47,16 @@ velites 的单一事实源是 `~/.velites/models.json`（`VELITES_MODELS_PATH` �
 
 模型条目可写成裸 id 字符串，或带方言参数的对象（未知键一律拒绝）：
 
-- `maxOutputTokens` / `thinkingBudgets`：`anthropic-messages` 的单次输出上限默认值与
-  thinking 档位预算；
-- `outputTokensParam`（#1093，仅 `openai-completions`）：节点下发 `--max-output-tokens`
-  时上限写进请求体的哪个字段——`max_tokens`（缺省，Kimi / DeepSeek 等多数兼容服务）或
+- `maxOutputTokens`：两种 API 的单次输出上限默认值。节点/CLI 显式下发
+  `--max-output-tokens` 时优先于该默认值（#771）；OpenAI-compatible 在两者都未配置时
+  不发送上限字段并沿用服务端默认，Anthropic 在两者都未配置时仍使用既有 8192 兜底；
+- `thinkingBudgets`：`anthropic-messages` 的 thinking 档位预算；
+- `outputTokensParam`（#1093，仅 `openai-completions`）：解析后的单次输出上限写进请求体的
+  哪个字段——`max_tokens`（缺省，Kimi / DeepSeek 等多数兼容服务）或
   `max_completion_tokens`（OpenAI o-series 等推理模型，收到 `max_tokens` 会直接拒绝请求）。
-  未配置上限时两个字段都不发，与此前一致；在 `anthropic-messages` provider 上声明非缺省值
-  会让 registry 加载失败（该方言恒用 `max_tokens`，声明不会生效）。
+  无论上限来自节点/CLI 还是 `maxOutputTokens` 都按此字段选择；未配置上限时两个字段都不发。
+  在 `anthropic-messages` provider 上声明非缺省值会让 registry 加载失败（该方言恒用
+  `max_tokens`，声明不会生效）。
 
 `apiKey` 可为 0600 文件中的字面值；推荐使用精确的 `$ENV` / `${ENV}` 引用。模型发现
 会解析凭据引用：引用缺失即探测失败，该 runtime 不广播任何模型，不会领取 Agent 任务。
@@ -139,6 +146,7 @@ Host 下发的 provider 名称原样传入 velites并记录到事件中；不再
 ## Quality Impact
 
 - Rust 单元/集成：registry 解析、凭据 fail-closed、模型发现 CLI、OpenAI 兼容回归、
+  真实 CLI + 临时 registry + MockServer 的默认值/显式覆盖/方言/缺省请求体矩阵（#771）、
   Anthropic request/message/tool/SSE/usage/stop 映射；
 - Worker 单元：每个 runtime 独立命令、allowlist 交集、单 runtime 故障隔离、Pi 文本方言；
 - Host 契约：v3 三元组规范化、旧二元声明兼容、同 provider/model 的跨 runtime 隔离；

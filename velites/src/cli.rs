@@ -94,10 +94,11 @@ pub struct Cli {
     pub max_tokens: Option<u64>,
 
     /// Per-call output token cap for every model call, thinking included
-    /// (#952). Overrides the model's `maxOutputTokens` from models.json on
-    /// the Anthropic path and is sent as `max_tokens` on the
-    /// OpenAI-compatible path (which otherwise sends none and inherits the
-    /// server default). Unrelated to --max-tokens (cumulative run budget).
+    /// (#952 / #771). Overrides the model's `maxOutputTokens` from models.json;
+    /// when omitted, the registry default applies. On the OpenAI-compatible
+    /// path, `outputTokensParam` selects `max_tokens` or
+    /// `max_completion_tokens`; if neither value is configured, neither field
+    /// is sent. Unrelated to --max-tokens (cumulative run budget).
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
     pub max_output_tokens: Option<u64>,
 

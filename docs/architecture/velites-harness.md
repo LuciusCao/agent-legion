@@ -341,11 +341,13 @@ velites --mode json \
   （消息历史的镜像落盘，成本≈0），但**不提供 resume 入口**。注意区分：`events.jsonl`
   （stdout 归档）是 UI 过程预览/token 计量/失败判定的数据源，必须完整；`session.jsonl`
   只是为将来「中断恢复（resume）」特性预留的素材，resume 需单独立项设计；
-- `--max-output-tokens`（#952）是**单次**模型调用的输出上限（thinking 计入其中），
-  覆盖 models.json 的 `maxOutputTokens`，OpenAI 兼容路径按模型条目的
-  `outputTokensParam` 作为请求体 `max_tokens`（缺省）或 `max_completion_tokens`（#1093，
-  推理模型）下发；与累计预算 `--max-tokens` 无关。来源是节点 config 键 `max_output_tokens`，
-  触顶归因与续写草案见 [llm-output-budget-design.md](llm-output-budget-design.md)。
+- `--max-output-tokens`（#952）是**单次**模型调用的输出上限（thinking 计入其中），来源是
+  节点 config 键 `max_output_tokens`。两种 provider 都按「节点/CLI 显式值 → models.json
+  `maxOutputTokens`」解析（#771）；OpenAI 兼容路径把解析结果按模型条目的
+  `outputTokensParam` 写进 `max_tokens`（缺省）或 `max_completion_tokens`（#1093，推理模型），
+  两者都未配置时两个字段都不发，Anthropic 则保留既有 8192 兜底。该单次上限与累计预算
+  `--max-tokens` 无关；触顶归因与续写见
+  [llm-output-budget-design.md](llm-output-budget-design.md)。
 
 ### `velites sandbox wrap`（EXEC-CODE-003）
 
