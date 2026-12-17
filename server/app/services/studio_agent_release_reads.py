@@ -57,6 +57,13 @@ class StudioAgentReleaseReads:
         record = self._job_packages.release_package_record(package)
         return {field: record.get(field) for field in _PACKAGE_FIELDS}
 
+    def list_packages(self, workspace_id: str, *, limit: int) -> dict[str, Any]:
+        packages = []
+        for package in self._job_db.list_workspace_packages(workspace_id, limit=limit):
+            record = self._job_packages.release_package_record(package)
+            packages.append({field: record.get(field) for field in _PACKAGE_FIELDS})
+        return {"packages": packages}
+
     def list_package_jobs(
         self, workspace_id: str, package_id: int, *, limit: int, cursor: int | None
     ) -> dict[str, Any]:

@@ -85,6 +85,7 @@ AGENT_LEGION_MCP_TOOL_NAMES: frozenset[str] = frozenset(
         "compare_target_jobs",
         "get_target_release_manifest",
         "list_target_release_manifest_revisions",
+        "list_target_release_packages",
         "get_target_release_package",
         "list_target_release_package_jobs",
         "list_target_release_package_items",

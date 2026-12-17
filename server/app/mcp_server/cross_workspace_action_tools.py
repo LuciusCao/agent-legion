@@ -27,6 +27,13 @@ def register_cross_workspace_action_tools(mcp: FastMCP, client_factory: ClientFa
         )
 
     @mcp.tool(structured_output=False)
+    async def list_target_release_packages(target_workspace_id: str, limit: int = 10) -> str:
+        """List target release packages newest-first without storage metadata."""
+        _, client = await client_factory()
+        path = f"{_target(target_workspace_id)}/packages"
+        return await client.call("GET", path + _query({"limit": limit}))
+
+    @mcp.tool(structured_output=False)
     async def get_target_release_package(target_workspace_id: str, package_id: int) -> str:
         """Read one release package without local paths, storage keys or URLs."""
         _, client = await client_factory()

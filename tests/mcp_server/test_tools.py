@@ -176,6 +176,7 @@ def test_loopback_tools_are_async() -> None:
         "compare_target_jobs",
         "get_target_release_manifest",
         "list_target_release_manifest_revisions",
+        "list_target_release_packages",
         "get_target_release_package",
         "list_target_release_package_jobs",
         "list_target_release_package_items",
@@ -616,7 +617,7 @@ def test_static_config_without_session_skips_session_tools() -> None:
     # "unavailable"); the callable-resolver HTTP transport keeps them.
     server = create_mcp_server(_CONFIG)
     tools = server._tool_manager._tools  # pinned mcp==1.30 internals
-    assert len(tools) == 61
+    assert len(tools) == 62
     assert "get_studio_context" not in tools
     assert "get_job_context" not in tools
 
@@ -624,7 +625,7 @@ def test_static_config_without_session_skips_session_tools() -> None:
         McpServerConfig(api_base="http://backend.test:9000", token="t", session_id="sess-1")
     )
     bound_tools = bound._tool_manager._tools
-    assert len(bound_tools) == 63
+    assert len(bound_tools) == 64
 
 
 def test_listing_has_no_output_schema_and_slim_input_schema() -> None:

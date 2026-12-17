@@ -356,6 +356,7 @@ class StudioAgentActionRequestsService:
                 "package_manifest_hash": str(receipt["package_manifest_hash"]),
                 "share_id": str(receipt["id"]),
                 "share_status": str(receipt["status"]),
+                "manifest_material_id": str(receipt["manifest_material_id"]),
             }
         if kind == "run_create":
             return self._runs.create(row, action)

@@ -26,7 +26,7 @@ def _names(value: str) -> frozenset[str]:
 _TARGET_READ_TOOL_NAMES = _names(
     """get_target_active_workflow get_target_skill get_target_node_code list_target_jobs get_target_job_detail
     get_target_node_logs read_target_artifact compare_target_jobs get_target_release_manifest list_target_release_manifest_revisions
-    get_target_release_package list_target_release_package_jobs list_target_release_package_items preview_target_run_expansion get_target_job_input_sources get_target_action_request"""
+    list_target_release_packages get_target_release_package list_target_release_package_jobs list_target_release_package_items preview_target_run_expansion get_target_job_input_sources get_target_action_request"""
 ).union(TARGET_AUTHORING_READ_TOOL_NAMES)
 _TARGET_REQUEST_TOOL_NAMES = _names(
     """request_release_manifest_update request_release_package_create request_package_share

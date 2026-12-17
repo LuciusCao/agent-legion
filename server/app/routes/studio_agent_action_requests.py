@@ -26,6 +26,7 @@ from server.app.routes.studio_agent_action_request_contracts import (
     StudioAgentReleasePackageItemsResponse,
     StudioAgentReleasePackageJobsResponse,
     StudioAgentReleasePackageRecord,
+    StudioAgentReleasePackagesResponse,
     StudioAgentRunExpansionItemsResponse,
 )
 from server.app.routes.studio_agent_authoring_reads import (
@@ -150,6 +151,19 @@ def create_studio_agent_action_requests_router(
     ) -> StudioAgentReleaseManifestHistoryResponse:
         return StudioAgentReleaseManifestHistoryResponse.model_validate(
             release_reads.list_manifest_revisions(target_workspace_id)
+        )
+
+    @reads.get(
+        "/studio-agent/tools/target-workspaces/{target_workspace_id}/packages",
+        response_model=StudioAgentReleasePackagesResponse,
+    )
+    @_mapped_errors
+    def list_target_release_packages(
+        target_workspace_id: str,
+        limit: Annotated[int, Query(ge=1, le=100)] = 10,
+    ) -> StudioAgentReleasePackagesResponse:
+        return StudioAgentReleasePackagesResponse.model_validate(
+            release_reads.list_packages(target_workspace_id, limit=limit)
         )
 
     @reads.get(
