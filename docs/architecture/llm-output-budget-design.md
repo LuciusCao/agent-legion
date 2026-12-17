@@ -70,7 +70,9 @@
 
    **触顶归因决策表**（1–43 行由 `tests/workers/test_worker_upload_truncation.py`
    `_DECISION_TABLE` 逐行参数化；第 44 行的 Provider 鉴权例外由
-   `tests/workers/test_worker_upload_provider_auth.py` 覆盖）。velites 事件形态：每次模型调用一个 assistant
+   `tests/workers/test_worker_upload_provider_auth.py` 覆盖，第 45–50 行的 exit 1
+   终态模型错误与恢复规则由 `tests/workers/test_worker_upload_terminal_model_error.py`
+   覆盖）。velites 事件形态：每次模型调用一个 assistant
    `message_end`；瞬态失败的重试先发 `message_end{stopReason=error, errorMessage}` +
    `auto_retry_start`，成功的重试再发一个 `message_end`；未恢复的模型错误发
    `message_end{error}` 后直接结束，**不发** `outputs_validation`（缺产物时 exit 1）；
@@ -85,6 +87,25 @@
    `budget_exceeded` / `cancelled`），正常结束不带 reason，故任一 reason 都排除。
    pi 只在 assistant 消息含 toolCall 时继续下一轮（`length` 消息不带 toolCall
    即结束），表中 pi 「length → …」的行都以该次 length 携带 toolCall 为前提。
+
+   **exit 1 终态模型错误透传（#845）**：`worker/upload/terminal_model_error.py`
+   在同一遍扫描中委托 `OutputTruncation`，用 `fold_model_error` 跟踪最终错误，并独立
+   记录最后一个 assistant `message_end` 的 `errorMessage` 候选；assistant 以
+   `stopReason=error` 结束但无 `errorMessage` 时也会清空旧候选。除 #1502 的 Provider
+   鉴权签名外，只有最后 assistant 为 `stopReason=error`、处理 `agent_end` 之前的候选
+   与最终 fold 一致、且它与最后一个正常 `agent_end.error` 完全一致，`agent_end` 又是
+   最后一个 JSON 事件时，才采用扫描器已经脱敏的 `model_error`。因此 `agent_end` 自身
+   携带的 `message` 不能自证。原始 `agent_end.error` 只参与一致性布尔判定，不进入
+   result metadata。`agent_end.reason`（预算耗尽 / 取消）、agent_end 缺失或不一致、
+   后续事件、重试后恢复、早期错误后崩溃，以及 exit 2/124/130 都保持原退出归因；
+   `output_truncated` 的既有优先选择顺序不变。鉴权签名不依赖 agent_end 确认，exit 0
+   行为也不变。
+
+   pending-marker restore 会从已压缩、脱敏的有损副本重扫，后续 JSON 可能已消失、不同
+   secret 可能已折叠为同一占位，因此恢复任务（`max_archive_bytes_restored=True`）不得
+   重新确认非鉴权 exit 1 终态模型错误，即使首扫曾确认也保守使用原退出归因；exit 0
+   与 #1502 鉴权归因不受此门控。同任务 direct-upload fallback 复用首扫 metadata、
+   不重扫，保持首扫归因。
 
    velites **保证不会出现**的组合（表中标 ✗ 的行只用来钉住防御行为）：
    - 收尾轮不叠加：预算收尾只在 `wrap_up.is_none()` 时注入（`agent.rs:194-199`），
@@ -130,7 +151,7 @@
    | 18 | velites / 1 | length → 补救 length | — | 缺文件之外的内容违例 | 缺失 | 原 exit 错误 |
    | 19 | velites / 1 | toolUse → 预算收尾 length | — | `agent_end.reason=budget_exceeded` | 缺失 | 原 exit 错误 |
    | 20 | velites / 1 | stop → 补救 length | — | 内容违例 | 齐全 | 原 exit 错误 |
-   | 21 | velites / 1 | length → 补救 error（未恢复，无 `outputs_validation`） | 有 | — | 缺失 | 原 exit 错误（非鉴权 model_error 只在 exit 0 采纳；鉴权例外见 44） |
+   | 21 | velites / 1 | length → 补救 error（未恢复，无 `outputs_validation`） | 有 | 无一致 `agent_end.error` | 缺失 | 原 exit 错误（非鉴权终态错误需双证据，见 45–49） |
    | 22 | pi / 1 | length | — | 无 `outputs_validation` | 缺失 | 原 exit 错误 |
    | 23 | 任一 / 2 | length | — | — | 缺失 | 原 exit 错误（`Agent process exited 2`） |
    | 24 | 任一 / 124 | length | — | — | 缺失 | `Agent process timed out` |
@@ -141,10 +162,10 @@
    | 29 (G3b) | pi / 0 | length → aborted（带 errorMessage） | 有 | — | 缺失 | model_error |
    | 30 (G4) | pi / 0 | toolUse → toolResult `message_end` → length → user `message_end` | — | — | 缺失 | output_truncated（非 assistant 不计入最后一轮） |
    | 31 (G5 ✗) | pi / 0 | length → assistant `message_end` 无 stopReason | — | — | 缺失 | completed |
-   | 32 (G6) | velites / 1 | toolUse → 预算收尾轮 error（未恢复，无校验、无 reason） | 有 | — | 缺失 | 原 exit 错误 |
+   | 32 (G6) | velites / 1 | toolUse → 预算收尾轮 error（未恢复，无校验、无 reason） | 有 | `agent_end.error` 与 errorMessage 不一致 | 缺失 | 原 exit 错误 |
    | 33 (G7) | velites / 1 | toolUse → 预算收尾 toolUse（工具执行后校验） | — | `budget_exceeded` | 缺失 | 原 exit 错误 |
    | 34 (G8) | velites / 1 | length → 补救 length | — | `outputs_validation` 无 `violations` 键 | 缺失 | output_truncated |
-   | 35 (G9) | velites / 1 | length → 补救重试耗尽 error | 有 | `agent_end.error` | 缺失 | 原 exit 错误 |
+   | 35 (G9) | velites / 1 | length → 补救重试耗尽 error | 有 | `agent_end.error` 与 errorMessage 不一致 | 缺失 | 原 exit 错误 |
    | 36 (G10 ✗) | pi / 0 | error → retry → length（带 errorMessage） | 有 | — | 缺失 | model_error |
    | 37 (G11) | velites / 0 | length | — | `outputs_validation.missing` 为空（velites `exists`，Worker `is_file`，如产物是目录） | 缺失 | completed（缺失非截断所致，Host 判缺产物） |
    | 38 (G12 ✗) | velites / 1 | length → 补救 length | — | `cancelled`，无 `outputs_validation` | 缺失 | 原 exit 错误 |
@@ -153,7 +174,13 @@
    | 41 (C1) | velites / 0 | length → 续写 stop | — | `outputs_validation`（missing 空） | 齐全 | completed（续写恢复，不归因） |
    | 42 (C2) | velites / 1 | length → 续写 length（达上限回落）→ 补救 length | — | `outputs_validation` | 缺失 | output_truncated（3x） |
    | 43 (C3) | velites / 1 | length → 续写 length（达上限回落）→ 补救 stop | — | `outputs_validation` | 缺失 | 原 exit 错误（补救轮没写齐，不归因） |
-   | 44 | velites / 1 | error（HTTP 401、HTTP 200 错误体 `code=401` 或 API key disabled / invalid / revoked） | 有 | — | 缺失 | model_error（#1502；其他非鉴权错误仍归原 exit 错误） |
+   | 44 | velites / 1 | error（HTTP 401、HTTP 200 错误体 `code=401` 或 API key disabled / invalid / revoked） | 有 | agent_end 可缺失或不一致 | 缺失 | model_error（#1502；鉴权签名独立放行） |
+   | 45 | velites / 1 | error（`finish_reason=sensitive`） | 有 | 一致的正常 `agent_end.error` | 缺失 | model_error；Host 保持 business / provider_content_filter |
+   | 46 | velites / 1 | transient error → retry → 末次 transient error | 有 | 一致的正常 `agent_end.error` | 缺失 | 末次 model_error，不采用前一次 retrying stderr |
+   | 47 | 任一 / 1 | error（未恢复） | 有 | agent_end 缺失 / 不一致 / 自证 / 后续事件、最后 error 无 errorMessage，或早期错误后崩溃 | 缺失 | 原 exit 错误 |
+   | 48 | velites / 1 | error → retry → stop | 已恢复 | 正常 `agent_end` 无 error | 缺失 | 原 exit 错误 |
+   | 49 | 任一 / 1、2、124、130 | error（未恢复） | 有 | `agent_end.reason=budget_exceeded/cancelled`，或其它退出码 | 缺失 | 原 exit / timeout / cancelled 归因 |
+   | 50 | Worker restore / 1 | 首扫终态 error 可确认或不可确认 | 有损重扫 | 后续 JSON 已压缩丢弃，或不同 secret 已脱敏折叠 | 缺失 | 非鉴权一律原 exit 错误；exit 0 / 鉴权归因保持 |
 
    文案中的 `Nx` 是本次运行累计触顶次数，归因前提是最后一次调用触顶：
    `(stopReason=length on the last model call; Nx in this run)`。
@@ -234,11 +261,13 @@ Anthropic 路径已有按档位的 `thinkingBudgets`；OpenAI 兼容路径只有
 
 ## Quality Impact
 
-- 正确性：归因只在「触顶 + 声明产物缺失」时改写失败原因，不改变任何 run 的
+- 正确性：触顶归因只在「触顶 + 声明产物缺失」时改写失败原因，不改变任何 run 的
   成败判定；新参数未配置时 argv 不变，新参数与 registry `maxOutputTokens` 均未配置时
   OpenAI 请求体保持原样（#771）。#865 续写只改写发往模型的历史副本（session 镜像与
   事件流保留原始截断消息），不改归因规则；续写轮占用既有预算，连续触顶达上限即回落
-  原收尾路径。
+  原收尾路径。#845 只让双证据确认的 exit 1 终态模型错误改写失败原因，不改成败、
+  重试上限、事件 schema、归档、取消/超时或 sensitive 的 business 分类；pending restore
+  对非鉴权 exit 1 采用保守退出归因，避免有损重扫把首扫否定翻成肯定。
 - 可观测性：失败原因、失败分类、job 日志三处都能直接看出是触顶；#865 另加
   stderr 逐次留痕（turn + 输出 token 数）与 result metadata
   `output_truncation {count, last_stop}`（Host 落 outcome_json）。
@@ -247,6 +276,10 @@ Anthropic 路径已有按档位的 `thinkingBudgets`；OpenAI 兼容路径只有
   解析、真实 CLI + 临时 models.json + 本地 MockServer 的 registry 默认/CLI 覆盖/方言/
   缺省请求体矩阵（#771）、续写轮的上下文清理/注入/上限/预算记账
   （tests/agent_loop.rs）与真实二进制 + stub fixture 的端到端触顶形态
-  （tests/truncation_continuation.rs）。
+  （tests/truncation_continuation.rs）。#845 另以真实 CLI + 本地 SSE 固定 sensitive
+  不重试、终态事件完整及有无缺产物时的 exit 1/0（tests/openai_compat_finish_reasons.rs），
+  Python 侧覆盖双证据、脱敏、长文本、重试恢复与取消/预算/其它退出码，并以 mutation
+  验证测试能抓住对所有 exit 1 放行的误归因；真实 UploadQueue.restore 负控覆盖后续
+  JSON 压缩丢弃与不同 secret 脱敏折叠，去掉 restored 保守门的 mutation 会使两者失败。
 - 风险：旧 velites 二进制不认识 `--max-output-tokens` flag，仅影响显式声明该键
   的节点；续写行为变化随下一次 velites 落版发布（release 时 bump 版本号）。

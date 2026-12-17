@@ -3,7 +3,8 @@
 触顶（assistant ``stopReason=length``）只在**最后一次**模型调用触顶且声明产物
 缺失时改写失败原因，不改变任何 run 的成败判定。``_DECISION_TABLE`` 与
 docs/architecture/llm-output-budget-design.md「触顶归因决策表」1–43 行对应；
-第 44 行的 Provider 鉴权例外见 test_worker_upload_provider_auth.py。
+第 44 行的 Provider 鉴权例外见 test_worker_upload_provider_auth.py，第 45–50 行的
+exit 1 终态模型错误双证据与恢复规则见 test_worker_upload_terminal_model_error.py。
 共享桩见 tests/workers/upload_queue_testlib.py。
 """
 
