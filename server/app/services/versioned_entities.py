@@ -214,6 +214,7 @@ class VersionedEntityStore:
         entity_key: str,
         workspace_id: str | None,
         expected_hash: str,
+        before_publish: Callable[[Any], None] | None = None,
     ) -> VersionedEntity:
         """Publish the current draft; the previously published version archives.
 
@@ -230,6 +231,10 @@ class VersionedEntityStore:
         transaction rolls back the archive statement with it — zero publish
         side effects.
 
+        ``before_publish`` is an optional read-only guard invoked on this same
+        lock-holding connection before the draft read and every write. A guard
+        exception rolls back the whole transaction; None preserves old callers.
+
         #841: the hash is REQUIRED — the hash-less (None) branch is gone.
         Every caller binds the publish to a draft identity it actually
         holds: the entity services bind to the draft they pre-read (and
@@ -240,6 +245,8 @@ class VersionedEntityStore:
         with write_transaction(self._dsn) as conn:
             if self._entity_type in {"agent", "node_code"}:
                 acquire_implementation_publication_lock(conn, workspace_id)
+            if before_publish is not None:
+                before_publish(conn)
             draft = _latest_status_row(conn, self._entity_type, workspace_id, entity_key, "draft")
             if draft is None:
                 raise NotFoundError(f"no draft for {self._entity_type} {entity_key}")

@@ -31,11 +31,8 @@ class StudioAgentNodeCodeTools:
         self._settings = settings
 
     def _service(self) -> NodeCodeService:
-        return NodeCodeService(
-            self._job_db,
-            self._settings.executor_runtime.workflows.custom_nodes_enabled,
-            self._settings.executor_runtime.workflows.node_code_max_bytes,
-        )
+        wf = self._settings.executor_runtime.workflows
+        return NodeCodeService(self._job_db, wf.custom_nodes_enabled, wf.node_code_max_bytes)
 
     def _revision_node_capability(
         self, revision: dict[str, Any] | None, node_key: str, code_only: bool = False
@@ -95,9 +92,9 @@ class StudioAgentNodeCodeTools:
             workspace_id, workflow_key, node_key, code, created_by, change_note
         )
 
-    def validate_request(self, target: str, action: dict[str, Any]) -> None:
+    def validate_request(self, target: str, action: dict[str, Any], revision: Any = None) -> None:
         node_key = str(action["node_key"])
-        revision = self._job_db.get_active_workflow_revision(target, target)
+        revision = revision or self._job_db.get_active_workflow_revision(target, target)
         capability = self._revision_node_capability(revision, node_key, code_only=True)
         if capability is None:
             raise NotFoundError(f"Unknown workflow code node: {node_key}")
@@ -110,7 +107,12 @@ class StudioAgentNodeCodeTools:
     def execute(self, row: dict[str, Any], action: dict[str, Any]) -> dict[str, Any]:
         target, node_key = str(row["target_workspace_id"]), str(action["node_key"])
         expected = action["expected_draft_hash"]
-        published = self._service().publish(target, target, node_key, expected)
+
+        def guard(conn: Any) -> None:
+            revision = self._job_db.read_active_workflow_revision_on(conn, target, target)
+            self.validate_request(target, action, revision)
+
+        published = self._service().publish(target, target, node_key, expected, guard)
         return action_support.node_code_publish_result(node_key, published)
 
     recover = action_support.recover_node_code_publish

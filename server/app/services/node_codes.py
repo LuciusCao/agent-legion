@@ -17,6 +17,7 @@ and raises ``CustomNodesDisabledError`` when it is off.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from server.app.db.dialect import ConnectSource
@@ -155,12 +156,8 @@ class NodeCodeService:
         self, workspace_id: str, workflow_key: str, node_key: str
     ) -> list[dict[str, Any]]:
         self._require_enabled()
-        return [
-            _to_row(entity)
-            for entity in self._store.list_versions(
-                _entity_key(workflow_key, node_key), workspace_id
-            )
-        ]
+        entities = self._store.list_versions(_entity_key(workflow_key, node_key), workspace_id)
+        return [_to_row(entity) for entity in entities]
 
     def save_draft(
         self,
@@ -191,11 +188,13 @@ class NodeCodeService:
         workflow_key: str,
         node_key: str,
         expected_hash: str | None = None,
+        before_publish: Callable[[Any], None] | None = None,
     ) -> dict[str, Any]:
         """Publish the current draft; the previously published version archives.
         ``expected_hash`` (#692): verified atomically inside the store's
         publish transaction — mismatch raises Conflict with zero side
-        effects.
+        effects. ``before_publish`` optionally adds a read-only guard on the
+        same lock-holding connection before any publication write.
 
         #628 review P2: the draft's bytes are re-validated against the current
         ``node_code_max_bytes`` BEFORE the publish — an oversized draft (saved
@@ -220,7 +219,9 @@ class NodeCodeService:
                 " the draft was overwritten by another session; reload and retry"
             )
         row = _to_row(
-            self._store.publish(_entity_key(workflow_key, node_key), workspace_id, draft_hash)
+            self._store.publish(
+                _entity_key(workflow_key, node_key), workspace_id, draft_hash, before_publish
+            )
         )
         _bump_publish_generation()
         return row

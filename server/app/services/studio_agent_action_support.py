@@ -16,10 +16,6 @@ from server.app.services.job_errors import ConflictError, InvalidOperationError,
 logger = logging.getLogger(__name__)
 
 
-class NodeCodePublishConflictError(ConflictError):
-    pass
-
-
 def node_code_publish_result(node_key: str, row: dict[str, Any]) -> dict[str, Any]:
     version, digest = int(row["version"]), str(row["code_hash"])
     return {"node_key": node_key, "node_code_version": version, "node_code_hash": digest}
@@ -33,14 +29,15 @@ def recover_node_code_publish(tools: Any, row: dict, action: dict) -> tuple[dict
     if not accepting:
         return None, False
     target, node_key = str(row["target_workspace_id"]), str(action["node_key"])
-    state = tools.get_state(target, target, node_key)
+    published = tools._service().get_effective_code(target, target, node_key)
     if (
-        state.get("origin") == "custom"
-        and state.get("code_hash") == action["expected_draft_hash"]
-        and (published := tools._service().get_effective_code(target, target, node_key)) is not None
+        published is not None
+        and published["created_by"] != "system"
+        and published["code_hash"] == action["expected_draft_hash"]
         and published["published_at"] >= row["created_at"]
     ):
         return node_code_publish_result(node_key, published), True
+    state = tools.get_state(target, target, node_key)
     if state.get("draft_code_hash") == action["expected_draft_hash"]:
         return None, False
     raise ConflictError("Node code publish outcome is uncertain; recovery is required")

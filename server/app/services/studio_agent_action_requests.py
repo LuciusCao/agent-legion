@@ -38,8 +38,13 @@ from server.app.services.workspace_release_manifests import WorkspaceReleaseMani
 
 _ROLE_RANK = {"viewer": 1, "editor": 2, "admin": 3}
 _ACTION_KINDS = AUTHORING_ACTION_KINDS | {"node_code_publish"}
-_NODE_CODE_CONFLICT = action_support.NodeCodePublishConflictError
-_PRE_EFFECT = AUTHORING_PRE_EFFECT_ERRORS + (EmptyJobSelectionError, _NODE_CODE_CONFLICT)
+
+
+class NodeCodePublishConflictError(ConflictError):
+    pass
+
+
+_PRE_EFFECT = AUTHORING_PRE_EFFECT_ERRORS + (EmptyJobSelectionError, NodeCodePublishConflictError)
 _ActionDomain = StudioAgentAuthoringRequests | StudioAgentNodeCodeTools
 
 
@@ -306,8 +311,8 @@ class StudioAgentActionRequestsService:
         if kind == "node_code_publish":
             try:
                 return self._node_codes.execute(row, action)
-            except ConflictError as exc:
-                raise _NODE_CODE_CONFLICT(str(exc)) from exc
+            except (ConflictError, NotFoundError) as exc:
+                raise NodeCodePublishConflictError(str(exc)) from exc
         if kind in _ACTION_KINDS:
             return self._domain(action).execute(row, action)
         if kind == "release_manifest_update":

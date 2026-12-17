@@ -155,9 +155,11 @@ def test_execute_hash_cas_race_returns_pending_and_preserves_competing_draft(
     request = _create(scoped, _action(draft), "execute-race").json()["request"]
     original = NodeCodeService.publish
 
-    def overwrite_before_publish(self, workspace_id, workflow_key, node_key, expected_hash=None):
+    def overwrite_before_publish(
+        self, workspace_id, workflow_key, node_key, expected_hash=None, *args, **kwargs
+    ):
         self.save_draft(workspace_id, workflow_key, node_key, OTHER_CODE, "user:competing")
-        return original(self, workspace_id, workflow_key, node_key, expected_hash)
+        return original(self, workspace_id, workflow_key, node_key, expected_hash, *args, **kwargs)
 
     monkeypatch.setattr(NodeCodeService, "publish", overwrite_before_publish)
 
@@ -175,6 +177,94 @@ def test_execute_hash_cas_race_returns_pending_and_preserves_competing_draft(
     assert current_draft["code"] == OTHER_CODE
     monkeypatch.setattr(NodeCodeService, "publish", original)
     assert _draft(job_db, DRAFT_CODE)["code_hash"] == draft["code_hash"]
+
+
+def _publish_revision_mutation(job_db, mutation: str) -> None:
+    nodes = {"start": {"type": "start"}}
+    edges = []
+    if mutation == "removed":
+        nodes["remaining"] = {"type": "agent", "execution": {"runtime": "velites"}}
+        edges.append({"source": "start", "target": "remaining"})
+    else:
+        nodes[NODE] = {
+            "type": "agent" if mutation == "agent" else "code",
+            "capability": "changed" if mutation == "capability" else CAPABILITY,
+        }
+        if mutation == "agent":
+            nodes[NODE]["execution"] = {"runtime": "velites"}
+        edges.append({"source": "start", "target": NODE})
+    definition = workflow_definition_from_dict(
+        {"key": TARGET, "label": TARGET, "nodes": nodes, "edges": edges}
+    )
+    WorkflowRevisionService(job_db).publish_workspace_revision(TARGET, definition)
+
+
+@pytest.mark.parametrize("mutation", ["capability", "agent", "removed"])
+def test_execute_revision_race_is_rejected_without_changing_code_versions(
+    client, job_db, monkeypatch, mutation: str
+) -> None:
+    _workspace(job_db)
+    draft = _draft(job_db)
+    scoped = _scoped(client, job_db)
+    request = _create(scoped, _action(draft), f"execute-revision-{mutation}").json()["request"]
+    before = _versions(job_db)
+    original = NodeCodeService.publish
+
+    def revise_then_publish(
+        self, workspace_id, workflow_key, node_key, expected_hash=None, *args, **kwargs
+    ):
+        _publish_revision_mutation(job_db, mutation)
+        return original(self, workspace_id, workflow_key, node_key, expected_hash, *args, **kwargs)
+
+    monkeypatch.setattr(NodeCodeService, "publish", revise_then_publish)
+
+    rejected = _confirm(client, request)
+
+    assert rejected.status_code == 409, rejected.text
+    assert _versions(job_db) == before
+    assert job_db.get_studio_agent_action_request(request["id"])["status"] == "pending"
+
+
+def test_recovery_rejects_effective_row_replaced_between_snapshot_reads(
+    client, job_db, monkeypatch
+) -> None:
+    _workspace(job_db)
+    draft = _draft(job_db)
+    scoped = _scoped(client, job_db)
+    request = _create(scoped, _action(draft), "recovery-snapshot-race").json()["request"]
+    app_db = client.app.state.job_db
+    original_resolve = app_db.resolve_studio_agent_action_request
+
+    def crash_resolve(*args, **kwargs):
+        raise RuntimeError("node publish receipt crashed")
+
+    monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", crash_resolve)
+    with pytest.raises(RuntimeError, match="node publish receipt crashed"):
+        _confirm(client, request)
+    monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", original_resolve)
+    original_get = NodeCodeService.get_effective_code
+    replaced = False
+    after_replace = []
+
+    def replace_before_effective(self, workspace_id, workflow_key, node_key):
+        nonlocal replaced, after_replace
+        if not replaced:
+            later = _draft(job_db, OTHER_CODE)
+            NodeCodeService.publish(self, workspace_id, workflow_key, node_key, later["code_hash"])
+            replaced = True
+            after_replace = _versions(job_db)
+        return original_get(self, workspace_id, workflow_key, node_key)
+
+    monkeypatch.setattr(NodeCodeService, "get_effective_code", replace_before_effective)
+    _expire_lease(job_db, request["id"])
+
+    recovered = _confirm(client, request)
+
+    assert replaced is True
+    assert recovered.status_code == 409, recovered.text
+    assert job_db.get_studio_agent_action_request(request["id"])["status"] == "confirming"
+    assert _versions(job_db) == after_replace
+    assert after_replace
 
 
 def test_expired_request_never_publishes(client, job_db) -> None:
