@@ -5,7 +5,14 @@ import {
   validStudioAuthoringAction,
 } from './studioAgentAuthoringChanges'
 
-const TOOL_BY_KIND: Record<StudioActionRequest['action']['kind'], string> = {
+type ReceiptToolKind = Exclude<
+  StudioActionRequest['action']['kind'],
+  'node_code_publish'
+>
+
+const MCP_QUALIFIED_TOOL_PREFIX = 'mcp__agent-legion-studio__'
+
+const TOOL_BY_KIND: Record<ReceiptToolKind, string> = {
   release_manifest_update: 'request_release_manifest_update',
   release_package_create: 'request_release_package_create',
   package_share_create: 'request_package_share',
@@ -149,7 +156,7 @@ function validAuthoringPayload(action: Record<string, unknown>): boolean {
 }
 
 export function actionToolName(kind: string): string | undefined {
-  return TOOL_BY_KIND[kind as StudioActionRequest['action']['kind']]
+  return TOOL_BY_KIND[kind as ReceiptToolKind]
 }
 
 export function validActionReceipt(
@@ -158,10 +165,15 @@ export function validActionReceipt(
   action: Record<string, unknown>
 ): boolean {
   const kind = typeof action.kind === 'string' ? action.kind : ''
+  const toolName = actionToolName(kind)
+  const validToolTitle =
+    toolName !== undefined &&
+    (call.title === toolName ||
+      call.title === `${MCP_QUALIFIED_TOOL_PREFIX}${toolName}`)
   if (
     call.status !== 'completed' ||
     !kind ||
-    call.title !== actionToolName(kind) ||
+    !validToolTitle ||
     !validRecord(record)
   ) {
     return false

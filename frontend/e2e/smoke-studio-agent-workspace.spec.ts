@@ -27,7 +27,13 @@ type Runtime = {
     planning_content_hash: string
     items_total: number
     requests: Record<
-      'share' | 'run_create' | 'run_resume' | 'cancel' | 'revoke',
+      | 'share'
+      | 'manifest'
+      | 'manifest_cancel'
+      | 'run_create'
+      | 'run_resume'
+      | 'cancel'
+      | 'revoke',
       string
     >
     request_payloads: Record<string, ActionRequest>
@@ -59,6 +65,18 @@ async function login(page: Page, credentials: Credentials) {
     data: credentials,
   })
   expect(response.ok()).toBeTruthy()
+}
+
+async function openStudioSession(page: Page) {
+  await page.getByRole('tab', { name: '对话', exact: true }).click()
+  await page.getByRole('button', { name: '选择会话' }).click()
+  await page
+    .getByRole('list', { name: '会话列表' })
+    .locator('button')
+    .filter({ hasText: '跨 Workspace 人工确认' })
+    .filter({ hasNotText: '已关闭' })
+    .first()
+    .click()
 }
 
 function editorScopedToken(): string {
@@ -255,7 +273,7 @@ async function assertLegacySessionGuards(page: Page, adminPage: Page) {
   expect(closed.ok()).toBeTruthy()
 }
 
-test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动布局', async ({
+test('Studio Agent 发布清单、角色矩阵、Share 与 Run 双门、键盘焦点和移动布局', async ({
   page,
   browser,
 }, testInfo) => {
@@ -272,22 +290,95 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
   await expect(editorDiscovery.getByText('验收分享目标')).toBeVisible()
   await expect(editorDiscovery.getByText('可编辑').first()).toBeVisible()
   await capture(page, '00-editor-discovery-desktop')
-  await page.getByRole('tab', { name: '对话', exact: true }).click()
+  await openStudioSession(page)
 
-  await page.getByRole('button', { name: '选择会话' }).click()
-  await page
-    .getByRole('list', { name: '会话列表' })
-    .locator('button')
-    .filter({ hasText: '跨 Workspace 人工确认' })
-    .filter({ hasNotText: '已关闭' })
-    .first()
-    .click()
   const composer = page.getByRole('textbox', { name: '消息输入' })
   await expect(composer).toBeEnabled()
   await composer.fill('请展示待确认请求')
   await composer.press('Enter')
   await expect(requestCard(page, 'share')).toBeVisible()
   await expect(requestCard(page, 'run_resume')).toBeVisible()
+  const manifestCard = requestCard(page, 'manifest')
+  const manifestCancelCard = requestCard(page, 'manifest_cancel')
+  expect(runtime.studio.request_payloads.manifest.target_workspace_id).toBe(
+    runtime.studio.home_workspace_id
+  )
+  expect(runtime.studio.request_payloads.share.target_workspace_id).toBe(
+    runtime.studio.share_target_workspace_id
+  )
+  await expect(manifestCard).toHaveAttribute('data-request-status', 'pending')
+  await expect(manifestCancelCard).toHaveAttribute(
+    'data-request-status',
+    'pending'
+  )
+  const conversationUrl = page.url()
+  await manifestCard.scrollIntoViewIfNeeded()
+  await capture(page, '01a-home-manifest-pending-desktop')
+
+  const manifestTrigger = manifestCard.getByRole('button', {
+    name: '保存清单',
+    exact: true,
+  })
+  await expect(manifestTrigger).toBeEnabled()
+  await manifestTrigger.focus()
+  await page.keyboard.press('Enter')
+  const manifestDialog = page.getByRole('dialog')
+  await expect(manifestDialog).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(manifestDialog).toBeHidden()
+  await expect(manifestTrigger).toBeFocused()
+  await confirmCard(
+    page,
+    'manifest',
+    '保存清单',
+    '保存清单',
+    '01b-home-manifest-confirmation-dialog'
+  )
+  await expect(manifestTrigger).toHaveCount(0)
+  await expect(manifestCard.getByText('已完成', { exact: true })).toBeVisible()
+  expect(page.url()).toBe(conversationUrl)
+
+  await page.reload()
+  await openStudioSession(page)
+  await expect(manifestCard).toHaveAttribute('data-request-status', 'confirmed')
+  await expect(manifestCard.getByText('已完成', { exact: true })).toBeVisible()
+  expect(page.url()).toBe(conversationUrl)
+  const manifestAfterReload = await page.request.get(
+    `/api/workspaces/${runtime.studio.home_workspace_id}/release-manifest`
+  )
+  expect(manifestAfterReload.ok()).toBeTruthy()
+  expect((await manifestAfterReload.json()).artifact_names).toEqual([
+    'acceptance_report.md',
+    'acceptance_result.json',
+  ])
+  await manifestCard.scrollIntoViewIfNeeded()
+  await capture(page, '01c-home-manifest-confirmed-reload')
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await manifestCancelCard.scrollIntoViewIfNeeded()
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth
+    )
+  ).toBe(true)
+  const manifestCancelTrigger = manifestCancelCard.getByRole('button', {
+    name: '保存清单',
+    exact: true,
+  })
+  await manifestCancelTrigger.click()
+  await expect(manifestDialog).toBeVisible()
+  await capture(page, '01d-home-manifest-dialog-mobile', '[role="dialog"]')
+  await page.keyboard.press('Escape')
+  await expect(manifestDialog).toBeHidden()
+  await expect(manifestCancelTrigger).toBeFocused()
+  await manifestCancelCard.getByRole('button', { name: '取消操作' }).click()
+  await expect(manifestCancelCard).toHaveAttribute(
+    'data-request-status',
+    'cancelled'
+  )
+  expect(page.url()).toBe(conversationUrl)
+  await capture(page, '01e-home-manifest-cancelled-mobile')
+  await page.setViewportSize({ width: 1440, height: 900 })
 
   const shareConfirmationKey = await confirmCard(
     page,
@@ -339,12 +430,7 @@ test('Studio Agent 角色矩阵、Share 与 Run 双门、键盘焦点和移动�
     resumeCard.getByText(runtime.studio.planning_content_hash)
   ).toHaveCount(0)
   await capture(page, '02-run-resume-preview-desktop')
-  await confirmCard(
-    page,
-    'run_resume',
-    '确认并继续运行',
-    '确认并继续运行'
-  )
+  await confirmCard(page, 'run_resume', '确认并继续运行', '确认并继续运行')
 
   const jobsPath = `/api/workspaces/${runtime.studio.home_workspace_id}/jobs?run_id=${encodeURIComponent(runtime.studio.run_id)}&limit=100`
   await expect
