@@ -7,7 +7,7 @@ import logging
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, cast
 
 from server.app.services.input_validation import has_control_characters
 from server.app.services.job_artifact_names import is_plausible_job_id
@@ -23,23 +23,7 @@ def recover_node_code_publish(tools: Any, row: dict, action: dict) -> tuple[dict
         raise ConflictError("Node code publish acceptance integrity check failed") from None
     if not accepting:
         return None, False
-    target, node_key = str(row["target_workspace_id"]), str(action["node_key"])
-    expected = action["expected_draft_hash"]
-    versions = tools._service().list_versions(target, target, node_key)
-    published = next((c for c in versions if c["status"] == "published"), None)
-    if (
-        published is not None
-        and published["created_by"] != "system"
-        and published["code_hash"] == expected
-        and published["published_at"] >= row["created_at"]
-    ):
-        return tools._service().action_result(node_key, published), True
-    retry = any(c["status"] == "draft" and c["code_hash"] == expected for c in versions)
-    if retry and not any(
-        c["published_at"] and c["published_at"] >= row["created_at"] for c in versions
-    ):
-        return None, False
-    raise ConflictError("Node code publish outcome is uncertain; recovery is required")
+    return cast(tuple[dict | None, bool], tools._service().recover_action(row, action))
 
 
 @contextmanager

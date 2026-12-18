@@ -215,6 +215,7 @@ class VersionedEntityStore:
         workspace_id: str | None,
         expected_hash: str,
         before_publish: Callable[[Any], None] | None = None,
+        after_publish: Callable[[Any, VersionedEntity], None] | None = None,
     ) -> VersionedEntity:
         """Publish the current draft; the previously published version archives.
 
@@ -234,6 +235,8 @@ class VersionedEntityStore:
         ``before_publish`` is an optional read-only guard invoked on this same
         lock-holding connection before the draft read and every write. A guard
         exception rolls back the whole transaction; None preserves old callers.
+        ``after_publish`` runs on that same connection with the published entity
+        before commit, allowing transaction-bound acceptance evidence.
 
         #841: the hash is REQUIRED — the hash-less (None) branch is gone.
         Every caller binds the publish to a draft identity it actually
@@ -284,7 +287,10 @@ class VersionedEntityStore:
                     f"draft hash mismatch for {self._entity_type} {entity_key}:"
                     " the draft changed or was published concurrently; reload and retry"
                 )
-            return _get_entity_by_id(conn, draft["id"])
+            published = _get_entity_by_id(conn, draft["id"])
+            if after_publish is not None:
+                after_publish(conn, published)
+            return published
 
     def rollback(
         self,

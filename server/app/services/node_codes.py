@@ -132,11 +132,6 @@ class NodeCodeService:
         entity = self._store.get_published(_entity_key(workflow_key, node_key), workspace_id)
         return _to_row(entity) if entity else None
 
-    @staticmethod
-    def action_result(node_key: str, row: dict[str, Any]) -> dict[str, Any]:
-        version, digest = int(row["version"]), str(row["code_hash"])
-        return {"node_key": node_key, "node_code_version": version, "node_code_hash": digest}
-
     def get_global_published(self, workflow_key: str, node_key: str) -> dict[str, Any] | None:
         """Return a legacy global published row, or None (migration only)."""
         return self.get_effective_code(None, workflow_key, node_key)
@@ -190,12 +185,14 @@ class NodeCodeService:
         node_key: str,
         expected_hash: str | None = None,
         before_publish: Callable[[Any], None] | None = None,
+        after_publish: Callable[[Any, VersionedEntity], None] | None = None,
     ) -> dict[str, Any]:
         """Publish the current draft; the previously published version archives.
         ``expected_hash`` (#692): verified atomically inside the store's
         publish transaction — mismatch raises Conflict with zero side
         effects. ``before_publish`` optionally adds a read-only guard on the
-        same lock-holding connection before any publication write.
+        same lock-holding connection before any publication write;
+        ``after_publish`` commits request-scoped acceptance in that transaction.
 
         #628 review P2: the draft's bytes are re-validated against the current
         ``node_code_max_bytes`` BEFORE the publish — an oversized draft (saved
@@ -219,10 +216,9 @@ class NodeCodeService:
                 f"draft hash mismatch for {_ENTITY_TYPE} {_entity_key(workflow_key, node_key)}:"
                 " the draft was overwritten by another session; reload and retry"
             )
+        key = _entity_key(workflow_key, node_key)
         row = _to_row(
-            self._store.publish(
-                _entity_key(workflow_key, node_key), workspace_id, draft_hash, before_publish
-            )
+            self._store.publish(key, workspace_id, draft_hash, before_publish, after_publish)
         )
         _bump_publish_generation()
         return row

@@ -1,0 +1,81 @@
+"""Node-code publish actions with transaction-bound acceptance and exact recovery."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from typing import Any, cast
+
+from server.app.services.job_errors import ConflictError
+from server.app.services.node_code_action_save import StudioAgentNodeCodeVersions
+from server.app.services.versioned_entities import VersionedEntity
+
+
+def _action_result(node_key: str, row: Any) -> dict[str, Any]:
+    version = getattr(row, "version", None) or int(row["version"])
+    digest = getattr(row, "definition_hash", None) or str(row["code_hash"])
+    return {"node_key": node_key, "node_code_version": version, "node_code_hash": digest}
+
+
+class StudioAgentNodeCodePublishActions(StudioAgentNodeCodeVersions):
+    def publish_action(
+        self,
+        row: dict[str, Any],
+        action: dict[str, Any],
+        before_publish: Callable[[Any], None],
+    ) -> dict[str, Any]:
+        target, node_key = str(row["target_workspace_id"]), str(action["node_key"])
+
+        def record_acceptance(conn: Any, entity: VersionedEntity) -> None:
+            cast(Any, self._store.dsn).record_studio_agent_node_code_acceptance_tx(
+                conn,
+                str(row["id"]),
+                entity.id,
+                _action_result(node_key, entity),
+            )
+
+        published = self.publish(
+            target,
+            target,
+            node_key,
+            str(action["expected_draft_hash"]),
+            before_publish,
+            record_acceptance,
+        )
+        return _action_result(node_key, published)
+
+    def recover_action(
+        self, row: dict[str, Any], action: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, bool]:
+        target, node_key = str(row["target_workspace_id"]), str(action["node_key"])
+        expected = action["expected_draft_hash"]
+        acceptance = cast(Any, self._store.dsn).get_studio_agent_node_code_acceptance(
+            str(row["id"])
+        )
+        if acceptance is not None:
+            try:
+                receipt = json.loads(str(acceptance["result_json"]))
+                version = receipt.get("node_code_version")
+                if type(version) is not int:
+                    raise ValueError("invalid acceptance version")
+            except (AttributeError, TypeError, ValueError, json.JSONDecodeError):
+                raise ConflictError("Node code acceptance integrity check failed") from None
+            entity = self.get_code_by_version(target, target, node_key, version)
+            if (
+                entity is not None
+                and acceptance["entity_id"] == entity["id"]
+                and receipt == _action_result(node_key, entity)
+                and entity["code_hash"] == expected
+                and entity["created_by"] != "system"
+                and entity["published_at"] >= row["created_at"]
+                and entity["status"] in {"published", "archived"}
+            ):
+                return _action_result(node_key, entity), True
+            raise ConflictError("Node code acceptance identity check failed")
+        versions = self.list_versions(target, target, node_key)
+        retry = any(c["status"] == "draft" and c["code_hash"] == expected for c in versions)
+        if retry and not any(
+            c["published_at"] and c["published_at"] >= row["created_at"] for c in versions
+        ):
+            return None, False
+        raise ConflictError("Node code publish outcome is uncertain; recovery is required")

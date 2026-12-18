@@ -14,7 +14,8 @@ from typing import TYPE_CHECKING, Any
 
 from server.app.services import studio_agent_action_support as action_support
 from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
-from server.app.services.node_codes import NodeCodeService
+from server.app.services.node_code_action_publish import StudioAgentNodeCodePublishActions
+from server.app.services.node_codes import NodeCodeService as NodeCodeService
 from server.app.workflows.definition import workflow_definition_from_dict
 from server.app.workflows.start_node import START_NODE_TYPE
 
@@ -30,9 +31,11 @@ class StudioAgentNodeCodeTools:
         self._job_db = job_db
         self._settings = settings
 
-    def _service(self) -> NodeCodeService:
+    def _service(self) -> StudioAgentNodeCodePublishActions:
         wf = self._settings.executor_runtime.workflows
-        return NodeCodeService(self._job_db, wf.custom_nodes_enabled, wf.node_code_max_bytes)
+        return StudioAgentNodeCodePublishActions(
+            self._job_db, wf.custom_nodes_enabled, wf.node_code_max_bytes
+        )
 
     def _revision_node_capability(
         self, revision: dict[str, Any] | None, node_key: str, code_only: bool = False
@@ -104,15 +107,13 @@ class StudioAgentNodeCodeTools:
                 raise ConflictError("Node code draft hash changed; reload and retry")
 
     def execute(self, row: dict[str, Any], action: dict[str, Any]) -> dict[str, Any]:
-        target, node_key = str(row["target_workspace_id"]), str(action["node_key"])
-        expected = action["expected_draft_hash"]
+        target = str(row["target_workspace_id"])
 
         def guard(conn: Any) -> None:
             revision = self._job_db.read_active_workflow_revision_on(conn, target, target)
             self.validate_request(target, action, revision, draft=False)
 
-        published = self._service().publish(target, target, node_key, expected, guard)
-        return self._service().action_result(node_key, published)
+        return self._service().publish_action(row, action, guard)
 
     recover = action_support.recover_node_code_publish
 
