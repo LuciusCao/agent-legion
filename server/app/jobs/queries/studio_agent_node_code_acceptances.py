@@ -23,6 +23,17 @@ def record_studio_agent_node_code_acceptance_tx(
 
 
 class StudioAgentNodeCodeAcceptanceQueriesMixin(ConnectionQueriesMixin):
+    def list_node_code_versions_on(
+        self, conn: Any, workspace_id: str, workflow_key: str, node_key: str
+    ) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            "select id, version, status, definition_hash as code_hash from versioned_entities"
+            " where entity_type='node_code' and workspace_id=%s and entity_key=%s"
+            " order by version desc",
+            (workspace_id, f"{workflow_key}:{node_key}"),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
     def record_studio_agent_node_code_acceptance_tx(
         self, conn: Any, request_id: str, entity_id: str, result: dict[str, Any]
     ) -> None:

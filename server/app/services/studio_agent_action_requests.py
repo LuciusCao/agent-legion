@@ -42,7 +42,6 @@ _ACTION_KINDS = AUTHORING_ACTION_KINDS | {"node_code_publish"}
 
 _NODE_CODE_CONFLICT = action_support.NodeCodePublishConflictError
 _PRE_EFFECT = AUTHORING_PRE_EFFECT_ERRORS + (EmptyJobSelectionError, _NODE_CODE_CONFLICT)
-_ActionDomain = StudioAgentAuthoringRequests | StudioAgentNodeCodeTools
 
 
 class StudioAgentActionRequestForbiddenError(Exception):
@@ -68,13 +67,8 @@ class StudioAgentActionRequestsService:
         self._authoring = StudioAgentAuthoringRequests(job_db, settings)
         self._node_codes = StudioAgentNodeCodeTools(job_db, settings)
 
-    def _domain(self, action: dict[str, Any]) -> _ActionDomain:
+    def _domain(self, action) -> StudioAgentAuthoringRequests | StudioAgentNodeCodeTools:
         return self._node_codes if action["kind"] == "node_code_publish" else self._authoring
-
-    def _accepting_metadata(self, row: dict, action: dict) -> dict | None:
-        if action["kind"] != "node_code_publish":
-            return None
-        return self._node_codes._service().accepting_snapshot(row, action)
 
     def _canonical_action(self, value: Any) -> tuple[dict[str, Any], str]:
         action = self._action_validator(value).model_dump(
@@ -232,7 +226,8 @@ class StudioAgentActionRequestsService:
             for candidate in history:
                 if (
                     int(candidate["revision"]) == int(action["expected_revision"]) + 1
-                    and candidate["created_by"] == self._created_by(row)
+                    and candidate["created_by"]
+                    == f"user:{row['confirmed_by']}:studio-agent-action:{row['id']}"
                     and candidate["manifest_hash"] == expected_hash
                 ):
                     return {
@@ -241,13 +236,13 @@ class StudioAgentActionRequestsService:
                     }, True
         elif kind == "release_package_create":
             existing = self._job_db.get_release_package_by_idempotency(
-                target, self._business_key(row)
+                target, f"studio-agent-action:{row['id']}"
             )
             if existing is not None:
                 return None, True
         elif kind == "package_share_create":
             existing = PackageShareQueries(self._job_db).get_by_key(
-                str(action["source_workspace_id"]), self._business_key(row)
+                str(action["source_workspace_id"]), f"studio-agent-action:{row['id']}"
             )
             if existing is not None:
                 if existing["package_manifest_hash"] != action["expected_package_manifest_hash"]:
@@ -288,22 +283,18 @@ class StudioAgentActionRequestsService:
         elif kind == "run_expansion_resume":
             self._runs.resume_result(target, action, allow_resumed=False)
 
-    @staticmethod
-    def _business_key(row: dict[str, Any]) -> str:
-        return f"studio-agent-action:{row['id']}"
-
-    @staticmethod
-    def _created_by(row: dict[str, Any]) -> str:
-        return f"user:{row['confirmed_by']}:studio-agent-action:{row['id']}"
-
-    def _execute(self, row: dict[str, Any], action: dict[str, Any]) -> dict[str, Any]:
+    def _execute(
+        self, row: dict[str, Any], action: dict[str, Any], recovery: bool = False
+    ) -> dict[str, Any]:
         kind = action["kind"]
         target = str(row["target_workspace_id"])
-        created_by = self._created_by(row)
+        created_by = f"user:{row['confirmed_by']}:studio-agent-action:{row['id']}"
         if kind == "node_code_publish":
             try:
                 return self._node_codes.execute(row, action)
             except (ConflictError, NotFoundError) as exc:
+                if recovery:
+                    raise
                 raise _NODE_CODE_CONFLICT(str(exc)) from exc
         if kind in _ACTION_KINDS:
             return self._domain(action).execute(row, action)
@@ -329,13 +320,13 @@ class StudioAgentActionRequestsService:
                 exclude_ids=action.get("exclude_ids", []),
                 expected_manifest_revision=action["expected_release_manifest_revision"],
                 expected_manifest_hash=action["expected_release_manifest_hash"],
-                idempotency_key=self._business_key(row),
+                idempotency_key=f"studio-agent-action:{row['id']}",
                 created_by=created_by,
             )
             result = dispatched.get("result")
             operation = dispatched.get("operation")
             package = self._job_db.get_release_package_by_idempotency(
-                target, self._business_key(row)
+                target, f"studio-agent-action:{row['id']}"
             )
             if result is None and package is None:
                 raise RuntimeError("package dispatch returned neither result nor package")
@@ -358,7 +349,7 @@ class StudioAgentActionRequestsService:
                 str(action["source_workspace_id"]),
                 int(action["source_package_id"]),
                 target_workspace_id=target,
-                idempotency_key=self._business_key(row),
+                idempotency_key=f"studio-agent-action:{row['id']}",
                 created_by=created_by,
             )
             if receipt["status"] != "ready":
@@ -415,15 +406,24 @@ class StudioAgentActionRequestsService:
                         effect_started = False
                         self._preflight(claimed, action)
                         effect_started = True
-                        if action["kind"] in _ACTION_KINDS:
+                        if action["kind"] in _ACTION_KINDS and (
+                            action["kind"] != "node_code_publish" or outcome == "claimed"
+                        ):
                             marked = self._job_db.mark_studio_agent_action_accepting(
                                 request_id,
                                 claim_token,
-                                metadata=self._accepting_metadata(row, action),
+                                metadata=action_support.accepting_metadata(
+                                    self._node_codes, row, action
+                                ),
                             )
                             if marked is None:
                                 raise ConflictError("Action request acceptance was superseded")
-                result = prepared if prepared is not None else self._execute(claimed, action)
+                            claimed = marked
+                result = (
+                    prepared
+                    if prepared is not None
+                    else self._execute(claimed, action, recovery=outcome == "recovered")
+                )
                 resolved = self._job_db.resolve_studio_agent_action_request(
                     request_id, claim_token, result
                 )

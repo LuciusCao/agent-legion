@@ -42,6 +42,10 @@ logger = logging.getLogger(__name__)
 _ENTITY_TYPE: EntityType = "node_code"
 
 
+class NodeCodePublishConflictError(ConflictError):
+    pass
+
+
 # Process-local publish generation (issue #124): the workflow worker's
 # per-pass dispatch memo tags entries with this counter, so an in-process
 # publish/rollback/archive invalidates memoized code on the very next claim

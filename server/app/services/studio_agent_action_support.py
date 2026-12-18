@@ -13,12 +13,11 @@ from typing import Any, cast
 from server.app.services.input_validation import has_control_characters
 from server.app.services.job_artifact_names import is_plausible_job_id
 from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
+from server.app.services.node_codes import (
+    NodeCodePublishConflictError as NodeCodePublishConflictError,
+)
 
 logger = logging.getLogger(__name__)
-
-
-class NodeCodePublishConflictError(ConflictError):
-    pass
 
 
 def _payload_hash(target_workspace_id: str, action: dict[str, Any]) -> str:
@@ -29,6 +28,12 @@ def _payload_hash(target_workspace_id: str, action: dict[str, Any]) -> str:
         separators=(",", ":"),
     ).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
+
+
+def accepting_metadata(node_codes: Any, row: dict, action: dict) -> dict | None:
+    if action["kind"] != "node_code_publish":
+        return None
+    return cast(dict | None, node_codes._service().accepting_snapshot(row, action))
 
 
 def recover_node_code_publish(tools: Any, row: dict, action: dict) -> tuple[dict | None, bool]:

@@ -171,10 +171,21 @@ def test_execute_with_pool_size_one_uses_only_guard_connection(
         ttl_seconds=3600,
     )
 
-    result = tools.execute(
-        {"id": request["id"], "target_workspace_id": TARGET, "created_at": request["created_at"]},
-        action,
+    outcome, claimed = queries.claim_studio_agent_action_request(
+        str(request["id"]),
+        payload_hash=str(request["payload_hash"]),
+        expected_version=1,
+        confirmation_key="pool-confirm",
+        confirmer_id="user-1",
+        claim_token="pool-claim",
     )
+    assert outcome == "claimed"
+    metadata = tools._service().accepting_snapshot(claimed, action)
+    marked = queries.mark_studio_agent_action_accepting(
+        str(request["id"]), "pool-claim", metadata=metadata
+    )
+
+    result = tools.execute(marked, action)
 
     assert result["node_code_version"] == draft["version"]
     assert result["node_code_hash"] == draft["code_hash"]
@@ -572,12 +583,19 @@ def test_uncommitted_third_party_before_accepting_cannot_retry_after_commit(
     _draft(job_db, DRAFT_CODE)
     before_recovery = _versions(job_db)
     assert job_db.get_studio_agent_node_code_acceptance(str(request["id"])) is None
+    marker_before_recovery = str(
+        job_db.get_studio_agent_action_request(request["id"])["result_json"]
+    )
     _expire_lease(job_db, request["id"])
 
     recovered = _confirm(client, request)
 
     assert recovered.status_code == 409, recovered.text
     assert job_db.get_studio_agent_action_request(request["id"])["status"] == "confirming"
+    assert (
+        job_db.get_studio_agent_action_request(request["id"])["result_json"]
+        == marker_before_recovery
+    )
     assert _versions(job_db) == before_recovery
 
 
