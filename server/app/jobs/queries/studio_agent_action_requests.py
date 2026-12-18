@@ -79,7 +79,7 @@ class StudioAgentActionRequestQueriesMixin(
                 "select pg_advisory_xact_lock(hashtext('studio-agent-action-request:' || %s))",
                 (
                     json.dumps(
-                        [requested_by, target_workspace_id, kind, idempotency_key],
+                        [requested_by, target_workspace_id, kind],
                         ensure_ascii=False,
                         separators=(",", ":"),
                     ),
@@ -89,12 +89,22 @@ class StudioAgentActionRequestQueriesMixin(
                 conn.execute(
                     f"select {_COLUMNS} from studio_agent_action_requests"
                     " where requested_by=%s and workspace_id=%s and kind=%s"
-                    " and idempotency_key=%s",
+                    " and idempotency_key=%s for update",
                     (requested_by, target_workspace_id, kind, idempotency_key),
                 ).fetchone()
             )
             if existing is not None:
                 return (_expire_tx(conn, existing) or existing), False
+            candidates = conn.execute(
+                f"{_SELECT} where requested_by=%s and workspace_id=%s and kind=%s"
+                " and payload_hash=%s and status in ('pending', 'confirming')"
+                " order by created_at, id for update",
+                (requested_by, target_workspace_id, kind, payload_hash),
+            ).fetchall()
+            for value in candidates:
+                candidate = _expire_tx(conn, _row(value))
+                if candidate is not None and candidate["status"] in ("pending", "confirming"):
+                    return candidate, False
             row = conn.execute(
                 "insert into studio_agent_action_requests("
                 "id, workspace_id, kind, requested_by, idempotency_key, payload_json,"
