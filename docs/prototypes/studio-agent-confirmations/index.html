@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Studio 原对话操作确认 · #1663</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <svg class="svg-sprite" aria-hidden="true">
+    <symbol id="i-grid" viewBox="0 0 24 24"><path d="M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><path d="M7 10V7a5 5 0 0 1 10 0v3h2v11H5V10zm2 0h6V7a3 3 0 0 0-6 0zm3 4a2 2 0 0 0-1 3.73V19h2v-1.27A2 2 0 0 0 12 14"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 15-5-5 1.4-1.4L10 14.2l7.6-7.6L19 8z"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1 7h2v6h-2zm0-4h2v2h-2z"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 2 1 21h22zm1 14h-2v2h2zm0-7h-2v6h2z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M17.7 6.3A8 8 0 1 0 20 12h-2a6 6 0 1 1-1.8-4.3L13 11h7V4z"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 2h8l5 5v15H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm7 2v4h4zM8 12v2h8v-2zm0 4v2h6v-2z"/></symbol>
+  </svg>
+
+  <main class="prototype-shell">
+    <section id="product" class="product" data-role="owner-editor" data-request-count="1" aria-label="Workspace B 原对话操作确认原型">
+      <header class="studio-header">
+        <div class="studio-brand">
+          <span class="brand-mark"><svg class="icon"><use href="#i-grid"/></svg></span>
+          <div class="brand-copy">
+            <div><strong id="pageWorkspace">Workspace B</strong><span class="brand-divider">/</span><span>Studio</span></div>
+            <span>Agent 对话</span>
+          </div>
+        </div>
+        <span class="conversation-badge">当前对话</span>
+        <span id="agentStatus" class="conversation-badge offline" hidden>Agent 不可用</span>
+      </header>
+
+      <section class="conversation-view" aria-labelledby="conversationTitle">
+        <header class="conversation-header">
+          <p class="eyebrow"><span id="conversationWorkspace">Workspace B</span><span aria-hidden="true">·</span>原对话</p>
+          <h1 id="conversationTitle">本地化发布准备</h1>
+          <p>Agent 在这个对话中准备好操作，你在这里核对并确认。</p>
+        </header>
+
+        <div class="message-scroll">
+          <div class="message-column">
+            <div id="sourceUserMessage" class="message user-message">请更新 Workspace A 的发布清单，加入课程介绍和学习目标。先不要发布。</div>
+            <div id="sourceAgentMessage" class="message agent-message">
+              <strong>已创建一项待确认操作</strong>
+              <p>保存到 <span class="workspace-a">Workspace A</span>。你可以直接在这个对话里核对并确认，不需要打开其他 Workspace。</p>
+            </div>
+
+            <div id="requestStream" class="request-stream"></div>
+
+            <div id="dedupNote" class="reuse-note" role="status">
+              <svg class="icon"><use href="#i-info"/></svg>
+              <span>再次提出相同内容时，会复用这张待确认卡片，不会新增一项。</span>
+            </div>
+          </div>
+        </div>
+      </section>
+      <div id="toast" class="toast" role="status" hidden></div>
+    </section>
+    <p class="prototype-note">离线静态原型 · 通用虚构数据 · 不调用生产 API 或 Agent</p>
+  </main>
+
+  <dialog id="actionDialog" aria-labelledby="dialogTitle" aria-describedby="dialogDescription" tabindex="-1">
+    <div class="dialog-shell">
+      <h2 id="dialogTitle" class="dialog-title"></h2>
+      <div id="dialogDescription" class="dialog-content"></div>
+      <div class="dialog-actions">
+        <button id="dialogCancel" class="button secondary" type="button">取消</button>
+        <button id="dialogConfirm" class="button primary" type="button">保存清单</button>
+      </div>
+    </div>
+  </dialog>
+  <div id="liveRegion" class="sr-only" aria-live="polite"></div>
+</body>
+</html>
