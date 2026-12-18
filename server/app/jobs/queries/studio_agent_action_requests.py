@@ -180,14 +180,16 @@ class StudioAgentActionRequestQueriesMixin(
             return ("claimed", _row(row)) if row is not None else ("conflict", current)
 
     def mark_studio_agent_action_accepting(
-        self, request_id: str, claim_token: str
+        self, request_id: str, claim_token: str, metadata: dict[str, Any] | None = None
     ) -> dict[str, Any] | None:
+        result = dict(metadata or {})
+        result["accepting"] = True
         with self.write() as conn:
             row = conn.execute(
                 "update studio_agent_action_requests set result_json=%s"
                 " where id=%s and status='confirming' and claim_token=%s"
                 f" returning {_COLUMNS}",
-                (json.dumps({"accepting": True}, sort_keys=True), request_id, claim_token),
+                (json.dumps(result, sort_keys=True), request_id, claim_token),
             ).fetchone()
         return _row(row)
 

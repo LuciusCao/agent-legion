@@ -1,7 +1,8 @@
-"""Node-code publish actions with transaction-bound acceptance and exact recovery."""
+"""Node-code publish actions with transaction-bound acceptance and snapshot recovery."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable
 from typing import Any, cast
@@ -17,7 +18,26 @@ def _action_result(node_key: str, row: Any) -> dict[str, Any]:
     return {"node_key": node_key, "node_code_version": version, "node_code_hash": digest}
 
 
+def _snapshot(versions: list[dict[str, Any]]) -> str:
+    rows = [
+        {
+            "id": str(row["id"]),
+            "version": int(row["version"]),
+            "status": str(row["status"]),
+            "code_hash": str(row["code_hash"]),
+        }
+        for row in sorted(versions, key=lambda row: str(row["id"]))
+    ]
+    raw = json.dumps(rows, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 class StudioAgentNodeCodePublishActions(StudioAgentNodeCodeVersions):
+    def accepting_snapshot(self, row: dict[str, Any], action: dict[str, Any]) -> dict[str, str]:
+        target, node_key = str(row["target_workspace_id"]), str(action["node_key"])
+        versions = self.list_versions(target, target, node_key)
+        return {"node_code_snapshot": _snapshot(versions)}
+
     def publish_action(
         self,
         row: dict[str, Any],
@@ -67,15 +87,16 @@ class StudioAgentNodeCodePublishActions(StudioAgentNodeCodeVersions):
                 and receipt == _action_result(node_key, entity)
                 and entity["code_hash"] == expected
                 and entity["created_by"] != "system"
-                and entity["published_at"] >= row["created_at"]
                 and entity["status"] in {"published", "archived"}
             ):
                 return _action_result(node_key, entity), True
             raise ConflictError("Node code acceptance identity check failed")
+        try:
+            snapshot = json.loads(str(row["result_json"] or "{}")).get("node_code_snapshot")
+        except (AttributeError, TypeError, json.JSONDecodeError):
+            raise ConflictError("Node code accepting snapshot integrity check failed") from None
         versions = self.list_versions(target, target, node_key)
         retry = any(c["status"] == "draft" and c["code_hash"] == expected for c in versions)
-        if retry and not any(
-            c["published_at"] and c["published_at"] >= row["created_at"] for c in versions
-        ):
+        if retry and snapshot == _snapshot(versions):
             return None, False
         raise ConflictError("Node code publish outcome is uncertain; recovery is required")

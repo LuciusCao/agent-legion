@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import threading
@@ -14,6 +15,20 @@ from server.app.services.job_artifact_names import is_plausible_job_id
 from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
 
 logger = logging.getLogger(__name__)
+
+
+class NodeCodePublishConflictError(ConflictError):
+    pass
+
+
+def _payload_hash(target_workspace_id: str, action: dict[str, Any]) -> str:
+    raw = json.dumps(
+        {"target_workspace_id": target_workspace_id, "action": action},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
 
 
 def recover_node_code_publish(tools: Any, row: dict, action: dict) -> tuple[dict | None, bool]:

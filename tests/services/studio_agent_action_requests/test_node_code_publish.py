@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import pytest
 
@@ -508,11 +510,12 @@ def test_acceptance_write_failure_rolls_back_publish(client, job_db, monkeypatch
     before = _versions(job_db)
     scoped = _scoped(client, job_db)
     request = _create(scoped, _action(draft), "acceptance-rollback").json()["request"]
+    app_db = client.app.state.job_db
+    original_record = app_db.record_studio_agent_node_code_acceptance_tx
 
     def fail_acceptance(*args, **kwargs):
         raise RuntimeError("acceptance insert failed")
 
-    app_db = client.app.state.job_db
     monkeypatch.setattr(app_db, "record_studio_agent_node_code_acceptance_tx", fail_acceptance)
     with pytest.raises(RuntimeError, match="acceptance insert failed"):
         _confirm(client, request)
@@ -520,6 +523,121 @@ def test_acceptance_write_failure_rolls_back_publish(client, job_db, monkeypatch
     assert _versions(job_db) == before
     assert job_db.get_studio_agent_action_request(request["id"])["status"] == "confirming"
     assert job_db.get_studio_agent_node_code_acceptance(str(request["id"])) is None
+
+    monkeypatch.setattr(app_db, "record_studio_agent_node_code_acceptance_tx", original_record)
+    _expire_lease(job_db, request["id"])
+    retried = _confirm(client, request)
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["request"]["result"]["node_code_version"] == draft["version"]
+
+
+def test_uncommitted_third_party_before_accepting_cannot_retry_after_commit(
+    client, job_db, monkeypatch
+) -> None:
+    _workspace(job_db)
+    draft = _draft(job_db)
+    scoped = _scoped(client, job_db)
+    from server.app.services.studio_agent_node_codes import StudioAgentNodeCodeTools
+
+    started = Event()
+    release = Event()
+
+    def pause_after_publish(conn, entity):
+        started.set()
+        assert release.wait(timeout=10)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        third_party_future = pool.submit(
+            NodeCodeService(job_db).publish,
+            TARGET,
+            TARGET,
+            NODE,
+            draft["code_hash"],
+            after_publish=pause_after_publish,
+        )
+        assert started.wait(timeout=10)
+        request = _create(scoped, _action(draft), "snapshot-transaction-race").json()["request"]
+        original_execute = StudioAgentNodeCodeTools.execute
+
+        def crash_before_execute(*args, **kwargs):
+            raise RuntimeError("before node publish execute")
+
+        monkeypatch.setattr(StudioAgentNodeCodeTools, "execute", crash_before_execute)
+        with pytest.raises(RuntimeError, match="before node publish execute"):
+            _confirm(client, request)
+        monkeypatch.setattr(StudioAgentNodeCodeTools, "execute", original_execute)
+        release.set()
+        third_party = third_party_future.result(timeout=10)
+    assert third_party["published_at"] < request["created_at"]
+    _draft(job_db, DRAFT_CODE)
+    before_recovery = _versions(job_db)
+    assert job_db.get_studio_agent_node_code_acceptance(str(request["id"])) is None
+    _expire_lease(job_db, request["id"])
+
+    recovered = _confirm(client, request)
+
+    assert recovered.status_code == 409, recovered.text
+    assert job_db.get_studio_agent_action_request(request["id"])["status"] == "confirming"
+    assert _versions(job_db) == before_recovery
+
+
+def test_missing_accepting_snapshot_stays_confirming(client, job_db, monkeypatch) -> None:
+    _workspace(job_db)
+    draft = _draft(job_db)
+    scoped = _scoped(client, job_db)
+    request = _create(scoped, _action(draft), "missing-snapshot").json()["request"]
+    from server.app.services.studio_agent_node_codes import StudioAgentNodeCodeTools
+
+    original_execute = StudioAgentNodeCodeTools.execute
+
+    def crash_before_execute(*args, **kwargs):
+        raise RuntimeError("before node publish execute")
+
+    monkeypatch.setattr(StudioAgentNodeCodeTools, "execute", crash_before_execute)
+    with pytest.raises(RuntimeError, match="before node publish execute"):
+        _confirm(client, request)
+    monkeypatch.setattr(StudioAgentNodeCodeTools, "execute", original_execute)
+    before_recovery = _versions(job_db)
+    with job_db.write() as conn:
+        conn.execute(
+            "update studio_agent_action_requests set result_json=%s where id=%s",
+            (json.dumps({"accepting": True}), request["id"]),
+        )
+    _expire_lease(job_db, request["id"])
+
+    recovered = _confirm(client, request)
+
+    assert recovered.status_code == 409, recovered.text
+    assert job_db.get_studio_agent_action_request(request["id"])["status"] == "confirming"
+    assert _versions(job_db) == before_recovery
+
+
+def test_changed_accepting_snapshot_stays_confirming(client, job_db, monkeypatch) -> None:
+    _workspace(job_db)
+    draft = _draft(job_db)
+    scoped = _scoped(client, job_db)
+    request = _create(scoped, _action(draft), "changed-snapshot").json()["request"]
+    from server.app.services.studio_agent_node_codes import StudioAgentNodeCodeTools
+
+    original_execute = StudioAgentNodeCodeTools.execute
+
+    def crash_before_execute(*args, **kwargs):
+        raise RuntimeError("before node publish execute")
+
+    monkeypatch.setattr(StudioAgentNodeCodeTools, "execute", crash_before_execute)
+    with pytest.raises(RuntimeError, match="before node publish execute"):
+        _confirm(client, request)
+    monkeypatch.setattr(StudioAgentNodeCodeTools, "execute", original_execute)
+    NodeCodeService(job_db).archive_all(TARGET, TARGET, NODE)
+    _draft(job_db, DRAFT_CODE)
+    before_recovery = _versions(job_db)
+    _expire_lease(job_db, request["id"])
+
+    recovered = _confirm(client, request)
+
+    assert recovered.status_code == 409, recovered.text
+    assert job_db.get_studio_agent_action_request(request["id"])["status"] == "confirming"
+    assert _versions(job_db) == before_recovery
 
 
 def test_receipt_crash_without_acceptance_record_stays_confirming(

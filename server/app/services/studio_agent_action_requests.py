@@ -7,7 +7,6 @@ with stable request-scoped idempotency identities. No domain write lives here.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import uuid
 from collections.abc import Callable
@@ -22,6 +21,7 @@ from server.app.services import studio_agent_action_support as action_support
 from server.app.services.job_artifact_names import canonical_downloadable_artifact_names
 from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
 from server.app.services.job_selection_resolver import EmptyJobSelectionError
+from server.app.services.studio_agent_action_support import _payload_hash as _payload_hash
 from server.app.services.studio_agent_authoring_requests import (
     AUTHORING_ACTION_KINDS,
     AUTHORING_PRE_EFFECT_ERRORS,
@@ -40,26 +40,13 @@ _ROLE_RANK = {"viewer": 1, "editor": 2, "admin": 3}
 _ACTION_KINDS = AUTHORING_ACTION_KINDS | {"node_code_publish"}
 
 
-class NodeCodePublishConflictError(ConflictError):
-    pass
-
-
-_PRE_EFFECT = AUTHORING_PRE_EFFECT_ERRORS + (EmptyJobSelectionError, NodeCodePublishConflictError)
+_NODE_CODE_CONFLICT = action_support.NodeCodePublishConflictError
+_PRE_EFFECT = AUTHORING_PRE_EFFECT_ERRORS + (EmptyJobSelectionError, _NODE_CODE_CONFLICT)
 _ActionDomain = StudioAgentAuthoringRequests | StudioAgentNodeCodeTools
 
 
 class StudioAgentActionRequestForbiddenError(Exception):
     pass
-
-
-def _payload_hash(target_workspace_id: str, action: dict[str, Any]) -> str:
-    raw = json.dumps(
-        {"target_workspace_id": target_workspace_id, "action": action},
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()
 
 
 class StudioAgentActionRequestsService:
@@ -83,6 +70,11 @@ class StudioAgentActionRequestsService:
 
     def _domain(self, action: dict[str, Any]) -> _ActionDomain:
         return self._node_codes if action["kind"] == "node_code_publish" else self._authoring
+
+    def _accepting_metadata(self, row: dict, action: dict) -> dict | None:
+        if action["kind"] != "node_code_publish":
+            return None
+        return self._node_codes._service().accepting_snapshot(row, action)
 
     def _canonical_action(self, value: Any) -> tuple[dict[str, Any], str]:
         action = self._action_validator(value).model_dump(
@@ -312,7 +304,7 @@ class StudioAgentActionRequestsService:
             try:
                 return self._node_codes.execute(row, action)
             except (ConflictError, NotFoundError) as exc:
-                raise NodeCodePublishConflictError(str(exc)) from exc
+                raise _NODE_CODE_CONFLICT(str(exc)) from exc
         if kind in _ACTION_KINDS:
             return self._domain(action).execute(row, action)
         if kind == "release_manifest_update":
@@ -425,7 +417,9 @@ class StudioAgentActionRequestsService:
                         effect_started = True
                         if action["kind"] in _ACTION_KINDS:
                             marked = self._job_db.mark_studio_agent_action_accepting(
-                                request_id, claim_token
+                                request_id,
+                                claim_token,
+                                metadata=self._accepting_metadata(row, action),
                             )
                             if marked is None:
                                 raise ConflictError("Action request acceptance was superseded")
