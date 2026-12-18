@@ -163,7 +163,13 @@ def run_prompt(acp_session):
     request = json.loads(output)["request"]
     assert request["status"] == "pending" and request["target_workspace_id"] == "dialogue_b"
     sequence.append(("dialogue_b", "request_workflow_draft_save"))
-    notify_tool(acp_session, "draft-b", "request_workflow_draft_save", arguments, output)
+    notify_tool(
+        acp_session,
+        "draft-b",
+        "mcp__agent-legion-studio__request_workflow_draft_save",
+        arguments,
+        output,
+    )
     sink({
         "sequence": sequence,
         **evidence,
@@ -326,7 +332,7 @@ def test_deterministic_acp_dialogue_reads_a_b_a_and_confirms_target_b(
                 "get_target_active_workflow",
                 "get_target_active_workflow",
                 "get_target_active_workflow",
-                "request_workflow_draft_save",
+                "mcp__agent-legion-studio__request_workflow_draft_save",
             ]
             request = _tool_request(cards[-1])
             assert request["status"] == "pending"
