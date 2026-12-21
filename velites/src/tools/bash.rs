@@ -69,6 +69,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::bash_env;
 use super::bash_proc::{self, read_with_first_byte};
+/// Internal process-lifecycle seam for the integration regression tests.
+#[doc(hidden)]
+pub use super::bash_proc::{ChildGuard, ChildState};
 use super::command_guard;
 use super::truncate::{self, TruncatedBy};
 use super::{elapsed_ms, ToolContext, ToolError, ToolOutput};
@@ -378,31 +381,4 @@ fn write_full_output(content: &str) -> Option<std::path::PathBuf> {
     let path =
         std::env::temp_dir().join(format!("velites-bash-{}-{nanos}.log", std::process::id()));
     std::fs::write(&path, content).ok().map(|_| path)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::Mutex;
-
-    struct ChildSpy<'a>(&'a Mutex<Vec<&'static str>>);
-
-    impl Drop for ChildSpy<'_> {
-        fn drop(&mut self) {
-            self.0.lock().unwrap().push("child-drop");
-        }
-    }
-
-    #[test]
-    fn child_guard_signals_before_child_drop() {
-        let events = Mutex::new(Vec::new());
-        let signal = |_, _| {
-            events.lock().unwrap().push("killpg");
-            Ok(())
-        };
-        let mut guard = bash_proc::ChildGuard::new(ChildSpy(&events), Some(42));
-        guard.signal = &signal;
-        drop(guard);
-        assert_eq!(events.lock().unwrap().as_slice(), &["killpg", "child-drop"]);
-    }
 }

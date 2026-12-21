@@ -52,27 +52,29 @@ fn signal_group(pid: Option<u32>, signal: libc::c_int) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Running and ExitedUnreaped both keep the owned Child's pgid reserved;
-/// only a successful ChildGuard::wait may advance the state to Reaped.
+/// Running and ExitedUnreaped keep the owned Child's pgid reserved. Reaped
+/// is our successful wait; IdentityLost (ECHILD) means that proof is gone.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum ChildState {
+pub enum ChildState {
     Running,
     ExitedUnreaped,
     Reaped,
+    IdentityLost,
 }
 
-/// Owns the child until after the final group KILL and successful reap. If
-/// the tool future is dropped early, Drop signals the still-owned group
-/// synchronously; the Child's kill_on_drop remains the direct-child backup.
-pub(super) struct ChildGuard<'a, C = tokio::process::Child> {
+/// Owns the child until after the final group KILL and successful reap, or
+/// until ECHILD proves that its group identity is lost. If the tool future
+/// is dropped early, Drop signals the still-owned group synchronously; the
+/// Child's kill_on_drop remains the direct-child backup.
+pub struct ChildGuard<'a, C = tokio::process::Child> {
     pub(super) child: C,
     pub(super) pid: Option<u32>,
-    pub(super) state: ChildState,
-    pub(super) signal: &'a (dyn Fn(Option<u32>, libc::c_int) -> std::io::Result<()> + Sync),
+    pub state: ChildState,
+    pub signal: &'a (dyn Fn(Option<u32>, libc::c_int) -> std::io::Result<()> + Sync),
 }
 
 impl<'a, C> ChildGuard<'a, C> {
-    pub(super) fn new(child: C, pid: Option<u32>) -> Self {
+    pub fn new(child: C, pid: Option<u32>) -> Self {
         Self {
             child,
             pid,
@@ -80,20 +82,33 @@ impl<'a, C> ChildGuard<'a, C> {
             signal: &signal_group,
         }
     }
+
+    pub fn record_wait_result(
+        &mut self,
+        result: std::io::Result<std::process::ExitStatus>,
+    ) -> std::io::Result<std::process::ExitStatus> {
+        match &result {
+            Ok(_) => self.state = ChildState::Reaped,
+            Err(error) if error.raw_os_error() == Some(libc::ECHILD) => {
+                self.state = ChildState::IdentityLost;
+            }
+            Err(_) => {}
+        }
+        result
+    }
 }
 
 impl ChildGuard<'_, tokio::process::Child> {
-    /// Reap is the only disarm point; callers invoke it after the final KILL.
-    pub(super) async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
-        let status = self.child.wait().await?;
-        self.state = ChildState::Reaped;
-        Ok(status)
+    /// Reap or lost identity disarms; other errors retain group cleanup.
+    pub async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        let result = self.child.wait().await;
+        self.record_wait_result(result)
     }
 }
 
 impl<C> Drop for ChildGuard<'_, C> {
     fn drop(&mut self) {
-        if self.state != ChildState::Reaped {
+        if matches!(self.state, ChildState::Running | ChildState::ExitedUnreaped) {
             let _ = (self.signal)(self.pid, libc::SIGKILL);
         }
     }
@@ -252,24 +267,6 @@ mod tests {
         )
         .await
         .unwrap()
-    }
-
-    #[test]
-    fn child_guard_drop_covers_states_and_esrch() {
-        use ChildState::{ExitedUnreaped, Reaped, Running};
-        let calls = std::sync::Mutex::new(Vec::new());
-        for state in [Running, ExitedUnreaped, Reaped] {
-            let signal = |pid, signal| {
-                calls.lock().unwrap().push((pid, signal));
-                Err(std::io::Error::from_raw_os_error(libc::ESRCH))
-            };
-            let mut guard = ChildGuard::new((), Some(42));
-            guard.state = state;
-            guard.signal = &signal;
-            drop(guard);
-        }
-        let expected = vec![(Some(42), libc::SIGKILL); 2];
-        assert_eq!(calls.into_inner().unwrap(), expected);
     }
 
     #[tokio::test]
