@@ -44,7 +44,7 @@ def _snapshot_matches(row: dict[str, Any], versions: list[dict[str, Any]], expec
 class StudioAgentNodeCodePublishActions(StudioAgentNodeCodeVersions):
     def needs_initialization(self, row: dict[str, Any]) -> bool:
         try:
-            return json.loads(str(row["result_json"] or "{}")).get("accepting") is not True
+            return bool(json.loads(str(row["result_json"] or "{}")) == {})
         except (AttributeError, TypeError, json.JSONDecodeError):
             return False
 
@@ -78,9 +78,7 @@ class StudioAgentNodeCodePublishActions(StudioAgentNodeCodeVersions):
         )
         return _action_result(node_key, published)
 
-    def recover_action(
-        self, row: dict[str, Any], action: dict[str, Any]
-    ) -> tuple[dict | None, bool]:
+    def recover_action(self, row: dict, action: dict) -> tuple[dict | None, bool]:
         target, node_key = str(row["target_workspace_id"]), str(action["node_key"])
         expected = action["expected_draft_hash"]
         queries = cast(Any, self._store.dsn)
@@ -104,6 +102,8 @@ class StudioAgentNodeCodePublishActions(StudioAgentNodeCodeVersions):
             ):
                 return _action_result(node_key, entity), True
             raise ConflictError("Node code acceptance identity check failed")
+        if json.loads(str(row["result_json"] or "{}")) == {}:
+            return None, False
         versions = self.list_versions(target, target, node_key)
         try:
             if _snapshot_matches(row, versions, expected):

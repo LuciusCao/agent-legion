@@ -1,4 +1,4 @@
-"""Linearized original-snapshot checks for first node-code publication."""
+"""Linearized snapshot and marker checks for node-code publication."""
 
 from __future__ import annotations
 
@@ -149,6 +149,14 @@ def _claim_before_first_mark(job_db, request):
     return claimed
 
 
+def _set_marker(job_db, request, marker: str) -> None:
+    with job_db.write() as conn:
+        conn.execute(
+            "update studio_agent_action_requests set result_json=%s where id=%s",
+            (marker, request["id"]),
+        )
+
+
 def test_claim_crash_before_first_mark_initializes_and_publishes_once(
     client, job_db, monkeypatch
 ) -> None:
@@ -177,6 +185,72 @@ def test_claim_crash_before_first_mark_initializes_and_publishes_once(
     assert recovered.json()["request"]["status"] == "confirmed"
     assert calls == [NODE]
     assert recovered.json()["request"]["result"]["node_code_version"] == draft["version"]
+
+
+@pytest.mark.parametrize(
+    "marker",
+    ["{", "[]", '{"accepting":false}', '{"accepting":1}', '{"unexpected":true}'],
+)
+def test_nonempty_or_invalid_marker_stays_confirming_without_publish(
+    client, job_db, settings, marker
+) -> None:
+    from server.app.services.studio_agent_node_codes import StudioAgentNodeCodeTools
+
+    _workspace(job_db)
+    draft = _draft(job_db)
+    scoped = _scoped(client, job_db)
+    request = _create(scoped, _action(draft), f"invalid-marker-{marker}").json()["request"]
+    _claim_before_first_mark(job_db, request)
+    _set_marker(job_db, request, marker)
+    current = job_db.get_studio_agent_action_request(request["id"])
+    assert not StudioAgentNodeCodeTools(job_db, settings)._service().needs_initialization(current)
+    before = _versions(job_db)
+    _expire_lease(job_db, request["id"])
+
+    recovered = _confirm(client, request)
+
+    assert recovered.status_code == 409, recovered.text
+    current = job_db.get_studio_agent_action_request(request["id"])
+    assert current["status"] == "confirming"
+    assert current["result_json"] == marker
+    assert _versions(job_db) == before
+
+
+def test_empty_marker_with_existing_acceptance_recovers_without_second_publish(
+    client, job_db, monkeypatch
+) -> None:
+    _workspace(job_db)
+    draft = _draft(job_db)
+    scoped = _scoped(client, job_db)
+    request = _create(scoped, _action(draft), "empty-marker-with-acceptance").json()["request"]
+    app_db = client.app.state.job_db
+    original_resolve = app_db.resolve_studio_agent_action_request
+
+    def crash_resolve(*args, **kwargs):
+        raise RuntimeError("node publish receipt crashed")
+
+    monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", crash_resolve)
+    with pytest.raises(RuntimeError, match="node publish receipt crashed"):
+        _confirm(client, request)
+    monkeypatch.setattr(app_db, "resolve_studio_agent_action_request", original_resolve)
+    acceptance = job_db.get_studio_agent_node_code_acceptance(str(request["id"]))
+    assert acceptance is not None
+    _draft(job_db, DRAFT_CODE)
+    _set_marker(job_db, request, "{}")
+    before = _versions(job_db)
+
+    def unexpected_publish(*args, **kwargs):
+        pytest.fail("existing acceptance must be recovered before empty-marker initialization")
+
+    monkeypatch.setattr(NodeCodeService, "publish", unexpected_publish)
+    _expire_lease(job_db, request["id"])
+
+    recovered = _confirm(client, request)
+
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["request"]["result"]["node_code_version"] == draft["version"]
+    assert _versions(job_db) == before
+    assert job_db.get_studio_agent_node_code_acceptance(str(request["id"])) == acceptance
 
 
 def test_third_party_before_snapshot_initialization_allows_first_publish(client, job_db) -> None:

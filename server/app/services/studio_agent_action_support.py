@@ -38,11 +38,11 @@ def accepting_metadata(node_codes: Any, row: dict, action: dict) -> dict | None:
 
 def recover_node_code_publish(tools: Any, row: dict, action: dict) -> tuple[dict | None, bool]:
     try:
-        accepting = json.loads(str(row["result_json"] or "{}")).get("accepting") is True
+        marker = json.loads(str(row["result_json"] or "{}"))
     except (AttributeError, TypeError, json.JSONDecodeError):
         raise ConflictError("Node code publish acceptance integrity check failed") from None
-    if not accepting:
-        return None, False
+    if type(marker) is not dict or (marker != {} and marker.get("accepting") is not True):
+        raise ConflictError("Node code publish acceptance integrity check failed")
     return cast(tuple[dict | None, bool], tools._service().recover_action(row, action))
 
 
