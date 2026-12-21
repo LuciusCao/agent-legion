@@ -36,13 +36,14 @@ def accepting_metadata(node_codes: Any, row: dict, action: dict) -> dict | None:
     return cast(dict | None, node_codes._service().accepting_snapshot(row, action))
 
 
-def recover_node_code_publish(tools: Any, row: dict, action: dict) -> tuple[dict | None, bool]:
+def node_code_marker(row: dict) -> Any:
     try:
-        marker = json.loads(str(row["result_json"] or "{}"))
-    except (AttributeError, TypeError, json.JSONDecodeError):
+        return json.loads(row["result_json"])
+    except (TypeError, json.JSONDecodeError):
         raise ConflictError("Node code publish acceptance integrity check failed") from None
-    if type(marker) is not dict or (marker != {} and marker.get("accepting") is not True):
-        raise ConflictError("Node code publish acceptance integrity check failed")
+
+
+def recover_node_code_publish(tools: Any, row: dict, action: dict) -> tuple[dict | None, bool]:
     return cast(tuple[dict | None, bool], tools._service().recover_action(row, action))
 
 

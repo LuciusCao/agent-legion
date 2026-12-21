@@ -19,6 +19,23 @@ CAPABILITY = "transform_capability"
 CODE = "def run(ctx):\n    return {'version': 1}\n"
 DRAFT_CODE = "def run(ctx):\n    return {'version': 2}\n"
 OTHER_CODE = "def run(ctx):\n    return {'version': 3}\n"
+INVALID_MARKERS = [
+    pytest.param("", id="empty-text"),
+    pytest.param(" \t\n", id="whitespace"),
+    pytest.param("{", id="malformed"),
+    pytest.param("null", id="null"),
+    pytest.param("false", id="false"),
+    pytest.param("true", id="true"),
+    pytest.param("0", id="zero"),
+    pytest.param('""', id="json-empty-string"),
+    pytest.param('"text"', id="json-string"),
+    pytest.param("[]", id="array"),
+    pytest.param('{"unexpected":true}', id="unexpected-object"),
+    pytest.param('{"accepting":false}', id="accepting-false"),
+    pytest.param('{"accepting":1}', id="accepting-one"),
+    pytest.param('{"accepting":"true"}', id="accepting-string"),
+    pytest.param('{"accepting":true}', id="missing-snapshot"),
+]
 
 
 def _workspace(job_db) -> None:
@@ -187,24 +204,28 @@ def test_claim_crash_before_first_mark_initializes_and_publishes_once(
     assert recovered.json()["request"]["result"]["node_code_version"] == draft["version"]
 
 
-@pytest.mark.parametrize(
-    "marker",
-    ["{", "[]", '{"accepting":false}', '{"accepting":1}', '{"unexpected":true}'],
-)
+@pytest.mark.parametrize("marker", INVALID_MARKERS)
 def test_nonempty_or_invalid_marker_stays_confirming_without_publish(
-    client, job_db, settings, marker
+    client, job_db, settings, monkeypatch, marker
 ) -> None:
     from server.app.services.studio_agent_node_codes import StudioAgentNodeCodeTools
 
     _workspace(job_db)
     draft = _draft(job_db)
     scoped = _scoped(client, job_db)
-    request = _create(scoped, _action(draft), f"invalid-marker-{marker}").json()["request"]
+    key = f"invalid-marker-{marker.encode().hex()}"
+    request = _create(scoped, _action(draft), key).json()["request"]
     _claim_before_first_mark(job_db, request)
     _set_marker(job_db, request, marker)
-    current = job_db.get_studio_agent_action_request(request["id"])
-    assert not StudioAgentNodeCodeTools(job_db, settings)._service().needs_initialization(current)
     before = _versions(job_db)
+    original_publish = NodeCodeService.publish
+    calls = []
+
+    def count_publish(*args, **kwargs):
+        calls.append(1)
+        return original_publish(*args, **kwargs)
+
+    monkeypatch.setattr(NodeCodeService, "publish", count_publish)
     _expire_lease(job_db, request["id"])
 
     recovered = _confirm(client, request)
@@ -214,10 +235,13 @@ def test_nonempty_or_invalid_marker_stays_confirming_without_publish(
     assert current["status"] == "confirming"
     assert current["result_json"] == marker
     assert _versions(job_db) == before
+    assert calls == []
+    assert not StudioAgentNodeCodeTools(job_db, settings)._service().needs_initialization(current)
 
 
-def test_empty_marker_with_existing_acceptance_recovers_without_second_publish(
-    client, job_db, monkeypatch
+@pytest.mark.parametrize("marker", [pytest.param("{}", id="empty-object"), *INVALID_MARKERS])
+def test_abnormal_marker_with_existing_acceptance_recovers_without_second_publish(
+    client, job_db, monkeypatch, marker
 ) -> None:
     _workspace(job_db)
     draft = _draft(job_db)

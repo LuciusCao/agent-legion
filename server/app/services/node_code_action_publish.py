@@ -9,7 +9,10 @@ from typing import Any, cast
 
 from server.app.services.job_errors import ConflictError
 from server.app.services.node_code_action_save import StudioAgentNodeCodeVersions
+from server.app.services.studio_agent_action_support import node_code_marker
 from server.app.services.versioned_entities import VersionedEntity
+
+PublishGuard = Callable[[Any], None]
 
 
 def _action_result(node_key: str, row: Any) -> dict[str, Any]:
@@ -34,8 +37,8 @@ def _snapshot(versions: list[dict[str, Any]]) -> str:
 
 def _snapshot_matches(row: dict[str, Any], versions: list[dict[str, Any]], expected: str) -> bool:
     try:
-        snapshot = json.loads(str(row["result_json"] or "{}")).get("node_code_snapshot")
-    except (AttributeError, TypeError, json.JSONDecodeError):
+        snapshot = node_code_marker(row).get("node_code_snapshot")
+    except (AttributeError, ConflictError):
         return False
     retry = any(c["status"] == "draft" and c["code_hash"] == expected for c in versions)
     return retry and snapshot == _snapshot(versions)
@@ -44,20 +47,15 @@ def _snapshot_matches(row: dict[str, Any], versions: list[dict[str, Any]], expec
 class StudioAgentNodeCodePublishActions(StudioAgentNodeCodeVersions):
     def needs_initialization(self, row: dict[str, Any]) -> bool:
         try:
-            return bool(json.loads(str(row["result_json"] or "{}")) == {})
-        except (AttributeError, TypeError, json.JSONDecodeError):
+            return bool(node_code_marker(row) == {})
+        except ConflictError:
             return False
 
     def accepting_snapshot(self, row: dict[str, Any], action: dict[str, Any]) -> dict[str, str]:
         target, node_key = str(row["target_workspace_id"]), str(action["node_key"])
         return {"node_code_snapshot": _snapshot(self.list_versions(target, target, node_key))}
 
-    def publish_action(
-        self,
-        row: dict[str, Any],
-        action: dict[str, Any],
-        before_publish: Callable[[Any], None],
-    ) -> dict[str, Any]:
+    def publish_action(self, row: dict, action: dict, before_publish: PublishGuard) -> dict:
         target, node_key = str(row["target_workspace_id"]), str(action["node_key"])
 
         def record_acceptance(conn: Any, entity: VersionedEntity) -> None:
@@ -102,8 +100,11 @@ class StudioAgentNodeCodePublishActions(StudioAgentNodeCodeVersions):
             ):
                 return _action_result(node_key, entity), True
             raise ConflictError("Node code acceptance identity check failed")
-        if json.loads(str(row["result_json"] or "{}")) == {}:
+        marker = node_code_marker(row)
+        if marker == {}:
             return None, False
+        if type(marker) is not dict or marker.get("accepting") is not True:
+            raise ConflictError("Node code publish acceptance integrity check failed")
         versions = self.list_versions(target, target, node_key)
         try:
             if _snapshot_matches(row, versions, expected):
