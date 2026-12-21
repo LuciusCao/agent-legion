@@ -42,6 +42,12 @@ def _snapshot_matches(row: dict[str, Any], versions: list[dict[str, Any]], expec
 
 
 class StudioAgentNodeCodePublishActions(StudioAgentNodeCodeVersions):
+    def needs_initialization(self, row: dict[str, Any]) -> bool:
+        try:
+            return json.loads(str(row["result_json"] or "{}")).get("accepting") is not True
+        except (AttributeError, TypeError, json.JSONDecodeError):
+            return False
+
     def accepting_snapshot(self, row: dict[str, Any], action: dict[str, Any]) -> dict[str, str]:
         target, node_key = str(row["target_workspace_id"]), str(action["node_key"])
         return {"node_code_snapshot": _snapshot(self.list_versions(target, target, node_key))}
@@ -56,10 +62,7 @@ class StudioAgentNodeCodePublishActions(StudioAgentNodeCodeVersions):
 
         def record_acceptance(conn: Any, entity: VersionedEntity) -> None:
             cast(Any, self._store.dsn).record_studio_agent_node_code_acceptance_tx(
-                conn,
-                str(row["id"]),
-                entity.id,
-                _action_result(node_key, entity),
+                conn, str(row["id"]), entity.id, _action_result(node_key, entity)
             )
 
         def guard(conn: Any) -> None:
@@ -77,12 +80,11 @@ class StudioAgentNodeCodePublishActions(StudioAgentNodeCodeVersions):
 
     def recover_action(
         self, row: dict[str, Any], action: dict[str, Any]
-    ) -> tuple[dict[str, Any] | None, bool]:
+    ) -> tuple[dict | None, bool]:
         target, node_key = str(row["target_workspace_id"]), str(action["node_key"])
         expected = action["expected_draft_hash"]
-        acceptance = cast(Any, self._store.dsn).get_studio_agent_node_code_acceptance(
-            str(row["id"])
-        )
+        queries = cast(Any, self._store.dsn)
+        acceptance = queries.get_studio_agent_node_code_acceptance(str(row["id"]))
         if acceptance is not None:
             try:
                 receipt = json.loads(str(acceptance["result_json"]))

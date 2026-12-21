@@ -283,9 +283,7 @@ class StudioAgentActionRequestsService:
         elif kind == "run_expansion_resume":
             self._runs.resume_result(target, action, allow_resumed=False)
 
-    def _execute(
-        self, row: dict[str, Any], action: dict[str, Any], recovery: bool = False
-    ) -> dict[str, Any]:
+    def _execute(self, row: dict[str, Any], action: dict[str, Any], recovery: bool = False) -> dict:
         kind = action["kind"]
         target = str(row["target_workspace_id"])
         created_by = f"user:{row['confirmed_by']}:studio-agent-action:{row['id']}"
@@ -407,7 +405,9 @@ class StudioAgentActionRequestsService:
                         self._preflight(claimed, action)
                         effect_started = True
                         if action["kind"] in _ACTION_KINDS and (
-                            action["kind"] != "node_code_publish" or outcome == "claimed"
+                            action["kind"] != "node_code_publish"
+                            or outcome == "claimed"
+                            or self._node_codes._service().needs_initialization(claimed)
                         ):
                             marked = self._job_db.mark_studio_agent_action_accepting(
                                 request_id,

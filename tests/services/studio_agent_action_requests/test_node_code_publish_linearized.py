@@ -134,6 +134,117 @@ def _restore_execute(monkeypatch, original) -> None:
     monkeypatch.setattr(StudioAgentNodeCodeTools, "execute", original)
 
 
+def _claim_before_first_mark(job_db, request):
+    admin_id = str(job_db.get_user_credentials("admin")["id"])
+    outcome, claimed = job_db.claim_studio_agent_action_request(
+        str(request["id"]),
+        payload_hash=str(request["payload_hash"]),
+        expected_version=1,
+        confirmation_key="service-confirm",
+        confirmer_id=admin_id,
+        claim_token="claim-before-first-mark",
+    )
+    assert outcome == "claimed"
+    assert claimed["result_json"] == "{}"
+    return claimed
+
+
+def test_claim_crash_before_first_mark_initializes_and_publishes_once(
+    client, job_db, monkeypatch
+) -> None:
+    _workspace(job_db)
+    draft = _draft(job_db)
+    scoped = _scoped(client, job_db)
+    request = _create(scoped, _action(draft), "claim-before-first-mark").json()["request"]
+    _claim_before_first_mark(job_db, request)
+    original_publish = NodeCodeService.publish
+    calls = []
+
+    def count_publish(
+        self, workspace_id, workflow_key, node_key, expected_hash=None, *args, **kwargs
+    ):
+        calls.append(node_key)
+        return original_publish(
+            self, workspace_id, workflow_key, node_key, expected_hash, *args, **kwargs
+        )
+
+    monkeypatch.setattr(NodeCodeService, "publish", count_publish)
+    _expire_lease(job_db, request["id"])
+
+    recovered = _confirm(client, request)
+
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["request"]["status"] == "confirmed"
+    assert calls == [NODE]
+    assert recovered.json()["request"]["result"]["node_code_version"] == draft["version"]
+
+
+def test_third_party_before_snapshot_initialization_allows_first_publish(client, job_db) -> None:
+    _workspace(job_db)
+    draft = _draft(job_db)
+    scoped = _scoped(client, job_db)
+    request = _create(scoped, _action(draft), "third-party-before-init").json()["request"]
+    _claim_before_first_mark(job_db, request)
+    NodeCodeService(job_db).publish(TARGET, TARGET, NODE, draft["code_hash"])
+    _draft(job_db, DRAFT_CODE)
+    _expire_lease(job_db, request["id"])
+
+    recovered = _confirm(client, request)
+
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["request"]["result"]["node_code_version"] == 3
+    assert job_db.get_studio_agent_node_code_acceptance(str(request["id"])) is not None
+
+
+def test_third_party_after_snapshot_initialization_conflicts_without_rewriting_marker(
+    client, job_db, monkeypatch
+) -> None:
+    _workspace(job_db)
+    draft = _draft(job_db)
+    scoped = _scoped(client, job_db)
+    with _paused_third_party_publish(job_db, draft) as (started, release, third_party):
+        assert started.wait(timeout=10)
+        request = _create(scoped, _action(draft), "third-party-after-init").json()["request"]
+        _claim_before_first_mark(job_db, request)
+        original_publish = NodeCodeService.publish
+        original_marker = {}
+        after_commit = []
+
+        def release_third_party(
+            self, workspace_id, workflow_key, node_key, expected_hash=None, *args, **kwargs
+        ):
+            original_marker.update(job_db.get_studio_agent_action_request(request["id"]))
+            if not release.is_set():
+                release.set()
+                third_party.result(timeout=10)
+                _draft(job_db, DRAFT_CODE)
+                after_commit.extend(_versions(job_db))
+            return original_publish(
+                self,
+                workspace_id,
+                workflow_key,
+                node_key,
+                expected_hash,
+                *args,
+                **kwargs,
+            )
+
+        monkeypatch.setattr(NodeCodeService, "publish", release_third_party)
+        _expire_lease(job_db, request["id"])
+
+        recovered = _confirm(client, request)
+
+    assert original_marker, recovered.text
+    assert recovered.status_code == 409, recovered.text
+    assert job_db.get_studio_agent_action_request(request["id"])["status"] == "confirming"
+    assert (
+        job_db.get_studio_agent_action_request(request["id"])["result_json"]
+        == original_marker["result_json"]
+    )
+    assert original_marker["result_json"] != "{}"
+    assert _versions(job_db) == after_commit
+
+
 def test_commit_after_recover_check_before_lock_keeps_original_marker(
     client, job_db, monkeypatch
 ) -> None:
