@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from shared.redaction import SecretRedactor
+from worker._atomic import atomic_write
 from worker.upload.result_metadata import MAX_ERROR_MESSAGE_CHARS
 
 logger = logging.getLogger(__name__)
@@ -28,12 +31,14 @@ def _strings(value: Any) -> tuple[str, ...]:
 
 
 class OutputValidationError:
-    """Confirm only a failed validation immediately followed by a normal agent end."""
+    """Confirm a final failed validation and preserve the raw-scan verdict for restore."""
 
-    def __init__(self) -> None:
+    def __init__(self, execution_dir: Path, *, restored: bool) -> None:
         self._pending: _Validation | None = None
         self._confirmed: _Validation | None = None
         self._last_assistant_stop: Any = None
+        self._attestation = execution_dir / ".output-validation-attestation.json"
+        self._restored = restored
 
     def observe(self, event: dict[str, Any]) -> None:
         kind = event.get("type")
@@ -55,27 +60,37 @@ class OutputValidationError:
                 and pending is not None
                 and (pending.missing or pending.violations)
                 and self._last_assistant_stop != "error"
-                and not event.get("error")
-                and not event.get("reason")
+                and not (event.get("error") or event.get("reason"))
             ):
                 confirmed = pending
         self._confirmed = confirmed
 
     def failure(self, exit_code: int, redactor: SecretRedactor) -> str:
-        validation = self._confirmed if exit_code == 1 else None
-        if validation is None:
+        if exit_code != 1:
             return ""
-        sections = []
-        if validation.mode != "contract" or not validation.violations:
-            if validation.missing:
-                sections.append(f"missing outputs: {', '.join(validation.missing)}")
-            if validation.violations:
-                sections.append(f"violations: {'; '.join(validation.violations)}")
+        if self._restored:
+            try:
+                payload = json.loads(self._attestation.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return ""
+            if payload != {"version": 1, "confirmed": True}:
+                return ""
         else:
-            sections.append(f"violations: {'; '.join(validation.violations)}")
-            if validation.missing:
-                sections.append(f"missing outputs: {', '.join(validation.missing)}")
-        raw = f"Agent output validation failed (mode={validation.mode}); " + "; ".join(sections)
+            try:
+                content = json.dumps({"version": 1, "confirmed": self._confirmed is not None})
+                atomic_write(self._attestation, content)
+            except OSError:
+                logger.exception("Failed to persist output-validation attestation; using exit")
+                return ""
+        if (validation := self._confirmed) is None:
+            return ""
+        missing = f"missing outputs: {', '.join(validation.missing)}" if validation.missing else ""
+        violations = (
+            f"violations: {'; '.join(validation.violations)}" if validation.violations else ""
+        )
+        sections = (violations, missing) if validation.mode == "contract" else (missing, violations)
+        details = "; ".join(section for section in sections if section)
+        raw = f"Agent output validation failed (mode={validation.mode}); {details}"
         try:
             return redactor.redact(raw)[:MAX_ERROR_MESSAGE_CHARS]
         except Exception:

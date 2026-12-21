@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 from shared.output_truncation import OutputTruncation
@@ -20,9 +21,9 @@ class TerminalModelError:
     Restored scans cannot re-confirm exit-1 model errors from lossy compressed events.
     """
 
-    def __init__(self, *, restored: bool = False) -> None:
+    def __init__(self, execution_dir: Path, *, restored: bool = False) -> None:
         self.truncation = OutputTruncation()
-        self.output_validation = OutputValidationError()
+        self.output_validation = OutputValidationError(execution_dir, restored=restored)
         self._model_error: str | None = None
         self._assistant_error: str | None = None
         self._restored = restored

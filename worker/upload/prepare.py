@@ -145,7 +145,7 @@ def prepare_result(task: UploadTask) -> tuple[dict[str, Any], Path, list[str]]:
     # 的压缩/脱敏副本是有损证据，不得据此重新确认非鉴权终态模型错误。
     # #952: the same pass counts per-call output truncations (stopReason=length).
     snapshot = secret_snapshot()
-    terminal = TerminalModelError(restored=task.max_archive_bytes_restored)
+    terminal = TerminalModelError(task.execution_dir, restored=task.max_archive_bytes_restored)
     scanned_model_error, scanned_original, scanned_tail, primary_scanned = scan_primary_events(
         events, evidence_dir, snapshot, terminal.observe
     )

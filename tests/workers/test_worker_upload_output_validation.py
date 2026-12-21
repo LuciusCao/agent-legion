@@ -414,10 +414,7 @@ def test_redaction_precedes_the_4000_character_cut(
     assert "***" in message
 
 
-def _prepare_then_restore(work_root: Path, events: list[dict]) -> tuple[dict, dict]:
-    _seed(work_root, events)
-    task = _task(work_root, exit_code=1, command=("velites",))
-    first, _, _ = prepare_or_failed(task)
+def _restore(work_root: Path, task) -> dict:
     (work_root / "exec-1" / PENDING_FILENAME).write_text(
         json.dumps(task.to_json()), encoding="utf-8"
     )
@@ -425,11 +422,20 @@ def _prepare_then_restore(work_root: Path, events: list[dict]) -> tuple[dict, di
     queue = _queue(client)
     assert queue.restore(work_root) == 1
     queue.shutdown()
-    return first, client.reports[0]
+    return client.reports[0]
+
+
+def _prepare_then_restore(work_root: Path, events: list[dict]) -> tuple[dict, str, dict]:
+    _seed(work_root, events)
+    task = _task(work_root, exit_code=1, command=("velites",))
+    first, _, _ = prepare_or_failed(task)
+    events_path = work_root / "exec-1" / "job" / "runs" / "node_a" / "worker" / "events.jsonl"
+    compressed = events_path.read_text(encoding="utf-8")
+    return first, compressed, _restore(work_root, task)
 
 
 def test_restore_keeps_direct_output_validation_attribution(tmp_path: Path) -> None:
-    first, restored = _prepare_then_restore(
+    first, _, restored = _prepare_then_restore(
         tmp_path / "work", [_assistant(), _validation(), _end()]
     )
 
@@ -437,6 +443,69 @@ def test_restore_keeps_direct_output_validation_attribution(tmp_path: Path) -> N
         assert metadata["status"] == "failed"
         assert metadata["error_message"].startswith(_PREFIX)
         assert "missing outputs: output.json" in metadata["error_message"]
+
+
+def test_restore_does_not_reconfirm_after_droppable_trailing_json(tmp_path: Path) -> None:
+    first, compressed, restored = _prepare_then_restore(
+        tmp_path / "work",
+        [
+            _assistant(),
+            _validation(),
+            _end(),
+            {"type": "message_update", "assistantMessageEvent": {"type": "text_delta"}},
+        ],
+    )
+
+    assert first["error_message"] == "Agent process exited 1"
+    assert "message_update" not in compressed
+    assert restored["error_message"] == "Agent process exited 1"
+
+
+def test_restore_does_not_reconfirm_after_redaction_drops_trailing_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first_secret = "restore-collision-secret-a"
+    second_secret = "restore-collision-secret-b"
+    monkeypatch.setenv("OUTPUT_VALIDATION_TOKEN_A", first_secret)
+    monkeypatch.setenv("OUTPUT_VALIDATION_TOKEN_B", second_secret)
+    trailing = {
+        "type": "session",
+        "sessionId": "later",
+        f"left-{first_secret}": "a",
+        f"left-{second_secret}": "b",
+    }
+    first, compressed, restored = _prepare_then_restore(
+        tmp_path / "work", [_assistant(), _validation(), _end(), trailing]
+    )
+
+    assert first["error_message"] == "Agent process exited 1"
+    assert '"type":"session"' not in compressed
+    assert restored["error_message"] == "Agent process exited 1"
+
+
+def test_restore_without_scan_attestation_keeps_generic_exit(tmp_path: Path) -> None:
+    work_root = tmp_path / "work"
+    _seed(work_root, [_assistant(), _validation(), _end()])
+    task = _task(work_root, exit_code=1, command=("velites",))
+
+    restored = _restore(work_root, task)
+
+    assert restored["error_message"] == "Agent process exited 1"
+
+
+def test_attestation_write_failure_keeps_generic_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail_write(_path: Path, _content: str) -> None:
+        raise OSError("read-only execution dir")
+
+    monkeypatch.setattr("worker.upload.output_validation_error.atomic_write", fail_write)
+    first, _, restored = _prepare_then_restore(
+        tmp_path / "work", [_assistant(), _validation(), _end()]
+    )
+
+    assert first["error_message"] == "Agent process exited 1"
+    assert restored["error_message"] == "Agent process exited 1"
 
 
 @pytest.fixture(scope="module")
