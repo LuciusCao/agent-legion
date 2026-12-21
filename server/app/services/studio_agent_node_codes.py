@@ -23,6 +23,8 @@ if TYPE_CHECKING:
     from server.app.jobs import JobQueries
     from server.app.settings import Settings
 
+PublishActions = StudioAgentNodeCodePublishActions
+
 
 class StudioAgentNodeCodeTools:
     """Node-code reads/drafts plus the full-session-confirmed publish domain."""
@@ -31,11 +33,9 @@ class StudioAgentNodeCodeTools:
         self._job_db = job_db
         self._settings = settings
 
-    def _service(self) -> StudioAgentNodeCodePublishActions:
+    def _service(self) -> PublishActions:
         wf = self._settings.executor_runtime.workflows
-        return StudioAgentNodeCodePublishActions(
-            self._job_db, wf.custom_nodes_enabled, wf.node_code_max_bytes
-        )
+        return PublishActions(self._job_db, wf.custom_nodes_enabled, wf.node_code_max_bytes)
 
     def _revision_node_capability(
         self, revision: dict[str, Any] | None, node_key: str, code_only: bool = False
@@ -102,9 +102,10 @@ class StudioAgentNodeCodeTools:
         if capability != action["expected_capability"]:
             raise ConflictError("Node capability changed; reload and retry")
         if draft:
-            draft_hash = self.get_state(target, target, node_key).get("draft_code_hash")
-            if draft_hash != action["expected_draft_hash"]:
+            state = self.get_state(target, target, node_key)
+            if state.get("draft_code_hash") != action["expected_draft_hash"]:
                 raise ConflictError("Node code draft hash changed; reload and retry")
+            self._service()._check_publish_size(str(state["draft_code"]), "publish")
 
     def execute(self, row: dict[str, Any], action: dict[str, Any]) -> dict[str, Any]:
         target = str(row["target_workspace_id"])

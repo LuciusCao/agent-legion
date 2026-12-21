@@ -1,7 +1,8 @@
-"""Linearized snapshot and marker checks for node-code publication."""
+"""Linearized snapshot, marker and size-limit checks for node-code publication."""
 
 from __future__ import annotations
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from threading import Event
@@ -9,6 +10,7 @@ from threading import Event
 import pytest
 
 from server.app.auth import scoped_tokens
+from server.app.services.job_errors import InvalidOperationError
 from server.app.services.node_codes import NodeCodeService
 from server.app.services.workflow_revisions import WorkflowRevisionService
 from server.app.workflows.definition import workflow_definition_from_dict
@@ -96,6 +98,21 @@ def _confirm(client, request: dict):
     )
 
 
+def _cancel(client, request: dict):
+    return client.post(
+        f"/api/studio-agent/action-requests/{request['id']}/cancel",
+        json={
+            "expected_payload_hash": request["payload_hash"],
+            "expected_version": request["version"],
+        },
+    )
+
+
+def _set_code_limit(client, monkeypatch, value: int) -> None:
+    workflows = client.app.state.settings.executor_runtime.workflows
+    monkeypatch.setattr(workflows, "node_code_max_bytes", value)
+
+
 def _versions(job_db) -> list[tuple]:
     return [
         (row["version"], row["status"], row["code_hash"])
@@ -172,6 +189,126 @@ def _set_marker(job_db, request, marker: str) -> None:
             "update studio_agent_action_requests set result_json=%s where id=%s",
             (marker, request["id"]),
         )
+
+
+def test_create_rejects_draft_over_lowered_limit_without_publish(
+    client, job_db, monkeypatch
+) -> None:
+    _workspace(job_db)
+    draft = _draft(job_db, DRAFT_CODE + "#" * 2048)
+    before = _versions(job_db)
+    scoped = _scoped(client, job_db)
+    _set_code_limit(client, monkeypatch, 1024)
+
+    rejected = _create(scoped, _action(draft), "lowered-create")
+
+    assert rejected.status_code == 400, rejected.text
+    admin_id = str(job_db.get_user_credentials("admin")["id"])
+    assert (
+        job_db.get_studio_agent_action_request_by_key(
+            admin_id, TARGET, "node_code_publish", "lowered-create"
+        )
+        is None
+    )
+    assert _versions(job_db) == before
+
+
+@pytest.mark.parametrize("stage", ["pending", "accepting", "publish", "recovery-publish"])
+def test_lowered_limit_returns_pending_and_cancel_then_new_request(
+    client, job_db, monkeypatch, stage
+) -> None:
+    from server.app.services.studio_agent_node_codes import StudioAgentNodeCodeTools
+
+    _workspace(job_db)
+    draft = _draft(job_db, DRAFT_CODE + "#" * 2048)
+    before = _versions(job_db)
+    _set_code_limit(client, monkeypatch, 4096)
+    scoped = _scoped(client, job_db)
+    created = _create(scoped, _action(draft), f"lowered-{stage}")
+    assert created.status_code == 200, created.text
+    request = created.json()["request"]
+    app_db = client.app.state.job_db
+    original_mark = None
+    mark_calls = []
+    if stage in {"accepting", "recovery-publish"}:
+        original_execute = _crash_before_execute(monkeypatch)
+        with pytest.raises(RuntimeError, match="before node publish execute"):
+            _confirm(client, request)
+        _restore_execute(monkeypatch, original_execute)
+        marker = str(job_db.get_studio_agent_action_request(request["id"])["result_json"])
+        assert json.loads(marker)["accepting"] is True
+        original_mark = app_db.mark_studio_agent_action_accepting
+
+        def count_mark(*args, **kwargs):
+            mark_calls.append(1)
+            return original_mark(*args, **kwargs)
+
+        monkeypatch.setattr(app_db, "mark_studio_agent_action_accepting", count_mark)
+    original_validate = None
+    if stage in {"pending", "accepting"}:
+        _set_code_limit(client, monkeypatch, 1024)
+    else:
+        original_validate = StudioAgentNodeCodeTools.validate_request
+
+        def lower_after_preflight(self, target, action, revision=None, draft=True):
+            original_validate(self, target, action, revision, draft)
+            if draft:
+                _set_code_limit(client, monkeypatch, 1024)
+
+        monkeypatch.setattr(StudioAgentNodeCodeTools, "validate_request", lower_after_preflight)
+    if stage in {"accepting", "recovery-publish"}:
+        _expire_lease(job_db, request["id"])
+
+    rejected = _confirm(client, request)
+
+    assert rejected.status_code == 400, rejected.text
+    current = job_db.get_studio_agent_action_request(request["id"])
+    assert current["status"] == "pending"
+    assert current["result_json"] == "{}"
+    assert _versions(job_db) == before
+    assert job_db.get_studio_agent_node_code_acceptance(str(request["id"])) is None
+    if original_mark is not None:
+        assert mark_calls == []
+        monkeypatch.setattr(app_db, "mark_studio_agent_action_accepting", original_mark)
+    if original_validate is not None:
+        monkeypatch.setattr(StudioAgentNodeCodeTools, "validate_request", original_validate)
+    cancelled = _cancel(client, current)
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["request"]["status"] == "cancelled"
+
+    _set_code_limit(client, monkeypatch, 4096)
+    smaller = _draft(job_db)
+    created = _create(scoped, _action(smaller), f"lowered-{stage}-small")
+    assert created.status_code == 200, created.text
+    confirmed = _confirm(client, created.json()["request"])
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["request"]["result"]["node_code_version"] == smaller["version"]
+    new_request = created.json()["request"]
+    assert job_db.get_studio_agent_node_code_acceptance(str(new_request["id"])) is not None
+
+
+def test_generic_invalid_operation_after_accepting_stays_confirming(
+    client, job_db, monkeypatch
+) -> None:
+    _workspace(job_db)
+    draft = _draft(job_db)
+    before = _versions(job_db)
+    scoped = _scoped(client, job_db)
+    request = _create(scoped, _action(draft), "generic-invalid-operation").json()["request"]
+
+    def reject_publish(*args, **kwargs):
+        raise InvalidOperationError("unclassified publish validation")
+
+    monkeypatch.setattr(NodeCodeService, "publish", reject_publish)
+
+    rejected = _confirm(client, request)
+
+    assert rejected.status_code == 400, rejected.text
+    current = job_db.get_studio_agent_action_request(request["id"])
+    assert current["status"] == "confirming"
+    assert json.loads(str(current["result_json"]))["accepting"] is True
+    assert _versions(job_db) == before
+    assert _cancel(client, current).status_code == 409
 
 
 def test_claim_crash_before_first_mark_initializes_and_publishes_once(

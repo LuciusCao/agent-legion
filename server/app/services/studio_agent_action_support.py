@@ -16,6 +16,7 @@ from server.app.services.job_errors import ConflictError, InvalidOperationError,
 from server.app.services.node_codes import (
     NodeCodePublishConflictError as NodeCodePublishConflictError,
 )
+from server.app.services.node_codes import NodeCodePublishSizeError as NodeCodePublishSizeError
 
 logger = logging.getLogger(__name__)
 

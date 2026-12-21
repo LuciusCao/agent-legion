@@ -46,6 +46,10 @@ class NodeCodePublishConflictError(ConflictError):
     pass
 
 
+class NodeCodePublishSizeError(InvalidOperationError):
+    pass
+
+
 # Process-local publish generation (issue #124): the workflow worker's
 # per-pass dispatch memo tags entries with this counter, so an in-process
 # publish/rollback/archive invalidates memoized code on the very next claim
@@ -115,7 +119,7 @@ class NodeCodeService:
         """
         size = len(code.encode("utf-8"))
         if size > self._max_code_bytes:
-            raise InvalidOperationError(
+            raise NodeCodePublishSizeError(
                 f"cannot {action} node code of {size} bytes: it exceeds the current"
                 f" {self._max_code_bytes}-byte node_code_max_bytes (default"
                 f" {DEFAULT_MAX_CODE_BYTES}); the limit was lowered after this version was saved"

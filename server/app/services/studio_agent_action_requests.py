@@ -108,8 +108,7 @@ class StudioAgentActionRequestsService:
 
     def _record(self, row: dict[str, Any], key: str | None = None) -> dict[str, Any]:
         action = self._action(row)
-        raw_result = str(row["result_json"] or "{}")
-        result = json.loads(raw_result) if row["status"] == "confirmed" else None
+        result = json.loads(row["result_json"] or "{}") if row["status"] == "confirmed" else None
         return {
             "id": str(row["id"]),
             "target_workspace_id": str(row["target_workspace_id"]),
@@ -439,11 +438,12 @@ class StudioAgentActionRequestsService:
             # marker recovery, mark_accepting, execution and receipt resolution
             # stay confirming for fail-closed lease recovery. EmptyJobSelectionError,
             # authoring and node-code execute wrappers' proven pre-effect CAS
-            # conflicts or fully rolled-back validation failures reset to pending;
-            # retired workflow payloads likewise have no domain effect.
+            # conflicts, size-before-write failures or fully rolled-back validation
+            # failures reset to pending; retired workflow payloads have no domain effect.
             # The original exception is always re-raised.
             if not isinstance(exc, UnknownRunAcceptanceError) and (
-                not effect_started or isinstance(exc, _PRE_EFFECT)
+                not effect_started
+                or isinstance(exc, _PRE_EFFECT + (action_support.NodeCodePublishSizeError,))
             ):
                 self._job_db.rollback_studio_agent_action_request(
                     request_id, claim_token, type(exc).__name__
