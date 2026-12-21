@@ -299,31 +299,25 @@ async fn bash_timing_reports_the_requested_timeout_ceiling() {
     // failures). Explicit values pass through; the clamp bounds absurd
     // ones at the 1h ceiling.
     let dir = tempfile::tempdir().unwrap();
-    let explicit = ToolKind::Bash
-        .execute(
-            &serde_json::json!({"command": "true", "timeout": 30}),
-            &ctx(dir.path()),
-        )
-        .await;
-    assert!(!explicit.is_error);
-    assert_eq!(
-        explicit.timing.as_ref().unwrap().requested_timeout_ms,
-        Some(30_000),
-        "explicit timeout must be reported as requestedTimeoutMs"
-    );
-
-    let clamped = ToolKind::Bash
-        .execute(
-            &serde_json::json!({"command": "true", "timeout": 1_000_000_000}),
-            &ctx(dir.path()),
-        )
-        .await;
-    assert!(!clamped.is_error);
-    assert_eq!(
-        clamped.timing.as_ref().unwrap().requested_timeout_ms,
-        Some(3_600_000),
-        "absurd timeout must report the enforced 1h clamp, not the raw ask"
-    );
+    for (requested, expected) in [
+        (30, 30_000),
+        (0, 1_000),
+        (1_000_000_000, 3_600_000),
+        (u64::MAX, 3_600_000),
+    ] {
+        let output = ToolKind::Bash
+            .execute(
+                &serde_json::json!({"command": "true", "timeout": requested}),
+                &ctx(dir.path()),
+            )
+            .await;
+        assert!(!output.is_error);
+        assert_eq!(
+            output.timing.as_ref().unwrap().requested_timeout_ms,
+            Some(expected),
+            "requested timeout {requested} must report its enforced ceiling"
+        );
+    }
 }
 
 #[tokio::test]
