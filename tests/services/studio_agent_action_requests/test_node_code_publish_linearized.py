@@ -260,7 +260,7 @@ def test_abnormal_marker_with_existing_acceptance_recovers_without_second_publis
     acceptance = job_db.get_studio_agent_node_code_acceptance(str(request["id"]))
     assert acceptance is not None
     _draft(job_db, DRAFT_CODE)
-    _set_marker(job_db, request, "{}")
+    _set_marker(job_db, request, marker)
     before = _versions(job_db)
 
     def unexpected_publish(*args, **kwargs):
