@@ -122,6 +122,20 @@ def _run_tool(server, name: str, args: dict) -> str:
             },
         ),
         (
+            "request_node_code_publish",
+            {
+                "node_key": "n",
+                "expected_draft_hash": "e" * 64,
+                "expected_capability": "",
+            },
+            {
+                "kind": "node_code_publish",
+                "node_key": "n",
+                "expected_draft_hash": "e" * 64,
+                "expected_capability": "",
+            },
+        ),
+        (
             "request_workflow_draft_save",
             {"definition_yaml": "key: flow", "expected_base_generation": 7},
             {

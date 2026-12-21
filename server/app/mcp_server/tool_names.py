@@ -95,6 +95,7 @@ AGENT_LEGION_MCP_TOOL_NAMES: frozenset[str] = frozenset(
         "request_package_share",
         "request_run_create",
         "request_run_expansion_resume",
+        "request_node_code_publish",
         "get_target_action_request",
     }
 ).union(TARGET_AUTHORING_TOOL_NAMES)

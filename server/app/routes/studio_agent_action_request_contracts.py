@@ -75,6 +75,13 @@ class StudioAgentPackageShareCreateAction(_StrictModel):
     expected_package_manifest_hash: str = Field(pattern=_SHA256)
 
 
+class StudioAgentNodeCodePublishAction(_StrictModel):
+    kind: Literal["node_code_publish"]
+    node_key: str = Field(min_length=1)
+    expected_draft_hash: str = Field(pattern=_SHA256)
+    expected_capability: str
+
+
 class StudioAgentRunCreateAction(RunCreateRequest):
     kind: Literal["run_create"]
 
@@ -90,6 +97,7 @@ StudioAgentAction = Annotated[
     StudioAgentReleaseManifestUpdateAction
     | StudioAgentReleasePackageCreateAction
     | StudioAgentPackageShareCreateAction
+    | StudioAgentNodeCodePublishAction
     | StudioAgentRunCreateAction
     | StudioAgentRunExpansionResumeAction
     | StudioAgentAuthoringAction,

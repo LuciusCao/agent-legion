@@ -68,6 +68,10 @@ def test_registered_tools_match_the_manifest() -> None:
     )
 
 
+def test_node_code_publish_request_is_in_the_manifest() -> None:
+    assert "request_node_code_publish" in AGENT_LEGION_MCP_TOOL_NAMES
+
+
 def test_prompts_side_references_the_same_manifest() -> None:
     # prompts.py 直接 import 权威常量（#678）；本测试防任何人把它换回
     # 手抄清单——import 失败（别名被删）或集合不等都在这里失守。

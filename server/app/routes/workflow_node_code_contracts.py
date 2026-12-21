@@ -8,8 +8,9 @@ class WorkflowNodeCodeResponse(BaseModel):
     # workspace version; none = start from the SDK template.
     origin: Literal["builtin", "custom", "none"]
     code: str
-    # Published user version serving the node (origin=custom only).
+    # Published user version and integrity hash serving the node (custom only).
     version: int | None = None
+    code_hash: str | None = None
     has_draft: bool = False
     # Current draft content, when one exists (drafts are editable user data).
     draft_code: str | None = None

@@ -30,7 +30,7 @@ _TARGET_READ_TOOL_NAMES = _names(
 ).union(TARGET_AUTHORING_READ_TOOL_NAMES)
 _TARGET_REQUEST_TOOL_NAMES = _names(
     """request_release_manifest_update request_release_package_create request_package_share
-    request_run_create request_run_expansion_resume"""
+    request_run_create request_run_expansion_resume request_node_code_publish"""
 ).union(TARGET_AUTHORING_REQUEST_TOOL_NAMES)
 _TARGET_TOOL_NAMES = _TARGET_READ_TOOL_NAMES | _TARGET_REQUEST_TOOL_NAMES
 _HOME_TOOL_NAMES = _names(

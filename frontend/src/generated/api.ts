@@ -8842,6 +8842,7 @@ export interface components {
         | components['schemas']['StudioAgentReleaseManifestUpdateAction']
         | components['schemas']['StudioAgentReleasePackageCreateAction']
         | components['schemas']['StudioAgentPackageShareCreateAction']
+        | components['schemas']['StudioAgentNodeCodePublishAction']
         | components['schemas']['StudioAgentRunCreateAction']
         | components['schemas']['StudioAgentRunExpansionResumeAction']
         | components['schemas']['StudioAgentWorkflowDraftSaveAction']
@@ -8864,6 +8865,7 @@ export interface components {
         | components['schemas']['StudioAgentReleaseManifestUpdateAction']
         | components['schemas']['StudioAgentReleasePackageCreateAction']
         | components['schemas']['StudioAgentPackageShareCreateAction']
+        | components['schemas']['StudioAgentNodeCodePublishAction']
         | components['schemas']['StudioAgentRunCreateAction']
         | components['schemas']['StudioAgentRunExpansionResumeAction']
         | components['schemas']['StudioAgentWorkflowDraftSaveAction']
@@ -9230,6 +9232,20 @@ export interface components {
        * @enum {string}
        */
       kind: 'node_code_draft_save'
+      /** Node Key */
+      node_key: string
+    }
+    /** StudioAgentNodeCodePublishAction */
+    StudioAgentNodeCodePublishAction: {
+      /** Expected Capability */
+      expected_capability: string
+      /** Expected Draft Hash */
+      expected_draft_hash: string
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'node_code_publish'
       /** Node Key */
       node_key: string
     }
@@ -9651,6 +9667,8 @@ export interface components {
     StudioAgentTargetNodeCodeResponse: {
       /** Code */
       code: string
+      /** Code Hash */
+      code_hash?: string | null
       /** Draft Code */
       draft_code?: string | null
       /** Draft Code Hash */
@@ -10766,6 +10784,8 @@ export interface components {
     WorkflowNodeCodeResponse: {
       /** Code */
       code: string
+      /** Code Hash */
+      code_hash?: string | null
       /** Draft Code */
       draft_code?: string | null
       /** Draft Code Hash */

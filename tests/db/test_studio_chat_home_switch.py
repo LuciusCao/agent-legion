@@ -53,6 +53,7 @@ def test_v116_sessions_upgrade_with_home_and_startup_identity(job_db) -> None:
     assert {row["version"]: row["name"] for row in migrations} == {
         117: "studio_chat_home_switch",
         118: "studio_chat_startup_attempts",
+        119: "studio_agent_node_code_publish",
     }
 
 

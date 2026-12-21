@@ -17,6 +17,7 @@ and raises ``CustomNodesDisabledError`` when it is off.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from server.app.db.dialect import ConnectSource
@@ -39,6 +40,14 @@ from server.app.services.versioned_entity_draft_cas import UNSET_DRAFT_HASH
 logger = logging.getLogger(__name__)
 
 _ENTITY_TYPE: EntityType = "node_code"
+
+
+class NodeCodePublishConflictError(ConflictError):
+    pass
+
+
+class NodeCodePublishSizeError(InvalidOperationError):
+    pass
 
 
 # Process-local publish generation (issue #124): the workflow worker's
@@ -110,7 +119,7 @@ class NodeCodeService:
         """
         size = len(code.encode("utf-8"))
         if size > self._max_code_bytes:
-            raise InvalidOperationError(
+            raise NodeCodePublishSizeError(
                 f"cannot {action} node code of {size} bytes: it exceeds the current"
                 f" {self._max_code_bytes}-byte node_code_max_bytes (default"
                 f" {DEFAULT_MAX_CODE_BYTES}); the limit was lowered after this version was saved"
@@ -124,7 +133,7 @@ class NodeCodeService:
         return _to_row(entity)
 
     def get_effective_code(
-        self, workspace_id: str, workflow_key: str, node_key: str
+        self, workspace_id: str | None, workflow_key: str, node_key: str
     ) -> dict[str, Any] | None:
         """Return the workspace's published version row, or None."""
         self._require_enabled()
@@ -133,9 +142,7 @@ class NodeCodeService:
 
     def get_global_published(self, workflow_key: str, node_key: str) -> dict[str, Any] | None:
         """Return a legacy global published row, or None (migration only)."""
-        self._require_enabled()
-        entity = self._store.get_published(_entity_key(workflow_key, node_key), None)
-        return _to_row(entity) if entity else None
+        return self.get_effective_code(None, workflow_key, node_key)
 
     def get_code_by_version(
         self, workspace_id: str | None, workflow_key: str, node_key: str, version: int
@@ -151,16 +158,10 @@ class NodeCodeService:
         """Return the global (workspace-NULL) row at *version*, or None."""
         return self.get_code_by_version(None, workflow_key, node_key, version)
 
-    def list_versions(
-        self, workspace_id: str, workflow_key: str, node_key: str
-    ) -> list[dict[str, Any]]:
+    def list_versions(self, workspace_id: str, workflow_key: str, node_key: str) -> list[dict]:
         self._require_enabled()
-        return [
-            _to_row(entity)
-            for entity in self._store.list_versions(
-                _entity_key(workflow_key, node_key), workspace_id
-            )
-        ]
+        entities = self._store.list_versions(_entity_key(workflow_key, node_key), workspace_id)
+        return [_to_row(entity) for entity in entities]
 
     def save_draft(
         self,
@@ -191,11 +192,15 @@ class NodeCodeService:
         workflow_key: str,
         node_key: str,
         expected_hash: str | None = None,
+        before_publish: Callable[[Any], None] | None = None,
+        after_publish: Callable[[Any, VersionedEntity], None] | None = None,
     ) -> dict[str, Any]:
         """Publish the current draft; the previously published version archives.
         ``expected_hash`` (#692): verified atomically inside the store's
         publish transaction — mismatch raises Conflict with zero side
-        effects.
+        effects. ``before_publish`` optionally adds a read-only guard on the
+        same lock-holding connection before any publication write;
+        ``after_publish`` commits request-scoped acceptance in that transaction.
 
         #628 review P2: the draft's bytes are re-validated against the current
         ``node_code_max_bytes`` BEFORE the publish — an oversized draft (saved
@@ -219,8 +224,9 @@ class NodeCodeService:
                 f"draft hash mismatch for {_ENTITY_TYPE} {_entity_key(workflow_key, node_key)}:"
                 " the draft was overwritten by another session; reload and retry"
             )
+        key = _entity_key(workflow_key, node_key)
         row = _to_row(
-            self._store.publish(_entity_key(workflow_key, node_key), workspace_id, draft_hash)
+            self._store.publish(key, workspace_id, draft_hash, before_publish, after_publish)
         )
         _bump_publish_generation()
         return row

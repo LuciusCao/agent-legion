@@ -72,6 +72,7 @@ _REGISTRATION_ORDER = [
     "request_package_share",
     "request_run_create",
     "request_run_expansion_resume",
+    "request_node_code_publish",
     "get_target_action_request",
     "get_target_workflow_draft",
     "get_target_shared_materials",

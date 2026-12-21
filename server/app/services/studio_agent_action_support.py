@@ -1,18 +1,51 @@
-"""Heartbeat and identifier validation for Studio Agent action requests."""
+"""Heartbeat, identifier validation and publish recovery for action requests."""
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, cast
 
+from server.app.services.input_validation import has_control_characters
 from server.app.services.job_artifact_names import is_plausible_job_id
-from server.app.services.job_errors import InvalidOperationError, NotFoundError
-from server.app.services.studio_agent_cross_workspace_reads import has_control_characters
+from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
+from server.app.services.node_codes import (
+    NodeCodePublishConflictError as NodeCodePublishConflictError,
+)
+from server.app.services.node_codes import NodeCodePublishSizeError as NodeCodePublishSizeError
 
 logger = logging.getLogger(__name__)
+
+
+def _payload_hash(target_workspace_id: str, action: dict[str, Any]) -> str:
+    raw = json.dumps(
+        {"target_workspace_id": target_workspace_id, "action": action},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def accepting_metadata(node_codes: Any, row: dict, action: dict) -> dict | None:
+    if action["kind"] != "node_code_publish":
+        return None
+    return cast(dict | None, node_codes._service().accepting_snapshot(row, action))
+
+
+def node_code_marker(row: dict) -> Any:
+    try:
+        return json.loads(row["result_json"])
+    except (TypeError, json.JSONDecodeError):
+        raise ConflictError("Node code publish acceptance integrity check failed") from None
+
+
+def recover_node_code_publish(tools: Any, row: dict, action: dict) -> tuple[dict | None, bool]:
+    return cast(tuple[dict | None, bool], tools._service().recover_action(row, action))
 
 
 @contextmanager

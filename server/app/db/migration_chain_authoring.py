@@ -4,6 +4,7 @@ from server.app.db.migration_entry import SchemaMigration
 from server.app.db.migrations import studio_agent_authoring_action_kinds as aa
 from server.app.db.migrations import studio_agent_node_code_acceptance_cascade as nc
 from server.app.db.migrations import studio_agent_node_code_acceptances as na
+from server.app.db.migrations import studio_agent_node_code_publish as np
 from server.app.db.migrations import studio_chat_home_switch as hs
 from server.app.db.migrations import studio_chat_startup_attempts as sa
 from server.app.db.migrations import workspace_default_entity_retirement as wde
@@ -29,4 +30,8 @@ AUTHORING_MIGRATIONS: list[SchemaMigration] = [
     SchemaMigration(117, "studio_chat_home_switch", hs.migrate_studio_chat_home_switch),
     # v118 (#1636): internal identity for create/resume/Home startup CAS.
     SchemaMigration(118, "studio_chat_startup_attempts", sa.migrate_studio_chat_startup_attempts),
+    # v119 (#1659): admit immutable node-code publish intents; no rows move.
+    SchemaMigration(
+        119, "studio_agent_node_code_publish", np.migrate_studio_agent_node_code_publish
+    ),
 ]

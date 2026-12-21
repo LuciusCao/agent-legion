@@ -1,4 +1,4 @@
-"""Node-code read/draft composition for the studio-agent tool surface.
+"""Node-code read/draft and confirmed-publish composition for studio-agent tools.
 
 Split from ``studio_agent_tools`` (budget): resolves the node's capability
 label from the active revision, applies the ``expected_capability`` contract
@@ -12,8 +12,10 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
-from server.app.services.job_errors import InvalidOperationError, NotFoundError
-from server.app.services.node_codes import NodeCodeService
+from server.app.services import studio_agent_action_support as action_support
+from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
+from server.app.services.node_code_action_publish import StudioAgentNodeCodePublishActions
+from server.app.services.node_codes import NodeCodeService as NodeCodeService
 from server.app.workflows.definition import workflow_definition_from_dict
 from server.app.workflows.start_node import START_NODE_TYPE
 
@@ -21,23 +23,22 @@ if TYPE_CHECKING:
     from server.app.jobs import JobQueries
     from server.app.settings import Settings
 
+PublishActions = StudioAgentNodeCodePublishActions
+
 
 class StudioAgentNodeCodeTools:
-    """Node-code tools behind the studio-agent surface (drafts/reads only)."""
+    """Node-code reads/drafts plus the full-session-confirmed publish domain."""
 
     def __init__(self, job_db: JobQueries, settings: Settings) -> None:
         self._job_db = job_db
         self._settings = settings
 
-    def _service(self) -> NodeCodeService:
-        return NodeCodeService(
-            self._job_db,
-            self._settings.executor_runtime.workflows.custom_nodes_enabled,
-            self._settings.executor_runtime.workflows.node_code_max_bytes,
-        )
+    def _service(self) -> PublishActions:
+        wf = self._settings.executor_runtime.workflows
+        return PublishActions(self._job_db, wf.custom_nodes_enabled, wf.node_code_max_bytes)
 
     def _revision_node_capability(
-        self, revision: dict[str, Any] | None, node_key: str
+        self, revision: dict[str, Any] | None, node_key: str, code_only: bool = False
     ) -> str | None:
         if revision is None:
             return None
@@ -47,7 +48,7 @@ class StudioAgentNodeCodeTools:
             # Start nodes never execute: treat them as unknown so no orphan
             # node-code draft can be saved for them.
             return None
-        return node.capability
+        return None if code_only and node.node_type != "code" else node.capability
 
     def _reject_start_node(self, workspace_id: str, workflow_key: str, node_key: str) -> None:
         """404 only for start nodes of the active revision (never execute, no
@@ -92,6 +93,31 @@ class StudioAgentNodeCodeTools:
             workspace_id, workflow_key, node_key, code, created_by, change_note
         )
 
+    def validate_request(self, target: str, action: dict, revision=None, draft=True) -> None:
+        node_key = str(action["node_key"])
+        revision = revision or self._job_db.get_active_workflow_revision(target, target)
+        capability = self._revision_node_capability(revision, node_key, code_only=True)
+        if capability is None:
+            raise NotFoundError(f"Unknown workflow code node: {node_key}")
+        if capability != action["expected_capability"]:
+            raise ConflictError("Node capability changed; reload and retry")
+        if draft:
+            state = self.get_state(target, target, node_key)
+            if state.get("draft_code_hash") != action["expected_draft_hash"]:
+                raise ConflictError("Node code draft hash changed; reload and retry")
+            self._service()._check_publish_size(str(state["draft_code"]), "publish")
+
+    def execute(self, row: dict[str, Any], action: dict[str, Any]) -> dict[str, Any]:
+        target = str(row["target_workspace_id"])
+
+        def guard(conn: Any) -> None:
+            revision = self._job_db.read_active_workflow_revision_on(conn, target, target)
+            self.validate_request(target, action, revision, draft=False)
+
+        return self._service().publish_action(row, action, guard)
+
+    recover = action_support.recover_node_code_publish
+
     def get_state(self, workspace_id: str, workflow_key: str, node_key: str) -> dict[str, Any]:
         """Effective code plus any pending draft (mirrors the Studio read)."""
         self._reject_start_node(workspace_id, workflow_key, node_key)
@@ -113,5 +139,6 @@ class StudioAgentNodeCodeTools:
                 "origin": "custom",
                 "code": str(published["code"]),
                 "version": int(published["version"]),
+                "code_hash": str(published["code_hash"]),
             }
         return {**state, "origin": "none", "code": ""}
