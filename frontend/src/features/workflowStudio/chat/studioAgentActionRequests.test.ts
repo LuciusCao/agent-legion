@@ -279,13 +279,22 @@ describe('studio agent action request model', () => {
       node_key: 'review',
       node_code_version: 7,
       node_code_hash: 'e'.repeat(64),
+      operation_id: null,
+      workflow_generation: null,
     }
     const request = makeStudioActionRequest(
       { status: 'confirmed', result },
       action
     )
     expect(actionStatusLabel(request)).toBe('已发布')
-    expect(actionRequestFromToolCall(call({ request }))?.result).toEqual(result)
+    for (const title of [
+      'request_node_code_publish',
+      `${MCP_QUALIFIED_TOOL_PREFIX}request_node_code_publish`,
+    ]) {
+      expect(
+        actionRequestFromToolCall(call({ request }, title, 'completed'))?.result
+      ).toEqual(result)
+    }
 
     for (const invalid of [
       null,
@@ -293,12 +302,22 @@ describe('studio agent action request model', () => {
       { ...result, node_code_version: 0 },
       { ...result, node_code_hash: 'f'.repeat(64) },
       { ...result, run_id: 'forged-effect' },
+      { ...result, unexpected: true },
+      { ...result, unexpected: null },
     ]) {
       const forged = makeStudioActionRequest(
         { status: 'confirmed', result: invalid },
         action
       )
-      expect(actionRequestFromToolCall(call({ request: forged }))).toBeNull()
+      expect(
+        actionRequestFromToolCall(
+          call(
+            { request: forged },
+            `${MCP_QUALIFIED_TOOL_PREFIX}request_node_code_publish`,
+            'completed'
+          )
+        )
+      ).toBeNull()
       expect(actionStatusLabel(forged)).toBe('结果待核对')
     }
   })

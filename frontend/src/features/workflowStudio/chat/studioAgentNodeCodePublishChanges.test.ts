@@ -237,6 +237,18 @@ describe('node code publish change model', () => {
       node_code_hash: EXPECTED_HASH,
       run_id: 'unrelated-effect',
     },
+    {
+      node_key: 'transform',
+      node_code_version: 4,
+      node_code_hash: EXPECTED_HASH,
+      unexpected: true,
+    },
+    {
+      node_key: 'transform',
+      node_code_version: 4,
+      node_code_hash: EXPECTED_HASH,
+      unexpected: null,
+    },
   ])(
     'rejects an acceptance result that is not the original publication',
     (result) => {
@@ -259,6 +271,7 @@ describe('node code publish change model', () => {
         node_code_hash: EXPECTED_HASH,
         operation_id: null,
         run_id: null,
+        workflow_generation: null,
       })
     ).toBe(true)
   })

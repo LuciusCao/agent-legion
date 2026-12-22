@@ -13,11 +13,37 @@ const PUBLISH_ACTION_FIELDS = new Set([
   'expected_draft_hash',
   'expected_capability',
 ])
-const RESULT_FIELDS = new Set([
-  'node_key',
-  'node_code_version',
-  'node_code_hash',
-])
+const RESULT_KEYS = new Set(['node_key', 'node_code_version', 'node_code_hash'])
+const ACTION_RESULT_TRANSPORT_FIELDS = new Set(
+  Object.keys({
+    batch_status: true,
+    items_total: true,
+    manifest_hash: true,
+    manifest_material_id: true,
+    manifest_revision: true,
+    node_code_hash: true,
+    node_code_previous_hash: true,
+    node_code_version: true,
+    node_key: true,
+    operation_id: true,
+    package_id: true,
+    package_manifest_hash: true,
+    package_status: true,
+    run_id: true,
+    run_status: true,
+    share_id: true,
+    share_status: true,
+    shared_previous_snapshot_hash: true,
+    shared_snapshot_generation: true,
+    shared_snapshot_hash: true,
+    skill_commit: true,
+    skill_key: true,
+    skill_previous_head: true,
+    skill_tag: true,
+    workflow_definition_hash: true,
+    workflow_generation: true,
+  } satisfies Record<keyof NonNullable<StudioActionRequest['result']>, true>)
+)
 
 export type StudioNodeCodePublishAction = Extract<
   StudioActionRequest['action'],
@@ -65,7 +91,9 @@ export function validStudioNodeCodePublishResult(
   const record = result as Record<string, unknown>
   return (
     Object.entries(record).every(
-      ([key, value]) => RESULT_FIELDS.has(key) || value === null
+      ([key, value]) =>
+        ACTION_RESULT_TRANSPORT_FIELDS.has(key) &&
+        (RESULT_KEYS.has(key) || value === null)
     ) &&
     record.node_key === action.node_key &&
     typeof record.node_code_version === 'number' &&
@@ -91,10 +119,9 @@ export function validStudioNodeCodePublishReceipt(
     return false
   }
   const publishAction = action as unknown as StudioNodeCodePublishAction
-  if (record.status === 'confirmed') {
-    return validStudioNodeCodePublishResult(publishAction, record.result)
-  }
-  return record.result === undefined || record.result === null
+  return record.status === 'confirmed'
+    ? validStudioNodeCodePublishResult(publishAction, record.result)
+    : record.result === undefined || record.result === null
 }
 
 export function studioNodeCodePublishResult(
@@ -118,9 +145,8 @@ function activeNode(snapshot: StudioNodeCodePublishSnapshot, nodeKey: string) {
   return snapshot.active.workflow?.nodes.find((node) => node.key === nodeKey)
 }
 
-function versionLabel(version: number | null | undefined): string {
-  return typeof version === 'number' ? `v${version}` : '内置或空代码'
-}
+const versionLabel = (version: number | null | undefined): string =>
+  typeof version === 'number' ? `v${version}` : '内置或空代码'
 
 export function buildNodeCodePublishChangeModel(
   request: StudioNodeCodePublishRequest,
@@ -211,11 +237,9 @@ export function buildNodeCodePublishChangeModel(
   }
 }
 
-export function nodeCodePublishStatusLabel(
+export const nodeCodePublishStatusLabel = (
   request: StudioNodeCodePublishRequest
-): string {
-  return studioNodeCodePublishResult(request) ? '已发布' : '结果待核对'
-}
+): string => (studioNodeCodePublishResult(request) ? '已发布' : '结果待核对')
 
 export function nodeCodePublishStatusSubtitle(
   request: StudioNodeCodePublishRequest
