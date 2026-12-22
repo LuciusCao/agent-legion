@@ -401,10 +401,11 @@ velites --mode json \
   两者都未配置时两个字段都不发，Anthropic 则保留既有 8192 兜底。该单次上限与累计预算
   `--max-tokens` 无关；触顶归因与续写见
   [llm-output-budget-design.md](llm-output-budget-design.md)。
-- `--context-compaction-mode off|summary` 默认 off；`summary` 必须同时显式提供正整数
-  `--context-compaction-trigger-tokens N`，off 携带会被忽略的 threshold 也直接报错。
-  `--context-compaction-keep-turns` 默认 3（正整数），`--context-compaction-failure-policy`
-  默认 `continue`，可选 `fail`。ratio/custom prompt 等 P2+ 参数仍是未知 flag，按既有纪律硬失败。
+- `--context-compaction-mode off|summary` 默认 off；`summary` 必须同时显式提供
+  `--context-compaction-trigger-tokens N`（u64，`1..=2**64-1`），off 携带会被忽略的
+  threshold 也直接报错。`--context-compaction-keep-turns` 默认 3（u32，`1..=2**32-1`），
+  `--context-compaction-failure-policy` 默认 `continue`，可选 `fail`。ratio/custom prompt 等
+  P2+ 参数仍是未知 flag，按既有纪律硬失败。
 
 ### `velites sandbox wrap`（EXEC-CODE-003）
 

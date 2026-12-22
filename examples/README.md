@@ -60,6 +60,15 @@ quality replay 也保持默认 off。以下是在既有 agent 节点上新增的
 config_schema:
   properties:
     context_compaction_mode: {type: string, enum: [off, summary], default: off}
+    context_compaction_trigger_tokens:
+      type: integer
+      minimum: 1
+      maximum: 18446744073709551615  # u64
+    context_compaction_keep_turns:
+      type: integer
+      default: 3
+      minimum: 1
+      maximum: 4294967295  # u32
 config:
   context_compaction_mode: off
 ```

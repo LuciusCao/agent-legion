@@ -70,19 +70,19 @@ def build_velites_command(
         if value:
             cmd.extend([flag, value])
     if isinstance(node_config := manifest.get("config"), dict):
-        # Empty choices select positive integers; otherwise only exact CLI enum values pass.
-        for flag, choices in (
-            ("--max-turns", ()),
-            ("--max-tokens", ()),
-            ("--max-output-tokens", ()),
+        # Tuple rules are exact enums; numeric rules are inclusive upper bounds (None = unbounded).
+        for flag, r in (
+            ("--max-turns", None),
+            ("--max-tokens", None),
+            ("--max-output-tokens", None),
             ("--context-compaction-mode", ("off", "summary")),
-            ("--context-compaction-trigger-tokens", ()),
-            ("--context-compaction-keep-turns", ()),
+            ("--context-compaction-trigger-tokens", 2**64 - 1),
+            ("--context-compaction-keep-turns", 2**32 - 1),
             ("--context-compaction-failure-policy", ("continue", "fail")),
         ):
-            raw = node_config.get(flag[2:].replace("-", "_"))
-            if raw in choices if choices else type(raw) is int and raw > 0:
-                cmd.extend([flag, str(raw)])
+            v = node_config.get(flag[2:].replace("-", "_"))
+            if v in r if isinstance(r, tuple) else type(v) is int and 0 < v <= (r or v):
+                cmd.extend([flag, str(v)])
     timeout = execution.get("timeout_seconds")
     if isinstance(timeout, int) and not isinstance(timeout, bool) and timeout > 0:
         cmd.extend(["--timeout-seconds", str(timeout)])

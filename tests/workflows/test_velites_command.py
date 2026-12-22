@@ -215,6 +215,25 @@ def test_velites_command_ignores_unresolved_compaction_values(config: dict) -> N
     assert all(flag not in cmd for flag in COMPACTION_FLAGS)
 
 
+@pytest.mark.parametrize(
+    ("key", "flag", "maximum"),
+    [
+        ("context_compaction_trigger_tokens", "--context-compaction-trigger-tokens", 2**64 - 1),
+        ("context_compaction_keep_turns", "--context-compaction-keep-turns", 2**32 - 1),
+    ],
+)
+def test_velites_command_matches_compaction_cli_integer_domain(
+    key: str, flag: str, maximum: int
+) -> None:
+    for accepted in (maximum - 1, maximum):
+        cmd = _dispatch({**MANIFEST, "config": {key: accepted}})
+        assert cmd[cmd.index(flag) + 1] == str(accepted)
+
+    overflow = _dispatch({**MANIFEST, "config": {key: maximum + 1}})
+    assert flag not in overflow
+    assert all(item not in overflow for item in COMPACTION_FLAGS)
+
+
 @pytest.mark.parametrize("value", [0, -1, True, "32000", 1.5])
 def test_velites_command_ignores_invalid_max_output_tokens(value: object) -> None:
     cmd = _dispatch({**MANIFEST, "config": {"max_output_tokens": value}})

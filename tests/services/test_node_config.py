@@ -181,8 +181,17 @@ CONTEXT_COMPACTION_SCHEMA = {
             "enum": ["off", "summary"],
             "default": "off",
         },
-        "context_compaction_trigger_tokens": {"type": "integer", "minimum": 1},
-        "context_compaction_keep_turns": {"type": "integer", "default": 3, "minimum": 1},
+        "context_compaction_trigger_tokens": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2**64 - 1,
+        },
+        "context_compaction_keep_turns": {
+            "type": "integer",
+            "default": 3,
+            "minimum": 1,
+            "maximum": 2**32 - 1,
+        },
         "context_compaction_failure_policy": {
             "type": "string",
             "enum": ["continue", "fail"],
@@ -218,6 +227,18 @@ def test_context_compaction_config_stays_intake_frozen() -> None:
     effective = dispatch_effective_config(CONTEXT_COMPACTION_SCHEMA, node, "wf", workspace, frozen)
 
     assert effective == frozen_values
+
+
+@pytest.mark.parametrize(
+    ("key", "overflow"),
+    [
+        ("context_compaction_trigger_tokens", 2**64),
+        ("context_compaction_keep_turns", 2**32),
+    ],
+)
+def test_context_compaction_config_rejects_values_beyond_cli_ranges(key, overflow) -> None:
+    with pytest.raises(ConfigSchemaError, match="must be <="):
+        resolve_node_config(CONTEXT_COMPACTION_SCHEMA, {key: overflow}, {})
 
 
 def test_context_compaction_manifest_uses_only_whitelisted_non_secret_keys() -> None:

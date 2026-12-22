@@ -122,6 +122,35 @@ def test_parse_ignores_compaction_without_summary_usage(tmp_path):
     assert summary.message_count == 1
 
 
+@pytest.mark.parametrize("status", ["cancelled", "unknown", None])
+def test_parse_ignores_summary_usage_for_non_billable_compaction_status(tmp_path, status):
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    compaction = {
+        "type": "context_compaction",
+        "summaryUsage": {"input": 700, "output": 300, "cacheRead": 200},
+    }
+    if status is not None:
+        compaction["status"] = status
+    _write_events(
+        run_dir,
+        [
+            {
+                "type": "message_end",
+                "message": {"usage": {"input": 10, "output": 5, "cacheRead": 1}},
+            },
+            compaction,
+        ],
+    )
+
+    summary = parse_run_usage(run_dir, {"id": 1})
+
+    assert summary is not None
+    assert (summary.input_tokens, summary.output_tokens, summary.cache_read_tokens) == (10, 5, 1)
+    assert summary.total_tokens == 16
+    assert summary.message_count == 1
+
+
 def test_parse_returns_none_when_events_missing(tmp_path):
     run_dir = tmp_path / "run"
     run_dir.mkdir()
