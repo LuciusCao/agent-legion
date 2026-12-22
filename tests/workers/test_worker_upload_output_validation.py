@@ -452,7 +452,18 @@ def test_restore_keeps_direct_output_validation_attribution(tmp_path: Path) -> N
         )
 
 
-def test_existence_secret_preserves_mode_structure_and_classification(
+def _assert_redaction_placeholder(
+    metadata: dict, secret: str, fragments: tuple[str, ...] = ("alpha", "beta")
+) -> None:
+    message = metadata["error_message"]
+    assert message == _REDACTION_FAILED
+    assert secret not in json.dumps(metadata)
+    for fragment in fragments:
+        assert fragment not in message
+    assert classify_failure(metadata["exit_code"], message) == ("unknown", "unknown")
+
+
+def test_existence_mode_secret_uses_safe_placeholder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("OUTPUT_VALIDATION_TOKEN", "existence")
@@ -462,16 +473,10 @@ def test_existence_secret_preserves_mode_structure_and_classification(
             [_assistant(), _validation(missing=[filename]), _end()],
         )
         for metadata in (first, restored):
-            message = metadata["error_message"]
-            assert message.startswith("Agent output validation failed (mode=existence);")
-            assert filename in message
-            assert classify_failure(metadata["exit_code"], message) == (
-                "technical",
-                "output_missing",
-            )
+            _assert_redaction_placeholder(metadata, "existence", (filename, "existence"))
 
 
-def test_contract_secret_preserves_mode_structure_and_classification(
+def test_contract_mode_secret_uses_safe_placeholder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("OUTPUT_VALIDATION_TOKEN", "mode=contract")
@@ -490,13 +495,92 @@ def test_contract_secret_preserves_mode_structure_and_classification(
             output_state="present",
         )
         for metadata in (first, restored):
-            message = metadata["error_message"]
-            assert message.startswith("Agent output validation failed (mode=contract);")
-            assert violation in message
-            assert classify_failure(metadata["exit_code"], message) == (
-                "business",
-                "output_invalid",
-            )
+            _assert_redaction_placeholder(metadata, "mode=contract", (violation, "mode=contract"))
+
+
+def _assert_redacted_details(
+    metadata: dict, secret: str, expected: tuple[str, str], fragments: tuple[str, ...]
+) -> None:
+    message = metadata["error_message"]
+    assert secret not in json.dumps(metadata)
+    for fragment in fragments:
+        assert fragment not in message
+    assert "***" in message
+    assert classify_failure(metadata["exit_code"], message) == expected
+
+
+def test_secret_composition_boundaries_are_redacted_on_first_scan_and_restore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cases = [
+        ("existence", ["alpha", "beta"], [], "alpha, beta", "missing"),
+        ("contract", [], ["alpha", "beta"], "alpha; beta", "present"),
+        ("existence", ["alpha"], ["beta"], "alpha; violations: beta", "missing"),
+        ("contract", ["beta"], ["alpha"], "alpha; missing outputs: beta", "present"),
+    ]
+    for index, (mode, missing, violations, secret, output_state) in enumerate(cases):
+        monkeypatch.setenv("OUTPUT_VALIDATION_TOKEN", secret)
+        first, _, restored = _prepare_then_restore(
+            tmp_path / f"work-{index}",
+            [
+                _assistant(),
+                _validation(missing=missing, mode=mode, violations=violations),
+                _end(),
+            ],
+            output_state=output_state,
+        )
+        expected = (
+            ("business", "output_invalid")
+            if mode == "contract"
+            else ("technical", "output_missing")
+        )
+        for metadata in (first, restored):
+            _assert_redacted_details(metadata, secret, expected, ("alpha", "beta"))
+
+
+def test_prefix_detail_secret_uses_placeholder_on_first_scan_and_restore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cases = [
+        ("existence", ["alpha"], [], "mode=existence); missing outputs: alpha", "missing"),
+        ("contract", [], ["alpha"], "mode=contract); violations: alpha", "present"),
+    ]
+    for index, (mode, missing, violations, secret, output_state) in enumerate(cases):
+        monkeypatch.setenv("OUTPUT_VALIDATION_TOKEN", secret)
+        first, _, restored = _prepare_then_restore(
+            tmp_path / f"work-{index}",
+            [
+                _assistant(),
+                _validation(missing=missing, mode=mode, violations=violations),
+                _end(),
+            ],
+            output_state=output_state,
+        )
+        for metadata in (first, restored):
+            _assert_redaction_placeholder(metadata, secret)
+
+
+def test_joined_secret_at_4000_boundary_is_redacted_before_cut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = "Zq9-alpha, beta"
+    monkeypatch.setenv("OUTPUT_VALIDATION_TOKEN", secret)
+    prefix = "Agent output validation failed (mode=existence); missing outputs: "
+    first_item = "x" * (3995 - len(prefix) - len("Zq9-alpha")) + "Zq9-alpha"
+    first, _, restored = _prepare_then_restore(
+        tmp_path / "work",
+        [
+            _assistant(),
+            _validation(missing=[first_item, "beta", "y" * 100]),
+            _end(),
+        ],
+    )
+
+    for metadata in (first, restored):
+        assert len(metadata["error_message"]) == 4000
+        _assert_redacted_details(
+            metadata, secret, ("technical", "output_missing"), ("Zq9-alpha", "beta")
+        )
 
 
 def test_unknown_mode_does_not_emit_details_on_first_scan_or_restore(tmp_path: Path) -> None:
