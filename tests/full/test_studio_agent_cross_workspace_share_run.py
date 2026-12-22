@@ -18,6 +18,7 @@ from tests.helpers.agent_worker_api import authenticate_admin, issue_scoped_toke
 from tests.mcp_server import test_http_app as mcp_http
 from tests.routes.shared_resources.helpers import create_user
 from tests.services.package_shares.helpers import ready_package
+from worker import bundle_fetch, material_fetch
 from worker.claim_budget import pass_budget
 
 pytestmark = pytest.mark.full_gate
@@ -48,6 +49,19 @@ def _target_counts(job_db) -> dict[str, int]:
             )
             for table in ("materials", "material_bundles", "runs", "jobs")
         }
+
+
+def _assert_target_objects(job_db, storage: FakeObjectStorage) -> None:
+    with job_db.read() as conn:
+        keys = [
+            str(row["storage_key"])
+            for row in conn.execute(
+                "select storage_key from materials where workspace_id=%s", (TARGET,)
+            ).fetchall()
+        ]
+    assert keys
+    missing = [key for key in keys if key not in storage.objects]
+    assert not missing, {"missing": missing, "deleted": storage.deleted}
 
 
 def _register_source_worker(client):
@@ -195,6 +209,7 @@ def test_mcp_discovers_shareable_package_and_hands_share_receipt_to_worker_run(
         share_confirmed = _confirm(session, share_pending, "run-handoff-full-share-confirm")
         assert share_confirmed.status_code == 200, share_confirmed.text
         assert share_confirmed.json()["request"]["result"]["share_status"] == "ready"
+        _assert_target_objects(job_db, storage)
 
         agent_receipt = call(
             "get_target_action_request",
@@ -205,6 +220,7 @@ def test_mcp_discovers_shareable_package_and_hands_share_receipt_to_worker_run(
         share_replay = call("request_package_share", share_arguments)["request"]
         assert share_replay["result"]["manifest_material_id"] == material_id
         assert _target_counts(job_db)["material_bundles"] == 1
+        _assert_target_objects(job_db, storage)
 
         run_arguments = {
             "target_workspace_id": TARGET,
@@ -245,9 +261,11 @@ def test_mcp_discovers_shareable_package_and_hands_share_receipt_to_worker_run(
         assert disabled_budget == {"agent": 0, "code": 0}
         assert share_confirmed.json()["request"]["status"] == "confirmed"
         assert first_gate.json()["request"]["status"] == "confirmed"
+        _assert_target_objects(job_db, storage)
 
         worker_e2e._fake_velites(tmp_path, monkeypatch)
         worker_e2e._install_object_channel(monkeypatch, storage)
+        assert bundle_fetch._open_download is material_fetch._open_download
         dispatch = CodeDispatchService(
             settings,
             app.state.agent_broker,
@@ -318,6 +336,7 @@ def test_mcp_discovers_shareable_package_and_hands_share_receipt_to_worker_run(
             rows = conn.execute("select * from jobs where run_id=%s", (run_id,)).fetchall()
         assert len(rows) == 1
         target_job = dict(rows[0])
+        _assert_target_objects(job_db, storage)
         worker_e2e._remote_node(
             app,
             dispatch,
