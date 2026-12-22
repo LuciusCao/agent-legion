@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from server.app.services.failure_classification import classify_failure
 from shared.output_truncation import OUTPUT_TRUNCATED_PREFIX
 from shared.redaction import SecretRedactor
 from tests.helpers.velites_sandbox import velites_binary
@@ -443,6 +444,10 @@ def test_restore_keeps_direct_output_validation_attribution(tmp_path: Path) -> N
         assert metadata["status"] == "failed"
         assert metadata["error_message"].startswith(_PREFIX)
         assert "missing outputs: output.json" in metadata["error_message"]
+        assert classify_failure(metadata["exit_code"], metadata["error_message"]) == (
+            "technical",
+            "output_missing",
+        )
 
 
 def test_restore_does_not_reconfirm_after_droppable_trailing_json(tmp_path: Path) -> None:

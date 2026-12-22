@@ -324,6 +324,60 @@ def test_output_validation_failure_is_business_output_invalid():
     ) == ("business", "output_invalid")
 
 
+def test_agent_output_validation_contract_detail_cannot_fake_timeout():
+    assert classify_failure(
+        1,
+        "Agent output validation failed (mode=contract); "
+        "violations: report.md: required heading `## timed out`",
+    ) == ("business", "output_invalid")
+
+
+def test_agent_output_validation_existence_filename_cannot_fake_database():
+    assert classify_failure(
+        1,
+        "Agent output validation failed (mode=existence); missing outputs: database is locked.json",
+    ) == ("technical", "output_missing")
+
+
+def test_agent_output_validation_mode_matrix():
+    cases = [
+        (
+            "Agent output validation failed (mode=existence); missing outputs: output.json",
+            ("technical", "output_missing"),
+        ),
+        (
+            "Agent output validation failed (mode=contract); violations: "
+            "output.json: too short: 5 characters after trimming; "
+            "output.json: missing required heading `## Summary`",
+            ("business", "output_invalid"),
+        ),
+        (
+            "Agent output validation failed (mode=contract); violations: "
+            "contract parse error: invalid contract structure; missing outputs: output.json",
+            ("business", "output_invalid"),
+        ),
+        (
+            "Agent output validation failed (mode=contract); violations: "
+            "output.json: invalid JSON: expected value at line 1 column 1",
+            ("business", "output_invalid"),
+        ),
+        (
+            "Agent output validation failed (mode=contract); violations: "
+            "output.json: failed to read file: Is a directory",
+            ("business", "output_invalid"),
+        ),
+    ]
+    for message, expected in cases:
+        assert classify_failure(1, message) == expected, message
+
+
+def test_agent_output_validation_redaction_failure_remains_unknown():
+    assert classify_failure(1, "Agent output validation failed (redaction failed)") == (
+        "unknown",
+        "unknown",
+    )
+
+
 def test_validator_environment_failure_is_technical_validator_env():
     """The validator itself failing to run (ro skills mount, missing skill)
     is an environment fault, distinct from the output failing the contract."""
