@@ -21,6 +21,8 @@ import type { ToolCallView } from './studioChatMessages'
 import { actionToolName } from './studioAgentActionReceipt'
 import type { StudioActionRequest } from '../../../api/studioAgentWorkspace'
 
+const MCP_QUALIFIED_TOOL_PREFIX = 'mcp__agent-legion-studio__'
+
 function call(
   output: unknown,
   title?: string,
@@ -129,10 +131,64 @@ describe('studio agent action request model', () => {
   it.each([
     {
       action: {
+        kind: 'release_manifest_update',
+        artifact_names: ['result.json'],
+        expected_revision: 2,
+        expected_manifest_hash: 'a'.repeat(64),
+      },
+      tool: 'request_release_manifest_update',
+      title: '保存发布清单',
+      confirmation: '保存清单',
+    },
+    {
+      action: {
+        kind: 'release_package_create',
+        job_ids: ['job-1'],
+        expected_release_manifest_revision: 2,
+        expected_release_manifest_hash: 'b'.repeat(64),
+      },
+      tool: 'request_release_package_create',
+      title: '创建发布包',
+      confirmation: '创建发布包',
+    },
+    {
+      action: {
+        kind: 'package_share_create',
+        source_workspace_id: 'home',
+        source_package_id: 12,
+        expected_package_manifest_hash: 'c'.repeat(64),
+      },
+      tool: 'request_package_share',
+      title: '分享发布包',
+      confirmation: '分享发布包',
+    },
+    {
+      action: {
+        kind: 'run_create',
+        items: [{ type: 'text', filename: 'one.txt', content: 'one' }],
+      },
+      tool: 'request_run_create',
+      title: '创建运行计划',
+      confirmation: '确认并生成计划',
+    },
+    {
+      action: {
+        kind: 'run_expansion_resume',
+        run_id: 'run-1',
+        planning_content_hash: 'b'.repeat(64),
+        items_total: 6,
+      },
+      tool: 'request_run_expansion_resume',
+      title: '按预览继续运行',
+      confirmation: '确认并继续运行',
+    },
+    {
+      action: {
         kind: 'workflow_draft_save',
         definition_yaml: 'key: flow\nnodes: {}\nedges: []\n',
         expected_base_generation: 0,
       },
+      tool: 'request_workflow_draft_save',
       title: '保存 Workflow 草稿',
       confirmation: '保存草稿',
     },
@@ -143,6 +199,7 @@ describe('studio agent action request model', () => {
         code: 'def run(ctx):\n    return None\n',
         expected_draft_hash: null,
       },
+      tool: 'request_node_code_draft_save',
       title: '保存节点代码草稿',
       confirmation: '保存草稿',
     },
@@ -154,6 +211,7 @@ describe('studio agent action request model', () => {
         prompt_mode: 'overwrite',
         expected_base_generation: 3,
       },
+      tool: 'request_node_prompt_save',
       title: '保存节点 Prompt 草稿',
       confirmation: '保存草稿',
     },
@@ -166,6 +224,7 @@ describe('studio agent action request model', () => {
         message: '完善审核说明',
         expected_head: 'c'.repeat(40),
       },
+      tool: 'request_skill_version_save',
       title: '保存 Skill 本地版本',
       confirmation: '保存本地版本',
     },
@@ -176,23 +235,31 @@ describe('studio agent action request model', () => {
         expected_snapshot_hash: 'd'.repeat(64),
         expected_snapshot_generation: 2,
       },
+      tool: 'request_shared_materials_save',
       title: '保存共享参考文件',
       confirmation: '保存共享文件',
     },
   ] as const)(
     'parses $title MCP receipts',
-    ({ action, title, confirmation }) => {
+    ({ action, tool, title, confirmation }) => {
       const request = makeStudioActionRequest(
         {},
         action as StudioActionRequest['action']
       )
       expect(actionKindLabel(request)).toBe(title)
       expect(actionConfirmationLabel(request)).toBe(confirmation)
-      expect(actionRequestFromToolCall(call({ request }))?.action).toEqual(
-        action
-      )
+      expect(actionToolName(action.kind)).toBe(tool)
+      for (const toolTitle of [tool, `${MCP_QUALIFIED_TOOL_PREFIX}${tool}`]) {
+        expect(
+          actionRequestFromToolCall(call({ request }, toolTitle))?.action
+        ).toEqual(action)
+      }
     }
   )
+
+  it('keeps node_code_publish outside the generic receipt mapping', () => {
+    expect(actionToolName('node_code_publish')).toBeUndefined()
+  })
 
   it('uses Unicode code points for authoring field max lengths', () => {
     const base = {
@@ -281,27 +348,67 @@ describe('studio agent action request model', () => {
     expect(actionRequestFromToolCall(call({ request }))).toBeNull()
   })
 
-  it('rejects a valid receipt from the wrong tool identity', () => {
+  it.each([
+    'request_package_share',
+    'mcp__agent-legion-studio__request_package_share',
+    'mcp__agent-legion-studio__validate_workflow',
+    'mcp__other-server__request_run_create',
+    'agent-legion-studio__request_run_create',
+    'mcp__agent-legion-studio__request_run_create_extra',
+    'prefix-mcp__agent-legion-studio__request_run_create',
+  ])('rejects a valid receipt from the wrong tool identity %s', (title) => {
     const request = makeRunCreateRequest()
-    expect(
-      actionRequestFromToolCall(call({ request }, 'request_package_share'))
-    ).toBeNull()
+    expect(actionRequestFromToolCall(call({ request }, title))).toBeNull()
   })
 
   it.each(['failed', 'pending', 'in_progress'])(
     'rejects a receipt from a %s tool call',
     (status) => {
       const request = makeRunCreateRequest()
-      expect(
-        actionRequestFromToolCall(call({ request }, undefined, status))
-      ).toBeNull()
+      for (const title of [
+        'request_run_create',
+        `${MCP_QUALIFIED_TOOL_PREFIX}request_run_create`,
+      ]) {
+        expect(
+          actionRequestFromToolCall(call({ request }, title, status))
+        ).toBeNull()
+      }
     }
   )
+
+  it.each([
+    ['payload_hash', 'not-a-hash'],
+    ['version', 0],
+    ['expires_at', null],
+  ])('rejects invalid %s with a qualified title', (field, value) => {
+    const request = {
+      ...makeRunCreateRequest(),
+      [field]: value,
+    } as unknown as Record<string, unknown>
+    const title = `${MCP_QUALIFIED_TOOL_PREFIX}request_run_create`
+    expect(actionRequestFromToolCall(call({ request }, title))).toBeNull()
+  })
+
+  it('rejects non-action kinds and malformed JSON with a qualified title', () => {
+    const request = makeRunCreateRequest() as unknown as Record<string, unknown>
+    request.action = {
+      ...(request.action as Record<string, unknown>),
+      kind: 'validate_workflow',
+    }
+    const title = `${MCP_QUALIFIED_TOOL_PREFIX}request_run_create`
+    expect(actionRequestFromToolCall(call({ request }, title))).toBeNull()
+    expect(actionRequestFromToolCall(call('{"request":', title))).toBeNull()
+  })
 
   it('rejects unknown record fields and unknown authoring payload fields', () => {
     const request = makeRunCreateRequest() as unknown as Record<string, unknown>
     request.unexpected = 'not-in-the-contract'
     expect(actionRequestFromToolCall(call({ request }))).toBeNull()
+    expect(
+      actionRequestFromToolCall(
+        call({ request }, `${MCP_QUALIFIED_TOOL_PREFIX}request_run_create`)
+      )
+    ).toBeNull()
 
     const actions: StudioActionRequest['action'][] = [
       {
@@ -338,12 +445,15 @@ describe('studio agent action request model', () => {
     ]
     for (const action of actions) {
       const authoring = makeStudioActionRequest({}, action)
-      const toolCall = call({
-        request: {
-          ...authoring,
-          action: { ...action, unexpected: true },
+      const toolCall = call(
+        {
+          request: {
+            ...authoring,
+            action: { ...action, unexpected: true },
+          },
         },
-      })
+        `${MCP_QUALIFIED_TOOL_PREFIX}${actionToolName(action.kind)}`
+      )
       expect(actionRequestFromToolCall(toolCall)).toBeNull()
     }
   })

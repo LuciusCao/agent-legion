@@ -10,6 +10,8 @@ type ReceiptToolKind = Exclude<
   'node_code_publish'
 >
 
+const MCP_QUALIFIED_TOOL_PREFIX = 'mcp__agent-legion-studio__'
+
 const TOOL_BY_KIND: Record<ReceiptToolKind, string> = {
   release_manifest_update: 'request_release_manifest_update',
   release_package_create: 'request_release_package_create',
@@ -163,10 +165,15 @@ export function validActionReceipt(
   action: Record<string, unknown>
 ): boolean {
   const kind = typeof action.kind === 'string' ? action.kind : ''
+  const toolName = actionToolName(kind)
+  const validToolTitle =
+    toolName !== undefined &&
+    (call.title === toolName ||
+      call.title === `${MCP_QUALIFIED_TOOL_PREFIX}${toolName}`)
   if (
     call.status !== 'completed' ||
     !kind ||
-    call.title !== actionToolName(kind) ||
+    !validToolTitle ||
     !validRecord(record)
   ) {
     return false
