@@ -6,6 +6,13 @@ import json
 import uuid
 from typing import Any
 
+from server.app.jobs.queries.studio_agent_action_request_keys import (
+    _COLUMNS,
+    _SELECT,
+    _bind_key_tx,
+    _request_by_key_tx,
+    _row,
+)
 from server.app.jobs.queries.studio_agent_node_code_acceptances import (
     StudioAgentNodeCodeAcceptanceQueriesMixin,
 )
@@ -15,18 +22,6 @@ from server.app.jobs.queries.studio_agent_run_acceptances import (
 from server.app.jobs.queries.studio_agent_workspace_roles import (
     StudioAgentWorkspaceRoleQueriesMixin,
 )
-
-_COLUMNS = (
-    "id, workspace_id as target_workspace_id, kind, requested_by, idempotency_key, payload_json,"
-    " payload_hash, status, version, created_at, expires_at, confirmed_by,"
-    " confirmation_key, claim_token, claimed_at, claim_expires_at, resolved_at,"
-    " result_json, last_error"
-)
-_SELECT = f"select {_COLUMNS} from studio_agent_action_requests"
-
-
-def _row(value: Any) -> dict[str, Any] | None:
-    return dict(value) if value is not None else None
 
 
 def _expire_tx(conn: Any, row: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -58,10 +53,9 @@ class StudioAgentActionRequestQueriesMixin(
     def get_studio_agent_action_request_by_key(
         self, requested_by: str, target_workspace_id: str, kind: str, idempotency_key: str
     ) -> dict[str, Any] | None:
-        return self._get_with_expiry(
-            "requested_by=%s and workspace_id=%s and kind=%s and idempotency_key=%s",
-            (requested_by, target_workspace_id, kind, idempotency_key),
-        )
+        with self.write() as conn:
+            row = _request_by_key_tx(conn, requested_by, target_workspace_id, kind, idempotency_key)
+            return _expire_tx(conn, row)
 
     def create_studio_agent_action_request(
         self,
@@ -85,13 +79,8 @@ class StudioAgentActionRequestQueriesMixin(
                     ),
                 ),
             )
-            existing = _row(
-                conn.execute(
-                    f"select {_COLUMNS} from studio_agent_action_requests"
-                    " where requested_by=%s and workspace_id=%s and kind=%s"
-                    " and idempotency_key=%s for update",
-                    (requested_by, target_workspace_id, kind, idempotency_key),
-                ).fetchone()
+            existing = _request_by_key_tx(
+                conn, requested_by, target_workspace_id, kind, idempotency_key
             )
             if existing is not None:
                 return (_expire_tx(conn, existing) or existing), False
@@ -104,7 +93,7 @@ class StudioAgentActionRequestQueriesMixin(
             for value in candidates:
                 candidate = _expire_tx(conn, _row(value))
                 if candidate is not None and candidate["status"] in ("pending", "confirming"):
-                    return candidate, False
+                    return _bind_key_tx(conn, candidate, idempotency_key), False
             row = conn.execute(
                 "insert into studio_agent_action_requests("
                 "id, workspace_id, kind, requested_by, idempotency_key, payload_json,"
@@ -123,9 +112,10 @@ class StudioAgentActionRequestQueriesMixin(
                     ttl_seconds,
                 ),
             ).fetchone()
-        if row is None:  # pragma: no cover - INSERT RETURNING is atomic
-            raise RuntimeError("action request insert returned no row")
-        return dict(row), True
+            created = _row(row)
+            if created is None:  # pragma: no cover - INSERT RETURNING is atomic
+                raise RuntimeError("action request insert returned no row")
+            return _bind_key_tx(conn, created, idempotency_key), True
 
     def claim_studio_agent_action_request(
         self,

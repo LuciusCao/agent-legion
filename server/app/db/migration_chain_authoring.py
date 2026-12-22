@@ -1,6 +1,7 @@
 """The post-v112 action-request migrations, split from the full latest chain."""
 
 from server.app.db.migration_entry import SchemaMigration
+from server.app.db.migrations import studio_agent_action_request_keys as ak
 from server.app.db.migrations import studio_agent_authoring_action_kinds as aa
 from server.app.db.migrations import studio_agent_node_code_acceptance_cascade as nc
 from server.app.db.migrations import studio_agent_node_code_acceptances as na
@@ -33,5 +34,9 @@ AUTHORING_MIGRATIONS: list[SchemaMigration] = [
     # v119 (#1659): admit immutable node-code publish intents; no rows move.
     SchemaMigration(
         119, "studio_agent_node_code_publish", np.migrate_studio_agent_node_code_publish
+    ),
+    # v120 (#1663): bind every original and reused key to its canonical request.
+    SchemaMigration(
+        120, "studio_agent_action_request_keys", ak.migrate_studio_agent_action_request_keys
     ),
 ]

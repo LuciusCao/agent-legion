@@ -9,6 +9,8 @@ from threading import Barrier
 
 import pytest
 
+from server.app.services.job_errors import ConflictError
+
 _PAYLOAD_HASH = "a" * 64
 _OTHER_HASH = "b" * 64
 _KIND = "release_manifest_update"
@@ -68,6 +70,13 @@ def _insert_historical(
                 expires_offset,
             ),
         )
+        conn.execute(
+            "insert into studio_agent_action_request_keys("
+            "requested_by, workspace_id, kind, idempotency_key, request_id, created_at)"
+            " values ('user-1', %s, %s, %s, %s,"
+            " current_timestamp + (%s * interval '1 second'))",
+            (workspace_id, _KIND, key, request_id, created_offset),
+        )
     return request_id
 
 
@@ -104,6 +113,16 @@ def test_concurrent_different_keys_same_payload_create_only_one_active_request(j
             ).fetchone()["n"]
             == 1
         )
+        aliases = conn.execute(
+            "select idempotency_key, request_id from studio_agent_action_request_keys"
+            " where requested_by='user-1' and workspace_id=%s and kind=%s"
+            " order by idempotency_key",
+            (workspace_id, _KIND),
+        ).fetchall()
+    assert [(row["idempotency_key"], row["request_id"]) for row in aliases] == [
+        ("concurrent-a", first_row["id"]),
+        ("concurrent-b", first_row["id"]),
+    ]
 
 
 def test_create_advisory_lock_covers_different_idempotency_keys(job_db, monkeypatch) -> None:
@@ -237,3 +256,43 @@ def test_reusing_historical_duplicates_does_not_clean_or_transition_them(job_db)
     assert created is False
     assert reused["id"] in {pending_id, confirming_id}
     assert _statuses(job_db) == before
+
+
+def test_alias_and_original_key_disagreement_fails_closed(job_db) -> None:
+    workspace_id = _workspace(job_db)
+    first, _created = _create(job_db, workspace_id, "canonical-key")
+    reused, reused_created = _create(job_db, workspace_id, "reused-key")
+    assert reused_created is False
+    assert reused["id"] == first["id"]
+    with job_db.write() as conn:
+        conn.execute(
+            "insert into studio_agent_action_requests("
+            "id, workspace_id, kind, requested_by, idempotency_key, payload_json,"
+            " payload_hash, status, version, expires_at) values"
+            " ('conflicting-original', %s, %s, 'user-1', 'reused-key', %s, %s,"
+            " 'pending', 1, current_timestamp + interval '1 hour')",
+            (
+                workspace_id,
+                _KIND,
+                json.dumps({"kind": _KIND}, separators=(",", ":")),
+                _OTHER_HASH,
+            ),
+        )
+
+    with pytest.raises(ConflictError, match="binding"):
+        _create(job_db, workspace_id, "reused-key")
+
+
+def test_original_key_without_its_alias_fails_closed(job_db) -> None:
+    workspace_id = _workspace(job_db)
+    first, _created = _create(job_db, workspace_id, "canonical-key")
+    with job_db.write() as conn:
+        conn.execute(
+            "delete from studio_agent_action_request_keys where request_id=%s",
+            (first["id"],),
+        )
+
+    with pytest.raises(ConflictError, match="binding"):
+        job_db.get_studio_agent_action_request_by_key(
+            "user-1", workspace_id, _KIND, "canonical-key"
+        )

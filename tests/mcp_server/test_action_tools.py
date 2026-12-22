@@ -283,14 +283,14 @@ def test_mcp_manifest_request_reuses_same_payload_for_home_and_cross_target(
     monkeypatch.setattr("server.app.mcp_server.tool_client.httpx.AsyncClient", LoopbackClient)
     server = create_mcp_server(McpServerConfig(api_base=api_base, token=token))
 
-    def call(key: str) -> dict:
+    def call(key: str, names: list[str] | None = None) -> dict:
         return json.loads(
             _run_tool(
                 server,
                 "request_release_manifest_update",
                 {
                     "target_workspace_id": target,
-                    "artifact_names": ["result.json", "report.md"],
+                    "artifact_names": names or ["result.json", "report.md"],
                     "expected_revision": 0,
                     "expected_manifest_hash": release_manifest_hash([]),
                     "idempotency_key": key,
@@ -315,3 +315,25 @@ def test_mcp_manifest_request_reuses_same_payload_for_home_and_cross_target(
             ).fetchone()["n"]
             == 1
         )
+
+    conflict = _run_tool(
+        server,
+        "request_release_manifest_update",
+        {
+            "target_workspace_id": target,
+            "artifact_names": ["different.json"],
+            "expected_revision": 0,
+            "expected_manifest_hash": release_manifest_hash([]),
+            "idempotency_key": "mcp-second",
+        },
+    )
+    assert conflict.startswith("HTTP 409:"), conflict
+    cancelled = job_db.cancel_studio_agent_action_request(
+        first["id"],
+        payload_hash=first["payload_hash"],
+        expected_version=first["version"],
+    )
+    assert cancelled is not None
+    replayed = call("mcp-second")["request"]
+    assert replayed["id"] == first["id"]
+    assert replayed["status"] == "cancelled"

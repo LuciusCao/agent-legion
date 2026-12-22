@@ -43,27 +43,14 @@ from server.app.db.schema import SCHEMA_VERSION, init_db
 from server.app.db.transaction import read_connection, write_transaction
 from tests.postgres_support import BASE_DATABASE_URL, TEST_DATABASE_URL, TEST_SCHEMA
 
-# Effects the newest migration (v119, node-code publish kinds) must leave behind
-# so the undo step rewinds a current-shape database to v118.
-_NEWEST_MIGRATION_TABLES: tuple[str, ...] = ()
+# Effects the newest migration (v120, canonical action-request key aliases) must
+# leave behind so the undo step rewinds a current-shape database to v119.
+_NEWEST_MIGRATION_TABLES: tuple[str, ...] = ("studio_agent_action_request_keys",)
 _NEWEST_MIGRATION_COLUMNS: tuple[tuple[str, str, str], ...] = ()
 _NEWEST_MIGRATION_INDEXES: tuple[str, ...] = ()
-_NEWEST_MIGRATION_NAME = "studio_agent_node_code_publish"
+_NEWEST_MIGRATION_NAME = "studio_agent_action_request_keys"
 _NEWEST_MIGRATION_COLUMNS_RESTORE: tuple[tuple[str, str], ...] = ()
-_NEWEST_MIGRATION_UNDO_DDL: tuple[str, ...] = (
-    """
-    alter table studio_agent_action_requests
-      drop constraint if exists studio_agent_action_requests_kind_check;
-    alter table studio_agent_action_requests
-      add constraint studio_agent_action_requests_kind_check
-      check(kind in (
-        'release_manifest_update', 'release_package_create', 'package_share_create',
-        'run_create', 'run_expansion_resume', 'workflow_draft_save',
-        'node_code_draft_save', 'node_prompt_save', 'skill_version_save',
-        'shared_materials_save'
-      ))
-    """,
-)
+_NEWEST_MIGRATION_UNDO_DDL: tuple[str, ...] = ()
 
 # (table, column, data_type) and (table, index, indexdef) triples.
 _CatalogColumns = set[tuple[str, str, str]]

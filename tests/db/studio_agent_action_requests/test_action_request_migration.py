@@ -220,6 +220,7 @@ def test_pending_ttl_and_cancel_are_terminal(job_db) -> None:
 @pytest.mark.fresh_schema
 def test_action_request_migration_replays_after_later_rewind(job_db) -> None:
     with job_db.write() as conn:
+        conn.execute("drop table studio_agent_action_request_keys")
         conn.execute("drop table studio_agent_action_run_acceptances")
         conn.execute("drop table studio_agent_action_node_code_acceptances")
         conn.execute("drop table studio_agent_action_requests")
@@ -320,3 +321,194 @@ def test_node_code_publish_kind_upgrades_from_v118_and_stays_fail_closed(job_db)
     assert migration["n"] == 1
     with pytest.raises(psycopg.errors.CheckViolation):
         _create(job_db, workspace_id, "unknown-kind", kind="not_registered")
+
+
+@pytest.mark.fresh_schema
+def test_action_request_key_migration_backfills_original_keys_and_is_idempotent(job_db) -> None:
+    workspace_id = _workspace(job_db)
+    first, _created = _create(job_db, workspace_id, "original-a")
+    second, _created = _create(job_db, workspace_id, "original-b", kind="workflow_draft_save")
+    with job_db.write() as conn:
+        conn.execute("drop table if exists studio_agent_action_request_keys")
+        conn.execute("delete from schema_migrations where version>=120")
+
+    init_db(job_db.dsn_identity)
+
+    with job_db.read() as conn:
+        table = conn.execute(
+            "select to_regclass('studio_agent_action_request_keys') as name"
+        ).fetchone()
+        assert table["name"] is not None
+        aliases = conn.execute(
+            "select idempotency_key, request_id from studio_agent_action_request_keys"
+            " where workspace_id=%s order by idempotency_key",
+            (workspace_id,),
+        ).fetchall()
+    assert [(row["idempotency_key"], row["request_id"]) for row in aliases] == [
+        ("original-a", first["id"]),
+        ("original-b", second["id"]),
+    ]
+
+    from server.app.db.migrations.studio_agent_action_request_keys import (
+        migrate_studio_agent_action_request_keys,
+    )
+
+    with job_db.write() as conn:
+        migrate_studio_agent_action_request_keys(conn)
+    init_db(job_db.dsn_identity)
+    with job_db.read() as conn:
+        migration = conn.execute(
+            "select count(*) as n from schema_migrations where version=120"
+        ).fetchone()
+    assert migration["n"] == 1
+
+
+@pytest.mark.fresh_schema
+def test_action_request_key_migration_normalizes_v112_target_workspace_shape(job_db) -> None:
+    workspace_id = _workspace(job_db)
+    first, _created = _create(job_db, workspace_id, "legacy-target-workspace")
+    with job_db.write() as conn:
+        conn.execute("drop table studio_agent_action_request_keys")
+        conn.execute(
+            "alter table studio_agent_action_requests"
+            " rename column workspace_id to target_workspace_id"
+        )
+        conn.execute(
+            "alter table studio_agent_action_requests"
+            " rename constraint studio_agent_action_requests_requested_by_workspace_id_kind_key"
+            " to studio_agent_action_requests_requested_by_target_workspace_id_kind_key"
+        )
+        conn.execute(
+            "alter table studio_agent_action_requests"
+            " rename constraint studio_agent_action_requests_workspace_id_fkey"
+            " to studio_agent_action_requests_target_workspace_id_fkey"
+        )
+        conn.execute(
+            "create or replace function studio_agent_action_request_intent_immutable()"
+            " returns trigger language plpgsql as $$"
+            " begin"
+            " if new.target_workspace_id is distinct from old.target_workspace_id"
+            " or new.kind is distinct from old.kind"
+            " or new.requested_by is distinct from old.requested_by"
+            " or new.idempotency_key is distinct from old.idempotency_key"
+            " or new.payload_json is distinct from old.payload_json"
+            " or new.payload_hash is distinct from old.payload_hash"
+            " or new.created_at is distinct from old.created_at"
+            " or new.expires_at is distinct from old.expires_at then"
+            " raise exception 'studio agent action request intent is immutable';"
+            " end if; return new; end; $$"
+        )
+        conn.execute("delete from schema_migrations where version>=120")
+
+    init_db(job_db.dsn_identity)
+
+    with job_db.read() as conn:
+        columns = conn.execute(
+            "select column_name from information_schema.columns"
+            " where table_schema=current_schema()"
+            " and table_name='studio_agent_action_requests'"
+        ).fetchall()
+        constraints = {
+            row["conname"]: row["definition"]
+            for row in conn.execute(
+                "select conname, pg_get_constraintdef(oid) as definition from pg_constraint"
+                " where conrelid='studio_agent_action_requests'::regclass"
+            ).fetchall()
+        }
+        indexes = {
+            row["indexname"]: row["indexdef"]
+            for row in conn.execute(
+                "select indexname, indexdef from pg_indexes"
+                " where schemaname=current_schema()"
+                " and tablename='studio_agent_action_requests'"
+            ).fetchall()
+        }
+        function = conn.execute(
+            "select prosrc from pg_proc where proname='studio_agent_action_request_intent_immutable'"
+        ).fetchone()
+        trigger = conn.execute(
+            "select tgname from pg_trigger"
+            " where tgname='studio_agent_action_request_intent_immutable'"
+        ).fetchone()
+        aliases = conn.execute(
+            "select idempotency_key, request_id from studio_agent_action_request_keys"
+            " where workspace_id=%s order by idempotency_key",
+            (workspace_id,),
+        ).fetchall()
+    column_names = {row["column_name"] for row in columns}
+    assert "workspace_id" in column_names
+    assert "target_workspace_id" not in column_names
+    unique_name = "studio_agent_action_requests_requested_by_workspace_id_kind_key"
+    assert constraints[unique_name] == "UNIQUE (requested_by, workspace_id, kind, idempotency_key)"
+    assert constraints["studio_agent_action_requests_workspace_id_fkey"] == (
+        "FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE"
+    )
+    assert (
+        "studio_agent_action_requests_requested_by_target_workspace_id_kind_key" not in constraints
+    )
+    assert "studio_agent_action_requests_target_workspace_id_fkey" not in constraints
+    assert unique_name in indexes
+    assert all("target_workspace_id" not in definition for definition in indexes.values())
+    assert "new.workspace_id" in function["prosrc"]
+    assert "new.target_workspace_id" not in function["prosrc"]
+    assert trigger is not None
+    assert [(row["idempotency_key"], row["request_id"]) for row in aliases] == [
+        ("legacy-target-workspace", first["id"])
+    ]
+    assert (
+        job_db.get_studio_agent_action_request_by_key(
+            "user-1", workspace_id, "run_create", "legacy-target-workspace"
+        )["id"]
+        == first["id"]
+    )
+    reused, created = _create(job_db, workspace_id, "legacy-reused")
+    assert created is False
+    assert reused["id"] == first["id"]
+    with pytest.raises(psycopg.Error, match="intent is immutable"), job_db.write() as conn:
+        conn.execute(
+            "update studio_agent_action_requests set payload_json='{}' where id=%s",
+            (first["id"],),
+        )
+
+
+@pytest.mark.fresh_schema
+@pytest.mark.parametrize("shape", ["both", "missing"])
+def test_action_request_key_migration_rejects_ambiguous_workspace_shapes(
+    job_db, shape: str
+) -> None:
+    workspace_id = _workspace(job_db)
+    _create(job_db, workspace_id, "ambiguous-workspace")
+    with job_db.write() as conn:
+        conn.execute("drop table studio_agent_action_request_keys")
+        if shape == "both":
+            conn.execute(
+                "alter table studio_agent_action_requests add column target_workspace_id text"
+            )
+        else:
+            conn.execute("alter table studio_agent_action_requests drop column workspace_id")
+        conn.execute("delete from schema_migrations where version>=120")
+
+    with pytest.raises(RuntimeError, match="workspace identity conflict"):
+        init_db(job_db.dsn_identity)
+
+    with job_db.read() as conn:
+        table = conn.execute(
+            "select to_regclass('studio_agent_action_request_keys') as name"
+        ).fetchone()
+        migration = conn.execute(
+            "select count(*) as n from schema_migrations where version=120"
+        ).fetchone()
+    assert table["name"] is None
+    assert migration["n"] == 0
+
+
+def test_action_request_key_aliases_cascade_with_the_request(job_db) -> None:
+    workspace_id = _workspace(job_db)
+    row, _created = _create(job_db, workspace_id, "cascade-key")
+    with job_db.write() as conn:
+        conn.execute("delete from studio_agent_action_requests where id=%s", (row["id"],))
+        aliases = conn.execute(
+            "select count(*) as n from studio_agent_action_request_keys where request_id=%s",
+            (row["id"],),
+        ).fetchone()
+    assert aliases["n"] == 0
