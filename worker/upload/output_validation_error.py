@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from shared.redaction import SecretRedactor
-from worker._atomic import atomic_write
+from worker.upload.output_validation_attestation import attested_output_validation_mode
 from worker.upload.result_metadata import MAX_ERROR_MESSAGE_CHARS
 
 logger = logging.getLogger(__name__)
@@ -68,33 +67,31 @@ class OutputValidationError:
     def failure(self, exit_code: int, redactor: SecretRedactor) -> str:
         if exit_code != 1:
             return ""
-        if self._restored:
-            try:
-                payload = json.loads(self._attestation.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                return ""
-            if payload != {"version": 1, "confirmed": True}:
-                return ""
-        else:
-            try:
-                content = json.dumps({"version": 1, "confirmed": self._confirmed is not None})
-                atomic_write(self._attestation, content)
-            except OSError:
-                logger.exception("Failed to persist output-validation attestation; using exit")
-                return ""
-        if (validation := self._confirmed) is None:
-            return ""
-        missing = f"missing outputs: {', '.join(validation.missing)}" if validation.missing else ""
-        violations = (
-            f"violations: {'; '.join(validation.violations)}" if validation.violations else ""
+        validation = self._confirmed
+        mode = attested_output_validation_mode(
+            self._attestation,
+            restored=self._restored,
+            confirmed=validation is not None,
+            mode=validation.mode if validation else None,
         )
-        sections = (violations, missing) if validation.mode == "contract" else (missing, violations)
-        details = "; ".join(section for section in sections if section)
-        raw = f"Agent output validation failed (mode={validation.mode}); {details}"
+        if validation is None or mode is None:
+            return ""
         try:
-            return redactor.redact(raw)[:MAX_ERROR_MESSAGE_CHARS]
+            missing = (
+                f"missing outputs: {', '.join(redactor.redact(item) for item in validation.missing)}"
+                if validation.missing
+                else ""
+            )
+            violations = (
+                f"violations: {'; '.join(redactor.redact(item) for item in validation.violations)}"
+                if validation.violations
+                else ""
+            )
         except Exception:
             # #204 broad-except audit: 脱敏失败只降级本归因串为固定占位，绝不外发
             # observer 原文；扫描、归档和 failed 状态保持，异常堆栈由日志保全。
             logger.exception("Output-validation redaction failed; degrading the attribution")
             return OUTPUT_VALIDATION_REDACTION_FAILED
+        sections = (violations, missing) if mode == "contract" else (missing, violations)
+        details = "; ".join(section for section in sections if section)
+        return f"Agent output validation failed (mode={mode}); {details}"[:MAX_ERROR_MESSAGE_CHARS]

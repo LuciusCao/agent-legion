@@ -2779,6 +2779,7 @@
     "worker/upload/embed_precheck.py": 52,
     "worker/upload/handoff.py": 65,
     "worker/upload/heartbeat.py": 45,
+    "worker/upload/output_validation_attestation.py": 56,
     "worker/upload/output_validation_error.py": 77,
     "worker/upload/prepare.py": 68,
     "worker/upload/queue.py": 235,

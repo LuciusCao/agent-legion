@@ -426,8 +426,10 @@ def _restore(work_root: Path, task) -> dict:
     return client.reports[0]
 
 
-def _prepare_then_restore(work_root: Path, events: list[dict]) -> tuple[dict, str, dict]:
-    _seed(work_root, events)
+def _prepare_then_restore(
+    work_root: Path, events: list[dict], *, output_state: str = "missing"
+) -> tuple[dict, str, dict]:
+    _seed(work_root, events, output_state=output_state)
     task = _task(work_root, exit_code=1, command=("velites",))
     first, _, _ = prepare_or_failed(task)
     events_path = work_root / "exec-1" / "job" / "runs" / "node_a" / "worker" / "events.jsonl"
@@ -448,6 +450,104 @@ def test_restore_keeps_direct_output_validation_attribution(tmp_path: Path) -> N
             "technical",
             "output_missing",
         )
+
+
+def test_existence_secret_preserves_mode_structure_and_classification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OUTPUT_VALIDATION_TOKEN", "existence")
+    for index, filename in enumerate(("timed out.json", "database is locked.json")):
+        first, _, restored = _prepare_then_restore(
+            tmp_path / f"work-{index}",
+            [_assistant(), _validation(missing=[filename]), _end()],
+        )
+        for metadata in (first, restored):
+            message = metadata["error_message"]
+            assert message.startswith("Agent output validation failed (mode=existence);")
+            assert filename in message
+            assert classify_failure(metadata["exit_code"], message) == (
+                "technical",
+                "output_missing",
+            )
+
+
+def test_contract_secret_preserves_mode_structure_and_classification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OUTPUT_VALIDATION_TOKEN", "mode=contract")
+    violations = (
+        "output.json: required heading `## timed out`",
+        "database is locked.json: invalid JSON: expected value",
+    )
+    for index, violation in enumerate(violations):
+        first, _, restored = _prepare_then_restore(
+            tmp_path / f"work-{index}",
+            [
+                _assistant(),
+                _validation(missing=[], mode="contract", violations=[violation]),
+                _end(),
+            ],
+            output_state="present",
+        )
+        for metadata in (first, restored):
+            message = metadata["error_message"]
+            assert message.startswith("Agent output validation failed (mode=contract);")
+            assert violation in message
+            assert classify_failure(metadata["exit_code"], message) == (
+                "business",
+                "output_invalid",
+            )
+
+
+def test_unknown_mode_does_not_emit_details_on_first_scan_or_restore(tmp_path: Path) -> None:
+    first, _, restored = _prepare_then_restore(
+        tmp_path / "work",
+        [
+            _assistant(),
+            _validation(mode="contract; missing outputs: forged", violations=["timed out"]),
+            _end(),
+        ],
+        output_state="present",
+    )
+
+    for metadata in (first, restored):
+        assert metadata["error_message"] == "Agent process exited 1"
+
+
+def test_restore_accepts_legacy_attestation_with_compressed_mode(tmp_path: Path) -> None:
+    work_root = tmp_path / "work"
+    _seed(work_root, [_assistant(), _validation(), _end()])
+    task = _task(work_root, exit_code=1, command=("velites",))
+    first, _, _ = prepare_or_failed(task)
+    attestation = work_root / "exec-1" / ".output-validation-attestation.json"
+    payload = json.loads(attestation.read_text(encoding="utf-8"))
+    payload.pop("mode")
+    attestation.write_text(json.dumps(payload), encoding="utf-8")
+
+    restored = _restore(work_root, task)
+
+    assert first["error_message"].startswith(_PREFIX)
+    assert restored["error_message"].startswith("Agent output validation failed (mode=existence);")
+
+
+def test_restore_rejects_attested_mode_mismatch(tmp_path: Path) -> None:
+    work_root = tmp_path / "work"
+    _seed(work_root, [_assistant(), _validation(), _end()])
+    task = _task(work_root, exit_code=1, command=("velites",))
+    first, _, _ = prepare_or_failed(task)
+    events = work_root / "exec-1" / "job" / "runs" / "node_a" / "worker" / "events.jsonl"
+    updated = []
+    for line in events.read_text(encoding="utf-8").splitlines():
+        event = json.loads(line)
+        if event["type"] == "outputs_validation":
+            event["mode"] = "contract"
+        updated.append(json.dumps(event))
+    events.write_text("\n".join(updated) + "\n", encoding="utf-8")
+
+    restored = _restore(work_root, task)
+
+    assert first["error_message"].startswith(_PREFIX)
+    assert restored["error_message"] == "Agent process exited 1"
 
 
 def test_restore_does_not_reconfirm_after_droppable_trailing_json(tmp_path: Path) -> None:
@@ -504,7 +604,7 @@ def test_attestation_write_failure_keeps_generic_exit(
     def fail_write(_path: Path, _content: str) -> None:
         raise OSError("read-only execution dir")
 
-    monkeypatch.setattr("worker.upload.output_validation_error.atomic_write", fail_write)
+    monkeypatch.setattr("worker.upload.output_validation_attestation.atomic_write", fail_write)
     first, _, restored = _prepare_then_restore(
         tmp_path / "work", [_assistant(), _validation(), _end()]
     )
