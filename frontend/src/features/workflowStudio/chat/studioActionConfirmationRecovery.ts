@@ -13,6 +13,7 @@ import {
   studioAuthoringChangesQueryKey,
 } from './studioAgentAuthoringChanges'
 import type { StudioWorkspaceAccess } from './studioWorkspaceAccess'
+import { isStudioNodeCodePublishRequest } from './studioAgentNodeCodePublishChanges'
 import { invalidateStudioAuthoringActionQueries } from './studioActionInvalidation'
 import type { LeaseRecoveryAssessment } from './studioActionLeaseRecovery'
 import { revalidateStudioActionLease } from './studioActionLeaseRevalidation'
@@ -23,7 +24,12 @@ export function studioActionConflictIdentity(
   request: StudioActionRequest
 ): string | null {
   const status = (cause as { status?: unknown })?.status
-  if (status !== 409 || !isStudioAuthoringRequest(request)) return null
+  if (
+    status !== 409 ||
+    (!isStudioAuthoringRequest(request) &&
+      !isStudioNodeCodePublishRequest(request))
+  )
+    return null
   return `${sessionId}:${request.id}:${request.payload_hash}`
 }
 

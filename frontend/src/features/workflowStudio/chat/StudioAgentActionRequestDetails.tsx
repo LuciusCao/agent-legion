@@ -72,7 +72,9 @@ export function StudioAgentActionRequestDetails({
               ? '分享到'
               : action.kind.startsWith('run_')
                 ? '运行于'
-                : '保存到'}
+                : action.kind === 'node_code_publish'
+                  ? '发布到'
+                  : '保存到'}
           </span>
           <strong>
             {actionWorkspaceName(access, request.target_workspace_id)}

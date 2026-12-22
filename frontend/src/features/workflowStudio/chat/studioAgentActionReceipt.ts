@@ -4,11 +4,9 @@ import {
   STUDIO_AUTHORING_KINDS,
   validStudioAuthoringAction,
 } from './studioAgentAuthoringChanges'
+import { validStudioNodeCodePublishReceipt } from './studioAgentNodeCodePublishChanges'
 
-type ReceiptToolKind = Exclude<
-  StudioActionRequest['action']['kind'],
-  'node_code_publish'
->
+type ReceiptToolKind = StudioActionRequest['action']['kind']
 
 const MCP_QUALIFIED_TOOL_PREFIX = 'mcp__agent-legion-studio__'
 
@@ -20,6 +18,7 @@ const TOOL_BY_KIND: Record<ReceiptToolKind, string> = {
   run_expansion_resume: 'request_run_expansion_resume',
   workflow_draft_save: 'request_workflow_draft_save',
   node_code_draft_save: 'request_node_code_draft_save',
+  node_code_publish: 'request_node_code_publish',
   node_prompt_save: 'request_node_prompt_save',
   skill_version_save: 'request_skill_version_save',
   shared_materials_save: 'request_shared_materials_save',
@@ -178,5 +177,7 @@ export function validActionReceipt(
   ) {
     return false
   }
+  if (kind === 'node_code_publish')
+    return validStudioNodeCodePublishReceipt(record, action)
   return !STUDIO_AUTHORING_KINDS.has(kind) || validAuthoringPayload(action)
 }
