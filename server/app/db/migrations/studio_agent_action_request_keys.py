@@ -66,9 +66,11 @@ def _normalize_workspace_column(conn: Any) -> None:
     if columns != {"target_workspace_id"}:
         raise RuntimeError("studio agent action request workspace identity conflict")
     trigger = conn.execute(
-        "select tgname from pg_trigger"
+        "select count(*) as n from pg_trigger"
         " where tgname='studio_agent_action_request_intent_immutable'"
         " and tgrelid='studio_agent_action_requests'::regclass"
+        " and tgfoid='studio_agent_action_request_intent_immutable'::regproc"
+        " and tgenabled='O' and tgtype=19 and not tgisinternal"
     ).fetchone()
     constraints = conn.execute(
         "select conname, contype, pg_get_constraintdef(oid) as definition from pg_constraint"
@@ -87,7 +89,7 @@ def _normalize_workspace_column(conn: Any) -> None:
         and row["definition"]
         == "FOREIGN KEY (target_workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE"
     ]
-    if trigger is None or len(unique_names) != 1 or len(foreign_names) != 1:
+    if trigger["n"] != 1 or len(unique_names) != 1 or len(foreign_names) != 1:
         raise RuntimeError("studio agent action request legacy shape conflict")
     conn.execute(
         "alter table studio_agent_action_requests rename column target_workspace_id to workspace_id"

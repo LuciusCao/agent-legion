@@ -363,6 +363,137 @@ def test_action_request_key_migration_backfills_original_keys_and_is_idempotent(
     assert migration["n"] == 1
 
 
+def _prepare_legacy_trigger_case(job_db, case: str):
+    workspace_id = _workspace(job_db)
+    first, _created = _create(job_db, workspace_id, case)
+    reused, reused_created = _create(job_db, workspace_id, f"{case}-reused")
+    assert reused_created is False
+    assert reused["id"] == first["id"]
+    with job_db.write() as conn:
+        conn.execute(
+            "alter table studio_agent_action_requests"
+            " rename column workspace_id to target_workspace_id"
+        )
+        conn.execute(
+            "alter table studio_agent_action_requests"
+            " rename constraint studio_agent_action_requests_requested_by_workspace_id_kind_key"
+            " to studio_agent_action_requests_requested_by_target_workspace__key"
+        )
+        conn.execute(
+            "alter table studio_agent_action_requests"
+            " rename constraint studio_agent_action_requests_workspace_id_fkey"
+            " to studio_agent_action_requests_target_workspace_id_fkey"
+        )
+        if case == "wrong_function":
+            conn.execute(
+                "create or replace function studio_agent_action_request_intent_permissive()"
+                " returns trigger language plpgsql as $$"
+                " begin return new; end; $$"
+            )
+            conn.execute(
+                "drop trigger studio_agent_action_request_intent_immutable"
+                " on studio_agent_action_requests"
+            )
+            conn.execute(
+                "create trigger studio_agent_action_request_intent_immutable"
+                " before update on studio_agent_action_requests for each row"
+                " execute function studio_agent_action_request_intent_permissive()"
+            )
+        else:
+            conn.execute(
+                "alter table studio_agent_action_requests"
+                " disable trigger studio_agent_action_request_intent_immutable"
+            )
+        conn.execute("delete from schema_migrations where version>=120")
+    return workspace_id, first
+
+
+def _legacy_storage_state(conn, workspace_id: str, request_id: str):
+    return {
+        "request": conn.execute(
+            "select * from studio_agent_action_requests where id=%s", (request_id,)
+        ).fetchone(),
+        "aliases": conn.execute(
+            "select * from studio_agent_action_request_keys"
+            " where workspace_id=%s order by idempotency_key",
+            (workspace_id,),
+        ).fetchall(),
+        "constraints": {
+            row["conname"]: row["definition"]
+            for row in conn.execute(
+                "select conname, pg_get_constraintdef(oid) as definition from pg_constraint"
+                " where conrelid='studio_agent_action_requests'::regclass"
+            ).fetchall()
+        },
+    }
+
+
+def _assert_legacy_trigger_failure_unchanged(
+    job_db, workspace_id: str, first, before, case: str
+) -> None:
+    with job_db.read() as conn:
+        storage = _legacy_storage_state(conn, workspace_id, first["id"])
+        columns = conn.execute(
+            "select column_name from information_schema.columns"
+            " where table_schema=current_schema()"
+            " and table_name='studio_agent_action_requests'"
+        ).fetchall()
+        migration = conn.execute(
+            "select count(*) as n from schema_migrations where version=120"
+        ).fetchone()
+        trigger = conn.execute(
+            "select tgenabled, tgfoid::regproc::text as function_name from pg_trigger"
+            " where tgname='studio_agent_action_request_intent_immutable'"
+            " and tgrelid='studio_agent_action_requests'::regclass"
+        ).fetchone()
+    column_names = {row["column_name"] for row in columns}
+    assert "target_workspace_id" in column_names
+    assert "workspace_id" not in column_names
+    assert [(row["idempotency_key"], row["request_id"]) for row in storage["aliases"]] == [
+        (case, first["id"]),
+        (f"{case}-reused", first["id"]),
+    ]
+    constraints = storage["constraints"]
+    assert constraints["studio_agent_action_requests_requested_by_target_workspace__key"] == (
+        "UNIQUE (requested_by, target_workspace_id, kind, idempotency_key)"
+    )
+    assert constraints["studio_agent_action_requests_target_workspace_id_fkey"] == (
+        "FOREIGN KEY (target_workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE"
+    )
+    assert migration["n"] == 0
+    assert storage == before
+    if case == "wrong_function":
+        assert trigger["function_name"] == "studio_agent_action_request_intent_permissive"
+    else:
+        assert trigger["tgenabled"] == "D"
+
+
+@pytest.mark.fresh_schema
+@pytest.mark.parametrize("case", ["wrong_function", "disabled"])
+def test_action_request_key_migration_rejects_invalid_triggers(job_db, case: str) -> None:
+    workspace_id, first = _prepare_legacy_trigger_case(job_db, case)
+
+    from server.app.db.migrations.studio_agent_action_request_keys import (
+        migrate_studio_agent_action_request_keys,
+    )
+
+    with job_db.read() as conn:
+        before = _legacy_storage_state(conn, workspace_id, first["id"])
+        initial = conn.execute(
+            "select tgenabled, tgfoid::regproc::text as function_name from pg_trigger"
+            " where tgname='studio_agent_action_request_intent_immutable'"
+            " and tgrelid='studio_agent_action_requests'::regclass"
+        ).fetchone()
+    if case == "wrong_function":
+        assert initial["function_name"] == "studio_agent_action_request_intent_permissive"
+    else:
+        assert initial["tgenabled"] == "D"
+    with pytest.raises(RuntimeError, match="legacy shape conflict"), job_db.write() as conn:
+        migrate_studio_agent_action_request_keys(conn)
+
+    _assert_legacy_trigger_failure_unchanged(job_db, workspace_id, first, before, case)
+
+
 @pytest.mark.fresh_schema
 def test_action_request_key_migration_normalizes_v112_target_workspace_shape(job_db) -> None:
     workspace_id = _workspace(job_db)

@@ -282,7 +282,10 @@ EOF
   既有请求的原 key；早期 v112 的 `target_workspace_id` 会先规范化为现行
   `workspace_id`，同步 immutable 函数、约束与索引；唯一约束/FK 以
   `pg_get_constraintdef` 验证身份后按实际名称重命名，不依赖人工截断名称。
-  两列并存或都缺失等异常形态 fail-closed；绑定冲突或身份不一致会阻止迁移或创建成功。
+  执行列规范化前，目标表上同名 trigger 必须恰有一条，并同时满足 enabled、非 internal、
+  `BEFORE UPDATE FOR EACH ROW`，且 `tgfoid` 绑定
+  `studio_agent_action_request_intent_immutable()`；同名 permissive 函数或 disabled trigger
+  会 fail-closed。两列并存或都缺失等异常形态同样 fail-closed；绑定冲突或身份不一致会阻止迁移或创建成功。
   升级前先备份数据库，见 [postgresql-runbook.md](postgresql-runbook.md)。v93 会把
   Agent 定义回填进 agent 节点执行档案，升级后核对回填报告，见
   [remote-execution-runbook.md §6.2](remote-execution-runbook.md#62-agent-profile-backfill-schema-v93-and-rolling-back-to-0716-935)。
