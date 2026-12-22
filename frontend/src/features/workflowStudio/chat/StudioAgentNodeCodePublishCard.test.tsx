@@ -144,6 +144,20 @@ function register(request: StudioActionRequest) {
   return request
 }
 
+function rejectFirstConfirmWithLease() {
+  api.confirm.mockImplementationOnce((attempt, key) => {
+    register({
+      ...attempt,
+      status: 'confirming',
+      version: attempt.version + 1,
+      confirmation_key: key,
+    })
+    return Promise.reject(
+      Object.assign(new Error('lease still active'), { status: 409 })
+    )
+  })
+}
+
 function renderCards(initial: StudioNodeCodePublishRequest[]) {
   initial.forEach(register)
   return render(
@@ -401,6 +415,164 @@ describe('node code publish confirmation card', () => {
     expect(cardFor(request)).toHaveTextContent('不能直接发布')
     expect(api.confirm).toHaveBeenCalledTimes(1)
   })
+
+  it('recovers a publish lease after the confirming BFF request is reread', async () => {
+    const user = userEvent.setup()
+    const request = publishRequest()
+    const attemptedKeys: string[] = []
+    let leaseExpired = false
+    api.confirm.mockImplementation((attempt, key) => {
+      attemptedKeys.push(key)
+      if (attemptedKeys.length === 1) {
+        register({
+          ...attempt,
+          status: 'confirming',
+          version: attempt.version + 1,
+          confirmation_key: key,
+        })
+        return Promise.reject(
+          Object.assign(new Error('lease still active'), { status: 409 })
+        )
+      }
+      expect(leaseExpired).toBe(true)
+      const confirmed = {
+        ...attempt,
+        status: 'confirmed' as const,
+        version: attempt.version + 1,
+        confirmation_key: key,
+        confirmed_by: 'user-1',
+        result: {
+          node_key: attempt.action.node_key,
+          node_code_version: 4,
+          node_code_hash: attempt.action.expected_draft_hash,
+        },
+      }
+      register(confirmed)
+      return Promise.resolve({ request: confirmed })
+    })
+    renderCards([request])
+    const trigger = await screen.findByRole('button', { name: '发布代码' })
+    await waitFor(() => expect(trigger).toBeEnabled())
+    await user.click(trigger)
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: '发布代码',
+      })
+    )
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+    await waitFor(() => expect(api.snapshot).toHaveBeenCalledTimes(1))
+    const retry = await screen.findByRole('button', { name: '继续执行' })
+    await waitFor(() => expect(retry).toBeEnabled())
+    await user.click(screen.getByRole('button', { name: '重新读取' }))
+    await waitFor(() => expect(retry).toBeEnabled())
+    leaseExpired = true
+    await user.click(retry)
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: '继续执行' }))
+
+    expect(await screen.findByText('已发布')).toBeInTheDocument()
+    expect(attemptedKeys).toHaveLength(2)
+    expect(attemptedKeys[1]).toBe(attemptedKeys[0])
+    expect(api.confirm.mock.calls[1][0].status).toBe('confirming')
+    expect(api.confirm.mock.calls[1][0].version).toBe(2)
+  })
+
+  it.each(['payload', 'draft', 'capability', 'node_type', 'deleted'] as const)(
+    'rejects publish lease recovery when %s changes',
+    async (change) => {
+      const user = userEvent.setup()
+      const request = publishRequest()
+      rejectFirstConfirmWithLease()
+      renderCards([request])
+      const trigger = await screen.findByRole('button', { name: '发布代码' })
+      await waitFor(() => expect(trigger).toBeEnabled())
+      await user.click(trigger)
+      await user.click(
+        within(screen.getByRole('dialog')).getByRole('button', {
+          name: '发布代码',
+        })
+      )
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      )
+      await waitFor(() => expect(api.snapshot).toHaveBeenCalledTimes(1))
+      const retry = await screen.findByRole('button', { name: '继续执行' })
+      await waitFor(() => expect(retry).toBeEnabled())
+
+      const current = requests.get(request.id)!
+      if (change === 'payload') {
+        register({ ...current, payload_hash: 'b'.repeat(64) })
+      } else if (change === 'draft') {
+        api.snapshot.mockResolvedValue(
+          snapshot('transform', {
+            draft_code_hash: 'e'.repeat(64),
+            draft_code: 'REPLACEMENT_DRAFT',
+          })
+        )
+      } else if (change === 'capability') {
+        api.snapshot.mockResolvedValue(
+          snapshot('transform', {}, { capability: 'text.other' })
+        )
+      } else if (change === 'node_type') {
+        api.snapshot.mockResolvedValue(
+          snapshot('transform', {}, { node_type: 'agent' })
+        )
+      } else {
+        api.snapshot.mockResolvedValue(snapshot('transform', {}, {}, false))
+      }
+      await user.click(retry)
+
+      await waitFor(() => expect(retry).toBeDisabled())
+      expect(cardFor(request)).toHaveTextContent('不能直接发布')
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(api.confirm).toHaveBeenCalledTimes(1)
+      expect(api.snapshot).toHaveBeenCalledTimes(change === 'payload' ? 1 : 2)
+    }
+  )
+
+  it.each(['viewer', 'revoked'] as const)(
+    'blocks a recovered publish lease after access becomes %s',
+    async (accessChange) => {
+      const user = userEvent.setup()
+      const request = publishRequest()
+      rejectFirstConfirmWithLease()
+      renderCards([request])
+      const trigger = await screen.findByRole('button', { name: '发布代码' })
+      await waitFor(() => expect(trigger).toBeEnabled())
+      await user.click(trigger)
+      await user.click(
+        within(screen.getByRole('dialog')).getByRole('button', {
+          name: '发布代码',
+        })
+      )
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      )
+      await waitFor(() => expect(api.snapshot).toHaveBeenCalledTimes(1))
+      const retry = await screen.findByRole('button', { name: '继续执行' })
+      await waitFor(() => expect(retry).toBeEnabled())
+
+      if (accessChange === 'viewer') {
+        role = 'viewer'
+      } else {
+        api.accessible.mockResolvedValue({
+          home_workspace_id: 'home',
+          workspaces: [STUDIO_WORKSPACES.workspaces[0]],
+        })
+      }
+      await user.click(retry)
+
+      await waitFor(() => expect(retry).toBeDisabled())
+      expect(cardFor(request)).toHaveTextContent(
+        accessChange === 'viewer' ? '仅可查看' : '无法访问'
+      )
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(api.confirm).toHaveBeenCalledTimes(1)
+    }
+  )
 
   it('restores the original acceptance version without fabricating a historical diff', async () => {
     const user = userEvent.setup()

@@ -5,10 +5,13 @@ import type {
 } from '../../../api/studioAgentWorkspace'
 import { fetchStudioTargetAuthoringSnapshot } from '../../../api/studioAgentAuthoring'
 import {
-  buildAuthoringChangeModel,
   isStudioAuthoringRequest,
   studioAuthoringChangesQueryKey,
 } from './studioAgentAuthoringChanges'
+import {
+  buildStudioReviewChangeModel,
+  isStudioNodeCodePublishRequest,
+} from './studioAgentNodeCodePublishChanges'
 
 type RefreshedRequest = {
   data?: StudioActionRequestResponse
@@ -53,8 +56,10 @@ export async function assessStudioActionLeaseRecovery({
   }
   if (
     current.status !== 'confirming' ||
-    !isStudioAuthoringRequest(request) ||
-    !isStudioAuthoringRequest(current) ||
+    (!isStudioAuthoringRequest(request) &&
+      !isStudioNodeCodePublishRequest(request)) ||
+    (!isStudioAuthoringRequest(current) &&
+      !isStudioNodeCodePublishRequest(current)) ||
     (request.status !== 'pending' && request.status !== 'confirming') ||
     current.id !== request.id ||
     current.target_workspace_id !== request.target_workspace_id ||
@@ -76,7 +81,7 @@ export async function assessStudioActionLeaseRecovery({
         fetchStudioTargetAuthoringSnapshot(homeWorkspaceId, current, signal),
       retry: false,
     })
-    return buildAuthoringChangeModel(current, snapshot).current
+    return buildStudioReviewChangeModel(current, snapshot).current
       ? { outcome: 'recoverable' }
       : { outcome: 'rejected' }
   } catch (cause) {
