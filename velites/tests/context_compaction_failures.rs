@@ -65,9 +65,9 @@ fn invalid_summaries() -> Vec<(&'static str, Message)> {
         path: "summary.png".into(),
         bytes: None,
     });
-    let mut thinking = valid_summary();
-    thinking.content.push(ContentBlock::Thinking {
-        thinking: "hidden".into(),
+    let mut multiple_text = valid_summary();
+    multiple_text.content.push(ContentBlock::Text {
+        text: "a second visible summary".into(),
     });
     vec![
         ("empty", with_usage(assistant_text("", StopReason::Stop))),
@@ -79,7 +79,7 @@ fn invalid_summaries() -> Vec<(&'static str, Message)> {
             with_usage(assistant_text("## Decisions\n- only", StopReason::Stop)),
         ),
         ("image", image),
-        ("thinking", thinking),
+        ("multiple visible text blocks", multiple_text),
         (
             "not smaller",
             with_usage(assistant_text(

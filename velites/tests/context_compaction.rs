@@ -402,13 +402,27 @@ fn openai_text_response(text: &str) -> String {
     ])
 }
 
+fn openai_reasoning_summary_response() -> String {
+    openai_sse(&[
+        json!({"choices": [{"delta": {
+            "reasoning_content": "summary-hidden-openai-reasoning",
+            "content": VALID_SUMMARY
+        }, "finish_reason": "stop"}]}),
+        json!({"choices": [], "usage": {
+            "prompt_tokens": 80,
+            "completion_tokens": 20,
+            "prompt_tokens_details": {"cached_tokens": 10}
+        }}),
+    ])
+}
+
 #[tokio::test]
 async fn openai_wire_after_compaction_keeps_only_complete_recent_tool_group() {
     let long = "long OpenAI context ".repeat(40);
     let server = MockServer::start(vec![
         MockResponse::sse(openai_tool_response("call-1", &long)),
         MockResponse::sse(openai_tool_response("call-2", &long)),
-        MockResponse::sse(openai_text_response(VALID_SUMMARY)),
+        MockResponse::sse(openai_reasoning_summary_response()),
         MockResponse::sse(openai_text_response("done")),
     ])
     .await;
@@ -418,16 +432,33 @@ async fn openai_wire_after_compaction_keeps_only_complete_recent_tool_group() {
     let mut config = base_config(dir.path().canonicalize().unwrap());
     config.provider_name = "gateway".into();
     config.model = "kimi-k2.6".into();
+    config.thinking = Some("high".into());
     config.tools = vec![ToolKind::Read];
     config.compaction = enabled(1);
     config.compaction.keep_turns = 1;
     let mut sink = MemorySink::default();
 
     assert_eq!(run(config, &provider, &mut sink).await.unwrap(), 0);
+    let events = compaction_events(&sink);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].status, ContextCompactionStatus::Applied);
+    assert_eq!(events[0].summary.as_deref(), Some(VALID_SUMMARY));
+    assert_eq!(
+        events[0].summary_usage,
+        Some(Usage {
+            input: 70,
+            output: 20,
+            cache_read: 10,
+        })
+    );
+    assert!(!serde_json::to_string(events[0])
+        .unwrap()
+        .contains("summary-hidden-openai-reasoning"));
     let recorded = server.recorded();
     assert_eq!(recorded.len(), 4);
     let summary = recorded[2].body_json();
     assert!(summary.get("tools").is_none());
+    assert_eq!(summary["reasoning_effort"], "high");
     assert_eq!(summary["messages"][2]["tool_calls"][0]["id"], "call-1");
     assert_eq!(summary["messages"][3]["tool_call_id"], "call-1");
 
@@ -440,7 +471,9 @@ async fn openai_wire_after_compaction_keeps_only_complete_recent_tool_group() {
     assert_eq!(messages[4]["role"], "tool");
     assert_eq!(messages[4]["tool_call_id"], "call-2");
     assert!(!final_body.to_string().contains("call-1"));
-    assert_eq!(compaction_events(&sink).len(), 1);
+    assert!(!final_body
+        .to_string()
+        .contains("summary-hidden-openai-reasoning"));
 }
 
 fn anthropic_sse(events: &[Value]) -> String {
@@ -464,9 +497,12 @@ fn anthropic_signed_tool_response(id: &str, label: &str) -> String {
             "content_block": {"type": "redacted_thinking", "data": format!("redacted-{label}")}}),
         json!({"type": "content_block_stop", "index": 1}),
         json!({"type": "content_block_start", "index": 2,
+            "content_block": {"type": "text", "text": "long Anthropic context ".repeat(40)}}),
+        json!({"type": "content_block_stop", "index": 2}),
+        json!({"type": "content_block_start", "index": 3,
             "content_block": {"type": "tool_use", "id": id, "name": "read",
                 "input": {"path": format!("missing-{id}.txt")}}}),
-        json!({"type": "content_block_stop", "index": 2}),
+        json!({"type": "content_block_stop", "index": 3}),
         json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"},
             "usage": {"output_tokens": 9}}),
         json!({"type": "message_stop"}),
@@ -487,12 +523,37 @@ fn anthropic_text_response(text: &str) -> String {
     ])
 }
 
+fn anthropic_reasoning_summary_response() -> String {
+    anthropic_sse(&[
+        json!({"type": "message_start", "message": {"usage": {
+            "input_tokens": 50,
+            "cache_read_input_tokens": 10
+        }}}),
+        json!({"type": "content_block_start", "index": 0,
+            "content_block": {"type": "thinking", "thinking": ""}}),
+        json!({"type": "content_block_delta", "index": 0,
+            "delta": {"type": "thinking_delta", "thinking": "summary-hidden-anthropic-thinking"}}),
+        json!({"type": "content_block_delta", "index": 0,
+            "delta": {"type": "signature_delta", "signature": "summary-hidden-anthropic-signature"}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "content_block_start", "index": 1,
+            "content_block": {"type": "redacted_thinking", "data": "summary-hidden-redacted"}}),
+        json!({"type": "content_block_stop", "index": 1}),
+        json!({"type": "content_block_start", "index": 2,
+            "content_block": {"type": "text", "text": VALID_SUMMARY}}),
+        json!({"type": "content_block_stop", "index": 2}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"},
+            "usage": {"output_tokens": 20}}),
+        json!({"type": "message_stop"}),
+    ])
+}
+
 #[tokio::test]
 async fn anthropic_wire_after_compaction_preserves_recent_signed_thinking_and_tool_pair() {
     let server = MockServer::start(vec![
         MockResponse::sse(anthropic_signed_tool_response("call-1", "old")),
         MockResponse::sse(anthropic_signed_tool_response("call-2", "recent")),
-        MockResponse::sse(anthropic_text_response(VALID_SUMMARY)),
+        MockResponse::sse(anthropic_reasoning_summary_response()),
         MockResponse::sse(anthropic_text_response("done")),
     ])
     .await;
@@ -516,6 +577,26 @@ async fn anthropic_wire_after_compaction_preserves_recent_signed_thinking_and_to
     let mut sink = MemorySink::default();
 
     assert_eq!(run(config, &provider, &mut sink).await.unwrap(), 0);
+    let events = compaction_events(&sink);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].status, ContextCompactionStatus::Applied);
+    assert_eq!(events[0].summary.as_deref(), Some(VALID_SUMMARY));
+    assert_eq!(
+        events[0].summary_usage,
+        Some(Usage {
+            input: 50,
+            output: 20,
+            cache_read: 10,
+        })
+    );
+    let public_event = serde_json::to_string(events[0]).unwrap();
+    for hidden in [
+        "summary-hidden-anthropic-thinking",
+        "summary-hidden-anthropic-signature",
+        "summary-hidden-redacted",
+    ] {
+        assert!(!public_event.contains(hidden), "leaked {hidden}");
+    }
     let recorded = server.recorded();
     assert_eq!(recorded.len(), 4);
     let summary = recorded[2].body_json();
@@ -535,13 +616,15 @@ async fn anthropic_wire_after_compaction_preserves_recent_signed_thinking_and_to
     assert_eq!(recent[0]["thinking"], "thinking-recent");
     assert_eq!(recent[0]["signature"], "signature-recent");
     assert_eq!(recent[1]["data"], "redacted-recent");
-    assert_eq!(recent[2]["type"], "tool_use");
-    assert_eq!(recent[2]["id"], "call-2");
+    assert_eq!(recent[3]["type"], "tool_use");
+    assert_eq!(recent[3]["id"], "call-2");
     assert_eq!(messages[3]["content"][0]["type"], "tool_result");
     assert_eq!(messages[3]["content"][0]["tool_use_id"], "call-2");
     let wire = final_body.to_string();
     assert!(!wire.contains("thinking-old"));
     assert!(!wire.contains("signature-old"));
     assert!(!wire.contains("redacted-old"));
-    assert_eq!(compaction_events(&sink).len(), 1);
+    assert!(!wire.contains("summary-hidden-anthropic-thinking"));
+    assert!(!wire.contains("summary-hidden-anthropic-signature"));
+    assert!(!wire.contains("summary-hidden-redacted"));
 }

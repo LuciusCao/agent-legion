@@ -3,7 +3,7 @@
 //! before one synchronous candidate/state replacement.
 
 use crate::events::{
-    ContextCompactionEvent, ContextCompactionReason, ContextCompactionStatus,
+    ContentBlock, ContextCompactionEvent, ContextCompactionReason, ContextCompactionStatus,
     ContextCompactionStrategy, ContextCompactionTokenBasis, EndReason, Event, EventSink, Message,
     MessageEndEvent, Role, StopReason, Usage,
 };
@@ -378,11 +378,22 @@ fn validate_summary(message: &Message) -> Result<String, String> {
     if message.stop_reason != Some(StopReason::Stop) || message.error_message.is_some() {
         return Err("summary response did not finish with stopReason=stop".into());
     }
-    let text = match message.content.as_slice() {
-        [crate::events::ContentBlock::Text { text }] => text,
-        _ => return Err("summary response must contain exactly one text block".into()),
-    };
-    let text = text.trim();
+    // Reasoning and provider_data stay private; only visible text may cross
+    // into the candidate summary and context_compaction event.
+    let mut visible = None;
+    for block in &message.content {
+        match block {
+            ContentBlock::Text { text } if visible.is_none() => visible = Some(text),
+            ContentBlock::Text { .. } => {
+                return Err("summary response contains multiple visible text blocks".into());
+            }
+            ContentBlock::Thinking { .. } => {}
+            _ => return Err("summary response contains toolCall/image content".into()),
+        }
+    }
+    let text = visible
+        .ok_or_else(|| "summary response has no visible text block".to_string())?
+        .trim();
     if text.is_empty() {
         return Err("summary response is empty".into());
     }

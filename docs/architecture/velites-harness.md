@@ -235,9 +235,10 @@ P1 只交付 Rust CLI/library 核心；Host 节点 config→argv 映射、归档
   previous summary 不占最近 N，模型历史中不累积摘要链。
 - **摘要调用**：复用同一 provider/model/thinking，`tools=[]`；主轮 system 不变，摘要 system 是原文加
   内置 v1 固定指令。请求消息为初始 instruction + previous summary（如有）+ 待折叠历史。仅接受
-  `stopReason=stop` 且只有一个 text block 的响应，必须依序含非空 `## Decisions`、`## Constraints`、
-  `## Paths`、`## Open Tasks`、`## Tool Evidence` 五段；length/toolUse/error、空段、额外二级标题、
-  thinking/toolCall/image 或估算后不缩小均拒绝。
+  `stopReason=stop` 且恰好一个可见结构化 text block 的响应，必须依序含非空 `## Decisions`、`## Constraints`、
+  `## Paths`、`## Open Tasks`、`## Tool Evidence` 五段。Thinking 与 provider-private signed/redacted
+  reasoning 可随响应存在，但只被忽略，绝不进入 candidate 或事件；多个可见 text block、length/toolUse/error、
+  空段、额外二级标题、toolCall/image 或估算后不缩小均拒绝。
 - **原子应用**：原 Vec 不动地构造计划与请求；响应后先验证并构造
   `messages[0] + 新摘要 + 保留后缀` candidate，再把摘要 user Message 追加到 session；成功后在一个
   无 `await` 区段同步替换 Vec 与 CompactionState，随后立即发 applied。events/session 都只追加。
