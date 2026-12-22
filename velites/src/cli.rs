@@ -4,6 +4,8 @@
 //! flag drift between the worker command builder and the harness is how Pi's
 //! `--no-*` flags rotted, and velites must fail loudly instead.
 
+mod compaction;
+pub use compaction::CompactionCli;
 use std::path::PathBuf;
 
 use anyhow::Context;
@@ -92,6 +94,9 @@ pub struct Cli {
     /// is exhausted (one wrap-up turn follows, then the run ends).
     #[arg(long)]
     pub max_tokens: Option<u64>,
+
+    #[command(flatten)]
+    pub context_compaction: CompactionCli,
 
     /// Per-call output token cap for every model call, thinking included
     /// (#952 / #771). Overrides the model's `maxOutputTokens` from models.json;

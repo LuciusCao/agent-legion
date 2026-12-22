@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Event",
-  "description": "The velites/json1 event stream: exactly these eleven event types, NDJSON\non stdout, one JSON object per line.",
+  "description": "The velites/json1 event stream: exactly these twelve event types, NDJSON\non stdout, one JSON object per line.",
   "oneOf": [
     {
       "type": "object",
@@ -145,6 +145,19 @@
       "required": [
         "type"
       ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "context_compaction"
+        }
+      },
+      "$ref": "#/$defs/ContextCompactionEvent",
+      "required": [
+        "type"
+      ]
     }
   ],
   "$defs": {
@@ -199,6 +212,17 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0
+        },
+        "requestKind": {
+          "description": "Present on context-compaction retries; legacy primary retries omit it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RequestKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -297,6 +321,132 @@
             "path"
           ]
         }
+      ]
+    },
+    "ContextCompactionEvent": {
+      "description": "One terminal record per actual compaction decision. `beforeTokens` and\n`afterTokens` always use the same deterministic estimator; failed and\ncancelled decisions leave `afterTokens == beforeTokens`.",
+      "type": "object",
+      "properties": {
+        "afterTokens": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "beforeTokens": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "compactedThroughTurn": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "compactionId": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "keptTurns": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "model": {
+          "type": "string"
+        },
+        "observedBeforeTokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "previousCompactionId": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "provider": {
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/ContextCompactionReason"
+        },
+        "status": {
+          "$ref": "#/$defs/ContextCompactionStatus"
+        },
+        "strategy": {
+          "$ref": "#/$defs/ContextCompactionStrategy"
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "summaryUsage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Usage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tokenBasis": {
+          "$ref": "#/$defs/ContextCompactionTokenBasis"
+        }
+      },
+      "required": [
+        "compactionId",
+        "reason",
+        "strategy",
+        "status",
+        "beforeTokens",
+        "afterTokens",
+        "tokenBasis",
+        "compactedThroughTurn",
+        "keptTurns",
+        "provider",
+        "model"
+      ]
+    },
+    "ContextCompactionReason": {
+      "type": "string",
+      "enum": [
+        "tokenThreshold"
+      ]
+    },
+    "ContextCompactionStatus": {
+      "type": "string",
+      "enum": [
+        "applied",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "ContextCompactionStrategy": {
+      "type": "string",
+      "enum": [
+        "summary"
+      ]
+    },
+    "ContextCompactionTokenBasis": {
+      "type": "string",
+      "enum": [
+        "estimated"
       ]
     },
     "EndReason": {
@@ -448,6 +598,13 @@
         "missing",
         "mode",
         "violations"
+      ]
+    },
+    "RequestKind": {
+      "type": "string",
+      "enum": [
+        "agent_turn",
+        "context_compaction"
       ]
     },
     "RequestTiming": {

@@ -3,7 +3,7 @@
 //! (`stopReason=length`) no longer ends the run — a continuation turn is
 //! injected (budgets unchanged), and only CONSECUTIVE truncations reaching
 //! the cap fall back to the pre-#865 remediation ending. History
-//! sanitization itself is pinned by tests/agent_loop.rs (ScriptedProvider
+//! sanitization itself is pinned by tests/agent_loop_truncation.rs (ScriptedProvider
 //! records the model-facing requests); these tests pin the observable
 //! process behavior: exit codes, event sequence, stderr trace.
 

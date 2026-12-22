@@ -46,10 +46,11 @@ VELITES_EVENT_TYPES = {
     "tool_execution_start",
     "tool_execution_end",
     "outputs_validation",
+    "context_compaction",
 }
 
-# Pi streams carry these delta events; velites deliberately does not.
-DELTA_EVENT_TYPES = {"message_update", "tool_execution_update"}
+# Streaming deltas and compaction updates are deliberately never emitted.
+DELTA_EVENT_TYPES = {"message_update", "tool_execution_update", "context_compaction_update"}
 
 STOP_REASONS = {"stop", "length", "toolUse", "error", "aborted"}
 
@@ -167,6 +168,43 @@ def test_auto_retry_start_contract(schema: dict[str, Any]) -> None:
     properties = event["properties"]
     assert properties["attempt"]["type"] == "integer"
     assert "attempt" in event["required"]
+    assert "requestKind" in properties
+    assert "requestKind" not in event["required"]
+    request_kind = _deref(schema, _ref_branch(schema, properties["requestKind"]))
+    assert "context_compaction" in set(request_kind["enum"])
+
+
+def test_context_compaction_contract(schema: dict[str, Any]) -> None:
+    """Rust emits one terminal, estimated-token event per compaction decision."""
+    event = schema["$defs"]["ContextCompactionEvent"]
+    properties = event["properties"]
+    required = {
+        "compactionId",
+        "reason",
+        "strategy",
+        "status",
+        "beforeTokens",
+        "afterTokens",
+        "tokenBasis",
+        "compactedThroughTurn",
+        "keptTurns",
+        "provider",
+        "model",
+    }
+    assert required <= set(event["required"])
+    for field in ("beforeTokens", "afterTokens", "compactedThroughTurn", "keptTurns"):
+        assert properties[field]["type"] == "integer"
+    for field in ("summary", "summaryUsage", "error"):
+        assert field in properties
+        assert field not in event["required"]
+    summary_usage = _object_schema(schema, properties["summaryUsage"])
+    for field in ("input", "output", "cacheRead"):
+        assert summary_usage["properties"][field]["type"] == "integer"
+        assert field in summary_usage["required"]
+    token_basis = _deref(schema, properties["tokenBasis"])
+    assert token_basis["enum"] == ["estimated"]
+    status = _deref(schema, properties["status"])
+    assert set(status["enum"]) == {"applied", "failed", "cancelled"}
 
 
 def test_tool_execution_end_contract(schema: dict[str, Any]) -> None:

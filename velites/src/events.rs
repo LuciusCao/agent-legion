@@ -26,7 +26,13 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+mod context_compaction;
 mod image;
+pub use context_compaction::{
+    emit_retry_events_for_kind, retry_events_for_kind, ContextCompactionEvent,
+    ContextCompactionReason, ContextCompactionStatus, ContextCompactionStrategy,
+    ContextCompactionTokenBasis, RequestKind,
+};
 pub use image::ImageBytes;
 
 /// Stop reason of an assistant message. Wire names are camelCase to match Pi
@@ -368,6 +374,9 @@ pub struct AutoRetryStartEvent {
     pub delay_ms: u64,
     /// Short description of the transient error that triggered the retry.
     pub error: String,
+    /// Present on context-compaction retries; legacy primary retries omit it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_kind: Option<RequestKind>,
 }
 
 /// The pi-compatible event pair for one failed transient attempt: an
@@ -401,6 +410,7 @@ pub fn retry_attempt_events(
             max_attempts,
             delay_ms,
             error: error.to_string(),
+            request_kind: None,
         }),
     ]
 }
@@ -463,7 +473,7 @@ pub struct OutputsValidationEvent {
     pub violations: Vec<String>,
 }
 
-/// The velites/json1 event stream: exactly these eleven event types, NDJSON
+/// The velites/json1 event stream: exactly these twelve event types, NDJSON
 /// on stdout, one JSON object per line.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -479,6 +489,7 @@ pub enum Event {
     ToolExecutionStart(ToolExecutionStartEvent),
     ToolExecutionEnd(ToolExecutionEndEvent),
     OutputsValidation(OutputsValidationEvent),
+    ContextCompaction(ContextCompactionEvent),
 }
 
 /// Export the JSON Schema for the event stream (used by the `velites-schema`
@@ -739,31 +750,5 @@ mod tests {
         assert_eq!(value["mode"], "contract");
         // Empty violation list stays on the wire (stable shape).
         assert_eq!(value["violations"], serde_json::json!([]));
-    }
-
-    #[test]
-    fn event_type_tags_match_pi_allowlist() {
-        // Must match RELEVANT_EVENT_TYPES in shared/pi_events.py.
-        let tags = [
-            "session",
-            "agent_start",
-            "agent_end",
-            "turn_start",
-            "turn_end",
-            "message_start",
-            "message_end",
-            "auto_retry_start",
-            "tool_execution_start",
-            "tool_execution_end",
-            "outputs_validation",
-        ];
-        let schema = serde_json::to_value(schemars::schema_for!(Event)).unwrap();
-        for tag in tags {
-            let found = schema.to_string().contains(&format!("\"{tag}\""));
-            assert!(found, "schema missing tag {tag}");
-        }
-        // Delta events must never appear.
-        assert!(!schema.to_string().contains("message_update"));
-        assert!(!schema.to_string().contains("tool_execution_update"));
     }
 }

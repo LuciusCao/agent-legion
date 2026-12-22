@@ -169,6 +169,7 @@ pub async fn run(cli: Cli) -> anyhow::Result<u8> {
         skill_dirs,
         sandbox,
         cancel: cancel::CancelToken::install_sigterm_handler(),
+        compaction: cli.context_compaction.resolve()?,
     };
 
     let mut sink = StdoutJsonlSink::new();
@@ -244,19 +245,17 @@ async fn run_real_provider<P: provider::Provider>(
         max_retries,
         std::time::Duration::from_millis(DEFAULT_RETRY_BASE_DELAY_MS),
     )
-    .with_on_attempt_failed(move |attempt, max_attempts, delay, err| {
-        let events = events::retry_attempt_events(
+    .with_on_attempt_failed(move |kind, attempt, max_attempts, delay, err| {
+        events::emit_retry_events_for_kind(
+            &mut StdoutJsonlSink::new(),
             &provider_name,
             &model,
+            kind,
             attempt,
             max_attempts,
             delay.as_millis() as u64,
             &err.to_string(),
         );
-        let mut sink = StdoutJsonlSink::new();
-        for event in &events {
-            sink.emit(event);
-        }
     });
     agent::run(config, &retrying, sink).await
 }

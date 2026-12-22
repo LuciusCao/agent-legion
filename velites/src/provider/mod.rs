@@ -14,7 +14,18 @@ pub mod stub;
 
 use serde_json::Value;
 
-use crate::events::Message;
+pub use crate::events::RequestKind;
+use crate::events::{Message, Role, StopReason, Usage};
+
+pub fn model_error_message(provider: &str, model: &str, error: String) -> Message {
+    let mut failed = Message::bare(Role::Assistant, Vec::new());
+    failed.usage = Some(Usage::default());
+    failed.provider = Some(provider.to_string());
+    failed.model = Some(model.to_string());
+    failed.stop_reason = Some(StopReason::Error);
+    failed.error_message = Some(error);
+    failed
+}
 
 /// Static tool description handed to the provider.
 #[derive(Debug, Clone)]
@@ -63,4 +74,14 @@ impl ProviderError {
 #[allow(async_fn_in_trait)]
 pub trait Provider: Send + Sync {
     async fn complete(&self, req: &CompletionRequest<'_>) -> Result<Message, ProviderError>;
+
+    /// Purpose stays at the internal call boundary, so existing request literals
+    /// and provider wire bodies remain unchanged.
+    async fn complete_with_kind(
+        &self,
+        req: &CompletionRequest<'_>,
+        _kind: RequestKind,
+    ) -> Result<Message, ProviderError> {
+        self.complete(req).await
+    }
 }
