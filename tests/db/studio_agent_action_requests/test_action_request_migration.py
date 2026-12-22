@@ -399,6 +399,32 @@ def _prepare_legacy_trigger_case(job_db, case: str):
                 " before update on studio_agent_action_requests for each row"
                 " execute function studio_agent_action_request_intent_permissive()"
             )
+        elif case == "extra_enabled":
+            conn.execute(
+                "create or replace function studio_agent_action_request_intent_immutable()"
+                " returns trigger language plpgsql as $$"
+                " begin"
+                " if new.target_workspace_id is distinct from old.target_workspace_id"
+                " or new.kind is distinct from old.kind"
+                " or new.requested_by is distinct from old.requested_by"
+                " or new.idempotency_key is distinct from old.idempotency_key"
+                " or new.payload_json is distinct from old.payload_json"
+                " or new.payload_hash is distinct from old.payload_hash"
+                " or new.created_at is distinct from old.created_at"
+                " or new.expires_at is distinct from old.expires_at then"
+                " raise exception 'studio agent action request intent is immutable';"
+                " end if; return new; end; $$"
+            )
+            conn.execute(
+                "create function zz_action_request_intent_mutable()"
+                " returns trigger language plpgsql as $$"
+                " begin new.payload_json := '{}'; return new; end; $$"
+            )
+            conn.execute(
+                "create trigger zz_action_request_intent_mutable"
+                " before update on studio_agent_action_requests for each row"
+                " execute function zz_action_request_intent_mutable()"
+            )
         else:
             conn.execute(
                 "alter table studio_agent_action_requests"
@@ -425,6 +451,11 @@ def _legacy_storage_state(conn, workspace_id: str, request_id: str):
                 " where conrelid='studio_agent_action_requests'::regclass"
             ).fetchall()
         },
+        "triggers": conn.execute(
+            "select oid, tgname, tgfoid, tgenabled, tgtype, tgisinternal,"
+            " pg_get_triggerdef(oid) as definition from pg_trigger"
+            " where tgrelid='studio_agent_action_requests'::regclass order by tgname"
+        ).fetchall(),
     }
 
 
@@ -464,12 +495,17 @@ def _assert_legacy_trigger_failure_unchanged(
     assert storage == before
     if case == "wrong_function":
         assert trigger["function_name"] == "studio_agent_action_request_intent_permissive"
-    else:
+    elif case == "disabled":
         assert trigger["tgenabled"] == "D"
+    else:
+        assert [row["tgname"] for row in storage["triggers"] if not row["tgisinternal"]] == [
+            "studio_agent_action_request_intent_immutable",
+            "zz_action_request_intent_mutable",
+        ]
 
 
 @pytest.mark.fresh_schema
-@pytest.mark.parametrize("case", ["wrong_function", "disabled"])
+@pytest.mark.parametrize("case", ["wrong_function", "disabled", "extra_enabled"])
 def test_action_request_key_migration_rejects_invalid_triggers(job_db, case: str) -> None:
     workspace_id, first = _prepare_legacy_trigger_case(job_db, case)
 
@@ -486,8 +522,15 @@ def test_action_request_key_migration_rejects_invalid_triggers(job_db, case: str
         ).fetchone()
     if case == "wrong_function":
         assert initial["function_name"] == "studio_agent_action_request_intent_permissive"
-    else:
+    elif case == "disabled":
         assert initial["tgenabled"] == "D"
+    else:
+        assert initial["tgenabled"] == "O"
+        assert initial["function_name"] == "studio_agent_action_request_intent_immutable"
+        assert [row["tgname"] for row in before["triggers"] if not row["tgisinternal"]] == [
+            "studio_agent_action_request_intent_immutable",
+            "zz_action_request_intent_mutable",
+        ]
     with pytest.raises(RuntimeError, match="legacy shape conflict"), job_db.write() as conn:
         migrate_studio_agent_action_request_keys(conn)
 
@@ -594,6 +637,16 @@ def test_action_request_key_migration_normalizes_v112_target_workspace_shape(job
     reused, created = _create(job_db, workspace_id, "legacy-reused")
     assert created is False
     assert reused["id"] == first["id"]
+    with job_db.write() as conn:
+        ordinary = conn.execute(
+            "update studio_agent_action_requests set last_error='ordinary mutable-field update'"
+            " where id=%s returning last_error, payload_json",
+            (first["id"],),
+        ).fetchone()
+    assert ordinary == {
+        "last_error": "ordinary mutable-field update",
+        "payload_json": first["payload_json"],
+    }
     with pytest.raises(psycopg.Error, match="intent is immutable"), job_db.write() as conn:
         conn.execute(
             "update studio_agent_action_requests set payload_json='{}' where id=%s",
