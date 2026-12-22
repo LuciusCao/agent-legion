@@ -1079,7 +1079,7 @@
     "frontend/src/pages/jobDetail/useJobDetail.ts": 150,
     "frontend/src/pages/jobDetail/useJobDetailActions.tsx": 70,
     "frontend/src/pages/jobDetail/useJobInspectDock.tsx": 55,
-    "frontend/src/pages/jobDetail/usePackageAction.ts": 59,
+    "frontend/src/pages/jobDetail/usePackageAction.ts": 56,
     "frontend/src/pages/jobDetail/useUpgradeWorkflowAction.ts": 33,
     "frontend/src/routes/AdminRoutes.tsx": 20,
     "frontend/src/routes/pages.ts": 35,

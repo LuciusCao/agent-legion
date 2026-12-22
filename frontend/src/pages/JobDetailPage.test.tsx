@@ -248,7 +248,7 @@ describe('JobDetailPage', () => {
     })
   })
 
-  it('packages a completed job and opens download URL', async () => {
+  it('packages a completed job, refreshes detail, and does not open download URL', async () => {
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
     const fetchMock = createFetchMock({
       detailStatus: 'completed',
@@ -275,10 +275,10 @@ describe('JobDetailPage', () => {
         })
       )
     })
-    expect(openSpy).toHaveBeenCalledWith(
-      '/api/workspaces/ws1/packages/j1.zip',
-      '_blank'
-    )
+    await waitFor(() => {
+      expect(detailGetCalls(fetchMock)).toBe(2)
+    })
+    expect(openSpy).not.toHaveBeenCalled()
     openSpy.mockRestore()
   })
 

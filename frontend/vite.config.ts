@@ -31,6 +31,7 @@ const browserTestFiles = [
   'src/lib/latex.test.ts',
   'src/lib/sanitizeHtml.test.ts',
   'src/hooks/useJobFilterRefetch.test.ts',
+  'src/pages/jobDetail/usePackageAction.test.ts',
   'src/pages/jobDetail/useUpgradeWorkflowAction.test.ts',
   'src/features/workflowStudio/shared/useWorkflowStudio.test.ts',
   // useWorkflowStudioPageView 本轮起经 useStudioNarrowViewport 触碰
