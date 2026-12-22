@@ -363,6 +363,24 @@ def test_action_request_key_migration_backfills_original_keys_and_is_idempotent(
     assert migration["n"] == 1
 
 
+def _replace_legacy_immutable_function(conn) -> None:
+    conn.execute(
+        "create or replace function studio_agent_action_request_intent_immutable()"
+        " returns trigger language plpgsql as $$"
+        " begin"
+        " if new.target_workspace_id is distinct from old.target_workspace_id"
+        " or new.kind is distinct from old.kind"
+        " or new.requested_by is distinct from old.requested_by"
+        " or new.idempotency_key is distinct from old.idempotency_key"
+        " or new.payload_json is distinct from old.payload_json"
+        " or new.payload_hash is distinct from old.payload_hash"
+        " or new.created_at is distinct from old.created_at"
+        " or new.expires_at is distinct from old.expires_at then"
+        " raise exception 'studio agent action request intent is immutable';"
+        " end if; return new; end; $$"
+    )
+
+
 def _prepare_legacy_trigger_case(job_db, case: str):
     workspace_id = _workspace(job_db)
     first, _created = _create(job_db, workspace_id, case)
@@ -399,32 +417,24 @@ def _prepare_legacy_trigger_case(job_db, case: str):
                 " before update on studio_agent_action_requests for each row"
                 " execute function studio_agent_action_request_intent_permissive()"
             )
-        elif case == "extra_enabled":
-            conn.execute(
-                "create or replace function studio_agent_action_request_intent_immutable()"
-                " returns trigger language plpgsql as $$"
-                " begin"
-                " if new.target_workspace_id is distinct from old.target_workspace_id"
-                " or new.kind is distinct from old.kind"
-                " or new.requested_by is distinct from old.requested_by"
-                " or new.idempotency_key is distinct from old.idempotency_key"
-                " or new.payload_json is distinct from old.payload_json"
-                " or new.payload_hash is distinct from old.payload_hash"
-                " or new.created_at is distinct from old.created_at"
-                " or new.expires_at is distinct from old.expires_at then"
-                " raise exception 'studio agent action request intent is immutable';"
-                " end if; return new; end; $$"
-            )
+        elif case in {"extra_enabled", "always_enabled", "multi_event"}:
+            _replace_legacy_immutable_function(conn)
             conn.execute(
                 "create function zz_action_request_intent_mutable()"
                 " returns trigger language plpgsql as $$"
                 " begin new.payload_json := '{}'; return new; end; $$"
             )
+            events = "insert or update" if case == "multi_event" else "update"
             conn.execute(
-                "create trigger zz_action_request_intent_mutable"
-                " before update on studio_agent_action_requests for each row"
+                f"create trigger zz_action_request_intent_mutable before {events}"
+                " on studio_agent_action_requests for each row"
                 " execute function zz_action_request_intent_mutable()"
             )
+            if case == "always_enabled":
+                conn.execute(
+                    "alter table studio_agent_action_requests"
+                    " enable always trigger zz_action_request_intent_mutable"
+                )
         else:
             conn.execute(
                 "alter table studio_agent_action_requests"
@@ -452,8 +462,9 @@ def _legacy_storage_state(conn, workspace_id: str, request_id: str):
             ).fetchall()
         },
         "triggers": conn.execute(
-            "select oid, tgname, tgfoid, tgenabled, tgtype, tgisinternal,"
-            " pg_get_triggerdef(oid) as definition from pg_trigger"
+            "select oid, tgname, tgfoid, tgfoid::regproc::text as function_name,"
+            " tgenabled, tgtype, tgisinternal, pg_get_triggerdef(oid) as definition"
+            " from pg_trigger"
             " where tgrelid='studio_agent_action_requests'::regclass order by tgname"
         ).fetchall(),
     }
@@ -472,11 +483,11 @@ def _assert_legacy_trigger_failure_unchanged(
         migration = conn.execute(
             "select count(*) as n from schema_migrations where version=120"
         ).fetchone()
-        trigger = conn.execute(
-            "select tgenabled, tgfoid::regproc::text as function_name from pg_trigger"
-            " where tgname='studio_agent_action_request_intent_immutable'"
-            " and tgrelid='studio_agent_action_requests'::regclass"
-        ).fetchone()
+    trigger = next(
+        row
+        for row in storage["triggers"]
+        if row["tgname"] == "studio_agent_action_request_intent_immutable"
+    )
     column_names = {row["column_name"] for row in columns}
     assert "target_workspace_id" in column_names
     assert "workspace_id" not in column_names
@@ -505,7 +516,9 @@ def _assert_legacy_trigger_failure_unchanged(
 
 
 @pytest.mark.fresh_schema
-@pytest.mark.parametrize("case", ["wrong_function", "disabled", "extra_enabled"])
+@pytest.mark.parametrize(
+    "case", ["wrong_function", "disabled", "extra_enabled", "always_enabled", "multi_event"]
+)
 def test_action_request_key_migration_rejects_invalid_triggers(job_db, case: str) -> None:
     workspace_id, first = _prepare_legacy_trigger_case(job_db, case)
 
@@ -515,11 +528,11 @@ def test_action_request_key_migration_rejects_invalid_triggers(job_db, case: str
 
     with job_db.read() as conn:
         before = _legacy_storage_state(conn, workspace_id, first["id"])
-        initial = conn.execute(
-            "select tgenabled, tgfoid::regproc::text as function_name from pg_trigger"
-            " where tgname='studio_agent_action_request_intent_immutable'"
-            " and tgrelid='studio_agent_action_requests'::regclass"
-        ).fetchone()
+    initial = next(
+        row
+        for row in before["triggers"]
+        if row["tgname"] == "studio_agent_action_request_intent_immutable"
+    )
     if case == "wrong_function":
         assert initial["function_name"] == "studio_agent_action_request_intent_permissive"
     elif case == "disabled":
@@ -531,6 +544,14 @@ def test_action_request_key_migration_rejects_invalid_triggers(job_db, case: str
             "studio_agent_action_request_intent_immutable",
             "zz_action_request_intent_mutable",
         ]
+        extra = next(
+            row for row in before["triggers"] if row["tgname"] == "zz_action_request_intent_mutable"
+        )
+        assert (extra["tgenabled"], extra["tgtype"]) == {
+            "extra_enabled": ("O", 19),
+            "always_enabled": ("A", 19),
+            "multi_event": ("O", 23),
+        }[case]
     with pytest.raises(RuntimeError, match="legacy shape conflict"), job_db.write() as conn:
         migrate_studio_agent_action_request_keys(conn)
 
@@ -557,20 +578,24 @@ def test_action_request_key_migration_normalizes_v112_target_workspace_shape(job
             " rename constraint studio_agent_action_requests_workspace_id_fkey"
             " to studio_agent_action_requests_target_workspace_id_fkey"
         )
+        _replace_legacy_immutable_function(conn)
         conn.execute(
-            "create or replace function studio_agent_action_request_intent_immutable()"
+            "create function zz_action_request_noncandidate_permissive()"
             " returns trigger language plpgsql as $$"
-            " begin"
-            " if new.target_workspace_id is distinct from old.target_workspace_id"
-            " or new.kind is distinct from old.kind"
-            " or new.requested_by is distinct from old.requested_by"
-            " or new.idempotency_key is distinct from old.idempotency_key"
-            " or new.payload_json is distinct from old.payload_json"
-            " or new.payload_hash is distinct from old.payload_hash"
-            " or new.created_at is distinct from old.created_at"
-            " or new.expires_at is distinct from old.expires_at then"
-            " raise exception 'studio agent action request intent is immutable';"
-            " end if; return new; end; $$"
+            " begin return new; end; $$"
+        )
+        conn.execute(
+            "create trigger zz_action_request_disabled"
+            " before update on studio_agent_action_requests for each row"
+            " execute function zz_action_request_noncandidate_permissive()"
+        )
+        conn.execute(
+            "alter table studio_agent_action_requests disable trigger zz_action_request_disabled"
+        )
+        conn.execute(
+            "create trigger zz_action_request_after"
+            " after update on studio_agent_action_requests for each row"
+            " execute function zz_action_request_noncandidate_permissive()"
         )
         conn.execute("delete from schema_migrations where version>=120")
 
@@ -600,10 +625,10 @@ def test_action_request_key_migration_normalizes_v112_target_workspace_shape(job
         function = conn.execute(
             "select prosrc from pg_proc where proname='studio_agent_action_request_intent_immutable'"
         ).fetchone()
-        trigger = conn.execute(
-            "select tgname from pg_trigger"
-            " where tgname='studio_agent_action_request_intent_immutable'"
-        ).fetchone()
+        triggers = conn.execute(
+            "select tgname, tgenabled, tgtype, tgisinternal from pg_trigger"
+            " where tgrelid='studio_agent_action_requests'::regclass order by tgname"
+        ).fetchall()
         aliases = conn.execute(
             "select idempotency_key, request_id from studio_agent_action_request_keys"
             " where workspace_id=%s order by idempotency_key",
@@ -624,7 +649,11 @@ def test_action_request_key_migration_normalizes_v112_target_workspace_shape(job
     assert all("target_workspace_id" not in definition for definition in indexes.values())
     assert "new.workspace_id" in function["prosrc"]
     assert "new.target_workspace_id" not in function["prosrc"]
-    assert trigger is not None
+    triggers_by_name = {row["tgname"]: row for row in triggers}
+    assert "studio_agent_action_request_intent_immutable" in triggers_by_name
+    assert any(row["tgisinternal"] for row in triggers)
+    assert triggers_by_name["zz_action_request_disabled"]["tgenabled"] == "D"
+    assert triggers_by_name["zz_action_request_after"]["tgtype"] & 19 != 19
     assert [(row["idempotency_key"], row["request_id"]) for row in aliases] == [
         ("legacy-target-workspace", first["id"])
     ]
@@ -678,21 +707,7 @@ def test_action_request_key_migration_rejects_wrong_constraint_identity(job_db) 
             " studio_agent_action_requests_requested_by_target_workspace__key"
             " unique(requested_by, target_workspace_id, kind)"
         )
-        conn.execute(
-            "create or replace function studio_agent_action_request_intent_immutable()"
-            " returns trigger language plpgsql as $$"
-            " begin"
-            " if new.target_workspace_id is distinct from old.target_workspace_id"
-            " or new.kind is distinct from old.kind"
-            " or new.requested_by is distinct from old.requested_by"
-            " or new.idempotency_key is distinct from old.idempotency_key"
-            " or new.payload_json is distinct from old.payload_json"
-            " or new.payload_hash is distinct from old.payload_hash"
-            " or new.created_at is distinct from old.created_at"
-            " or new.expires_at is distinct from old.expires_at then"
-            " raise exception 'studio agent action request intent is immutable';"
-            " end if; return new; end; $$"
-        )
+        _replace_legacy_immutable_function(conn)
         conn.execute("delete from schema_migrations where version>=120")
 
     with pytest.raises(RuntimeError, match="legacy shape conflict"):

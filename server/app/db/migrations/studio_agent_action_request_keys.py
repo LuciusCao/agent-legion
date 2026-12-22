@@ -53,6 +53,19 @@ def _rename_constraint(conn: Any, actual_name: str, new_name: str) -> None:
     conn.execute(f"alter table studio_agent_action_requests rename constraint {actual} to {target}")
 
 
+def _has_single_immutable_trigger(conn: Any) -> bool:
+    trigger = conn.execute(
+        "select count(*) as n, count(*) filter ("
+        " where tgname='studio_agent_action_request_intent_immutable'"
+        " and tgfoid='studio_agent_action_request_intent_immutable'::regproc"
+        " and tgenabled='O' and tgtype=19"
+        ") as expected_n from pg_trigger"
+        " where tgrelid='studio_agent_action_requests'::regclass"
+        " and tgenabled<>'D' and (tgtype & 19)=19 and not tgisinternal"
+    ).fetchone()
+    return bool(trigger["n"] == 1 and trigger["expected_n"] == 1)
+
+
 def _normalize_workspace_column(conn: Any) -> None:
     rows = conn.execute(
         "select column_name from information_schema.columns"
@@ -65,14 +78,6 @@ def _normalize_workspace_column(conn: Any) -> None:
         return
     if columns != {"target_workspace_id"}:
         raise RuntimeError("studio agent action request workspace identity conflict")
-    trigger = conn.execute(
-        "select count(*) as n, count(*) filter ("
-        " where tgname='studio_agent_action_request_intent_immutable'"
-        " and tgfoid='studio_agent_action_request_intent_immutable'::regproc"
-        ") as expected_n from pg_trigger"
-        " where tgrelid='studio_agent_action_requests'::regclass"
-        " and tgenabled='O' and tgtype=19 and not tgisinternal"
-    ).fetchone()
     constraints = conn.execute(
         "select conname, contype, pg_get_constraintdef(oid) as definition from pg_constraint"
         " where conrelid='studio_agent_action_requests'::regclass"
@@ -90,12 +95,7 @@ def _normalize_workspace_column(conn: Any) -> None:
         and row["definition"]
         == "FOREIGN KEY (target_workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE"
     ]
-    if (
-        trigger["n"] != 1
-        or trigger["expected_n"] != 1
-        or len(unique_names) != 1
-        or len(foreign_names) != 1
-    ):
+    if not _has_single_immutable_trigger(conn) or len(unique_names) != 1 or len(foreign_names) != 1:
         raise RuntimeError("studio agent action request legacy shape conflict")
     conn.execute(
         "alter table studio_agent_action_requests rename column target_workspace_id to workspace_id"
@@ -107,6 +107,8 @@ def _normalize_workspace_column(conn: Any) -> None:
     )
     _rename_constraint(conn, foreign_names[0], "studio_agent_action_requests_workspace_id_fkey")
     conn.execute(_IMMUTABLE_FUNCTION)
+    if not _has_single_immutable_trigger(conn):
+        raise RuntimeError("studio agent action request trigger acceptance conflict")
 
 
 def migrate_studio_agent_action_request_keys(conn: Any) -> None:
