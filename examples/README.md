@@ -59,7 +59,7 @@ quality replay 也保持默认 off。以下是在既有 agent 节点上新增的
 ```yaml
 config_schema:
   properties:
-    context_compaction_mode: {type: string, enum: [off, summary], default: off}
+    context_compaction_mode: {type: string, enum: ["off", "summary"], default: "off"}
     context_compaction_trigger_tokens:
       type: integer
       minimum: 1
@@ -70,7 +70,7 @@ config_schema:
       minimum: 1
       maximum: 4294967295  # u32
 config:
-  context_compaction_mode: off
+  context_compaction_mode: "off"
 ```
 
 长任务确需 `summary` 时，必须同时声明并配置正整数

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
+import yaml
 
 from server.app.agent_catalog import AgentDefinition
-from server.app.config_schema import ConfigSchemaError, manifest_safe_config
+from server.app.config_schema import ConfigSchemaError, manifest_safe_config, validate_config_schema
 from server.app.services.node_config import (
     capability_config_schemas,
     dispatch_effective_config,
@@ -199,6 +202,29 @@ CONTEXT_COMPACTION_SCHEMA = {
         },
     },
 }
+
+
+@pytest.mark.no_db
+def test_examples_compaction_yaml_preserves_string_off_and_cli_bounds() -> None:
+    readme = (Path(__file__).parents[2] / "examples" / "README.md").read_text(encoding="utf-8")
+    section = readme.split("## Agent 长上下文与确定性工作", 1)[1]
+    block = section.split("```yaml\n", 1)[1].split("\n```", 1)[0]
+    example = yaml.safe_load(block)
+    schema = example["config_schema"]
+    mode = schema["properties"]["context_compaction_mode"]
+
+    assert mode["enum"] == ["off", "summary"]
+    assert all(isinstance(value, str) for value in mode["enum"])
+    assert mode["default"] == "off" and isinstance(mode["default"], str)
+    assert example["config"]["context_compaction_mode"] == "off"
+    assert isinstance(example["config"]["context_compaction_mode"], str)
+    validate_config_schema(schema)
+    assert resolve_node_config(schema, example["config"], {})["context_compaction_mode"] == "off"
+    assert schema["properties"]["context_compaction_trigger_tokens"]["maximum"] == 2**64 - 1
+    assert schema["properties"]["context_compaction_keep_turns"]["maximum"] == 2**32 - 1
+
+    with pytest.raises(ConfigSchemaError, match="must be of type string"):
+        resolve_node_config(schema, {"context_compaction_mode": False}, {})
 
 
 def test_context_compaction_config_stays_intake_frozen() -> None:
