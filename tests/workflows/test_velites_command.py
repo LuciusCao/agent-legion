@@ -48,6 +48,13 @@ PI_ONLY_FLAGS = (
     "--approve",
 )
 
+COMPACTION_FLAGS = (
+    "--context-compaction-mode",
+    "--context-compaction-trigger-tokens",
+    "--context-compaction-keep-turns",
+    "--context-compaction-failure-policy",
+)
+
 
 def _dispatch(manifest: dict) -> list[str]:
     runtime = str(manifest.get("runtime") or "").strip()
@@ -119,6 +126,93 @@ def test_velites_command_budget_flags_from_node_config() -> None:
     assert "--max-turns" not in bare
     assert "--max-tokens" not in bare
     assert "--max-output-tokens" not in bare
+
+
+def test_velites_command_legacy_manifest_has_no_compaction_flags() -> None:
+    legacy = {key: value for key, value in MANIFEST.items() if key != "config"}
+    manifests = [
+        legacy,
+        MANIFEST,
+        {**MANIFEST, "config": None},
+        {**MANIFEST, "config": {"unrelated": "value"}},
+        _execution(MANIFEST, context_compaction_mode="summary"),
+    ]
+
+    for manifest in manifests:
+        cmd = _dispatch(manifest)
+        assert all(flag not in cmd for flag in COMPACTION_FLAGS)
+
+
+def test_velites_command_compaction_exact_argv() -> None:
+    manifest = {
+        **MANIFEST,
+        "config": {
+            "context_compaction_mode": "summary",
+            "context_compaction_trigger_tokens": 120000,
+            "context_compaction_keep_turns": 2,
+            "context_compaction_failure_policy": "fail",
+            "context_compaction_prompt": "P2 must not leak into P1 argv",
+            "unrelated": "not a CLI flag",
+        },
+    }
+
+    cmd = _dispatch(manifest)
+
+    expected = _dispatch(MANIFEST)
+    insertion = expected.index("--timeout-seconds")
+    expected[insertion:insertion] = [
+        "--context-compaction-mode",
+        "summary",
+        "--context-compaction-trigger-tokens",
+        "120000",
+        "--context-compaction-keep-turns",
+        "2",
+        "--context-compaction-failure-policy",
+        "fail",
+    ]
+    assert cmd == expected
+    assert "--context-compaction-prompt" not in cmd
+
+
+@pytest.mark.parametrize(
+    ("config", "flag", "value"),
+    [
+        ({"context_compaction_mode": "off"}, "--context-compaction-mode", "off"),
+        (
+            {"context_compaction_trigger_tokens": 90000},
+            "--context-compaction-trigger-tokens",
+            "90000",
+        ),
+        ({"context_compaction_keep_turns": 4}, "--context-compaction-keep-turns", "4"),
+        (
+            {"context_compaction_failure_policy": "continue"},
+            "--context-compaction-failure-policy",
+            "continue",
+        ),
+    ],
+)
+def test_velites_command_maps_only_present_compaction_keys(
+    config: dict, flag: str, value: str
+) -> None:
+    cmd = _dispatch({**MANIFEST, "config": config})
+    assert cmd[cmd.index(flag) + 1] == value
+    assert sum(item in COMPACTION_FLAGS for item in cmd) == 1
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"context_compaction_mode": "automatic"},
+        {"context_compaction_trigger_tokens": 0},
+        {"context_compaction_trigger_tokens": True},
+        {"context_compaction_keep_turns": -1},
+        {"context_compaction_keep_turns": "3"},
+        {"context_compaction_failure_policy": "ignore"},
+    ],
+)
+def test_velites_command_ignores_unresolved_compaction_values(config: dict) -> None:
+    cmd = _dispatch({**MANIFEST, "config": config})
+    assert all(flag not in cmd for flag in COMPACTION_FLAGS)
 
 
 @pytest.mark.parametrize("value", [0, -1, True, "32000", 1.5])

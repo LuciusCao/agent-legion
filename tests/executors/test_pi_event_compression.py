@@ -42,6 +42,63 @@ def test_compress_pi_events_keeps_renderable_events(tmp_path):
     assert any("回复" in entry["title"] for entry in entries)
 
 
+def test_compress_pi_events_preserves_real_context_compaction_event(tmp_path):
+    compaction = {
+        "type": "context_compaction",
+        "compactionId": 1,
+        "reason": "tokenThreshold",
+        "strategy": "summary",
+        "status": "applied",
+        "beforeTokens": 120000,
+        "afterTokens": 30000,
+        "tokenBasis": "estimated",
+        "observedBeforeTokens": 121500,
+        "compactedThroughTurn": 37,
+        "keptTurns": 3,
+        "provider": "gateway",
+        "model": "kimi-k2.6",
+        "summary": "## Decisions\nkeep the existing contract",
+        "summaryUsage": {"input": 90000, "output": 1200, "cacheRead": 0},
+    }
+    events = tmp_path / "events.jsonl"
+    events.write_text(
+        "\n".join(
+            json.dumps(event)
+            for event in [
+                {"type": "session", "sessionId": "s-1"},
+                {
+                    "type": "auto_retry_start",
+                    "attempt": 1,
+                    "maxAttempts": 4,
+                    "delayMs": 1000,
+                    "error": "transient",
+                    "requestKind": "context_compaction",
+                },
+                compaction,
+                {"type": "message_update", "assistantMessageEvent": {"type": "text_delta"}},
+                {"type": "agent_end"},
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    from shared.pi_events import scan_and_compress_pi_events
+
+    model_error, original, compressed, _ = scan_and_compress_pi_events(events)
+
+    assert model_error is None
+    assert original > compressed > 0
+    kept = [json.loads(line) for line in events.read_text(encoding="utf-8").splitlines()]
+    assert [event["type"] for event in kept] == [
+        "session",
+        "auto_retry_start",
+        "context_compaction",
+        "agent_end",
+    ]
+    assert kept[2] == compaction
+
+
 def test_compress_pi_events_skips_missing_file(tmp_path):
     missing = tmp_path / "events.jsonl"
     assert compress_pi_events(missing) == (0, 0)

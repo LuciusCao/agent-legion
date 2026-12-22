@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from server.app.agent_catalog import AgentDefinition
-from server.app.config_schema import ConfigSchemaError
+from server.app.config_schema import ConfigSchemaError, manifest_safe_config
 from server.app.services.node_config import (
     capability_config_schemas,
     dispatch_effective_config,
@@ -171,6 +171,75 @@ def test_dispatch_effective_config_prefers_frozen_snapshot() -> None:
     frozen = {"node_config": {"generate": {"page_size": 7}}}
     assert dispatch_effective_config(SCHEMA, node, "wf", workspace, frozen) == {"page_size": 7}
     assert dispatch_effective_config(SCHEMA, node, "wf", workspace, None) == {"page_size": 10}
+
+
+CONTEXT_COMPACTION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "context_compaction_mode": {
+            "type": "string",
+            "enum": ["off", "summary"],
+            "default": "off",
+        },
+        "context_compaction_trigger_tokens": {"type": "integer", "minimum": 1},
+        "context_compaction_keep_turns": {"type": "integer", "default": 3, "minimum": 1},
+        "context_compaction_failure_policy": {
+            "type": "string",
+            "enum": ["continue", "fail"],
+            "default": "continue",
+        },
+    },
+}
+
+
+def test_context_compaction_config_stays_intake_frozen() -> None:
+    assert runtime_mutable_keys(CONTEXT_COMPACTION_SCHEMA) == frozenset()
+    node = _definition().nodes["generate"]
+    frozen_values = {
+        "context_compaction_mode": "summary",
+        "context_compaction_trigger_tokens": 120000,
+        "context_compaction_keep_turns": 2,
+        "context_compaction_failure_policy": "fail",
+    }
+    frozen = {"node_config": {"generate": frozen_values}}
+    workspace = {
+        "node_config": {
+            "wf": {
+                "generate": {
+                    "context_compaction_mode": "off",
+                    "context_compaction_trigger_tokens": 1,
+                    "context_compaction_keep_turns": 9,
+                    "context_compaction_failure_policy": "continue",
+                }
+            }
+        }
+    }
+
+    effective = dispatch_effective_config(CONTEXT_COMPACTION_SCHEMA, node, "wf", workspace, frozen)
+
+    assert effective == frozen_values
+
+
+def test_context_compaction_manifest_uses_only_whitelisted_non_secret_keys() -> None:
+    schema = {
+        **CONTEXT_COMPACTION_SCHEMA,
+        "properties": {
+            **CONTEXT_COMPACTION_SCHEMA["properties"],
+            "api_key": {"type": "string", "secret": True},
+        },
+    }
+    values = {
+        "context_compaction_mode": "summary",
+        "context_compaction_trigger_tokens": 120000,
+        "context_compaction_keep_turns": 3,
+        "context_compaction_failure_policy": "continue",
+        "api_key": "must-not-reach-manifest",
+        "undeclared": "must-not-reach-manifest",
+    }
+
+    assert manifest_safe_config(schema, values) == {
+        key: value for key, value in values.items() if key.startswith("context_compaction_")
+    }
 
 
 MUTABLE_SCHEMA = {

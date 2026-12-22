@@ -58,6 +58,10 @@ def test_adapter_declares_contract(runtime: str) -> None:
         assert contract.keys[key].required is required
 
 
+def test_context_compaction_does_not_extend_velites_execution_contract() -> None:
+    assert set(get_adapter("velites").execution.keys) == {"provider", "model", "thinking"}
+
+
 @pytest.mark.parametrize("runtime", ["pi", "velites"])
 def test_required_provider_missing_fails(runtime: str) -> None:
     with pytest.raises(ValueError, match="node gen requires a provider"):

@@ -50,6 +50,29 @@ git 评审文件）；它们与其他 code 节点一样在 velites 沙箱内执�
 `scripts/ensure-velites.sh` 安装到 `data/bin/`）且 macOS `sandbox-exec` /
 Linux `bwrap` 可用。
 
+## Agent 长上下文与确定性工作
+
+需要完整历史逐字保真的 agent 任务（例如逐段教学改编、审计证据保留）应在节点的
+`config_schema` 中声明压缩配置，并在 `config` 中显式关闭；未声明这些键的旧节点与旧
+quality replay 也保持默认 off。以下是在既有 agent 节点上新增的两个配置块：
+
+```yaml
+config_schema:
+  properties:
+    context_compaction_mode: {type: string, enum: [off, summary], default: off}
+config:
+  context_compaction_mode: off
+```
+
+长任务确需 `summary` 时，必须同时声明并配置正整数
+`context_compaction_trigger_tokens`；`context_compaction_keep_turns` 与
+`context_compaction_failure_policy` 可选。它们都随 intake 冻结，不标
+`runtime_mutable`。摘要会改变模型所见历史，不能用作逐字保真模式。
+
+段 id/时间戳对齐、格式转换、模板渲染、hash、规则校验等确定性工作优先写成 `code`
+节点，用代码和测试保证结果；agent 节点负责需要判断或生成的部分，不要靠增加 agent
+轮次或上下文压缩实现机械一致性。
+
 ## Artifact handoff（通用跨 Workspace 展开）
 
 `artifact-handoff/` 提供轻量源/目标 workflow 与代码，验证不可变发布包分享、配置驱动展开、通用 params 和来源追踪。默认两个源 Jobs 展开为六个目标 Jobs，`prepare.py` 同时为每条 descriptor 生成 `第 N 项 · <variant_prefix>` 可读标题；不同来源可使用相同标题，身份与去重仍由来源和 params 决定。示例不包含任何视频、语言或专用业务概念。文件与发布方式见 [artifact-handoff/README.md](artifact-handoff/README.md)。
