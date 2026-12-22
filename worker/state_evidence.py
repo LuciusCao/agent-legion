@@ -227,13 +227,13 @@ def dump_prep_evidence(task: UploadTask, exc: BaseException) -> Path | None:
         return None
     try:
         return _dump_prep_evidence(target, task, exc)
-    except Exception as dump_exc:
+    except Exception:
         # #204 broad-except audit: 转储是纯观测面兜底，失败语义是「本次
         # 不留证据」，绝不允许它把一个本可上报的 failed 结果变成丢失的
         # 结果（吞掉后主降级路径照常写空归档 + failed_metadata）。逃逸族
         # 混族（state 目录不可写、清单遍历 OSError、JSON 序列化）但后果
-        # 空间一致且有界。日志保全：print 记录 execution_id 与异常。
-        print(f"prep evidence dump failed for {task.execution_id}: {dump_exc!r}", flush=True)
+        # 空间一致且有界。异常可能携带敏感路径，日志只记固定事件，不记异常文本或堆栈。
+        print("prep evidence dump failed", flush=True)
         return None
 
 

@@ -48,7 +48,7 @@ def attested_output_validation_mode(
             )
             atomic_write(attestation, content)
         except OSError:
-            logger.exception("Failed to persist output-validation attestation; using exit")
+            logger.error("Failed to persist output-validation attestation; using exit")
             return None
     if not confirmed or mode not in _OUTPUT_VALIDATION_MODES:
         return None

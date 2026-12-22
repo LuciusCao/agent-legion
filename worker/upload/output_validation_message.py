@@ -37,6 +37,7 @@ def output_validation_message(
         return message
     except Exception:
         # #204 broad-except audit: 详情脱敏或组合 guard 任一失败都只降级为固定
-        # 占位，不外发 mode/详情或中间文本；扫描、归档和 failed 状态保持，日志带堆栈。
-        logger.exception("Output-validation message guard failed; using the fixed placeholder")
+        # 占位，不外发 mode/详情或中间文本；扫描、归档和 failed 状态保持。异常可能
+        # 携带输入，日志仅记固定事件，不记异常文本或堆栈。
+        logger.error("Output-validation message guard failed; using the fixed placeholder")
         return OUTPUT_VALIDATION_REDACTION_FAILED
