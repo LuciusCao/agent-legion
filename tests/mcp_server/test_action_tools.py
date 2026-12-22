@@ -55,6 +55,29 @@ def _run_tool(server, name: str, args: dict) -> str:
     return "".join(block.text for block in blocks if block.type == "text")
 
 
+def test_list_target_release_packages_forwards_bounded_limit(recorded) -> None:
+    server, calls = recorded
+
+    _run_tool(
+        server,
+        "list_target_release_packages",
+        {"target_workspace_id": "source-ws", "limit": 25},
+    )
+
+    assert calls == [
+        {
+            "method": "GET",
+            "url": f"{_CONFIG.api_base}/api/studio-agent/tools/target-workspaces/source-ws/packages?limit=25",
+            "json": None,
+            "headers": {
+                "Authorization": "Bearer scoped-token-1",
+                "Content-Type": "application/json",
+            },
+            "timeout": 30,
+        }
+    ]
+
+
 @pytest.mark.parametrize(
     ("tool_name", "args", "action"),
     [

@@ -735,12 +735,40 @@ def test_external_id_shape_gate_does_not_narrow_legal_historical_ids() -> None:
 
 
 def test_target_route_inventory_scopes_reads_and_pending_request(client) -> None:
+    prefix = "/api/studio-agent/tools/target-workspaces/"
+    expected_get_paths = {
+        "workflow/active",
+        "workflow/draft",
+        "skills-shared",
+        "skills/{skill_key:path}",
+        "nodes/{node_key}/code",
+        "jobs",
+        "jobs/compare",
+        "jobs/{job_id}",
+        "jobs/{job_id}/logs",
+        "jobs/{job_id}/artifacts/{artifact_name:path}",
+        "jobs/{job_id}/input-sources",
+        "release-manifest",
+        "release-manifest/revisions",
+        "packages",
+        "packages/{package_id:int}",
+        "packages/{package_id:int}/jobs",
+        "packages/{package_id:int}/items",
+        "runs/{run_id}/items",
+        "action-requests/{request_id}",
+    }
     target_routes = [
-        route
-        for route in client.app.routes
-        if getattr(route, "path", "").startswith("/api/studio-agent/tools/target-workspaces/")
+        route for route in client.app.routes if getattr(route, "path", "").startswith(prefix)
     ]
-    assert len(target_routes) == 19
+    assert len(target_routes) == 20
+    assert {
+        route.path.removeprefix(prefix).removeprefix("{target_workspace_id}/")
+        for route in target_routes
+        if route.methods == {"GET"}
+    } == expected_get_paths
+    assert [route.path for route in target_routes if route.methods == {"POST"}] == [
+        f"{prefix}{{target_workspace_id}}/action-requests"
+    ]
     for route in target_routes:
         names = []
         stack = [route.dependant]

@@ -138,6 +138,7 @@ def _install_object_channel(monkeypatch: pytest.MonkeyPatch, storage: Any) -> No
         return 200
 
     monkeypatch.setattr("worker.material_fetch._open_download", open_download)
+    monkeypatch.setattr("worker.bundle_fetch._open_download", open_download)
     monkeypatch.setattr("worker.resource_fetch._open_download", open_download)
     monkeypatch.setattr("worker.artifact.upload._put_stream", put_stream)
 

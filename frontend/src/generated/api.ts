@@ -1334,6 +1334,23 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/studio-agent/tools/target-workspaces/{target_workspace_id}/packages': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** List Target Release Packages */
+    get: operations['list_target_release_packages_api_studio_agent_tools_target_workspaces__target_workspace_id__packages_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/studio-agent/tools/target-workspaces/{target_workspace_id}/packages/{package_id}': {
     parameters: {
       query?: never
@@ -8912,6 +8929,8 @@ export interface components {
       items_total?: number | null
       /** Manifest Hash */
       manifest_hash?: string | null
+      /** Manifest Material Id */
+      manifest_material_id?: string | null
       /** Manifest Revision */
       manifest_revision?: number | null
       /** Node Code Hash */
@@ -9533,6 +9552,11 @@ export interface components {
       video_count: number
       /** Workspace Id */
       workspace_id: string
+    }
+    /** StudioAgentReleasePackagesResponse */
+    StudioAgentReleasePackagesResponse: {
+      /** Packages */
+      packages: components['schemas']['StudioAgentReleasePackageRecord'][]
     }
     /** StudioAgentRunCreateAction */
     StudioAgentRunCreateAction: {
@@ -14007,6 +14031,39 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['StudioAgentTargetNodeCodeResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  list_target_release_packages_api_studio_agent_tools_target_workspaces__target_workspace_id__packages_get: {
+    parameters: {
+      query?: {
+        limit?: number
+      }
+      header?: never
+      path: {
+        target_workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StudioAgentReleasePackagesResponse']
         }
       }
       /** @description Validation Error */

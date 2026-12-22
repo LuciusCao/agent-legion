@@ -131,6 +131,7 @@ class StudioAgentActionResult(StudioAgentAuthoringActionResult):
     operation_id: str | None = None
     share_id: str | None = None
     share_status: str | None = None
+    manifest_material_id: str | None = None
     run_id: str | None = None
     run_status: str | None = None
     batch_status: str | None = None
@@ -184,6 +185,10 @@ class StudioAgentReleasePackageRecord(_StrictModel):
     failed_count: int | None = None
     error_message: str = ""
     shareable: bool = False
+
+
+class StudioAgentReleasePackagesResponse(_StrictModel):
+    packages: list[StudioAgentReleasePackageRecord]
 
 
 class StudioAgentReleasePackageJobRecord(WorkspacePackageResultResponse):

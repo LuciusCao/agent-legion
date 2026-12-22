@@ -18,6 +18,7 @@ from server.app.jobs.queries.job_filtering import JobListFilter
 from server.app.jobs.queries.package_shares import PackageShareQueries
 from server.app.jobs.queries.workspace_release_manifests import release_manifest_hash
 from server.app.services import studio_agent_action_support as action_support
+from server.app.services import studio_agent_run_requests as run_requests
 from server.app.services.job_artifact_names import canonical_downloadable_artifact_names
 from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
 from server.app.services.job_selection_resolver import EmptyJobSelectionError
@@ -30,10 +31,6 @@ from server.app.services.studio_agent_authoring_requests import (
 from server.app.services.studio_agent_cross_workspace_reads import has_control_characters
 from server.app.services.studio_agent_node_codes import StudioAgentNodeCodeTools
 from server.app.services.studio_agent_release_reads import StudioAgentReleaseReads
-from server.app.services.studio_agent_run_requests import (
-    StudioAgentRunRequests,
-    UnknownRunAcceptanceError,
-)
 from server.app.services.workspace_release_manifests import WorkspaceReleaseManifestsService
 
 _ROLE_RANK = {"viewer": 1, "editor": 2, "admin": 3}
@@ -63,7 +60,7 @@ class StudioAgentActionRequestsService:
         self._package_shares = package_shares
         self._action_validator = action_validator
         self._reads = StudioAgentReleaseReads(job_db, job_packages, run_service)
-        self._runs = StudioAgentRunRequests(job_db, run_service)
+        self._runs = run_requests.StudioAgentRunRequests(job_db, run_service)
         self._authoring = StudioAgentAuthoringRequests(job_db, settings)
         self._node_codes = StudioAgentNodeCodeTools(job_db, settings)
 
@@ -356,6 +353,7 @@ class StudioAgentActionRequestsService:
                 "package_manifest_hash": str(receipt["package_manifest_hash"]),
                 "share_id": str(receipt["id"]),
                 "share_status": str(receipt["status"]),
+                "manifest_material_id": str(receipt["manifest_material_id"]),
             }
         if kind == "run_create":
             return self._runs.create(row, action)
@@ -441,7 +439,7 @@ class StudioAgentActionRequestsService:
             # conflicts, size-before-write failures or fully rolled-back validation
             # failures reset to pending; retired workflow payloads have no domain effect.
             # The original exception is always re-raised.
-            if not isinstance(exc, UnknownRunAcceptanceError) and (
+            if not isinstance(exc, run_requests.UnknownRunAcceptanceError) and (
                 not effect_started
                 or isinstance(exc, _PRE_EFFECT + (action_support.NodeCodePublishSizeError,))
             ):

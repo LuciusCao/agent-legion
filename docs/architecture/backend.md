@@ -248,6 +248,7 @@ server/app/
 | GET | `/skills/tags` | `list_skill_tags` | routes/skills.py |
 | GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/release-manifest` | `get_target_release_manifest` | routes/studio_agent_action_requests.py |
 | GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/release-manifest/revisions` | `list_target_release_manifest_revisions` | routes/studio_agent_action_requests.py |
+| GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/packages` | `list_target_release_packages` | routes/studio_agent_action_requests.py |
 | GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/packages/{package_id:int}` | `get_target_release_package` | routes/studio_agent_action_requests.py |
 | GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/packages/{package_id:int}/jobs` | `list_target_release_package_jobs` | routes/studio_agent_action_requests.py |
 | GET | `/studio-agent/tools/target-workspaces/{target_workspace_id}/packages/{package_id:int}/items` | `list_target_release_package_items` | routes/studio_agent_action_requests.py |

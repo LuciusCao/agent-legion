@@ -277,6 +277,7 @@ def test_initialize_and_tool_listing(client, job_db) -> None:
         "list_target_release_manifest_revisions",
         "list_target_release_package_items",
         "list_target_release_package_jobs",
+        "list_target_release_packages",
         "preview_target_run_expansion",
         "read_artifact",
         "read_target_artifact",
