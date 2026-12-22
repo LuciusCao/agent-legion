@@ -121,10 +121,11 @@ _TOOL_RESULT = {"type": "message_end", "message": {"role": "toolResult", "conten
 _USER = {"type": "message_end", "message": {"role": "user", "content": []}}
 _NO_STOP_REASON = {"type": "message_end", "message": {"role": "assistant"}}
 _TRUNCATED = "truncated"
+_VALIDATION_FAILED = "Agent output validation failed"
 _EXITED_1 = "Agent process exited 1: velites: boom"
 
 # (id, exit_code, events, 产物齐全, 期望 error_message；_TRUNCATED 表示触顶归因，
-# "" 表示 completed)。行号与设计文档决策表一致（G* 为表优先 review 补的格，
+# _VALIDATION_FAILED 表示普通校验归因，"" 表示 completed)。行号与设计文档决策表一致（G* 为表优先 review 补的格，
 # 标 ✗ 的是 velites 保证不会出现、只钉住防御行为的组合）。
 _DECISION_TABLE = [
     ("1-pi-stop-complete", 0, [_assistant("stop")], True, ""),
@@ -164,7 +165,7 @@ _DECISION_TABLE = [
         1,
         [_assistant("length"), _assistant("stop"), _assistant("stop"), _VALIDATION, _END],
         False,
-        _EXITED_1,
+        _VALIDATION_FAILED,
     ),
     # #865：续写轮正常结束仍缺产物 → 补救轮 toolUse（工具执行后循环顶校验）。
     (
@@ -172,7 +173,7 @@ _DECISION_TABLE = [
         1,
         [_assistant("length"), _assistant("stop"), _assistant("toolUse"), _VALIDATION, _END],
         False,
-        _EXITED_1,
+        _VALIDATION_FAILED,
     ),
     (
         "15-velites-remediation-retry-into-length",
@@ -198,7 +199,7 @@ _DECISION_TABLE = [
         1,
         [_assistant("length"), _contract_validation("contract parse error: bad yaml"), _END],
         False,
-        _EXITED_1,
+        _VALIDATION_FAILED,
     ),
     (
         "18-velites-content-violation",
@@ -212,7 +213,7 @@ _DECISION_TABLE = [
             _END,
         ],
         False,
-        _EXITED_1,
+        _VALIDATION_FAILED,
     ),
     (
         "19-velites-budget-exceeded",
@@ -236,7 +237,7 @@ _DECISION_TABLE = [
             _END,
         ],
         True,
-        _EXITED_1,
+        _VALIDATION_FAILED,
     ),
     (
         "21-velites-unrecovered-model-error",
@@ -400,7 +401,7 @@ _DECISION_TABLE = [
         1,
         [_assistant("length"), _assistant("length"), _assistant("stop"), _VALIDATION, _END],
         False,
-        _EXITED_1,
+        _VALIDATION_FAILED,
     ),
 ]
 
@@ -430,6 +431,11 @@ def test_truncation_decision_table(
         assert "execution.thinking" in message
         # 归因只改失败原因，非零退出的 stderr 尾部仍作为证据面随 metadata 上报。
         assert exit_code == 0 or report["agent_stderr_tail"] == "velites: boom"
+    elif expected == _VALIDATION_FAILED:
+        assert report["status"] == "failed"
+        assert report["error_message"].startswith(_VALIDATION_FAILED)
+        assert "mode=" in report["error_message"]
+        assert report["agent_stderr_tail"] == "velites: boom"
     elif exit_code == 130:
         assert report["status"] == "cancelled"
         assert report["error_message"] == expected

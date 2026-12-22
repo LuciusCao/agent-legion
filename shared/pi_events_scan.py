@@ -90,8 +90,8 @@ def _write_kept_event(dst: TextIO, event: Any, line: str, redactor: SecretRedact
         # 文件，也绝不升级成整趟扫描失败（带 redactor 的整趟失败现在会把
         # 原文件就地截空，#1165——丢行仍优于炸穿，保住扫描语义与其余事件）。
         # 结果空间：渲染日志缺该事件（纯观测面降级），压缩与其余事件照常。
-        # 日志保全：exception 带堆栈。
-        logger.exception("Failed to write the redacted event line; dropping it")
+        # 异常可能携带输入，日志仅记固定事件，不记异常文本或堆栈。
+        logger.error("Failed to write the redacted event line; dropping it")
 
 
 def scan_and_compress_pi_events(
@@ -255,9 +255,9 @@ def scan_and_compress_pi_events(
         except Exception:
             # #204 broad-except audit: 归因串脱敏失败是纯观测面降级点——回退
             # 固定占位（不外发原文、不丢 failed 归因），扫描/压缩/尾部照常
-            # 完成。结果空间：error_message 显示占位文案。日志保全：exception
-            # 带堆栈。
-            logger.exception("Model-error redaction failed; degrading the attribution")
+            # 完成。结果空间：error_message 显示占位文案。异常可能携带输入，
+            # 日志仅记固定事件，不记异常文本或堆栈。
+            logger.error("Model-error redaction failed; degrading the attribution")
             model_error = MODEL_ERROR_REDACTION_FAILED
         tail = stderr.finish(redactor.spans if redactor is not None else None)
         if stderr_sink is not None and tail:
@@ -270,14 +270,15 @@ def scan_and_compress_pi_events(
                 # 关键路径——失败语义是「本次不留锚点」（重入路径归因降级为空，
                 # 内存 tail 仍随返回值走），任何失败族都必须降级而非把 run 改判
                 # failed。结果空间：锚点缺失是唯一后果，恢复路径对此有定义
-                # （tail 读回为空）。日志保全：logger.exception 带堆栈。
-                logger.exception("Failed to persist the stderr tail: %s", stderr_sink)
+                # （tail 读回为空）。异常可能携带敏感路径，日志仅记固定事件，
+                # 不记异常文本、堆栈或路径。
+                logger.error("Failed to persist the stderr tail")
         # 评审 P3-2：replace 纳入统一异常路径——旧 replace 臂直接 return，
         # .compressing 残留会随 run 目录进归档；现在一切内部失败都在同一
         # 个 except 里清理 staging 后按整趟失败返回。
         compressed_path.replace(events_path)
     except Exception:
-        logger.exception("Failed to compress Pi events: %s", events_path)
+        logger.error("Failed to compress Pi events")
         # 评审 P3（收口轮）：staging 清理与截空各持独立 suppress——共用
         # 一个块时 unlink 抛 OSError 会带出整个块，截空被连坐跳过（D 态
         # 不必要退化为 F 态：安全为零——守卫接住——但降级扩大）。

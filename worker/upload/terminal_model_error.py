@@ -1,25 +1,29 @@
-"""Terminal model-error confirmation within the Worker event scan (#845)."""
+"""Terminal event attribution within the Worker event scan (#845)."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 from shared.output_truncation import OutputTruncation
 from shared.pi_model_error import fold_model_error, model_error_for_exit
+from shared.redaction import SecretRedactor
+from worker.upload.output_validation_error import OutputValidationError
 
 
 class TerminalModelError:
-    """Delegate truncation observation and confirm a terminal model error.
+    """Delegate truncation/validation observation and select terminal attribution.
 
-    Raw event text stays private to the equality check. The scan's separately
-    redacted model_error remains the only string eligible for result metadata.
+    Raw event text stays private to the observers. Model errors use the scan's
+    separately redacted string; validation errors are redacted before their cut.
     Agent-end comparison uses the assistant candidate captured before that event.
-    Restored scans cannot re-confirm exit-1 errors from lossy compressed events.
+    Restored scans cannot re-confirm exit-1 model errors from lossy compressed events.
     """
 
-    def __init__(self, *, restored: bool = False) -> None:
+    def __init__(self, execution_dir: Path, *, restored: bool = False) -> None:
         self.truncation = OutputTruncation()
+        self.output_validation = OutputValidationError(execution_dir, restored=restored)
         self._model_error: str | None = None
         self._assistant_error: str | None = None
         self._restored = restored
@@ -44,6 +48,7 @@ class TerminalModelError:
             if isinstance(message, dict) and message.get("role") == "assistant":
                 error = message.get("errorMessage")
                 self._assistant_error = str(error) if error else None
+        self.output_validation.observe(event)
 
     def failure(
         self,
@@ -51,8 +56,11 @@ class TerminalModelError:
         produced: Sequence[str],
         exit_code: int,
         model_error: str | None,
+        redactor: SecretRedactor,
     ) -> str | None:
         confirmed = self.agent_end_confirmed and not self._restored
-        return self.truncation.failure(expected, produced, exit_code) or model_error_for_exit(
-            exit_code, model_error, agent_end_confirmed=confirmed
+        return (
+            self.truncation.failure(expected, produced, exit_code)
+            or model_error_for_exit(exit_code, model_error, agent_end_confirmed=confirmed)
+            or self.output_validation.failure(exit_code, redactor)
         )

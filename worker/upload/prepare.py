@@ -129,7 +129,7 @@ def prepare_result(task: UploadTask) -> tuple[dict[str, Any], Path, list[str]]:
     task.scanned_evidence_dir = evidence_dir
     events = evidence_dir / "events.jsonl"
     # Pi exits 0 even when the model call fails (e.g. provider 401); one
-    # pass folds the model-error scan into the compression rewrite.
+    # pass folds terminal event attribution into the compression rewrite.
     # #748: the pass persists the non-JSON (merged-stderr) tail to the sink
     # file at scan time; stderr_tail_for_run reads it back when worker-restart
     # restore finds the events file already compressed — a second scan would
@@ -145,7 +145,7 @@ def prepare_result(task: UploadTask) -> tuple[dict[str, Any], Path, list[str]]:
     # 的压缩/脱敏副本是有损证据，不得据此重新确认非鉴权终态模型错误。
     # #952: the same pass counts per-call output truncations (stopReason=length).
     snapshot = secret_snapshot()
-    terminal = TerminalModelError(restored=task.max_archive_bytes_restored)
+    terminal = TerminalModelError(task.execution_dir, restored=task.max_archive_bytes_restored)
     scanned_model_error, scanned_original, scanned_tail, primary_scanned = scan_primary_events(
         events, evidence_dir, snapshot, terminal.observe
     )
@@ -165,7 +165,9 @@ def prepare_result(task: UploadTask) -> tuple[dict[str, Any], Path, list[str]]:
     # a truncated run whose outputs all landed still completes, and model
     # errors / budget exhaustion / contract violations / crashes / timeouts
     # keep their attribution (exclusion rules: OutputTruncation.failure).
-    failure = terminal.failure(task.expected_outputs, outputs, task.exit_code, scanned_model_error)
+    failure = terminal.failure(
+        task.expected_outputs, outputs, task.exit_code, scanned_model_error, snapshot
+    )
     result_status, error = exit_verdict(task.exit_code, failure, stderr_tail)
     metadata = {
         "status": result_status,

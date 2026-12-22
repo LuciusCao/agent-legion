@@ -76,8 +76,9 @@ class StderrTail:
             except Exception:
                 # #204 broad-except audit: 脱敏器逃逸 = fail-closed——丢弃整段
                 # tail（raw stderr 不得流出本函数）。结果空间：tail 为空、锚点不
-                # 落盘，error_message 退回裸退出码；压缩本身照常。日志带堆栈。
-                logger.exception("Secret span callback failed; dropping the stderr tail")
+                # 落盘，error_message 退回裸退出码；压缩本身照常。异常可能携带
+                # 输入，日志仅记固定事件，不记异常文本或堆栈。
+                logger.error("Secret span callback failed; dropping the stderr tail")
                 return b""
         for span_start, span_end in spans:
             if span_start < start < span_end:

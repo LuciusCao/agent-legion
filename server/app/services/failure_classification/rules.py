@@ -52,6 +52,9 @@ DETAIL_DB_POOL_TIMEOUT = "db_pool_timeout"
 DETAIL_CMS_REQUEST = "cms_request"
 TRANSIENT_RETRY_DETAILS = frozenset({DETAIL_DB_POOL_TIMEOUT, DETAIL_CMS_REQUEST})
 
+_AGENT_OUTPUT_VALIDATION_EXISTENCE_PREFIX = "Agent output validation failed (mode=existence);"
+_AGENT_OUTPUT_VALIDATION_CONTRACT_PREFIX = "Agent output validation failed (mode=contract);"
+
 
 def classify_failure(exit_code: int | None, error_message: str) -> tuple[str, str]:
     """Map one failed run's exit code and message to (category, detail)."""
@@ -68,6 +71,13 @@ def classify_failure(exit_code: int | None, error_message: str) -> tuple[str, st
     exited = _PROCESS_EXITED_RE.match(message)
     if exited is not None and exited.group(2) == ":":
         message = message[: exited.end() - 1]
+
+    # Structured velites modes decide the class; filenames, headings and
+    # violation details must never reach the free-text substring rules below.
+    if message.startswith(_AGENT_OUTPUT_VALIDATION_EXISTENCE_PREFIX):
+        return CATEGORY_TECHNICAL, "output_missing"
+    if message.startswith(_AGENT_OUTPUT_VALIDATION_CONTRACT_PREFIX):
+        return CATEGORY_BUSINESS, "output_invalid"
 
     if message.startswith(_REVIEW_REJECTED_MARKERS):
         return CATEGORY_BUSINESS, "review_rejected"
