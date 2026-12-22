@@ -47,6 +47,12 @@ $$;
 """
 
 
+def _rename_constraint(conn: Any, actual_name: str, new_name: str) -> None:
+    actual = '"' + actual_name.replace('"', '""') + '"'
+    target = '"' + new_name.replace('"', '""') + '"'
+    conn.execute(f"alter table studio_agent_action_requests rename constraint {actual} to {target}")
+
+
 def _normalize_workspace_column(conn: Any) -> None:
     rows = conn.execute(
         "select column_name from information_schema.columns"
@@ -64,32 +70,34 @@ def _normalize_workspace_column(conn: Any) -> None:
         " where tgname='studio_agent_action_request_intent_immutable'"
         " and tgrelid='studio_agent_action_requests'::regclass"
     ).fetchone()
-    constraints = {
+    constraints = conn.execute(
+        "select conname, contype, pg_get_constraintdef(oid) as definition from pg_constraint"
+        " where conrelid='studio_agent_action_requests'::regclass"
+    ).fetchall()
+    unique_names = [
         str(row["conname"])
-        for row in conn.execute(
-            "select conname from pg_constraint"
-            " where conrelid='studio_agent_action_requests'::regclass"
-        ).fetchall()
-    }
-    expected = {
-        "studio_agent_action_requests_requested_by_target_workspace_id_k",
-        "studio_agent_action_requests_target_workspace_id_fkey",
-    }
-    if trigger is None or not expected <= constraints:
+        for row in constraints
+        if row["contype"] == "u"
+        and row["definition"] == "UNIQUE (requested_by, target_workspace_id, kind, idempotency_key)"
+    ]
+    foreign_names = [
+        str(row["conname"])
+        for row in constraints
+        if row["contype"] == "f"
+        and row["definition"]
+        == "FOREIGN KEY (target_workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE"
+    ]
+    if trigger is None or len(unique_names) != 1 or len(foreign_names) != 1:
         raise RuntimeError("studio agent action request legacy shape conflict")
     conn.execute(
         "alter table studio_agent_action_requests rename column target_workspace_id to workspace_id"
     )
-    conn.execute(
-        "alter table studio_agent_action_requests"
-        " rename constraint studio_agent_action_requests_requested_by_target_workspace_id_k"
-        " to studio_agent_action_requests_requested_by_workspace_id_kind_key"
+    _rename_constraint(
+        conn,
+        unique_names[0],
+        "studio_agent_action_requests_requested_by_workspace_id_kind_key",
     )
-    conn.execute(
-        "alter table studio_agent_action_requests"
-        " rename constraint studio_agent_action_requests_target_workspace_id_fkey"
-        " to studio_agent_action_requests_workspace_id_fkey"
-    )
+    _rename_constraint(conn, foreign_names[0], "studio_agent_action_requests_workspace_id_fkey")
     conn.execute(_IMMUTABLE_FUNCTION)
 
 

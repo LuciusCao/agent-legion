@@ -376,7 +376,7 @@ def test_action_request_key_migration_normalizes_v112_target_workspace_shape(job
         conn.execute(
             "alter table studio_agent_action_requests"
             " rename constraint studio_agent_action_requests_requested_by_workspace_id_kind_key"
-            " to studio_agent_action_requests_requested_by_target_workspace_id_kind_key"
+            " to studio_agent_action_requests_requested_by_target_workspace__key"
         )
         conn.execute(
             "alter table studio_agent_action_requests"
@@ -439,13 +439,12 @@ def test_action_request_key_migration_normalizes_v112_target_workspace_shape(job
     assert "workspace_id" in column_names
     assert "target_workspace_id" not in column_names
     unique_name = "studio_agent_action_requests_requested_by_workspace_id_kind_key"
+    assert unique_name in constraints, constraints
     assert constraints[unique_name] == "UNIQUE (requested_by, workspace_id, kind, idempotency_key)"
     assert constraints["studio_agent_action_requests_workspace_id_fkey"] == (
         "FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE"
     )
-    assert (
-        "studio_agent_action_requests_requested_by_target_workspace_id_kind_key" not in constraints
-    )
+    assert "studio_agent_action_requests_requested_by_target_workspace__key" not in constraints
     assert "studio_agent_action_requests_target_workspace_id_fkey" not in constraints
     assert unique_name in indexes
     assert all("target_workspace_id" not in definition for definition in indexes.values())
@@ -469,6 +468,80 @@ def test_action_request_key_migration_normalizes_v112_target_workspace_shape(job
             "update studio_agent_action_requests set payload_json='{}' where id=%s",
             (first["id"],),
         )
+
+
+@pytest.mark.fresh_schema
+def test_action_request_key_migration_rejects_wrong_constraint_identity(job_db) -> None:
+    workspace_id = _workspace(job_db)
+    first, _created = _create(job_db, workspace_id, "wrong-constraint-identity")
+    with job_db.write() as conn:
+        conn.execute("drop table studio_agent_action_request_keys")
+        conn.execute(
+            "alter table studio_agent_action_requests"
+            " rename column workspace_id to target_workspace_id"
+        )
+        conn.execute(
+            "alter table studio_agent_action_requests"
+            " rename constraint studio_agent_action_requests_workspace_id_fkey"
+            " to studio_agent_action_requests_target_workspace_id_fkey"
+        )
+        conn.execute(
+            "alter table studio_agent_action_requests"
+            " drop constraint studio_agent_action_requests_requested_by_workspace_id_kind_key"
+        )
+        conn.execute(
+            "alter table studio_agent_action_requests add constraint"
+            " studio_agent_action_requests_requested_by_target_workspace__key"
+            " unique(requested_by, target_workspace_id, kind)"
+        )
+        conn.execute(
+            "create or replace function studio_agent_action_request_intent_immutable()"
+            " returns trigger language plpgsql as $$"
+            " begin"
+            " if new.target_workspace_id is distinct from old.target_workspace_id"
+            " or new.kind is distinct from old.kind"
+            " or new.requested_by is distinct from old.requested_by"
+            " or new.idempotency_key is distinct from old.idempotency_key"
+            " or new.payload_json is distinct from old.payload_json"
+            " or new.payload_hash is distinct from old.payload_hash"
+            " or new.created_at is distinct from old.created_at"
+            " or new.expires_at is distinct from old.expires_at then"
+            " raise exception 'studio agent action request intent is immutable';"
+            " end if; return new; end; $$"
+        )
+        conn.execute("delete from schema_migrations where version>=120")
+
+    with pytest.raises(RuntimeError, match="legacy shape conflict"):
+        init_db(job_db.dsn_identity)
+
+    with job_db.read() as conn:
+        columns = conn.execute(
+            "select column_name from information_schema.columns"
+            " where table_schema=current_schema()"
+            " and table_name='studio_agent_action_requests'"
+        ).fetchall()
+        unique = conn.execute(
+            "select pg_get_constraintdef(oid) as definition from pg_constraint"
+            " where conrelid='studio_agent_action_requests'::regclass"
+            " and conname='studio_agent_action_requests_requested_by_target_workspace__key'"
+        ).fetchone()
+        table = conn.execute(
+            "select to_regclass('studio_agent_action_request_keys') as name"
+        ).fetchone()
+        migration = conn.execute(
+            "select count(*) as n from schema_migrations where version=120"
+        ).fetchone()
+        request = conn.execute(
+            "select payload_hash from studio_agent_action_requests where id=%s",
+            (first["id"],),
+        ).fetchone()
+    column_names = {row["column_name"] for row in columns}
+    assert "target_workspace_id" in column_names
+    assert "workspace_id" not in column_names
+    assert unique["definition"] == "UNIQUE (requested_by, target_workspace_id, kind)"
+    assert table["name"] is None
+    assert migration["n"] == 0
+    assert request["payload_hash"] == first["payload_hash"]
 
 
 @pytest.mark.fresh_schema
