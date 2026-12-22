@@ -62,6 +62,7 @@ fn config(cwd: PathBuf) -> AgentConfig {
         skill_dirs: Vec::new(),
         sandbox: None,
         cancel: CancelToken::default(),
+        compaction: Default::default(),
     }
 }
 

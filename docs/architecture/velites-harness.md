@@ -48,9 +48,10 @@ velites/                 # Cargo crate（本仓库根下新目录）
   src/
     main.rs              # CLI 入口（clap）
     lib.rs               # 库入口（供将来嵌入/契约测试复用）
-    cli.rs               # 参数定义
-    agent.rs             # agent loop
+    cli.rs               # 参数定义；cli/compaction.rs 为 P1 压缩 flag 与交叉校验
+    agent.rs             # agent loop；agent/compaction.rs 为完整轮规划、校验与原子应用
     events.rs            # 事件 schema 定义（serde）+ EventSink 契约/测试 sink
+    events/context_compaction.rs # 压缩终态事件、requestKind 与 retry 事件构造
     events/image.rs      # 图片私有字节与 ContentBlock 构造（公开投影仍只有元数据）
     event_sink.rs        # stdout 事件落盘 sink（BufWriter 攒批，#577）
     models.rs            # ~/.velites/models.json provider/model registry（唯一凭据来源）
@@ -124,9 +125,10 @@ wire 上事件顺序不被交错。
 | `turn_start` / `turn_end` | 日志渲染 | `turnIndex`。schema v2 起 `turn_end` 不再携带 `message` / `toolResults` 冗余拷贝（同回合 `message_end` 与 `tool_execution_end.result.content` 已是唯一内容载体） |
 | `message_start` | 日志渲染 | `message` |
 | `message_end` | **token 计量 + 失败判定** | `message.usage.{input,output,cacheRead}`、`provider`、`model`、`stopReason`、`content[]`（`text`/`thinking`/`toolCall`；工具结果还可含 `image` 元数据）、`errorMessage`、可选 `timing`（见下） |
-| `auto_retry_start` | 重试可观测性（pi 兼容，无渲染） | `attempt`（1 起）、`maxAttempts`、`delayMs`、`error` |
+| `auto_retry_start` | 重试可观测性（pi 兼容，无渲染） | `attempt`（1 起）、`maxAttempts`、`delayMs`、`error`；摘要 transient 另有 `requestKind: context_compaction`，主轮保持旧形状并同时发 error `message_end`，摘要不得发该错误对 |
 | `tool_execution_start` / `tool_execution_end` | 日志渲染 | `toolCallId`、`toolName`、`args`、`result.content`、`isError` |
 | `outputs_validation` | 输出自检结果（velites 扩展，无渲染） | `missing`（字符串数组）；#443 起增加 `mode`（`contract` = skill 契约段驱动内容校验 / `existence` = 无可解析契约段的 legacy 存在性语义）与 `violations`（契约违约清单，无契约或全过时为空数组；两字段 wire 上总是出现以保持形状稳定）；只要给了 `--require-output` 且运行正常结束/预算耗尽结束就**总是**发出（含 `missing: []`），便于 Host 明确判定；取消或未恢复的模型错误路径不发；收尾仍缺失或仍有违约的非取消运行 exit 1（输出契约违约，EXEC-HARNESS-OUTPUTS-001） |
+| `context_compaction` | 压缩审计（velites 扩展，P1 无专用渲染） | 每次实际压缩决策只发一个 `applied` / `failed` / `cancelled` 终态完整事件；`beforeTokens` / `afterTokens` 永远存在且同用估算口径（`tokenBasis: estimated`），失败/取消时相等；`observedBeforeTokens` 是最近主轮 `input+cacheRead`（若存在）；`compactionId` / `previousCompactionId` 串起重复压缩，`compactedThroughTurn` / `keptTurns` 标出边界；`summary` 仅 applied 必需，`summaryUsage` 在 provider 已响应时保留（即使后续校验失败），`error` 仅 failed 必需。摘要 usage 只在这里计量，不伪造 summary `message_end` |
 
 ### 图片内容的公开投影（#1603）
 
@@ -159,8 +161,10 @@ TPS 不冗余存储：消费方按 `usage.output / (streamMs / 1000)` 自行计�
 
 ### 明确不发
 
-- `message_update` / `tool_execution_update`（delta 类）——协议层删除；pi runtime
-  长期保留，因此 worker `event_filter.py` 的 pi delta 快路径仍在服役。
+- `message_update` / `tool_execution_update`（delta 类）与 `context_compaction_update`——协议层删除；
+  压缩也只有终态完整事件。pi runtime 长期保留，因此 worker `event_filter.py` 的 pi delta 快路径仍在服役。
+- 摘要调用的 `turn_start` / `turn_end` / `message_start` / `message_end`——摘要不是主轮；
+  transient 只发带 `requestKind` 的 `auto_retry_start`，最终状态由 `context_compaction` 表达。
 
 ### 错误语义（与 `shared/pi_model_error.py` 对齐）
 
@@ -169,6 +173,10 @@ TPS 不冗余存储：消费方按 `usage.output / (streamMs / 1000)` 自行计�
   `errorMessage`，usage 为 0）+ `auto_retry_start`；恢复后续跑，最终 assistant message
   `stopReason` 为 `stop`/`toolUse`/`length`（无 `errorMessage` 时）——Host 据此清除瞬时错误（pi 无 `auto_retry_end`，
   velites 同样不发）；
+- 摘要 transient 复用同一有上限 retry/backoff，但只发 `auto_retry_start{requestKind: "context_compaction"}`，
+  不发送主轮 transient error `message_end`，避免 `continue` 污染 `fold_model_error`。最终摘要失败时
+  `failure_policy=continue` 保留原历史并打开本 run circuit；`fail` 才补 terminal assistant
+  `message_end{stopReason: "error"}` + `agent_end.error`（usage 0）；
 - 未恢复：最后一条 assistant message 带 `stopReason=error` + `errorMessage`，
   **exit 0**（复刻 Pi"模型 400 也 exit 0"，Host 靠事件流判失败）——但声明了
   `--require-output` 且收尾仍缺失时按下条输出契约违约处理；
@@ -182,7 +190,8 @@ TPS 不冗余存储：消费方按 `usage.output / (streamMs / 1000)` 自行计�
 
 ### Schema 治理
 
-- 事件结构在 `velites/src/events.rs` 用 serde 定义，`schemars` 导出 JSON Schema；
+- 事件结构在 `velites/src/events.rs` 与 `events/` 子模块用 serde/schemars 定义；提交文件必须由
+  `cargo run --bin velites-schema -- schema/events.schema.json` 生成，禁止手写；
 - Python 侧新增契约测试：校验 Host 消费字段在 schema 中存在且类型一致
   （quick lane 必跑）；
 - full lane 已交付**真二进制集成测试**：用 fixture provider（本地 stub SSE server）
@@ -191,13 +200,14 @@ TPS 不冗余存储：消费方按 `usage.output / (streamMs / 1000)` 自行计�
 
 ## 5. 可控性特性（第一特性）
 
-核心五项（评审已确认；下表即现行行为——预算、优雅取消、输出自检与无 delta 均已交付，
+核心特性（下表即现行行为——预算、优雅取消、输出自检与无 delta 均已交付，
 设计期「现状对照」列的 Pi 对照已随落地移除）：
 
 | 特性 | 现行行为 |
 |---|---|
 | 预算内建 | `--max-turns`、`--max-tokens`（按 usage 累计）、wall-clock deadline（复用 `--timeout-seconds`，M3 起该 flag 界定整个 run 的墙钟上限；**不再**兼任单次 provider HTTP 总超时——总超时会掐断长生成流，HTTP 层改为 connect 超时 + chunk 间 idle 超时，见 §7）；每次模型调用**前**检查，耗尽时注入一条收尾消息给模型**一个**收尾轮写出已声明产物，然后结束，`agent_end{reason: "budget_exceeded"}`（M3 实现为可选 `reason` 字段，取 `budget_exceeded` / `cancelled` 两值，替代布尔 flag 方案）；预算值走 `AgentDefinition.config_schema` 解析链成为节点标准可调参数 |
 | 优雅取消 | SIGTERM 被 loop 捕获：检查点在 turn 边界与每次工具执行完成后（模型调用也可被中断）；bash 工具正在跑时走既有 TERM→grace→KILL 进程组清理；收尾发出 `agent_end{reason:"cancelled"}` 再退出，**exit 0**（取消是 Host 主动行为，非 harness 故障；M3 已决）；SIGKILL 兜底语义不变 |
+| 上下文压缩 | 默认 off；summary 模式要求显式正整数绝对 token 阈值，按完整 assistant+tool group 折叠并保留最近 N=3 组和 trailing notices。固定结构摘要、candidate 校验、session append 与原子替换见下节；失败默认 continue + 本 run circuit-open，取消可中断 HTTP/backoff（EXEC-HARNESS-CONTEXT-COMPACTION-001） |
 | 输出自检 | `--require-output <file>`（可多次）；loop 正常结束前自检缺失项（路径走工具同款 cwd 沙箱校验，逃逸路径启动即报错），有缺失则注入系统消息给**一次**补救轮；最终**总是**发 `outputs_validation{missing:[...]}` 事件（`missing` 可为空，M3 已决：显式事件便于 Host 判定）；补救后仍缺失的非取消运行 **exit 1**（EXEC-HARNESS-OUTPUTS-001）。#443 起升级为**契约模式**：任一 `--skill` 目录声明了机器可读契约（#542 起根目录 `contract.yaml` 为权威位置，legacy 嵌入块继续生效，见 §8）时，引擎同时校验文件**内容**（text 长度/必备标题、JSON Schema draft 2020-12），违约与缺失一样触发补救轮与 exit 1，事件带 `mode: contract` + `violations`；契约解析失败按一条违约处理（fail-closed，不静默降级；未闭合 fence 同此），且因契约位于只读 skill 目录、模型无法修复而**跳过补救轮直接失败**（不烧徒劳的 token）；无可解析契约时保持 legacy 存在性语义，事件带 `mode: existence`（给 skill 作者补契约的信号） |
 | 零自动发现 | 不读 AGENTS.md/CLAUDE.md、不扫描 skill/扩展/模板目录、不读用户级配置；上下文 = `--system-prompt` + `--skill` + `@prompt.md`，无第三个来源（代码层不存在发现逻辑，而非"有逻辑加开关"） |
 | 无 delta | 见 §4 |
@@ -208,6 +218,47 @@ TPS 不冗余存储：消费方按 `usage.output / (streamMs / 1000)` 自行计�
   不截断），用真实负载分布决定是否设阈值（2026-08-01 已拍板：按 pi 对齐的
   2000 行 / 50KB 双阈值截断，见 §8 与 §12）；
 - **密钥管理 → 降级为普通配置项**（见 §7），不作为治理特性。
+
+### 上下文压缩（#1671 P1）
+
+P1 只交付 Rust CLI/library 核心；Host 节点 config→argv 映射、归档 allowlist 与 Host 侧
+`summaryUsage` 汇总由后续集成任务接入。在这些消费方同步升级前，不能通过 Host 开启本特性。
+
+- **触发与估算**：`pressure = max(最近主轮 usage.input + usage.cacheRead, 当前模型侧历史的统一估算)`，
+  比较使用 `>=` 与 saturating arithmetic。`beforeTokens` / `afterTokens` 始终由同一估算器计算，
+  不伪装成 tokenizer 精确值；`observedBeforeTokens` 仅记录真实主轮口径。usage 缺失时使用估算。
+  预算检查先于压缩；deadline/turn/token 已耗尽时直接走既有唯一 wrap-up，不先付费摘要。
+- **历史边界**：主轮 system/skill 字符串与 `messages[0]` 逐值不动；只按完整 assistant + 连续
+  toolResult group 切割，最近 N 个 group 和末尾 continuation/budget/remediation notice 深值保留，
+  包括 toolCallId、参数、isError、Anthropic signed thinking 与图片私有字节。任何 orphan
+  toolCall/toolResult 都不能进入 candidate。重复压缩把 previous summary 与新折叠组合并成一个摘要，
+  previous summary 不占最近 N，模型历史中不累积摘要链。
+- **摘要调用**：复用同一 provider/model/thinking，`tools=[]`；主轮 system 不变，摘要 system 是原文加
+  内置 v1 固定指令。请求消息为初始 instruction + previous summary（如有）+ 待折叠历史。仅接受
+  `stopReason=stop` 且恰好一个可见结构化 text block 的响应，必须依序含非空 `## Decisions`、`## Constraints`、
+  `## Paths`、`## Open Tasks`、`## Tool Evidence` 五段。Thinking 与 provider-private signed/redacted
+  reasoning 可随响应存在，但只被忽略，绝不进入 candidate 或事件；多个可见 text block、length/toolUse/error、
+  空段、额外二级标题、toolCall/image 或估算后不缩小均拒绝。
+- **原子应用**：原 Vec 不动地构造计划与请求；响应后先验证并构造
+  `messages[0] + 新摘要 + 保留后缀` candidate，再把摘要 user Message 追加到 session；成功后在一个
+  无 `await` 区段同步替换 Vec 与 CompactionState，随后立即发 applied。events/session 都只追加。
+  下一主轮及其全部 retry 只能看到同一 candidate。
+- **计量**：`summaryUsage` 以 saturating addition 计入 run `total_tokens`，但不增加 `turn_index`，
+  不发 summary `message_end`。压缩后回到 loop 顶重新检查预算；若摘要 usage 使 token 越界，只注入
+  既有的一次 wrap-up。Host 计量需由后续集成只读 `summaryUsage`，不能同时再伪造 message usage。
+
+| 状态 | 历史与后续语义 |
+|---|---|
+| off / below threshold / 不足 N+1 组 | 无摘要调用、无 skipped 事件，旧 golden/replay 流不变 |
+| failed + continue | `after=before`，原历史继续；本 run circuit-open，后续不重复付费摘要；无 terminal model error |
+| failed + fail | 原历史不变，先发 failed，再发 terminal assistant error + `agent_end.error`；进程保持模型错误的 exit 0 语义，产物门仍按既有规则判定 |
+| cancelled during HTTP/backoff | 原历史不变，`after=before`，无 summary usage/error；`agent_end.reason=cancelled`、exit 0、无 outputs_validation、无后续主轮 |
+| cancel 与响应同刻 | 由 `tokio::select!` 线性化：响应获胜可 applied 后在下一边界 cancelled；cancel 获胜则绝不应用 |
+| session append 失败 | 原 Vec/CompactionState 不变，发 failed（已返回的 summaryUsage 仍入账），返回 harness I/O error（exit 2），不半应用 |
+
+P1 不含 ratio、自定义 prompt、typed context-length 撞窗重试、tool_results_only、默认 on 或专用 UI。
+quality replay 是 frozen 配置的新执行，不从 events/session 恢复对话；旧 manifest 无 flag 因而 off，
+显式启用时 replay 会重新执行摘要，而不是 pin 旧摘要文本。
 
 ### 沙箱：文件系统边界 OS 级强制（M4.5，已拍板）
 
@@ -326,6 +377,8 @@ velites --mode json \
         --tools read,write,bash \
         --provider <provider-key> --model <model-id> --thinking low \
         [--max-turns N] [--max-tokens N] [--max-output-tokens N] [--require-output f ...] \
+        [--context-compaction-mode summary --context-compaction-trigger-tokens N] \
+        [--context-compaction-keep-turns 3] [--context-compaction-failure-policy continue] \
         [--no-sandbox] [--allow-network] \
         [--material <file> --material-id <id> --material-sha256 <hex> --material-size-bytes <n>] \
         @<run>/prompt.md "Execute the attached node instructions."
@@ -348,6 +401,10 @@ velites --mode json \
   两者都未配置时两个字段都不发，Anthropic 则保留既有 8192 兜底。该单次上限与累计预算
   `--max-tokens` 无关；触顶归因与续写见
   [llm-output-budget-design.md](llm-output-budget-design.md)。
+- `--context-compaction-mode off|summary` 默认 off；`summary` 必须同时显式提供正整数
+  `--context-compaction-trigger-tokens N`，off 携带会被忽略的 threshold 也直接报错。
+  `--context-compaction-keep-turns` 默认 3（正整数），`--context-compaction-failure-policy`
+  默认 `continue`，可选 `fail`。ratio/custom prompt 等 P2+ 参数仍是未知 flag，按既有纪律硬失败。
 
 ### `velites sandbox wrap`（EXEC-CODE-003）
 
@@ -603,6 +660,14 @@ Host `server/app/agent_runtime/tool_catalog.py` 是 `velites tools list --json` 
 models.json：仍在首次 provider 调用前失败。上述矩阵不依赖实时目录、模型能力广播、新
 discovery 或 claim 协议；Worker 按既有二进制探测启用 runtime 即可。
 
+### `context_compaction` 的 Host/Worker 版本偏斜（#1671 P1）
+
+新 Host 向旧二进制传压缩 flag 会按未知参数 fail-fast；旧 Host + 新二进制因无 flag 而保持 off。
+新二进制产生的 `context_compaction` / `requestKind` 还需要 Host/Worker 归档与计量同步升级：
+旧 allowlist 会丢归档，旧 token parser 不会累计 `summaryUsage`。P1 仅提供 Rust 核心与静态 schema
+契约，Host 映射、归档脱敏/canary 和单次计量必须在后续集成验收后才能对节点启用。
+摘要复用同一 provider/model，不新增凭据来源或数据目的地；secret 仍不得经 CLI 或自定义 prompt 传递。
+
 ### 新增 agent runtime 接入指南
 
 新 runtime（如某个新的 coding-agent CLI）按 adapter 机制接入，改动面：
@@ -646,7 +711,11 @@ discovery 或 claim 协议；Worker 按既有二进制探测启用 runtime 即�
     system-prompt/skill/prompt 三者（quick：含 AGENTS.md 的 fixture 目录执行，
     断言首条 message 不含其内容）；
   - `EXEC-HARNESS-BUDGET-001`：预算耗尽必以 `agent_end{budget_exceeded}` 收尾
-    （quick：stub provider 集成测试）；
+    （quick：stub provider 集成测试；摘要 usage 计入同一总预算且不消耗 turn_index）；
+  - `EXEC-HARNESS-CONTEXT-COMPACTION-001`：压缩默认 off，保留完整轮与静态/初始上下文，
+    candidate 校验后原子替换，失败/取消不改写，retry/requestKind 与 summary usage 符合协议
+    （quick：45 轮 ASCII+CJK 离线长历史、多工具配对、OpenAI/Anthropic 本地 wire 与 signed thinking、
+    重复压缩、无效摘要矩阵、session 故障注入、HTTP/backoff 取消、budget wrap-up 与 mutation 反证）；
   - `EXEC-HARNESS-SANDBOX-001`：默认沙箱下 bash 工具无法读写
     cwd/session dir/`/tmp` 之外的文件（quick：沙箱集成测试——尝试读用户 home
     敏感路径、写仓库外路径，断言 `tool_execution_end{isError: true}`）；
@@ -656,8 +725,9 @@ discovery 或 claim 协议；Worker 按既有二进制探测启用 runtime 即�
 - **压力门禁（未实施）**：并发 RSS/启动延迟基准纳入 stress lane（对照 PoC 基线：单发 RSS
   <30 MB、冷启动 <50 ms）——`scripts/stress/` 与 CI stress lane 目前均无 velites
   基准，仍为待落地项；
-- **体积预算**：velites 为 Rust crate，不进 Python 体积预算；CI 新增 rust lane
-  （`cargo fmt --check`、`clippy -D warnings`、`cargo test`），按路径裁剪；
+- **体积预算**：`velites/src` Rust 源码按 effective-line ceiling 单调治理，新模块只首次登记，
+  旧 ceiling 不上抬；Rust 集成测试遵循 800 行主动拆分 / 1000 行硬上限。CI rust lane 执行
+  `cargo fmt --check`、`clippy -D warnings`、`cargo test --locked`，按路径裁剪；
 - **安全**：secret 不上命令行（`ps` 可见）这一条保留；凭据走 0600 配置文件 +
   env 覆盖（已实现，§7），vault 打通为后续扩展；VAULT-SECRET-001 边界不变化——harness 不接触 vault；
   文件系统沙箱默认开启（§5 沙箱小节，EXEC-HARNESS-SANDBOX-001），回应 2026-07-31

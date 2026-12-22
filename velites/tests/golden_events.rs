@@ -5,6 +5,7 @@
 
 use std::path::Path;
 use std::process::Command;
+use velites::events::Event;
 
 fn write(path: &Path, content: &str) {
     std::fs::write(path, content).expect("failed to write test file");
@@ -372,4 +373,32 @@ fn max_turns_triggers_wrap_up_and_budget_exceeded() {
         .as_str()
         .unwrap()
         .contains("--max-turns"));
+}
+
+#[test]
+fn event_type_tags_match_pi_allowlist() {
+    // Must match RELEVANT_EVENT_TYPES in shared/pi_events.py.
+    let tags = [
+        "session",
+        "agent_start",
+        "agent_end",
+        "turn_start",
+        "turn_end",
+        "message_start",
+        "message_end",
+        "auto_retry_start",
+        "tool_execution_start",
+        "tool_execution_end",
+        "outputs_validation",
+        "context_compaction",
+    ];
+    let schema = serde_json::to_value(schemars::schema_for!(Event)).unwrap();
+    for tag in tags {
+        let found = schema.to_string().contains(&format!("\"{tag}\""));
+        assert!(found, "schema missing tag {tag}");
+    }
+    // Delta events must never appear.
+    assert!(!schema.to_string().contains("message_update"));
+    assert!(!schema.to_string().contains("tool_execution_update"));
+    assert!(!schema.to_string().contains("context_compaction_update"));
 }

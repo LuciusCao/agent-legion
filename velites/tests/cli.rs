@@ -1,5 +1,6 @@
 use clap::Parser;
 use std::path::{Path, PathBuf};
+use velites::agent::{CompactionFailurePolicy, CompactionMode};
 use velites::cli::{expand_instruction, Cli, ModelsListCli, SandboxWrapCli};
 
 #[test]
@@ -74,6 +75,11 @@ fn defaults_match_the_documented_surface() {
     assert!(!cli.no_sandbox);
     assert!(!cli.allow_network);
     assert_eq!(cli.stub_fixture, None);
+    let compaction = cli.context_compaction.resolve().unwrap();
+    assert_eq!(compaction.mode, CompactionMode::Off);
+    assert_eq!(compaction.trigger_tokens, None);
+    assert_eq!(compaction.keep_turns, 3);
+    assert_eq!(compaction.failure_policy, CompactionFailurePolicy::Continue);
 }
 
 #[test]
@@ -188,4 +194,80 @@ fn expand_instruction_missing_at_file_is_an_error() {
     let parts = vec![format!("@{}", dir.path().join("missing.md").display())];
     let err = expand_instruction(&parts).unwrap_err();
     assert!(err.to_string().contains("failed to read prompt file"));
+}
+
+#[test]
+fn context_compaction_parses_absolute_threshold_and_defaults() {
+    let cli = Cli::try_parse_from([
+        "velites",
+        "--provider",
+        "stub",
+        "--context-compaction-mode",
+        "summary",
+        "--context-compaction-trigger-tokens",
+        "120000",
+        "work",
+    ])
+    .unwrap();
+    let compaction = cli.context_compaction.resolve().unwrap();
+    assert_eq!(compaction.mode, CompactionMode::Summary);
+    assert_eq!(compaction.trigger_tokens, Some(120_000));
+    assert_eq!(compaction.keep_turns, 3);
+    assert_eq!(compaction.failure_policy, CompactionFailurePolicy::Continue);
+}
+
+#[test]
+fn context_compaction_summary_requires_an_explicit_positive_threshold() {
+    let cli = Cli::try_parse_from([
+        "velites",
+        "--provider",
+        "stub",
+        "--context-compaction-mode",
+        "summary",
+        "work",
+    ])
+    .unwrap();
+    let err = cli.context_compaction.resolve().unwrap_err();
+    assert!(err
+        .to_string()
+        .contains("--context-compaction-trigger-tokens"));
+
+    let err = Cli::try_parse_from([
+        "velites",
+        "--provider",
+        "stub",
+        "--context-compaction-mode",
+        "summary",
+        "--context-compaction-trigger-tokens",
+        "0",
+        "work",
+    ])
+    .unwrap_err();
+    assert_eq!(err.kind(), clap::error::ErrorKind::ValueValidation);
+}
+
+#[test]
+fn context_compaction_off_rejects_an_ignored_threshold() {
+    let cli = Cli::try_parse_from([
+        "velites",
+        "--provider",
+        "stub",
+        "--context-compaction-trigger-tokens",
+        "1000",
+        "work",
+    ])
+    .unwrap();
+    assert!(cli.context_compaction.resolve().is_err());
+}
+
+#[test]
+fn context_compaction_ratio_and_custom_prompt_are_not_p1_flags() {
+    for flag in [
+        "--context-compaction-trigger-ratio",
+        "--context-compaction-prompt",
+    ] {
+        let err =
+            Cli::try_parse_from(["velites", "--provider", "stub", flag, "x", "work"]).unwrap_err();
+        assert_eq!(err.kind(), clap::error::ErrorKind::UnknownArgument);
+    }
 }

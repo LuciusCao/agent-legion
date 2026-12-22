@@ -41,9 +41,12 @@
 //!   After `MAX_CONSECUTIVE_LENGTH_STOPS` consecutive truncations the run
 //!   falls back to the pre-#865 ending (remediation turn / normal stop).
 
+mod compaction;
 mod output;
 mod tools;
 
+use compaction::{maybe_compact, CompactionAccounting, CompactionState, CompactionStep};
+pub use compaction::{CompactionConfig, CompactionFailurePolicy, CompactionMode};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -56,9 +59,9 @@ use crate::contract_gate::{gate_outcome, remediation_message};
 use crate::events::{
     AgentEndEvent, AgentStartEvent, EndReason, Event, EventSink, Message, MessageEndEvent,
     MessageStartEvent, Role, SessionEvent, StopReason, ToolExecutionEndEvent,
-    ToolExecutionStartEvent, ToolResultData, TurnEndEvent, TurnStartEvent, Usage,
+    ToolExecutionStartEvent, ToolResultData, TurnEndEvent, TurnStartEvent,
 };
-use crate::provider::{CompletionRequest, Provider, ToolSpec};
+use crate::provider::{model_error_message, CompletionRequest, Provider, ToolSpec};
 use crate::session::SessionLog;
 use crate::tools::{ToolContext, ToolKind, ToolOutput};
 use crate::truncation::{continuation_message, track_stop, MAX_CONSECUTIVE_LENGTH_STOPS};
@@ -100,6 +103,8 @@ pub struct AgentConfig {
     /// Cancellation flag (SIGTERM-driven in the binary; default/disarmed in
     /// library use).
     pub cancel: CancelToken,
+    /// Opt-in whole-turn context compaction; default off preserves legacy runs.
+    pub compaction: CompactionConfig,
 }
 
 /// Which wrap-up turn is in flight, if any. Exactly one wrap-up turn runs;
@@ -157,27 +162,26 @@ pub async fn run<P: Provider>(
     append_session(&mut config.session, messages.last().expect("just pushed"))?;
 
     let mut turn_index: u32 = 0;
-    let mut total_tokens: u64 = 0;
-    let mut final_error: Option<String> = None;
-    let mut end_reason: Option<EndReason> = None;
+    let mut accounting = CompactionAccounting::default();
     let mut wrap_up: Option<WrapUp> = None;
     // Set once the wrap-up turn has actually run; the top-of-loop end check
     // must not fire between injecting the wrap-up message and its turn.
     let mut wrap_up_turn_ran = false;
     // #865: consecutive length-truncated replies; reset by any other stop.
     let mut consecutive_lengths: u32 = 0;
+    let mut compaction_state = CompactionState::default();
 
     loop {
         // Cancellation checkpoint: turn boundary (before the model call).
         if config.cancel.is_cancelled() {
-            end_reason = Some(EndReason::Cancelled);
+            accounting.end_reason = Some(EndReason::Cancelled);
             break;
         }
 
         // The previous turn was the single wrap-up turn — the run ends now.
         if wrap_up_turn_ran {
             if matches!(wrap_up, Some(WrapUp::Budget)) {
-                end_reason = Some(EndReason::BudgetExceeded);
+                accounting.end_reason = Some(EndReason::BudgetExceeded);
             }
             emit_outputs_validation(sink, &required_outputs, contract.as_ref(), &config.cwd);
             break;
@@ -187,11 +191,29 @@ pub async fn run<P: Provider>(
         // wrap-up message and give the model a final turn to write out its
         // declared artifacts.
         if wrap_up.is_none() {
-            if let Some(violation) = config.budget.exhausted(turn_index, total_tokens) {
+            if let Some(violation) = config.budget.exhausted(turn_index, accounting.total_tokens) {
                 let notice = Message::user(crate::budget::wrap_up_message(violation));
                 messages.push(notice.clone());
                 append_session(&mut config.session, &notice)?;
                 wrap_up = Some(WrapUp::Budget);
+            }
+        }
+
+        if wrap_up.is_none() {
+            match maybe_compact(
+                &mut config,
+                &mut compaction_state,
+                provider,
+                &mut messages,
+                turn_index,
+                &mut accounting,
+                sink,
+            )
+            .await?
+            {
+                CompactionStep::Proceed => {}
+                CompactionStep::Continue => continue,
+                CompactionStep::End => break,
             }
         }
 
@@ -215,30 +237,24 @@ pub async fn run<P: Provider>(
         let message = tokio::select! {
             result = provider.complete(&request) => match result {
                 Ok(message) => message,
-                Err(err) => {
-                    // Unrecovered model failure: record it as the final assistant
-                    // message (stopReason=error + errorMessage), keep exit 0.
-                    let mut failed = Message::bare(Role::Assistant, Vec::new());
-                    failed.usage = Some(Usage::default());
-                    failed.provider = Some(config.provider_name.clone());
-                    failed.model = Some(config.model.clone());
-                    failed.stop_reason = Some(StopReason::Error);
-                    failed.error_message = Some(err.to_string());
-                    failed
-                }
+                // Unrecovered model failure: record it as the final assistant
+                // message (stopReason=error + errorMessage), keep exit 0.
+                Err(err) => model_error_message(&config.provider_name, &config.model, err.to_string()),
             },
             // Cancellation aborts an in-flight model call (dropping the
             // future cancels the HTTP request); the run ends at once.
             _ = config.cancel.wait() => {
-                end_reason = Some(EndReason::Cancelled);
+                accounting.end_reason = Some(EndReason::Cancelled);
                 break;
             }
         };
 
         if let Some(usage) = &message.usage {
-            total_tokens =
-                total_tokens.saturating_add(usage.input + usage.output + usage.cache_read);
+            accounting.total_tokens = accounting
+                .total_tokens
+                .saturating_add(usage.input + usage.output + usage.cache_read);
         }
+        compaction_state.observe_primary(message.usage.as_ref());
         let stop_reason = message.stop_reason;
 
         sink.emit(&Event::MessageEnd(MessageEndEvent {
@@ -331,7 +347,7 @@ pub async fn run<P: Provider>(
                 // budget) decide whether another turn runs.
             }
             Some(StopReason::Error) => {
-                final_error = messages.last().and_then(|msg| msg.error_message.clone());
+                accounting.final_error = messages.last().and_then(|msg| msg.error_message.clone());
                 break;
             }
             // #865 continuation turn: below the consecutive cap and outside a
@@ -354,7 +370,7 @@ pub async fn run<P: Provider>(
                 // what sets the reason.
                 if wrap_up.is_some() {
                     if matches!(wrap_up, Some(WrapUp::Budget)) {
-                        end_reason = Some(EndReason::BudgetExceeded);
+                        accounting.end_reason = Some(EndReason::BudgetExceeded);
                     }
                     emit_outputs_validation(
                         sink,
@@ -390,8 +406,8 @@ pub async fn run<P: Provider>(
     }
 
     sink.emit(&Event::AgentEnd(AgentEndEvent {
-        error: final_error,
-        reason: end_reason,
+        error: accounting.final_error,
+        reason: accounting.end_reason,
     }));
 
     // Output contract at exit: a run that declared --require-output
@@ -402,7 +418,8 @@ pub async fn run<P: Provider>(
     // event stream (exit-0 "false completions").
     // Cancellation is exempt: it is a deliberate Host action, not a
     // failed run.
-    if !required_outputs.is_empty() && !matches!(end_reason, Some(EndReason::Cancelled)) {
+    if !required_outputs.is_empty() && !matches!(accounting.end_reason, Some(EndReason::Cancelled))
+    {
         let (_, violations) = gate_outcome(contract.as_ref(), &config.cwd);
         if !missing_outputs(&required_outputs).is_empty() || !violations.is_empty() {
             return Ok(EXIT_MISSING_OUTPUTS);

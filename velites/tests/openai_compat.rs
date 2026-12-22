@@ -366,6 +366,7 @@ async fn unrecovered_error_ends_run_with_exit_0() {
         skill_dirs: Vec::new(),
         sandbox: None,
         cancel: velites::cancel::CancelToken::default(),
+        compaction: Default::default(),
     };
     let mut sink = MemorySink::default();
     let exit = velites::agent::run(config, &provider, &mut sink)
@@ -491,6 +492,7 @@ async fn full_tool_error_round_over_gateway() {
         skill_dirs: Vec::new(),
         sandbox: None,
         cancel: velites::cancel::CancelToken::default(),
+        compaction: Default::default(),
     };
     let mut sink = MemorySink::default();
 
@@ -570,6 +572,7 @@ async fn full_tool_round_over_gateway() {
         skill_dirs: Vec::new(),
         sandbox: None,
         cancel: velites::cancel::CancelToken::default(),
+        compaction: Default::default(),
     };
     let mut sink = MemorySink::default();
     let exit = velites::agent::run(config, &provider, &mut sink)

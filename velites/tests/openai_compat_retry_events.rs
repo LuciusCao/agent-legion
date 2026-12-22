@@ -40,7 +40,7 @@ fn retrying_with_events(
     sink: SharedMemorySink,
 ) -> RetryProvider<OpenAiCompatProvider> {
     RetryProvider::new(provider(server), max_retries, Duration::from_millis(1))
-        .with_on_attempt_failed(move |attempt, max_attempts, delay, err| {
+        .with_on_attempt_failed(move |_kind, attempt, max_attempts, delay, err| {
             let events = velites::events::retry_attempt_events(
                 "gateway",
                 "kimi-k2.6",
@@ -73,6 +73,7 @@ fn agent_config(dir: &tempfile::TempDir) -> velites::agent::AgentConfig {
         skill_dirs: Vec::new(),
         sandbox: None,
         cancel: velites::cancel::CancelToken::default(),
+        compaction: Default::default(),
     }
 }
 
@@ -91,6 +92,7 @@ fn event_types(events: &[Event]) -> Vec<&'static str> {
             Event::ToolExecutionStart(_) => "tool_execution_start",
             Event::ToolExecutionEnd(_) => "tool_execution_end",
             Event::OutputsValidation(_) => "outputs_validation",
+            Event::ContextCompaction(_) => "context_compaction",
         })
         .collect()
 }

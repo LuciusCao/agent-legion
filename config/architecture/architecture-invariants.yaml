@@ -1281,12 +1281,15 @@ invariants:
         gate: quick
 
   - id: EXEC-EVENT-SCHEMA-001
-    statement: "The velites event stream schema (velites/schema/events.schema.json, exported from velites/src/events.rs) stays wire-compatible with the Host consumers: every shared/pi_events allowlisted type exists in the schema and the consumed fields (usage/provider/model/stopReason/errorMessage/tool metadata, retry and outputs_validation payloads) keep their names and types; delta events (message_update/tool_execution_update) never appear."
+    statement: "The velites event stream schema (velites/schema/events.schema.json, exported from velites/src/events.rs) stays wire-compatible with the Host consumers: every shared/pi_events allowlisted type exists in the schema and the consumed fields (usage/provider/model/stopReason/errorMessage/tool metadata, retry and outputs_validation payloads) keep their names and types; the terminal context_compaction event carries estimated before/after tokens and optional summaryUsage, while auto_retry_start.requestKind identifies summary retries. Delta/update events (message_update/tool_execution_update/context_compaction_update) never appear."
     owner: workspace-executor
     risk: high
     evidence:
       - kind: contract
         target: tests/executors/test_velites_event_contract.py
+        gate: quick
+      - kind: integration
+        target: scripts/check-quick.sh
         gate: quick
 
   - id: EXEC-HARNESS-ISOLATION-001
@@ -1305,6 +1308,24 @@ invariants:
     evidence:
       - kind: integration
         target: tests/executors/test_velites_controllability.py::test_budget_exhaustion_marks_agent_end
+        gate: quick
+      - kind: integration
+        target: scripts/check-quick.sh
+        gate: quick
+
+  - id: EXEC-HARNESS-CONTEXT-COMPACTION-001
+    statement: "velites context compaction is opt-in (default off; summary mode requires an explicit positive absolute trigger-token threshold; keep_turns=3 and failure=continue by default) and never changes system/skill or messages[0]. Pressure is max(last primary input+cacheRead, estimated history), with saturating arithmetic; before/after use the same estimator and tokenBasis=estimated. Only a stop response with exactly one visible fixed-five-section text block is accepted; Thinking/provider-private reasoning is ignored and never propagated, and the candidate must shrink. The latest N complete assistant+tool groups and trailing notices retain deep value and tool pairing; previous summaries merge into one replacement summary. The original Vec stays unchanged through planning/provider/retry/validation; after a successful session append, candidate and state are replaced once without await, while events/session stay append-only. Failures and cancellation do not apply: continue keeps original history and opens the run circuit, fail emits terminal assistant error + agent_end.error, and cancellation interrupts HTTP/backoff. Summary usage saturates into run totals without incrementing turn_index or forging summary message_end; transient summaries emit only auto_retry_start{requestKind:context_compaction}."
+    owner: workspace-executor
+    risk: high
+    evidence:
+      - kind: contract
+        target: tests/executors/test_velites_event_contract.py
+        gate: quick
+      - kind: integration
+        target: scripts/check-quick.sh
+        gate: quick
+      - kind: failure_injection
+        target: scripts/check-quick.sh
         gate: quick
 
   - id: EXEC-HARNESS-OUTPUTS-001

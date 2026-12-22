@@ -11,15 +11,14 @@
 
 use std::time::Duration;
 
-use super::{CompletionRequest, Provider, ProviderError};
+use super::{CompletionRequest, Provider, ProviderError, RequestKind};
 use crate::events::Message;
 
 /// Callback fired for each failed transient attempt BEFORE the backoff sleep,
-/// as `(retry_number, max_attempts, delay, error)` — `retry_number` is the
-/// 1-based retry counter and `max_attempts` counts the initial call. Used to
-/// emit the pi-compatible `message_end` + `auto_retry_start` event pair (see
-/// `events::retry_attempt_events`).
-pub type OnAttemptFailed = Box<dyn Fn(u32, u32, Duration, &ProviderError) + Send + Sync>;
+/// as `(request_kind, retry_number, max_attempts, delay, error)` — `retry_number`
+/// is the 1-based retry counter and `max_attempts` counts the initial call.
+pub type OnAttemptFailed =
+    Box<dyn Fn(RequestKind, u32, u32, Duration, &ProviderError) + Send + Sync>;
 
 /// Retries `ProviderError::is_retryable()` failures with exponential backoff
 /// ([`backoff_delay`]: `base_delay * 2^attempt`, saturating), up to
@@ -43,10 +42,14 @@ impl<P> RetryProvider<P> {
 
     pub fn with_on_attempt_failed(
         mut self,
-        callback: impl Fn(u32, u32, Duration, &ProviderError) + Send + Sync + 'static,
+        callback: impl Fn(RequestKind, u32, u32, Duration, &ProviderError) + Send + Sync + 'static,
     ) -> Self {
         self.on_attempt_failed = Some(Box::new(callback));
         self
+    }
+
+    pub fn inner(&self) -> &P {
+        &self.inner
     }
 }
 
@@ -59,11 +62,15 @@ fn backoff_delay(base: Duration, attempt: u32) -> Duration {
         .unwrap_or(Duration::MAX)
 }
 
-impl<P: Provider> Provider for RetryProvider<P> {
-    async fn complete(&self, req: &CompletionRequest<'_>) -> Result<Message, ProviderError> {
+impl<P: Provider> RetryProvider<P> {
+    async fn complete_request(
+        &self,
+        req: &CompletionRequest<'_>,
+        kind: RequestKind,
+    ) -> Result<Message, ProviderError> {
         let mut attempt: u32 = 0;
         loop {
-            match self.inner.complete(req).await {
+            match self.inner.complete_with_kind(req, kind).await {
                 Ok(message) => return Ok(message),
                 Err(err) if err.is_retryable() && attempt < self.max_retries => {
                     let delay = backoff_delay(self.base_delay, attempt);
@@ -74,13 +81,27 @@ impl<P: Provider> Provider for RetryProvider<P> {
                         delay.as_millis(),
                     );
                     if let Some(callback) = &self.on_attempt_failed {
-                        callback(attempt, self.max_retries + 1, delay, &err);
+                        callback(kind, attempt, self.max_retries + 1, delay, &err);
                     }
                     tokio::time::sleep(delay).await;
                 }
                 Err(err) => return Err(err),
             }
         }
+    }
+}
+
+impl<P: Provider> Provider for RetryProvider<P> {
+    async fn complete(&self, req: &CompletionRequest<'_>) -> Result<Message, ProviderError> {
+        self.complete_request(req, RequestKind::AgentTurn).await
+    }
+
+    async fn complete_with_kind(
+        &self,
+        req: &CompletionRequest<'_>,
+        kind: RequestKind,
+    ) -> Result<Message, ProviderError> {
+        self.complete_request(req, kind).await
     }
 }
 
@@ -172,7 +193,7 @@ mod tests {
             3,
             Duration::from_millis(5),
         )
-        .with_on_attempt_failed(move |attempt, max_attempts, delay, err| {
+        .with_on_attempt_failed(move |_kind, attempt, max_attempts, delay, err| {
             recorder
                 .lock()
                 .unwrap()
