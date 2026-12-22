@@ -1,16 +1,17 @@
-"""Forwarding contracts for release/run action-request MCP tools."""
+"""Forwarding and active-dedup contracts for release/run action-request MCP tools."""
 
 from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
 
+from server.app.auth import scoped_tokens
+from server.app.jobs.queries.workspace_release_manifests import release_manifest_hash
 from server.app.mcp_server.config import McpServerConfig
 from server.app.mcp_server.server import create_mcp_server
-
-pytestmark = pytest.mark.no_db
 
 _CONFIG = McpServerConfig(api_base="http://backend.test:9000", token="scoped-token-1")
 
@@ -55,6 +56,7 @@ def _run_tool(server, name: str, args: dict) -> str:
     return "".join(block.text for block in blocks if block.type == "text")
 
 
+@pytest.mark.no_db
 def test_list_target_release_packages_forwards_bounded_limit(recorded) -> None:
     server, calls = recorded
 
@@ -78,6 +80,7 @@ def test_list_target_release_packages_forwards_bounded_limit(recorded) -> None:
     ]
 
 
+@pytest.mark.no_db
 @pytest.mark.parametrize(
     ("tool_name", "args", "action"),
     [
@@ -242,3 +245,95 @@ def test_action_request_tools_forward_strict_action_payloads(
             "timeout": 30,
         }
     ]
+
+
+@pytest.mark.parametrize("same_home", [True, False], ids=["home=target", "home!=target"])
+def test_mcp_manifest_request_reuses_same_payload_for_home_and_cross_target(
+    client, job_db, monkeypatch, same_home: bool
+) -> None:
+    home = "mcp-action-home"
+    target = home if same_home else "mcp-action-target"
+    for workspace_id in {home, target}:
+        job_db.create_workspace(workspace_id, workspace_id=workspace_id)
+    user_id = str(
+        job_db.create_user("mcp-action-dedup-member", password_hash=None, role="member")["id"]
+    )
+    job_db.upsert_workspace_member(home, user_id, "editor" if same_home else "viewer")
+    if not same_home:
+        job_db.upsert_workspace_member(target, user_id, "editor")
+    token = scoped_tokens.mint_scoped_token(job_db, user_id, origin="run", workspace_id=home)
+    api_base = "http://action-dedup.test"
+
+    class LoopbackClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def request(self, method, url, json=None, headers=None):
+            response = client.request(
+                method, url.removeprefix(api_base), json=json, headers=headers
+            )
+            return SimpleNamespace(status_code=response.status_code, text=response.text)
+
+    monkeypatch.setattr("server.app.mcp_server.tool_client.httpx.AsyncClient", LoopbackClient)
+    server = create_mcp_server(McpServerConfig(api_base=api_base, token=token))
+
+    def call(key: str, names: list[str] | None = None) -> dict:
+        return json.loads(
+            _run_tool(
+                server,
+                "request_release_manifest_update",
+                {
+                    "target_workspace_id": target,
+                    "artifact_names": names or ["result.json", "report.md"],
+                    "expected_revision": 0,
+                    "expected_manifest_hash": release_manifest_hash([]),
+                    "idempotency_key": key,
+                },
+            )
+        )
+
+    first = call("mcp-first")["request"]
+    reused = call("mcp-second")["request"]
+
+    assert reused["id"] == first["id"]
+    assert reused["target_workspace_id"] == target
+    assert reused["status"] == first["status"] == "pending"
+    assert reused["version"] == first["version"]
+    assert reused["confirmation_key"] is None
+    with job_db.read() as conn:
+        assert (
+            conn.execute(
+                "select count(*) as n from studio_agent_action_requests"
+                " where workspace_id=%s and status in ('pending', 'confirming')",
+                (target,),
+            ).fetchone()["n"]
+            == 1
+        )
+
+    conflict = _run_tool(
+        server,
+        "request_release_manifest_update",
+        {
+            "target_workspace_id": target,
+            "artifact_names": ["different.json"],
+            "expected_revision": 0,
+            "expected_manifest_hash": release_manifest_hash([]),
+            "idempotency_key": "mcp-second",
+        },
+    )
+    assert conflict.startswith("HTTP 409:"), conflict
+    cancelled = job_db.cancel_studio_agent_action_request(
+        first["id"],
+        payload_hash=first["payload_hash"],
+        expected_version=first["version"],
+    )
+    assert cancelled is not None
+    replayed = call("mcp-second")["request"]
+    assert replayed["id"] == first["id"]
+    assert replayed["status"] == "cancelled"

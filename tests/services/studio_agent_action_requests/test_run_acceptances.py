@@ -464,7 +464,9 @@ def test_feeding_jsonb_spec_semantics_accept_and_recover(client, monkeypatch) ->
     assert _target_effects(job_db) == before
     monkeypatch.setattr(studio_agent_async_reset, "_json_documents_equal", semantic_compare)
 
-    second = _create(scoped, create_action, "jsonb-feeding-second").json()["request"]
+    second = _create(scoped, {**create_action, "mode": "sync"}, "jsonb-feeding-second").json()[
+        "request"
+    ]
     original_resolve = job_db.resolve_studio_agent_action_request
     _crash_receipt(job_db, monkeypatch, "jsonb feeding receipt crash")
     with pytest.raises(RuntimeError, match="jsonb feeding receipt crash"):

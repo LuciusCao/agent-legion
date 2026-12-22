@@ -363,9 +363,9 @@ class StudioAgentActionRequestsService:
 
     def confirm(self, request_id: str, payload: Any, user: dict[str, Any]) -> dict[str, Any]:
         row = self._get(request_id)
-        action = self._action(row)
-        if action["kind"] in _ACTION_KINDS and row["requested_by"] != str(user["id"]):
+        if row["requested_by"] != str(user["id"]):
             raise NotFoundError("Action request not found")
+        action = self._action(row)
         self._authorize(str(row["target_workspace_id"]), action, user)
         confirmation_key = payload.confirmation_key.strip()
         if not confirmation_key or has_control_characters(confirmation_key):
@@ -450,9 +450,9 @@ class StudioAgentActionRequestsService:
 
     def cancel(self, request_id: str, payload: Any, user: dict[str, Any]) -> dict[str, Any]:
         row = self._get(request_id)
-        action = self._action(row)
-        if action["kind"] in _ACTION_KINDS and row["requested_by"] != str(user["id"]):
+        if row["requested_by"] != str(user["id"]):
             raise NotFoundError("Action request not found")
+        action = self._action(row)
         self._authorize(str(row["target_workspace_id"]), action, user)
         if row["status"] == "cancelled" and row["payload_hash"] == payload.expected_payload_hash:
             return self._record(row)
