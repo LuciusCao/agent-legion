@@ -112,6 +112,17 @@ def _event_types(events: list[dict[str, Any]]) -> list[str]:
     return [event["type"] for event in events]
 
 
+def _process_group_gone(pgid: int, timeout: float = 5) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
 def test_budget_exhaustion_marks_agent_end(tmp_path: Path, velites_binary: Path) -> None:
     """EXEC-HARNESS-BUDGET-001: budget exhaustion ends with a marked agent_end."""
     (tmp_path / "prompt.md").write_text("Loop forever.", encoding="utf-8")
@@ -150,16 +161,19 @@ def test_budget_exhaustion_marks_agent_end(tmp_path: Path, velites_binary: Path)
 
 
 def test_sigterm_cancel_emits_agent_end_cancelled(tmp_path: Path, velites_binary: Path) -> None:
-    """SIGTERM during a bash tool call: graceful wrap-up, exit 0, cancelled reason."""
+    """SIGTERM cancels bash and its TERM-ignoring background process group."""
     (tmp_path / "prompt.md").write_text("Sleep.", encoding="utf-8")
+    pgid_file = tmp_path / "bash.pgid"
+    ready_file = tmp_path / "background.ready"
+    command = (
+        f"echo $$ > '{pgid_file}'; "
+        f"(trap '' TERM; touch '{ready_file}'; exec sleep 60) & "
+        f"while [ ! -e '{ready_file}' ]; do sleep 0.02; done; sleep 60"
+    )
     fixture = _write_fixture(
         tmp_path,
         [
-            {
-                "content": [
-                    {"type": "toolCall", "name": "bash", "arguments": {"command": "sleep 60"}}
-                ]
-            },
+            {"content": [{"type": "toolCall", "name": "bash", "arguments": {"command": command}}]},
             {"content": [{"type": "text", "text": "unreachable"}]},
         ],
     )
@@ -181,15 +195,16 @@ def test_sigterm_cancel_emits_agent_end_cancelled(tmp_path: Path, velites_binary
     pump = threading.Thread(target=_pump, daemon=True)
     pump.start()
 
-    # Wait until the bash tool is actually running, then cancel.
+    # Wait until the TERM-ignoring background grandchild is ready, then cancel.
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
-        if any('"tool_execution_start"' in line for line in lines):
+        if ready_file.exists() and any('"tool_execution_start"' in line for line in lines):
             break
         if proc.poll() is not None:
             break
         time.sleep(0.05)
     assert proc.poll() is None, f"velites exited before cancel: {lines}"
+    assert ready_file.exists(), f"background grandchild was not ready: {lines}"
 
     sent_at = time.monotonic()
     proc.send_signal(signal.SIGTERM)
@@ -202,6 +217,11 @@ def test_sigterm_cancel_emits_agent_end_cancelled(tmp_path: Path, velites_binary
     # (bash child gets TERM → grace → KILL, bounded by the 3s grace period).
     assert proc.returncode == 0, f"cancelled run must exit 0: {stderr}"
     assert elapsed < 15, f"cancel took too long: {elapsed:.1f}s"
+    pgid = int(pgid_file.read_text(encoding="utf-8").strip())
+    group_gone = _process_group_gone(pgid)
+    if not group_gone:
+        os.killpg(pgid, signal.SIGKILL)
+    assert group_gone, f"background process group {pgid} survived SIGTERM cancellation"
 
     events = [json.loads(line) for line in lines if line.strip()]
     agent_end = events[-1]

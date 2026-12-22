@@ -124,16 +124,23 @@ async fn bash_returns_promptly_and_reaps_background_leftovers() {
         .trim()
         .parse()
         .unwrap();
-    let mut gone = false;
+    assert!(
+        process_group_gone(pgid).await,
+        "background leftovers in group {pgid} survived"
+    );
+}
+
+/// Poll until no process remains in `pgid` (ESRCH); false if it survives ~4s.
+#[cfg(unix)]
+async fn process_group_gone(pgid: i32) -> bool {
     for _ in 0..40 {
         let result = unsafe { libc::killpg(pgid, 0) };
         if result != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
-            gone = true;
-            break;
+            return true;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert!(gone, "background leftovers in group {pgid} survived");
+    false
 }
 
 /// Poll until `pid` no longer exists (ESRCH); false if it survives ~4s.
@@ -147,6 +154,152 @@ async fn process_gone(pid: i32) -> bool {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     false
+}
+
+#[cfg(unix)]
+async fn wait_for_file(path: &Path) {
+    while !path.exists() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn dropping_bash_future_kills_background_process_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let pgid_file = dir.path().join("pgid");
+    let ready_file = dir.path().join("ready");
+    let command = format!(
+        "echo $$ > '{0}'; (trap '' TERM; touch '{1}'; exec sleep 300) & sleep 300",
+        pgid_file.display(),
+        ready_file.display()
+    );
+    let args = serde_json::json!({"command": command, "timeout": 30});
+    let context = ctx(dir.path());
+    let mut execution = Box::pin(ToolKind::Bash.execute(&args, &context));
+
+    tokio::select! {
+        output = &mut execution => panic!("bash exited before Drop: {:?}", output.content),
+        result = tokio::time::timeout(Duration::from_secs(10), wait_for_file(&ready_file)) => {
+            result.expect("background grandchild did not become ready");
+        }
+    }
+    drop(execution);
+
+    let pgid: i32 = std::fs::read_to_string(&pgid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let gone = process_group_gone(pgid).await;
+    if !gone {
+        unsafe { libc::killpg(pgid, libc::SIGKILL) };
+    }
+    assert!(
+        gone,
+        "background grandchild in group {pgid} survived the tool future Drop"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn dropping_bash_future_during_post_exit_drain_kills_process_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let pgid_file = dir.path().join("pgid");
+    let ready_file = dir.path().join("ready");
+    let term_file = dir.path().join("term");
+    let command = format!(
+        concat!(
+            "echo $$ > '{0}'; ",
+            "(trap 'touch \"{2}\"' TERM; touch '{1}'; while :; do sleep 300; done) & ",
+            "while [ ! -e '{1}' ]; do sleep 0.02; done; exit 0"
+        ),
+        pgid_file.display(),
+        ready_file.display(),
+        term_file.display()
+    );
+    let args = serde_json::json!({"command": command, "timeout": 30});
+    let context = ctx(dir.path());
+    let mut execution = Box::pin(ToolKind::Bash.execute(&args, &context));
+
+    tokio::select! {
+        output = &mut execution => panic!("bash exited before its background trap was ready: {:?}", output.content),
+        result = tokio::time::timeout(Duration::from_secs(10), wait_for_file(&ready_file)) => {
+            result.expect("background grandchild did not install its TERM trap");
+        }
+    }
+    tokio::select! {
+        output = &mut execution => panic!("bash finished before Drop during drain: {:?}", output.content),
+        result = tokio::time::timeout(Duration::from_secs(10), wait_for_file(&term_file)) => {
+            result.expect("post-exit drain did not TERM the background grandchild");
+        }
+    }
+    drop(execution);
+
+    let pgid: i32 = std::fs::read_to_string(&pgid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let gone = process_group_gone(pgid).await;
+    if !gone {
+        unsafe { libc::killpg(pgid, libc::SIGKILL) };
+    }
+    assert!(
+        gone,
+        "ExitedUnreaped group {pgid} survived Drop during post-exit drain"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn dropping_bash_future_does_not_signal_setsid_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let pgid_file = dir.path().join("pgid");
+    let escaped_file = dir.path().join("escaped");
+    let ready_file = dir.path().join("ready");
+    let command = format!(
+        concat!(
+            "echo $$ > '{0}'; ",
+            "setsid sh -c 'echo $$ > \"{1}\"; touch \"{2}\"; exec sleep 300' & ",
+            "while [ ! -e '{2}' ]; do sleep 0.02; done; sleep 300"
+        ),
+        pgid_file.display(),
+        escaped_file.display(),
+        ready_file.display()
+    );
+    let args = serde_json::json!({"command": command, "timeout": 30});
+    let context = ctx(dir.path());
+    let mut execution = Box::pin(ToolKind::Bash.execute(&args, &context));
+    tokio::select! {
+        output = &mut execution => panic!("bash exited before Drop: {:?}", output.content),
+        result = tokio::time::timeout(Duration::from_secs(10), wait_for_file(&ready_file)) => {
+            result.expect("setsid grandchild did not become ready");
+        }
+    }
+    drop(execution);
+
+    let pgid: i32 = std::fs::read_to_string(&pgid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let escaped: i32 = std::fs::read_to_string(&escaped_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let group_gone = process_group_gone(pgid).await;
+    if !group_gone {
+        unsafe { libc::killpg(pgid, libc::SIGKILL) };
+    }
+    let escaped_alive = unsafe { libc::kill(escaped, 0) } == 0;
+    unsafe { libc::kill(escaped, libc::SIGKILL) };
+    assert!(group_gone, "owned process group {pgid} survived Drop");
+    assert!(
+        escaped_alive,
+        "setsid process {escaped} was signalled by Drop"
+    );
 }
 
 #[cfg(unix)]

@@ -69,6 +69,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::bash_env;
 use super::bash_proc::{self, read_with_first_byte};
+/// Internal process-lifecycle seam for the integration regression tests.
+#[doc(hidden)]
+pub use super::bash_proc::{ChildGuard, ChildState};
 use super::command_guard;
 use super::truncate::{self, TruncatedBy};
 use super::{elapsed_ms, ToolContext, ToolError, ToolOutput};
@@ -95,7 +98,11 @@ async fn run_inner(args: &Value, ctx: &ToolContext) -> Result<ToolOutput, ToolEr
         .get("command")
         .and_then(Value::as_str)
         .ok_or_else(|| ToolError::InvalidArgs("missing string field `command`".into()))?;
-    let timeout_secs = requested_timeout_secs(args);
+    let timeout_secs = args
+        .get("timeout")
+        .and_then(Value::as_u64)
+        .unwrap_or(DEFAULT_TIMEOUT_SECS)
+        .clamp(1, MAX_TIMEOUT_SECS);
 
     // Footgun guard: reject full-disk scan commands (`find /` …) before
     // spawn; one scan per parallel job floods host fs indexing. Applies with
@@ -120,9 +127,9 @@ async fn run_inner(args: &Value, ctx: &ToolContext) -> Result<ToolOutput, ToolEr
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         // #922 R-4: only the allowlisted variables reach the model-driven
-        // shell (no provider credentials). kill_on_drop is a safety net for
-        // harness shutdown; the terminate path below handles timeout and
-        // cancellation.
+        // shell (no provider credentials). kill_on_drop backs up the direct
+        // child; ChildGuard handles its process group on an early Drop, while
+        // the terminate path below handles timeout and cancellation.
         .env_clear()
         .envs(bash_env::inherited_env())
         .kill_on_drop(true);
@@ -131,12 +138,13 @@ async fn run_inner(args: &Value, ctx: &ToolContext) -> Result<ToolOutput, ToolEr
 
     // Phase 1 (#469): process creation — spawn start → child pid returned.
     let spawn_started = Instant::now();
-    let mut child = cmd.spawn()?;
+    let child = cmd.spawn()?;
     let spawn_ms = elapsed_ms(spawn_started);
     let pid = child.id();
+    let mut child = bash_proc::ChildGuard::new(child, pid);
 
-    let mut stdout_pipe = child.stdout.take().expect("stdout was piped");
-    let mut stderr_pipe = child.stderr.take().expect("stderr was piped");
+    let mut stdout_pipe = child.child.stdout.take().expect("stdout was piped");
+    let mut stderr_pipe = child.child.stderr.take().expect("stderr was piped");
     // Phase 2 (#469): first output byte — the child's prelude (bash parsing,
     // an internal `<<EOF` heredoc write, interpreter startup) all happens
     // before the first byte lands in a pipe. Each reader records its own
@@ -196,7 +204,9 @@ async fn run_inner(args: &Value, ctx: &ToolContext) -> Result<ToolOutput, ToolEr
     }
 
     // #942: the command is gone; clean up its process group (TERM → bounded
-    // drain → KILL) and only then reap the leader.
+    // drain → KILL) and only then reap the leader. The guard remains armed
+    // throughout the drain and disarms only after the successful reap.
+    child.state = bash_proc::ChildState::ExitedUnreaped;
     let readers = [stdout_task, stderr_task];
     let drained = bash_proc::drain_after_exit(pid, readers, stop_reading.clone()).await;
     let status = child.wait().await?;
@@ -353,15 +363,6 @@ async fn run_inner(args: &Value, ctx: &ToolContext) -> Result<ToolOutput, ToolEr
     })
 }
 
-/// The model-supplied `timeout` argument, clamped into
-/// [1, MAX_TIMEOUT_SECS] (default [`DEFAULT_TIMEOUT_SECS`]).
-fn requested_timeout_secs(args: &Value) -> u64 {
-    args.get("timeout")
-        .and_then(Value::as_u64)
-        .unwrap_or(DEFAULT_TIMEOUT_SECS)
-        .clamp(1, MAX_TIMEOUT_SECS)
-}
-
 fn exit_code_display(status: std::process::ExitStatus) -> String {
     match status.code() {
         Some(code) => code.to_string(),
@@ -380,32 +381,4 @@ fn write_full_output(content: &str) -> Option<std::path::PathBuf> {
     let path =
         std::env::temp_dir().join(format!("velites-bash-{}-{nanos}.log", std::process::id()));
     std::fs::write(&path, content).ok().map(|_| path)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn requested_timeout_is_clamped() {
-        assert_eq!(requested_timeout_secs(&serde_json::json!({})), 120);
-        assert_eq!(
-            requested_timeout_secs(&serde_json::json!({"timeout": 30})),
-            30
-        );
-        assert_eq!(
-            requested_timeout_secs(&serde_json::json!({"timeout": 0})),
-            1
-        );
-        // A model-supplied 10^9 must not let one call outrun the run's
-        // wall-clock budget by orders of magnitude.
-        assert_eq!(
-            requested_timeout_secs(&serde_json::json!({"timeout": 1_000_000_000u64})),
-            MAX_TIMEOUT_SECS
-        );
-        assert_eq!(
-            requested_timeout_secs(&serde_json::json!({"timeout": u64::MAX})),
-            MAX_TIMEOUT_SECS
-        );
-    }
 }

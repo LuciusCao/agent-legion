@@ -7,6 +7,9 @@
 //!   terminated), its process group gets TERM, a bounded drain and a final
 //!   KILL, so a background process can neither hang the tool call nor
 //!   outlive it;
+//! - early tool-future Drop (#469): ChildGuard synchronously KILLs the saved
+//!   process group before its owned Child drops, without waiting. Processes
+//!   that escaped with setsid are outside that group and are not targeted;
 //! - the bounded pipe reader (#637 capture cap, #469 first-byte offset).
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,13 +42,74 @@ const KILL_SETTLE: Duration = Duration::from_millis(500);
 /// pgid == pid). Callers only signal while the leader is still UNREAPED
 /// (see [`wait_exited`]): its zombie keeps the group id reserved, so the
 /// signal can only reach this command's own group.
-fn signal_group(pid: Option<u32>, signal: libc::c_int) {
+fn signal_group(pid: Option<u32>, signal: libc::c_int) -> std::io::Result<()> {
     #[cfg(unix)]
-    {
-        if let Some(pid) = pid {
-            unsafe {
-                libc::killpg(pid as libc::pid_t, signal);
+    if let Some(pid) = pid {
+        if unsafe { libc::killpg(pid as libc::pid_t, signal) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+/// Running and ExitedUnreaped keep the owned Child's pgid reserved. Reaped
+/// is our successful wait; IdentityLost (ECHILD) means that proof is gone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ChildState {
+    Running,
+    ExitedUnreaped,
+    Reaped,
+    IdentityLost,
+}
+
+/// Owns the child until after the final group KILL and successful reap, or
+/// until ECHILD proves that its group identity is lost. If the tool future
+/// is dropped early, Drop signals the still-owned group synchronously; the
+/// Child's kill_on_drop remains the direct-child backup.
+pub struct ChildGuard<'a, C = tokio::process::Child> {
+    pub(super) child: C,
+    pub(super) pid: Option<u32>,
+    pub state: ChildState,
+    pub signal: &'a (dyn Fn(Option<u32>, libc::c_int) -> std::io::Result<()> + Sync),
+}
+
+impl<'a, C> ChildGuard<'a, C> {
+    pub fn new(child: C, pid: Option<u32>) -> Self {
+        Self {
+            child,
+            pid,
+            state: ChildState::Running,
+            signal: &signal_group,
+        }
+    }
+
+    pub fn record_wait_result(
+        &mut self,
+        result: std::io::Result<std::process::ExitStatus>,
+    ) -> std::io::Result<std::process::ExitStatus> {
+        match &result {
+            Ok(_) => self.state = ChildState::Reaped,
+            Err(error) if error.raw_os_error() == Some(libc::ECHILD) => {
+                self.state = ChildState::IdentityLost;
             }
+            Err(_) => {}
+        }
+        result
+    }
+}
+
+impl ChildGuard<'_, tokio::process::Child> {
+    /// Reap or lost identity disarms; other errors retain group cleanup.
+    pub async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        let result = self.child.wait().await;
+        self.record_wait_result(result)
+    }
+}
+
+impl<C> Drop for ChildGuard<'_, C> {
+    fn drop(&mut self) {
+        if matches!(self.state, ChildState::Running | ChildState::ExitedUnreaped) {
+            let _ = (self.signal)(self.pid, libc::SIGKILL);
         }
     }
 }
@@ -80,9 +144,9 @@ pub(super) fn wait_exited(_pid: Option<u32>) -> tokio::task::JoinHandle<()> {
 /// TERM → grace → KILL the child's process group until the leader has
 /// exited (it stays unreaped for the drain that follows).
 pub(super) async fn terminate(pid: Option<u32>, mut exited: tokio::task::JoinHandle<()>) {
-    signal_group(pid, libc::SIGTERM);
+    let _ = signal_group(pid, libc::SIGTERM);
     if tokio::time::timeout(TERM_GRACE, &mut exited).await.is_err() {
-        signal_group(pid, libc::SIGKILL);
+        let _ = signal_group(pid, libc::SIGKILL);
         let _ = exited.await;
     }
 }
@@ -98,11 +162,11 @@ pub(super) async fn drain_after_exit(
     readers: [Reader; 2],
     stop: CancellationToken,
 ) -> [ReaderResult; 2] {
-    signal_group(pid, libc::SIGTERM);
+    let _ = signal_group(pid, libc::SIGTERM);
     let [stdout, stderr] = readers;
     let mut both = std::pin::pin!(async move { tokio::join!(stdout, stderr) });
     let drained = tokio::time::timeout(DRAIN_GRACE, &mut both).await;
-    signal_group(pid, libc::SIGKILL);
+    let _ = signal_group(pid, libc::SIGKILL);
     let (stdout, stderr) = match drained {
         Ok(results) => results,
         Err(_) => match tokio::time::timeout(KILL_SETTLE, &mut both).await {
@@ -192,10 +256,6 @@ mod tests {
 
     use super::*;
 
-    fn fresh_boundary() -> Arc<AtomicBool> {
-        Arc::new(AtomicBool::new(false))
-    }
-
     async fn read_all(data: &[u8], boundary: Arc<AtomicBool>, cap: usize) -> PipeCapture {
         let mut pipe: &[u8] = data;
         read_with_first_byte(
@@ -210,74 +270,42 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn read_with_first_byte_keeps_head_and_counts_past_the_cap() {
-        // #637: 100 字节的流、上限 30——头部保留 30 字节，完整计数仍是
-        // 100（丢弃的字节只计数不保留）。
-        let capture = read_all(&[b'a'; 100], fresh_boundary(), 30).await;
-        assert_eq!(capture.head, vec![b'a'; 30]);
-        assert_eq!(capture.total_bytes, 100);
-        assert!(capture.hit_cap);
-        assert!(capture.first_byte_ms.is_some());
+    async fn read_with_first_byte_capture_cases() {
+        // Covers past/exact/chunk-boundary caps and the post-boundary first
+        // byte; every case still retains the head and counts the full stream.
+        let late: Arc<AtomicBool> = Arc::default();
+        late.store(true, Ordering::Release);
+        for (name, data, cap, boundary, has_first_byte) in [
+            ("past cap", vec![b'a'; 100], 30, Arc::default(), true),
+            ("exact cap", vec![b'b'; 30], 30, Arc::default(), true),
+            ("under cap", b"hello".to_vec(), 50, Arc::default(), true),
+            ("chunk", vec![b'c'; 8_202], 8_192, Arc::default(), true),
+            ("post-boundary", b"late".to_vec(), 50, late, false),
+        ] {
+            let capture = read_all(&data, boundary, cap).await;
+            assert_eq!(capture.head, data[..cap.min(data.len())], "{name}");
+            assert_eq!(capture.total_bytes, data.len() as u64, "{name}");
+            assert_eq!(capture.hit_cap, data.len() > cap, "{name}");
+            assert_eq!(capture.first_byte_ms.is_some(), has_first_byte, "{name}");
+        }
     }
 
     #[tokio::test]
-    async fn read_with_first_byte_exact_cap_is_not_capped() {
-        // 恰好等于上限：一个字节都没有丢，不算触顶。
-        let capture = read_all(&[b'b'; 30], fresh_boundary(), 30).await;
-        assert_eq!(capture.head, vec![b'b'; 30]);
-        assert_eq!(capture.total_bytes, 30);
-        assert!(!capture.hit_cap);
-    }
-
-    #[tokio::test]
-    async fn read_with_first_byte_under_cap_collects_everything() {
-        let capture = read_all(b"hello", fresh_boundary(), 50).await;
-        assert_eq!(capture.head, b"hello".to_vec());
-        assert_eq!(capture.total_bytes, 5);
-        assert!(!capture.hit_cap);
-    }
-
-    #[tokio::test]
-    async fn read_with_first_byte_cap_across_chunk_boundary() {
-        // 跨 chunk 触顶：最后一 chunk 只保留到上限的前缀，计数完整。
-        let capture = read_all(&[b'c'; 8192 + 10], fresh_boundary(), 8192).await;
-        assert_eq!(capture.head, vec![b'c'; 8192]);
-        assert_eq!(capture.total_bytes, 8192 + 10);
-        assert!(capture.hit_cap);
-    }
-
-    #[tokio::test]
-    async fn read_with_first_byte_boundary_flag_clips_first_byte() {
-        // #469 语义不因上限改变：boundary 已触发后到达的首字节不认领
-        // firstByteMs（但仍被计数/保留）。
-        let boundary = fresh_boundary();
-        boundary.store(true, Ordering::Release);
-        let capture = read_all(b"late", boundary, 50).await;
-        assert_eq!(capture.head, b"late".to_vec());
-        assert_eq!(capture.total_bytes, 4);
-        assert!(capture.first_byte_ms.is_none());
-    }
-
-    #[tokio::test]
-    async fn read_with_first_byte_stop_token_ends_a_pipe_that_never_closes() {
+    async fn read_with_first_byte_stop_token_returns() -> anyhow::Result<()> {
         // #942: the writer end stays open (a leftover process holding the
         // pipe); the stop token must end the read with the bytes so far.
         let (mut reader, mut writer) = tokio::io::duplex(64);
-        writer.write_all(b"done\n").await.unwrap();
+        writer.write_all(b"done\n").await?;
         let stop = CancellationToken::new();
         let reader_stop = stop.clone();
         let task = tokio::spawn(async move {
-            let boundary = fresh_boundary();
+            let boundary: Arc<AtomicBool> = Arc::default();
             read_with_first_byte(&mut reader, Instant::now(), boundary, 50, reader_stop).await
         });
         tokio::time::sleep(Duration::from_millis(50)).await;
         stop.cancel();
-        let capture = tokio::time::timeout(Duration::from_secs(5), task)
-            .await
-            .expect("stopped reader must return promptly")
-            .unwrap()
-            .unwrap();
+        let capture = tokio::time::timeout(Duration::from_secs(5), task).await???;
         assert_eq!(capture.head, b"done\n".to_vec());
-        drop(writer);
+        Ok(())
     }
 }

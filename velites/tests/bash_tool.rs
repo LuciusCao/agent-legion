@@ -4,8 +4,10 @@
 //! path. The #637 per-stream capture-cap cases live in the sibling
 //! `bash_tool_capture_cap.rs` (split at 800 lines, #689 codex round 3).
 
+use std::sync::Mutex;
 use std::time::Duration;
 
+use velites::tools::bash::{ChildGuard, ChildState};
 use velites::tools::{ToolContext, ToolKind};
 
 fn ctx(cwd: &std::path::Path) -> ToolContext {
@@ -299,31 +301,25 @@ async fn bash_timing_reports_the_requested_timeout_ceiling() {
     // failures). Explicit values pass through; the clamp bounds absurd
     // ones at the 1h ceiling.
     let dir = tempfile::tempdir().unwrap();
-    let explicit = ToolKind::Bash
-        .execute(
-            &serde_json::json!({"command": "true", "timeout": 30}),
-            &ctx(dir.path()),
-        )
-        .await;
-    assert!(!explicit.is_error);
-    assert_eq!(
-        explicit.timing.as_ref().unwrap().requested_timeout_ms,
-        Some(30_000),
-        "explicit timeout must be reported as requestedTimeoutMs"
-    );
-
-    let clamped = ToolKind::Bash
-        .execute(
-            &serde_json::json!({"command": "true", "timeout": 1_000_000_000}),
-            &ctx(dir.path()),
-        )
-        .await;
-    assert!(!clamped.is_error);
-    assert_eq!(
-        clamped.timing.as_ref().unwrap().requested_timeout_ms,
-        Some(3_600_000),
-        "absurd timeout must report the enforced 1h clamp, not the raw ask"
-    );
+    for (requested, expected) in [
+        (30, 30_000),
+        (0, 1_000),
+        (1_000_000_000, 3_600_000),
+        (u64::MAX, 3_600_000),
+    ] {
+        let output = ToolKind::Bash
+            .execute(
+                &serde_json::json!({"command": "true", "timeout": requested}),
+                &ctx(dir.path()),
+            )
+            .await;
+        assert!(!output.is_error);
+        assert_eq!(
+            output.timing.as_ref().unwrap().requested_timeout_ms,
+            Some(expected),
+            "requested timeout {requested} must report its enforced ceiling"
+        );
+    }
 }
 
 #[tokio::test]
@@ -680,4 +676,100 @@ async fn bash_timing_heredoc_prelude_is_measured() {
         "heredoc shape must report the prelude phase"
     );
     assert!(timing.spawn_ms.is_some());
+}
+
+struct ChildSpy<'a>(&'a Mutex<Vec<&'static str>>);
+
+impl Drop for ChildSpy<'_> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().push("child-drop");
+    }
+}
+
+#[test]
+fn child_guard_signals_before_child_drop() {
+    let events = Mutex::new(Vec::new());
+    let signal = |_, _| {
+        events.lock().unwrap().push("killpg");
+        Ok(())
+    };
+    let mut guard = ChildGuard::new(ChildSpy(&events), Some(42));
+    guard.signal = &signal;
+    drop(guard);
+    assert_eq!(events.lock().unwrap().as_slice(), &["killpg", "child-drop"]);
+}
+
+#[cfg(unix)]
+fn true_child() -> (tokio::process::Child, u32) {
+    let mut command = tokio::process::Command::new("true");
+    command.process_group(0);
+    let child = command.spawn().unwrap();
+    let pid = child.id().unwrap();
+    (child, pid)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn child_guard_successful_wait_disarms_drop_signal() {
+    let (child, pid) = true_child();
+    let calls = Mutex::new(Vec::new());
+    let signal = |pid, signal| {
+        calls.lock().unwrap().push((pid, signal));
+        Ok(())
+    };
+    let mut guard = ChildGuard::new(child, Some(pid));
+    guard.signal = &signal;
+    guard.wait().await.unwrap();
+    drop(guard);
+    assert!(calls.lock().unwrap().is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn child_guard_wait_echild_after_reap_must_not_signal() {
+    let (child, pid) = true_child();
+    let calls = Mutex::new(Vec::new());
+    let signal = |pid, signal| {
+        calls.lock().unwrap().push((pid, signal));
+        Ok(())
+    };
+    let mut guard = ChildGuard::new(child, Some(pid));
+    guard.signal = &signal;
+    let reaped = tokio::task::spawn_blocking(move || unsafe {
+        libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), 0)
+    })
+    .await
+    .unwrap();
+    assert_eq!(reaped, pid as libc::pid_t);
+    let error = guard.wait().await.unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(libc::ECHILD));
+    drop(guard);
+    assert!(
+        calls.lock().unwrap().is_empty(),
+        "Drop signalled after the leader had already been reaped"
+    );
+}
+
+#[test]
+fn child_guard_drop_covers_states_and_wait_errors() {
+    use ChildState::{ExitedUnreaped, IdentityLost, Reaped, Running};
+    let calls = Mutex::new(Vec::new());
+    for state in [Running, ExitedUnreaped, Reaped, IdentityLost] {
+        let signal = |pid, signal| {
+            calls.lock().unwrap().push((pid, signal));
+            Err(std::io::Error::from_raw_os_error(libc::ESRCH))
+        };
+        let mut guard = ChildGuard::new((), Some(42));
+        guard.state = state;
+        guard.signal = &signal;
+        if state == Running {
+            let error = guard
+                .record_wait_result(Err(std::io::Error::from_raw_os_error(libc::EINTR)))
+                .unwrap_err();
+            assert_eq!(error.raw_os_error(), Some(libc::EINTR));
+        }
+        drop(guard);
+    }
+    let expected = vec![(Some(42), libc::SIGKILL); 2];
+    assert_eq!(calls.into_inner().unwrap(), expected);
 }
