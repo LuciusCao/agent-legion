@@ -23,22 +23,20 @@ def _request_by_key_tx(
     conn: Any, requested_by: str, target_workspace_id: str, kind: str, idempotency_key: str
 ) -> dict[str, Any] | None:
     params = (requested_by, target_workspace_id, kind, idempotency_key)
-    binding = conn.execute(
-        "select request_id from studio_agent_action_request_keys"
-        " where requested_by=%s and workspace_id=%s and kind=%s and idempotency_key=%s",
-        params,
+    identity = conn.execute(
+        "select (select request_id from studio_agent_action_request_keys"
+        " where requested_by=%s and workspace_id=%s and kind=%s and idempotency_key=%s) as request_id,"
+        " (select id from studio_agent_action_requests"
+        " where requested_by=%s and workspace_id=%s and kind=%s and idempotency_key=%s) as original_id",
+        params + params,
     ).fetchone()
-    original = conn.execute(
-        "select id from studio_agent_action_requests"
-        " where requested_by=%s and workspace_id=%s and kind=%s and idempotency_key=%s",
-        params,
-    ).fetchone()
+    binding, original = identity["request_id"], identity["original_id"]
     if binding is None:
         if original is not None:
             raise ConflictError("Action request key binding is inconsistent")
         return None
-    request_id = str(binding["request_id"])
-    if original is not None and str(original["id"]) != request_id:
+    request_id = str(binding)
+    if original is not None and str(original) != request_id:
         raise ConflictError("Action request key binding is inconsistent")
     row = _row(conn.execute(f"{_SELECT} where id=%s for update", (request_id,)).fetchone())
     if row is None or (

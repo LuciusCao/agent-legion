@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from threading import Barrier, Event, get_ident
+
 import pytest
 from pydantic import TypeAdapter
 
@@ -45,6 +49,18 @@ def service_context(job_db, settings):
         settings,
     )
     return service, job_db, user
+
+
+def _assert_single_canonical(job_db, request_id: str, key: str) -> None:
+    with job_db.read() as conn:
+        request_count = conn.execute(
+            "select count(*) as n from studio_agent_action_requests"
+        ).fetchone()["n"]
+        aliases = conn.execute(
+            "select idempotency_key, request_id from studio_agent_action_request_keys"
+        ).fetchall()
+    assert request_count == 1
+    assert [(row["idempotency_key"], row["request_id"]) for row in aliases] == [(key, request_id)]
 
 
 def test_confirming_reuse_returns_existing_version_without_scoped_confirmation_key(
@@ -169,3 +185,74 @@ def test_reused_key_replay_rechecks_workspace_authorization(service_context) -> 
     job_db.upsert_workspace_member(_TARGET, str(member["id"]), "editor")
     restored = service.create(_TARGET, _payload(action, "reused-key"), member)
     assert restored["id"] == first["id"]
+
+
+@pytest.mark.parametrize("commit_point", ["between_key_reads", "after_key_reads"])
+def test_exact_key_create_race_uses_consistent_identity_snapshot(
+    service_context, monkeypatch, commit_point: str
+) -> None:
+    service, job_db, user = service_context
+    original_write = job_db.write
+    reader_paused = Event()
+    release_reader = Event()
+    reader_ident = None
+    did_pause = False
+
+    @contextmanager
+    def controlled_write():
+        with original_write() as conn:
+
+            class ControlledConnection:
+                def execute(self, query, params=None):
+                    nonlocal did_pause
+                    cursor = conn.execute(query, params)
+                    marker = (
+                        "select request_id from studio_agent_action_request_keys"
+                        if commit_point == "between_key_reads"
+                        else "select id from studio_agent_action_requests"
+                    )
+                    if get_ident() == reader_ident and not did_pause and marker in query:
+                        did_pause = True
+                        reader_paused.set()
+                        assert release_reader.wait(timeout=10)
+                    return cursor
+
+            yield ControlledConnection()
+
+    monkeypatch.setattr(job_db, "write", controlled_write)
+
+    def reader_create():
+        nonlocal reader_ident
+        reader_ident = get_ident()
+        return service.create(_TARGET, _payload(_action(), "snapshot-race"), user)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        reader = pool.submit(reader_create)
+        try:
+            assert reader_paused.wait(timeout=10)
+            canonical = service.create(_TARGET, _payload(_action(), "snapshot-race"), user)
+        finally:
+            release_reader.set()
+        replay = reader.result(timeout=10)
+
+    assert replay["id"] == canonical["id"]
+    _assert_single_canonical(job_db, canonical["id"], "snapshot-race")
+
+
+def test_concurrent_same_key_same_payload_replays_without_false_conflict(service_context) -> None:
+    service, job_db, user = service_context
+    start = Barrier(3)
+
+    def create():
+        start.wait(timeout=10)
+        return service.create(_TARGET, _payload(_action(), "same-key"), user)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(create)
+        second = pool.submit(create)
+        start.wait(timeout=10)
+        first_row = first.result(timeout=10)
+        second_row = second.result(timeout=10)
+
+    assert first_row["id"] == second_row["id"]
+    _assert_single_canonical(job_db, first_row["id"], "same-key")
