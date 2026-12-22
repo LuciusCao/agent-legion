@@ -26,6 +26,11 @@ export function invalidateStudioAuthoringActionQueries(
     void queryClient.invalidateQueries({ queryKey: latest.slice(0, -1) })
     return
   }
+  if (action.kind === 'node_code_publish') {
+    if (request.status === 'confirmed')
+      notifyStudioNodeCodeDraftSaved(target, action.node_key)
+    return
+  }
   if (action.kind === 'node_code_draft_save') {
     notifyStudioNodeCodeDraftSaved(target, action.node_key)
     return
