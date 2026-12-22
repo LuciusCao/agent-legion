@@ -663,10 +663,13 @@ discovery 或 claim 协议；Worker 按既有二进制探测启用 runtime 即�
 ### `context_compaction` 的 Host/Worker 版本偏斜（#1671 P1）
 
 新 Host 向旧二进制传压缩 flag 会按未知参数 fail-fast；旧 Host + 新二进制因无 flag 而保持 off。
-新二进制产生的 `context_compaction` / `requestKind` 还需要 Host/Worker 归档与计量同步升级：
-旧 allowlist 会丢归档，旧 token parser 不会累计 `summaryUsage`。P1 仅提供 Rust 核心与静态 schema
-契约，Host 映射、归档脱敏/canary 和单次计量必须在后续集成验收后才能对节点启用。
-摘要复用同一 provider/model，不新增凭据来源或数据目的地；secret 仍不得经 CLI 或自定义 prompt 传递。
+P1 Host/Worker 集成已落地：Host 只映射 manifest config 中四个已解析的白名单非 secret
+compaction 键，旧 manifest 与无压缩配置的 replay 不发 flag；shared allowlist 保留
+`context_compaction`，Worker 归档沿用现有 summary/error 脱敏，Host token parser 对每个
+`summaryUsage` 单次计量且主轮 `message_end` 不变。新二进制产生的 `context_compaction` /
+`requestKind` 仍要求 Host/Worker 同步升级：旧 allowlist 会丢归档，旧 token parser 不会累计
+`summaryUsage`。摘要复用同一 provider/model，不新增凭据来源或数据目的地；secret 仍不得经
+CLI 或自定义 prompt 传递。
 
 ### 新增 agent runtime 接入指南
 
