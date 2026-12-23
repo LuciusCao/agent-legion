@@ -166,6 +166,11 @@ server/app/
 | POST | `/workspaces/{workspace_id}/job-batch-operations/{op_id}/retry-failed` | `retry_failed_batch_operation` | routes/job_batch_operations_retry.py |
 | POST | `/workspaces/{workspace_id}/job-batches` | `create_workspace_job_batch` | routes/job_batches.py |
 | GET | `/jobs/{job_id}/{invalid_path:path}` | `reject_invalid_job_subpath` | routes/job_invalid_paths.py |
+| GET | `/workspaces/{workspace_id}/job-labels` | `list_job_labels` | routes/job_label_catalog.py |
+| POST | `/workspaces/{workspace_id}/job-labels` | `create_job_label` | routes/job_label_catalog.py |
+| PATCH | `/workspaces/{workspace_id}/job-labels/{label_id}` | `patch_job_label` | routes/job_label_catalog.py |
+| DELETE | `/workspaces/{workspace_id}/job-labels/{label_id}` | `delete_job_label` | routes/job_label_catalog.py |
+| DELETE | `/workspaces/{workspace_id}/jobs/{job_id}/labels/{label_id}` | `delete_job_label_association` | routes/job_label_catalog.py |
 | POST | `/workspaces/{workspace_id}/jobs/batch-add-label` | `batch_add_job_label` | routes/job_labels.py |
 | GET | `/workspaces/{workspace_id}/jobs/snapshot` | `snapshot_workspace_jobs` | routes/job_list.py |
 | GET | `/workspaces/{workspace_id}/jobs/facets` | `workspace_job_facets` | routes/job_list.py |
@@ -522,8 +527,14 @@ server/app/
 | WorkspaceStatsResponse | BaseModel | workspace_id: str, name: str, workflow_label: str, job_stats: dict[str, int],... | app/routes/job_contracts.py |
 | DeleteWorkspaceResponse | BaseModel | deleted: str | app/routes/job_contracts.py |
 | ExecutionControlSummaryResponse | BaseModel | mode: Literal['full', 'until_node'], target_node_key: str | None, paused: boo... | app/routes/job_execution_control_contracts.py |
-| BatchAddJobLabelRequest | BaseModel | job_ids: list[Annotated[str, StringConstraints(min_length=1)]], label: str | app/routes/job_label_contracts.py |
-| BatchAddJobLabelResponse | BaseModel | label: str, selected_count: int, added_count: int, existing_count: int | app/routes/job_label_contracts.py |
+| JobLabelCreateRequest | BaseModel | name: JobLabelName, color: JobLabelColor | None | app/routes/job_label_catalog_contracts.py |
+| JobLabelPatchRequest | BaseModel | name: JobLabelName | None, color: JobLabelColor | None | app/routes/job_label_catalog_contracts.py |
+| JobLabelRecordResponse | BaseModel | id: str, workspace_id: str, name: str, color: JobLabelColor, job_count: int, ... | app/routes/job_label_catalog_contracts.py |
+| JobLabelCatalogResponse | BaseModel | labels: list[JobLabelRecordResponse], palette: list[JobLabelColor] | app/routes/job_label_catalog_contracts.py |
+| JobLabelDeleteResponse | BaseModel | id: str, removed_job_count: int | app/routes/job_label_catalog_contracts.py |
+| JobLabelAssociationDeleteResponse | BaseModel | job_id: str, label_id: str, removed: bool, label: JobLabelRecordResponse | app/routes/job_label_catalog_contracts.py |
+| BatchAddJobLabelRequest | BaseModel | job_ids: list[Annotated[str, StringConstraints(min_length=1)]], label: JobLab... | app/routes/job_label_contracts.py |
+| BatchAddJobLabelResponse | BaseModel | label: str, label_id: str, selected_count: int, added_count: int, existing_co... | app/routes/job_label_contracts.py |
 | JobsPageResponse | BaseModel | workspace_id: str, revision: int, total: int | None, stats: dict[str, int], j... | app/routes/job_list_contracts.py |
 | JobFacetsResponse | BaseModel | workspace_id: str, total: int, status_counts: dict[str, int], version_counts:... | app/routes/job_list_contracts.py |
 | JobMutationResultResponse | BaseModel | job_id: str, operation: Literal['rerun', 'run_to', 'continue', 'delete', 'pac... | app/routes/job_operation_contracts.py |
@@ -539,6 +550,7 @@ server/app/
 | StressEventBatchRequest | BaseModel | events: list[StressEventRecord] | app/routes/job_stress_events.py |
 | StressEventBatchResponse | BaseModel | recorded: int, recorded_at: float | app/routes/job_stress_events.py |
 | JobNodeSummaryResponse | BaseModel | node_key: str, label: str, status: str, error_message: str | app/routes/job_view_contracts.py |
+| JobLabelDetailResponse | BaseModel | id: str, name: str, color: str | app/routes/job_view_contracts.py |
 | JobSummaryResponse | BaseModel | id: str, workspace_id: str, source_type: str, source_id: str, batch_id: str, ... | app/routes/job_view_contracts.py |
 | JobsResponse | BaseModel | jobs: list[JobSummaryResponse], truncated: bool | app/routes/job_view_contracts.py |
 | HydrationDeferResponse | BaseModel | inputs: list[str], reasons: list[str], rerun_nodes: list[str] | app/routes/job_view_contracts.py |
@@ -944,26 +956,44 @@ server/app/
 keyset 上界，feeder 按 chunk 增量解析，不物化全量 id；在途执行负载由 workspace backlog
 水位约束，误操作通过任务中心控制面止损。见 [batch-ops-async.md](batch-ops-async.md)。
 
-### Job Label 批量写入与筛选（#1676，DB-JOB-LABEL-001）
+### Job Label 目录、关联写入与筛选（#1676，DB-JOB-LABEL-001）
 
-`POST /workspaces/{workspace_id}/jobs/batch-add-label` 是独立的同步小批量写面，不创建
-`job_batch_operations`。请求仅含 1–500 个显式 `job_ids` 与一个 `label`，`extra=forbid`，
-不接受 `filter` / `exclude_ids` / `allMatching`；重复 id 去重后计入 `selected_count`。
-Label 先 trim，再要求 1–80 字符且无 Unicode 控制字符；存储与筛选保持大小写和 Unicode
-规范化形式原值，不做 casefold / NFKC。
+schema v123 在 v121 的 `job_labels(job_id, label, created_at)` 之后增加
+`job_label_catalog(id, workspace_id, name, color, created_at, updated_at)` 与可空
+`job_labels.label_id`。旧 `(job_id, label)` 主键和 `(label, job_id)` 索引保留，新增
+`UNIQUE(job_id, label_id)` 与 `(label_id, job_id)` 索引。迁移按 workspace + 精确文本建立目录并
+回填全部关联（包括 internal planning），不合并大小写或 NFC/NFD，不改关联行数、名称、Job 或
+`created_at`；迁移结束断言无未回填存量行。目录名是显示权威，文本列继续作为精确筛选与回滚镜像。
+固定调色板为 `blue/orange/green/purple/red/teal/pink/brown`，DB/API 只存 key。
 
-`JobQueries.add_job_labels` 在单事务内按 id 排序以 `FOR KEY SHARE` 锁定目标，同时校验
-workspace 与 `USER_VISIBLE_JOB_CLAUSE`；unknown、跨 workspace、internal planning 任一混入
-都统一 404 且零写入。`INSERT ... ON CONFLICT DO NOTHING RETURNING job_id` 是 added 的唯一
-权威，`existing_count = selected_count - added_count`。Label 不改 `jobs.status` /
-`updated_at` / `execution_generation`。提交后 service 仅对实际插入的 id 失效本 workspace
-列表聚合缓存并记录 job update，no-op 无缓存或事件副作用；事件读取因此能看到已提交 Label。
+目录 API 为 `GET/POST /workspaces/{workspace_id}/job-labels`、
+`PATCH/DELETE /workspaces/{workspace_id}/job-labels/{label_id}`，单 Job 移除为
+`DELETE /workspaces/{workspace_id}/jobs/{job_id}/labels/{label_id}`。目录读取返回 palette 和含 0
+的 USER_VISIBLE `job_count`。名称 trim 后限 1–80 个 Unicode code point 且无控制字符；create 与
+rename 的精确同名均 409，稳定 ID 不做隐式合并。PATCH 改名在同一事务更新目录与全部文本镜像，
+改色只改目录；两种操作都刷新实际关联的可见 Job 摘要。单 Job 移除保留目录，Workspace 删除移除
+目录与全部关联但绝不删除 Job。
 
-snapshot 与既有批量 `JobFilterPayload` 共用 `JobListFilter.label`，过滤值沿用非空、长度与控制
-字符校验且不 trim，SQL 以 `EXISTS` 精确匹配，keyset 分页不会因多 Label 放大行数。`label_counts` 忽略自身 Label 条件、保留其他筛选；
-snapshot、legacy list、detail 与 SSE patch 摘要经同一批量投影附着排序 `labels`。viewer 可读，
-写要求 editor/admin；非成员、scoped identity、CSRF 缺失、撤权及跨 workspace 均按现有
-鉴权边界拒绝（DB-JOB-LABEL-001）。
+旧 `POST /workspaces/{workspace_id}/jobs/batch-add-label` 仍是同步小批量写面，不创建
+`job_batch_operations`。请求含 1–500 个显式 `job_ids`，旧 `{label}` 与 `{label_id}` 二选一；按名称
+新建可带 `color`，已有同名标签颜色不同则 409，关联添加绝不隐式改色。重复 id 去重后计入
+`selected_count`，`extra=forbid`，不接受 `filter` / `exclude_ids` / `allMatching`。
+`INSERT ... ON CONFLICT DO NOTHING RETURNING job_id` 决定 added，历史 NULL 关联被实际触碰时只补
+身份；其余 legacy NULL 仅在读取时以确定性颜色回退。
+
+所有标签写都在同一个 JobQueries 事务内先取 workspace advisory 锁，再以 `FOR SHARE` 重查
+workspace、user 与 membership；viewer、nonmember、missing/disabled user 均 fail-closed。关联目标按
+排序 id 以 `FOR KEY SHARE` 和 `USER_VISIBLE_JOB_CLAUSE` 校验，unknown、跨 workspace、internal
+planning 统一 404 且零写入。所有校验先完成再统一应用，唯一约束仅作 409 后备，任一失败整事务
+回滚。提交后才失效共享列表缓存并发送事件；no-op 无缓存或事件副作用。
+
+snapshot 与既有批量 `JobFilterPayload` 共用 `JobListFilter.label`，仍以单个精确文本 `EXISTS`
+筛选，不扩展 labels 数组或 OR；keyset 分页不放大行数。`label_counts` 忽略自身维度，
+`label_colors` 提供同名颜色映射。snapshot、legacy list、detail 与 SSE patch 经同一批量投影保留
+排序 `labels` 并新增 `label_details[{id,name,color}]`。实际目录 create/rename/recolor/delete 各记录
+一次 workspace 级 `job_label_catalog_changed{type,workspace_id,revision}`，包括 0 关联变化；每个实际
+受影响的可见 Job 记录 update，buffer compaction、overflow/resync 与 legacy manager 使用同一事件
+语义。GET 允许 viewer；写要求 editor/admin、full-session + CSRF，并拒绝 scoped identity。
 
 ## Workflow 节点失败声明与重跑规划（#9，EXEC-FAILURE-POLICY-001）
 
@@ -1205,7 +1235,7 @@ start entry 的 `run_expansion {node, artifact}` 将一份 package-share manifes
   - `workspace_secrets` — vault 加密存储的 workspace 密钥（Fernet 密文，`(workspace_id, name)` 唯一，v16 新增）
   - `external_connections` / `instance_secrets` / `connection_tokens` — 实例级外部服务连接：连接只存非敏感配置，敏感字段 Fernet 加密入 `instance_secrets`（`conn:<key>:<field>` 引用），鉴权 token 加密缓存在 `connection_tokens`（v34 新增，见下文外部服务连接段）
   - `runs`, `jobs`, `job_nodes`, `node_runs` — DAG job 相关表（`job_batches` 已随 schema v53 drop，由 `runs` 取代）
-  - `job_labels` — 用户管理的 Job Label 关联（schema v121）：`(job_id, label)` 主键保证幂等，`job_id` 外键随 Job 删除级联，`(label, job_id)` 索引支撑精确筛选；不冗余 `workspace_id`，读写经 `jobs.workspace_id` 与 `USER_VISIBLE_JOB_CLAUSE` 限定
+  - `job_label_catalog` / `job_labels` — Workspace 标签目录与 Job 关联（schema v121/v123）：目录持稳定 `id`、精确唯一 `(workspace_id, name)` 与固定调色板 color key；关联保留 `(job_id, label)` 主键、文本镜像和 `(label, job_id)` 索引，新增可空 `label_id`、`UNIQUE(job_id, label_id)` 与 `(label_id, job_id)` 索引。`job_id` 外键随 Job 删除级联；读写经 `jobs.workspace_id` 与 `USER_VISIBLE_JOB_CLAUSE` 限定，目录删除不删除 Job
   - `approval_decisions` — `type: approval` 人工审批门的 insert-only 审计表（schema v65，EXEC-APPROVAL-001；每 (job_id, node_key) 的最新行即当前决策，历史行重建评审轮次；v104 增加 `payload_json` 与 nullable `batch_id` / `batch_selection`，批量决策仍逐行写入且 actor 保持 `user:{id}`）
   - `materials` — 材料（单文件条目）元数据；`material_bundles` / `material_bundle_members` — bundle 文件夹条目的冻结引用式清单（schema v55）；`material_provenances` — 普通 material 的通用来源审计（schema v110，#1548）
   - `job_artifacts` — Job 产物清单（权威副本在实例对象存储，schema v54）

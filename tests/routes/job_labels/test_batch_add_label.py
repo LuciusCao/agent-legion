@@ -62,7 +62,9 @@ def test_batch_add_label_is_sync_idempotent_and_does_not_use_batch_operations(cl
     first = _job(client, workspace_id, "first")
     second = _job(client, workspace_id, "second")
     job_db = client.app.state.job_db
-    job_db.add_job_labels(workspace_id, [second], "Batch-α")
+    existing = job_db.add_job_labels(
+        workspace_id, [second], "Batch-α", actor=job_db.get_user_credentials("admin")
+    )
     before = job_db.get_job(first)
 
     response = _add(
@@ -73,6 +75,7 @@ def test_batch_add_label_is_sync_idempotent_and_does_not_use_batch_operations(cl
     assert response.status_code == 200, response.text
     assert response.json() == {
         "label": "Batch-α",
+        "label_id": existing.label_id,
         "selected_count": 2,
         "added_count": 1,
         "existing_count": 1,
@@ -154,7 +157,12 @@ def test_label_contract_trims_only_whitespace_and_preserves_unicode_identity() -
 def test_viewer_non_member_editor_csrf_and_membership_revocation(client) -> None:
     workspace_id = _workspace(client, "label-route-roles")
     job_id = _job(client, workspace_id, "one")
-    client.app.state.job_db.add_job_labels(workspace_id, [job_id], "Batch")
+    client.app.state.job_db.add_job_labels(
+        workspace_id,
+        [job_id],
+        "Batch",
+        actor=client.app.state.job_db.get_user_credentials("admin"),
+    )
 
     viewer, _ = _member(client, workspace_id, "label-viewer", "viewer")
     assert (

@@ -14,6 +14,12 @@ class JobNodeSummaryResponse(BaseModel):
     error_message: str
 
 
+class JobLabelDetailResponse(BaseModel):
+    id: str
+    name: str
+    color: str
+
+
 class JobSummaryResponse(JobClientTokenFields, BaseModel):
     id: str
     workspace_id: str
@@ -22,6 +28,7 @@ class JobSummaryResponse(JobClientTokenFields, BaseModel):
     batch_id: str
     title: str
     labels: list[str] = Field(default_factory=list)
+    label_details: list[JobLabelDetailResponse] = Field(default_factory=list)
     status: str
     storage_dir: str
     error_message: str

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
-from server.app.events.aggregator import broadcast_job_update, record_job_update
+from server.app.events.buffer import JobEventBuffer
 from server.app.jobs import JobQueries
+from server.app.services.job_label_catalog import publish_job_label_effects
 from server.app.services.job_list_queries import JobListQueryService
 
 
@@ -19,23 +21,39 @@ class JobLabelService:
         self.job_list_queries = job_list_queries
         self.job_event_manager = job_event_manager
         self.job_event_buffer = job_event_buffer
+        self._legacy_event_buffer = JobEventBuffer(db_path=job_db)
 
     def batch_add_label(
         self,
         workspace_id: str,
         job_ids: list[str],
-        label: str,
+        label: str | None = None,
+        *,
+        label_id: str | None = None,
+        color: str | None = None,
+        actor: Mapping[str, Any],
     ) -> dict[str, Any]:
-        mutation = self.job_db.add_job_labels(workspace_id, job_ids, label)
-        if mutation.inserted_job_ids:
-            self.job_list_queries.invalidate_workspace(workspace_id)
-            for job_id in mutation.inserted_job_ids:
-                if self.job_event_buffer is not None:
-                    record_job_update(self.job_db, self.job_event_buffer, job_id, workspace_id)
-                elif self.job_event_manager is not None:
-                    broadcast_job_update(self.job_db, self.job_event_manager, job_id)
+        mutation = self.job_db.add_job_labels_authorized(
+            workspace_id,
+            job_ids,
+            label=label,
+            label_id=label_id,
+            color=color,
+            actor=actor,
+        )
+        publish_job_label_effects(
+            self.job_db,
+            self.job_list_queries,
+            self.job_event_manager,
+            self.job_event_buffer,
+            workspace_id,
+            legacy_event_buffer=self._legacy_event_buffer,
+            catalog_changed=mutation.catalog_changed,
+            affected_job_ids=mutation.changed_job_ids,
+        )
         return {
             "label": mutation.label,
+            "label_id": mutation.label_id,
             "selected_count": mutation.selected_count,
             "added_count": mutation.added_count,
             "existing_count": mutation.existing_count,

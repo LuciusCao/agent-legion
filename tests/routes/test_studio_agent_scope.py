@@ -84,6 +84,14 @@ _EFFECTING_WRITE_ROUTES: list[tuple[str, str, dict | None]] = [
     ("POST", "/api/jobs/{job_id}/continue", None),
     ("POST", "/api/workspaces/{workspace_id}/jobs/batch-rerun", None),
     ("POST", "/api/workspaces/{workspace_id}/jobs/batch-add-label", None),
+    ("POST", "/api/workspaces/{workspace_id}/job-labels", {"name": "scoped-label"}),
+    (
+        "PATCH",
+        "/api/workspaces/{workspace_id}/job-labels/{label_id}",
+        {"color": "blue"},
+    ),
+    ("DELETE", "/api/workspaces/{workspace_id}/job-labels/{label_id}", None),
+    ("DELETE", "/api/workspaces/{workspace_id}/jobs/{job_id}/labels/{label_id}", None),
     # R8 P2-2 on #745: preview now mounts reject_studio_agent_scope like the
     # other job POSTs (the job guard's scoped effecting short-circuit relies
     # on this), so it belongs to the guarded effecting set.
@@ -406,6 +414,7 @@ _PATH_PARAM_VALUES = {
     "agent_id": "agent-x",
     "executor_id": "exec-x",
     "job_id": "job-x",
+    "label_id": "label-x",
     "item_id": "item-x",
     "user_id": "user-x",
     "name": "secret-x",

@@ -53,8 +53,8 @@ def _rewind_v122(conn) -> None:
 
 
 def test_v122_fresh_schema_separates_target_authorization_from_copy_receipt(job_db) -> None:
-    assert SCHEMA_VERSION == 122
-    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (122, "package_share_lifecycle")
+    assert SCHEMA_VERSION == 123
+    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (123, "job_label_catalog")
     _workspace(job_db, "lifecycle-target")
     with job_db.write() as conn:
         conn.execute(

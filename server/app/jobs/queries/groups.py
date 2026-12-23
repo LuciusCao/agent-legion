@@ -20,7 +20,7 @@ from server.app.jobs.queries.failed_node_runs import FailedNodeRunQueriesMixin
 from server.app.jobs.queries.global_settings import GlobalSettingsKVQueriesMixin
 from server.app.jobs.queries.job_artifact_keys import JobArtifactKeyQueriesMixin
 from server.app.jobs.queries.job_keys import JobKeyQueriesMixin
-from server.app.jobs.queries.job_labels import JobLabelQueriesMixin
+from server.app.jobs.queries.job_label_catalog import JobLabelCatalogQueriesMixin
 from server.app.jobs.queries.job_nodes import JobNodeQueriesMixin
 from server.app.jobs.queries.job_rerun_states import JobRerunStateQueriesMixin
 from server.app.jobs.queries.job_scan_delta import JobScanDeltaMixin
@@ -72,7 +72,7 @@ class WorkspaceDomainQueriesMixin(
 
 class RunDomainQueriesMixin(
     RunQueriesMixin,
-    JobLabelQueriesMixin,
+    JobLabelCatalogQueriesMixin,
     RunItemProbeQueriesMixin,
     InlineMaterialQueriesMixin,
     JobNodeQueriesMixin,

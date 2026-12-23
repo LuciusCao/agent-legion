@@ -10,6 +10,17 @@ from server.app.services.job_list_queries import JobListQueryService
 from tests.helpers import publish_builtin_revision
 
 
+def _actor(job_db) -> dict:
+    existing = job_db.get_user_credentials("label-list-admin")
+    if existing is None:
+        existing = job_db.create_user("label-list-admin", password_hash=None, role="admin")
+    return existing
+
+
+def _add_labels(job_db, workspace_id: str, job_ids, label: str):
+    return job_db.add_job_labels(workspace_id, job_ids, label, actor=_actor(job_db))
+
+
 def _workspace(job_db, slug: str) -> str:
     workspace = job_db.create_workspace(slug)
     publish_builtin_revision(job_db, workspace["id"])
@@ -33,8 +44,8 @@ def _job(job_db, workspace_id: str, source_id: str, run_id: str = "") -> str:
 def test_label_filter_uses_exists_and_keyset_pages_have_no_duplicates(job_db, settings) -> None:
     workspace_id = _workspace(job_db, "label-pages")
     ids = [_job(job_db, workspace_id, f"job-{index:02d}") for index in range(24)]
-    job_db.add_job_labels(workspace_id, ids, "page")
-    job_db.add_job_labels(workspace_id, ids[:4], "second")
+    _add_labels(job_db, workspace_id, ids, "page")
+    _add_labels(job_db, workspace_id, ids[:4], "second")
     clauses, _ = filter_clauses(JobListFilter(label="page"))
     assert any("exists" in clause.lower() and "job_labels" in clause for clause in clauses)
 
@@ -61,14 +72,14 @@ def test_label_facets_ignore_own_dimension_but_keep_every_other_filter(job_db, s
     second = _job(job_db, workspace_id, "second")
     third = _job(job_db, workspace_id, "third")
     job_db.update_job_status(second, "running")
-    job_db.add_job_labels(workspace_id, [first], "red")
-    job_db.add_job_labels(workspace_id, [first], "blue")
-    job_db.add_job_labels(workspace_id, [second], "red")
-    job_db.add_job_labels(workspace_id, [third], "blue")
+    _add_labels(job_db, workspace_id, [first], "red")
+    _add_labels(job_db, workspace_id, [first], "blue")
+    _add_labels(job_db, workspace_id, [second], "red")
+    _add_labels(job_db, workspace_id, [third], "blue")
 
     other_workspace = _workspace(job_db, "label-facets-other")
     other = _job(job_db, other_workspace, "other")
-    job_db.add_job_labels(other_workspace, [other], "blue")
+    _add_labels(job_db, other_workspace, [other], "blue")
     run = job_db.create_run(
         workspace_id,
         "run_expansion_planning",
@@ -84,6 +95,7 @@ def test_label_facets_ignore_own_dimension_but_keep_every_other_filter(job_db, s
     )
     assert facets["total"] == 1
     assert facets["label_counts"] == {"red": 1, "blue": 2}
+    assert facets["label_colors"] == {"red": "blue", "blue": "purple"}
     assert facets["status_counts"] == {"pending": 1, "running": 1}
     assert (
         JobListQueryService(job_db, settings).facets(workspace_id, JobListFilter(label="Red"))[
@@ -97,8 +109,8 @@ def test_shared_batch_filter_payload_retains_label(job_db) -> None:
     workspace_id = _workspace(job_db, "label-shared-filter")
     red = _job(job_db, workspace_id, "red")
     blue = _job(job_db, workspace_id, "blue")
-    job_db.add_job_labels(workspace_id, [red], "red")
-    job_db.add_job_labels(workspace_id, [blue], "blue")
+    _add_labels(job_db, workspace_id, [red], "red")
+    _add_labels(job_db, workspace_id, [blue], "blue")
 
     payload = JobFilterPayload(label="red")
     selected, next_cursor = list_jobs_paginated(

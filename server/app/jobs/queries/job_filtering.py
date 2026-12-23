@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from server.app.jobs.queries.job_labels import add_label_filter, job_label_counts
+from server.app.jobs.queries.job_labels import add_label_filter, job_label_facets
 from server.app.jobs.queries.job_visibility import user_visible_workspace_where
 
 if TYPE_CHECKING:
@@ -119,7 +119,16 @@ def count_jobs_filtered(job_db: JobQueries, workspace_id: str, f: JobListFilter)
     return int(row["cnt"]) if row is not None else 0
 
 
-def job_facets(job_db: JobQueries, workspace_id: str, f: JobListFilter) -> dict[str, Any]:
+def _grouped_counts(conn: Any, expression: str, where: str, params: list[Any]) -> dict[Any, int]:
+    rows = conn.execute(
+        f"select {expression} as bucket, count(*) as cnt from jobs{where} group by 1", params
+    )
+    return {row["bucket"]: int(row["cnt"]) for row in rows}
+
+
+def job_facets(
+    job_db: JobQueries, workspace_id: str, f: JobListFilter, *, include_label_colors: bool = False
+) -> dict[str, Any]:
     """Facet counts with exclude-own-dimension semantics.
 
     Each dimension's counts apply every filter except that dimension's own,
@@ -152,24 +161,16 @@ def job_facets(job_db: JobQueries, workspace_id: str, f: JobListFilter) -> dict[
         total, node_base = (int(row["total"]), int(row["node_base"])) if row else (0, 0)
 
         status_where, status_params = _where(workspace_id, replace(f, status=None))
-        rows = conn.execute(
-            f"select {_STATUS_BUCKET_SQL} as bucket, count(*) as cnt"
-            f" from jobs{status_where} group by 1",
-            status_params,
-        )
-        status_counts = {str(row["bucket"]): int(row["cnt"]) for row in rows}
+        status_counts = _grouped_counts(conn, _STATUS_BUCKET_SQL, status_where, status_params)
 
         version_where, version_params = _where(
             workspace_id, replace(f, workflow_version=None, workflow_version_none=False)
         )
-        rows = conn.execute(
-            f"select workflow_version, count(*) as cnt from jobs{version_where}"
-            " group by workflow_version",
-            version_params,
-        )
-        version_counts = {row["workflow_version"]: int(row["cnt"]) for row in rows}
+        version_counts = _grouped_counts(conn, "workflow_version", version_where, version_params)
 
-        label_counts = job_label_counts(conn, *_where(workspace_id, replace(f, label=None)))
+        label_counts, label_colors = job_label_facets(
+            conn, *_where(workspace_id, replace(f, label=None))
+        )
 
         # Resolve the active node from the job_nodes side: active-status rows
         # are a tiny subset, so a per-job lateral over every filtered job is
@@ -198,10 +199,13 @@ def job_facets(job_db: JobQueries, workspace_id: str, f: JobListFilter) -> dict[
     if no_node:
         node_counts[None] = no_node
 
-    return {
+    result = {
         "total": total,
         "status_counts": status_counts,
         "version_counts": version_counts,
         "node_counts": node_counts,
         "label_counts": label_counts,
     }
+    if include_label_colors:
+        result["label_colors"] = label_colors
+    return result
