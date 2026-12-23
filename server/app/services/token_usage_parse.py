@@ -48,7 +48,7 @@ def _extract_usage(event: dict[str, Any]) -> dict[str, int] | None:
         if not isinstance(message, dict):
             return None
         usage = message.get("usage")
-    elif event_type == "context_compaction" and event.get("status") in {"applied", "failed"}:
+    elif event_type == "context_compaction" and event.get("status") in ("applied", "failed"):
         usage = event.get("summaryUsage")
     else:
         return None

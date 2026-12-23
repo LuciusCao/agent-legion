@@ -221,8 +221,8 @@ TPS 不冗余存储：消费方按 `usage.output / (streamMs / 1000)` 自行计�
 
 ### 上下文压缩（#1671 P1）
 
-P1 只交付 Rust CLI/library 核心；Host 节点 config→argv 映射、归档 allowlist 与 Host 侧
-`summaryUsage` 汇总由后续集成任务接入。在这些消费方同步升级前，不能通过 Host 开启本特性。
+P1 交付 Rust CLI/library 核心及 Host/Worker 集成：Host 节点 config→argv 映射、归档 allowlist、
+Worker 归档脱敏与 Host 侧 `summaryUsage` 汇总均已接入；节点可显式开启，默认 off 与旧 replay 不变。
 
 - **触发与估算**：`pressure = max(最近主轮 usage.input + usage.cacheRead, 当前模型侧历史的统一估算)`，
   比较使用 `>=` 与 saturating arithmetic。`beforeTokens` / `afterTokens` 始终由同一估算器计算，
@@ -245,7 +245,8 @@ P1 只交付 Rust CLI/library 核心；Host 节点 config→argv 映射、归档
   下一主轮及其全部 retry 只能看到同一 candidate。
 - **计量**：`summaryUsage` 以 saturating addition 计入 run `total_tokens`，但不增加 `turn_index`，
   不发 summary `message_end`。压缩后回到 loop 顶重新检查预算；若摘要 usage 使 token 越界，只注入
-  既有的一次 wrap-up。Host 计量需由后续集成只读 `summaryUsage`，不能同时再伪造 message usage。
+  既有的一次 wrap-up。Host 只累计 applied/failed 的 `summaryUsage` 且各计一次，cancelled、未知或
+  缺失状态跳过，不能同时再伪造 message usage。
 
 | 状态 | 历史与后续语义 |
 |---|---|
@@ -666,7 +667,7 @@ discovery 或 claim 协议；Worker 按既有二进制探测启用 runtime 即�
 新 Host 向旧二进制传压缩 flag 会按未知参数 fail-fast；旧 Host + 新二进制因无 flag 而保持 off。
 P1 Host/Worker 集成已落地：Host 只映射 manifest config 中四个已解析的白名单非 secret
 compaction 键，旧 manifest 与无压缩配置的 replay 不发 flag；shared allowlist 保留
-`context_compaction`，Worker 归档沿用现有 summary/error 脱敏，Host token parser 对每个
+`context_compaction`，Worker 归档沿用现有 summary/error 脱敏，Host token parser 对每个 applied/failed
 `summaryUsage` 单次计量且主轮 `message_end` 不变。新二进制产生的 `context_compaction` /
 `requestKind` 仍要求 Host/Worker 同步升级：旧 allowlist 会丢归档，旧 token parser 不会累计
 `summaryUsage`。摘要复用同一 provider/model，不新增凭据来源或数据目的地；secret 仍不得经

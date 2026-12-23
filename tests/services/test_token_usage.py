@@ -122,7 +122,10 @@ def test_parse_ignores_compaction_without_summary_usage(tmp_path):
     assert summary.message_count == 1
 
 
-@pytest.mark.parametrize("status", ["cancelled", "unknown", None])
+@pytest.mark.parametrize(
+    "status",
+    ["cancelled", "unknown", None, pytest.param([], id="list"), pytest.param({}, id="dict")],
+)
 def test_parse_ignores_summary_usage_for_non_billable_compaction_status(tmp_path, status):
     run_dir = tmp_path / "run"
     run_dir.mkdir()
