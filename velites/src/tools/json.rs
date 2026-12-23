@@ -7,7 +7,9 @@
 //! in bash heredocs — a stability hazard under concurrent execution. This
 //! tool makes read-modify-write one primitive: `get` reads one JSON path,
 //! `set`/`delete` mutate it and write the file back atomically (tmp +
-//! rename, same as `write`). The `write` tool keeps its whole-file
+//! rename, same as `write`); `patch` rehearses an ordered directed batch
+//! on a shadow tree and reaches the same atomic write only when all succeed.
+//! The `write` tool keeps its whole-file
 //! semantics; this one is the complement, not a replacement.
 //!
 //! #747: `set`'s `value` accepts any JSON value, but models sometimes
@@ -33,7 +35,7 @@ use super::{resolve_in_cwd, truncate, ToolContext, ToolError, ToolOutput};
 
 /// Upper bound for one path expression — a legit nested path is a few
 /// dozen chars; anything longer is a pasted fragment, rejected early.
-const MAX_PATH_CHARS: usize = 512;
+pub(super) const MAX_PATH_CHARS: usize = 512;
 
 pub async fn run(args: &Value, ctx: &ToolContext) -> ToolOutput {
     match run_inner(args, ctx) {
@@ -55,6 +57,9 @@ fn run_inner(args: &Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
         .get("path")
         .and_then(Value::as_str)
         .ok_or_else(|| ToolError::InvalidArgs("missing string field `path`".into()))?;
+    if op == "patch" {
+        return super::json_patch::run(args, ctx, path);
+    }
     let query = args
         .get("query")
         .and_then(Value::as_str)
@@ -78,7 +83,7 @@ fn run_inner(args: &Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
         }
         "delete" => delete(ctx, path, query),
         other => Err(ToolError::InvalidArgs(format!(
-            "unknown op `{other}` (expected `get`, `set` or `delete`)"
+            "unknown op `{other}` (expected `get`, `set`, `delete` or `patch`)"
         ))),
     }
 }
@@ -89,6 +94,21 @@ fn run_inner(args: &Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
 /// (`json_limits::MAX_JSON_NODES` — a 4 MiB all-numbers file parses into
 /// a 33.6x heap without it).
 fn load_json(ctx: &ToolContext, path: &str) -> Result<(PathBuf, Value), ToolError> {
+    let (resolved, raw) = read_json(ctx, path)?;
+    match json_limits::parse_bounded(&raw) {
+        Ok((value, _nodes)) => Ok((resolved, value)),
+        Err(ParseBoundedError::Syntax(err)) => Err(ToolError::InvalidArgs(format!(
+            "{path} is not valid JSON: {err}"
+        ))),
+        // 攻击报告 HIGH-2：合法字节量里的高节点数文档会让 Value 树吃掉
+        // 30x+ 字节的堆——树侧预算封在读侧上限之外。
+        Err(ParseBoundedError::Budget(budget)) => Err(budget_error(path, budget)),
+    }
+}
+
+/// Resolve and read one JSON source under the shared 4 MiB hard cap. `patch`
+/// applies its stricter duplicate-key parser after this same bounded read.
+pub(super) fn read_json(ctx: &ToolContext, path: &str) -> Result<(PathBuf, String), ToolError> {
     let resolved = resolve_in_cwd(&ctx.cwd, path)?;
     // #637 内存防线：与 read 工具同一大小上限（整文件读入）；超限直接
     // 报错，提示改走 bash 提取字段。metadata 快照只是普通文件的快速
@@ -114,19 +134,11 @@ fn load_json(ctx: &ToolContext, path: &str) -> Result<(PathBuf, Value), ToolErro
             )));
         }
     };
-    match json_limits::parse_bounded(&raw) {
-        Ok((value, _nodes)) => Ok((resolved, value)),
-        Err(ParseBoundedError::Syntax(err)) => Err(ToolError::InvalidArgs(format!(
-            "{path} is not valid JSON: {err}"
-        ))),
-        // 攻击报告 HIGH-2：合法字节量里的高节点数文档会让 Value 树吃掉
-        // 30x+ 字节的堆——树侧预算封在读侧上限之外。
-        Err(ParseBoundedError::Budget(budget)) => Err(budget_error(path, budget)),
-    }
+    Ok((resolved, raw))
 }
 
 /// Map one budget rejection to the honest tool error.
-fn budget_error(path: &str, budget: JsonBudget) -> ToolError {
+pub(super) fn budget_error(path: &str, budget: JsonBudget) -> ToolError {
     ToolError::TooLarge(format!(
         "{path} is too large for the json tool: it has {budget}. \
          Extract or rewrite the needed fields via bash (e.g. jq/python) instead"
@@ -140,7 +152,11 @@ fn budget_error(path: &str, budget: JsonBudget) -> ToolError {
 /// pretty line, attack-report HIGH-2) moved the format to compact so the
 /// on-disk size cannot balloon past the read cap that governs every later
 /// operation on the same file.
-fn store_json(resolved: &std::path::Path, root: &Value, path: &str) -> Result<u64, ToolError> {
+pub(super) fn store_json(
+    resolved: &std::path::Path,
+    root: &Value,
+    path: &str,
+) -> Result<u64, ToolError> {
     let text = json_limits::serialize(root, false)
         .map_err(|err| ToolError::InvalidArgs(format!("re-serializing {path} failed: {err}")))?;
     atomic_write(resolved, text.as_bytes())?;
@@ -287,9 +303,9 @@ fn delete(ctx: &ToolContext, path: &str, query: &str) -> Result<ToolOutput, Tool
 
 /// One segment of a parsed path: an object key or an array index.
 #[derive(Debug, PartialEq)]
-struct Segment {
-    key: String,
-    index: Option<usize>,
+pub(super) struct Segment {
+    pub(super) key: String,
+    pub(super) index: Option<usize>,
 }
 
 /// Walk every segment but the last, leaving `cursor` at the parent.
@@ -375,7 +391,7 @@ fn query_json<'a>(root: &'a Value, query: &str) -> Result<Option<&'a Value>, Too
 
 /// Parse `a.b[0].c` / `["a b"][2]` / `a['b.c']` into segments. Quoted keys
 /// may contain dots and brackets; bare keys may not.
-fn parse_path(query: &str, path: &str) -> Result<Vec<Segment>, ToolError> {
+pub(super) fn parse_path(query: &str, path: &str) -> Result<Vec<Segment>, ToolError> {
     let mut segments = Vec::new();
     let chars: Vec<char> = query.chars().collect();
     let mut i = 0;

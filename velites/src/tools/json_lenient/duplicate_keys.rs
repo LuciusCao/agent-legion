@@ -1,6 +1,7 @@
-//! Lossless object-key preservation for the lenient JSON salvage parse.
-//! Duplicate keys are declined before `Value` map semantics can discard an
-//! earlier value; syntax errors remain non-candidates for salvage.
+//! Lossless object-key preservation for the lenient JSON salvage parse and
+//! the patch raw-source strict parse. Duplicate keys are declined before
+//! `Value` map semantics can discard an earlier value; syntax errors remain
+//! non-candidates for salvage and a stable syntax failure for patch.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -12,7 +13,8 @@ use serde_json::Value;
 /// [`parse_detecting_duplicate_keys`] 的失败分类：重复键（与宽容解析的
 /// 无损承诺冲突，放弃解析并注记原因）与语法错误（本就不构成候选，错误
 /// 细节不消费——调用方只区分「整串不是合法 JSON」这一种结局）。
-pub(super) enum Decline {
+#[derive(Debug)]
+pub(crate) enum Decline {
     /// 任一层对象出现重复键：`Value` 的 map 语义只保留最后一个，继续就
     /// 是静默改坏输入。
     DuplicateKey,
@@ -21,7 +23,7 @@ pub(super) enum Decline {
     Syntax,
 }
 
-pub(super) fn parse_detecting_duplicate_keys(text: &str) -> Result<Value, Decline> {
+pub(crate) fn parse_detecting_duplicate_keys(text: &str) -> Result<Value, Decline> {
     let mut deserializer = serde_json::Deserializer::from_str(text);
     let parsed = deserializer
         .deserialize_any(DuplicateKeyVisitor)

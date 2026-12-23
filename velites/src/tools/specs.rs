@@ -4,6 +4,7 @@
 //! sandbox rules) lives in the per-tool modules.
 
 mod json;
+mod json_patch;
 mod read_media;
 
 use super::ToolKind;

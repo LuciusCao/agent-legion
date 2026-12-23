@@ -63,6 +63,13 @@ def test_velites_static_catalog_shape() -> None:
         "read_media": "opt-in",
         "validate": "forced",
     }
+    json_tool = next(e for e in VELITES_TOOL_CATALOG if e.name == "json")
+    assert json_tool.parameters["properties"]["op"]["enum"] == ["get", "set", "delete", "patch"]
+    operations = json_tool.parameters["properties"]["operations"]
+    assert operations["minItems"] == 1
+    assert operations["maxItems"] == 128
+    assert operations["items"]["additionalProperties"] is False
+    assert operations["items"]["properties"]["selector"]["additionalProperties"] is False
     validate = next(e for e in VELITES_TOOL_CATALOG if e.name == "validate")
     assert validate.activation == "--require-output"
     # #476 拍板：默认集 = AgentDefinition.tools 的三件套默认值。

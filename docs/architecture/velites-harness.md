@@ -59,7 +59,7 @@ velites/                 # Cargo crate（本仓库根下新目录）
     session.rs           # session.jsonl 镜像落盘（--session-dir）
     tools/               # read/read_media/write/bash/uuid/json/validate 工具本体，加 specs/catalog
                          # 工具目录、command_guard/command_paths 命令守卫、bash_env/bash_proc
-                         # 子进程环境与生命周期、atomic_write、json_lenient/json_limits、truncate
+                         # 子进程环境与生命周期、atomic_write、json_patch/json_lenient/json_limits、truncate
     contract.rs          # 输出契约引擎（#443）
     contract_gate.rs     # 契约关卡/validate 子命令 glue（#443，自 contract.rs 预算拆分）
     provider/            # mod/media/retry/stub + anthropic.rs、anthropic/wire.rs
@@ -519,19 +519,29 @@ fail-closed 报错，内置节点不受影响。
   不触碰文件系统与沙箱；默认不进 `--tools`（核心三件套之外按需启用，避免把
   runtime 不认识的工具名透传给 pi——pi 定义请勿声明 `uuid`，dispatch 期的
   per-runtime 工具名校验在后续 issue 收口）；
-- **json（#518，opt-in，仅 velites runtime）**：JSON 字段级读-改-写原语，`op` 三态
-  （`get`/`set`/`delete`）+ `path`（文件）+ `query`（JSON path：点分 key 与
-  `[index]` 段，如 `steps[2].content`；带引号 key 可含点号）。`get` 返回路径值
-  （缺失报 `null` 不报错）；`set` 写任意 JSON 值并整文件写回（**compact** 单行
-  序列化——#637 起 set/delete 落盘统一 compact，防 pretty 宽度放大越过读侧
-  4MB 上限；value 本身受 4MB 整文件上限约束，tmp+rename 原子替换，与 write
-  同协议）；`delete` 删 key 或数组元素。set/delete
-  对缺失中间 key 报错不自动建（模型应显式建父级或用 write）。动机：模型对自己
-  产出的较大 JSON 只改一个字段时，整文件重写费 token 且易引入新错误，曾退化为
-  bash heredoc 手写 python 读-改-写（高并发下的不稳定因素）——本工具把该形态
-  收编为一等原语；skill 里各自携带的 `json_patch.py` 应随之退役（平台侧统一
-  提供，同一能力不再留 N 份拷贝）。文件路径走 write 同款 cwd 沙箱
-  （resolve_in_cwd），`get` 输出受 §8 双阈值截断；
+- **json（#518/#1684，opt-in，仅 velites runtime）**：JSON 字段级读-改-写原语，
+  `op=get/set/delete` 的既有路径、#747 宽容解析和兼容行为不变；`get` 缺失报 `null`，
+  `set`/`delete` 对缺失中间 key 报错不自动建，写回保持 **compact** 单行与 tmp+rename。
+  `op=patch` 一次只接收一个 `path` 和 1–128 个 `operations`，每项只允许
+  `op/query/value/selector`，`op=set|merge`。可选 `selector={key,equals}` 只接受字符串，
+  要求 `query` 指向数组，并且仅让 object 元素的**直接字符串字段**参与解码后 Unicode
+  精确比较：不 NFC、casefold、trim 或类型 coercion，0 命中或多命中明确失败，绝不取 first。
+  无 selector 时 `set` 复用旧路径语义；显式 `$` 只扩展给 root array selector 与 root
+  object merge，`set $` 拒绝。`merge` 要求 target/value 都是 object，浅覆盖顶层 key，
+  嵌套 object/array 整体替换，`null` 是普通值而非删除，空 merge 拒绝。
+  `allowed_keys` 仅供全 merge 批次，所有 merge key 均须命中白名单，与 `set` 同批即拒绝；
+  它是调用方防误改参数，不是 Host 权限策略，省略时才允许不限 merge/set。
+  patch 参数先全部解析并聚错，期间不触文件系统；之后经 `resolve_in_cwd` 和同一
+  `read_to_string_bounded` 4 MiB 防线只读一次，raw source 在全文档任意嵌套/数组层
+  拒绝重复 object key（含转义同键），旧操作不启用这条严格解析。操作按序在影子树
+  预演，后项只见前项成功结果，失败项 clone/undo 后继续聚合；每个 value 预检、每次
+  操作后都检查中间 root 的 300k nodes/compact 4 MiB 预算，而非只查最终树。任一错误
+  不序列化、不创建临时文件、不调用写原语，原 bytes 不变；全部成功仅一次 compact
+  `store_json/atomic_write`。错误只含操作下标、命中数/数组长度与稳定原因，不回显
+  expected/actual/候选 ID/secret，聚合仍受 128 项和 50KB 展示预算。写后应使用
+  `json get` 核对局部，不能为 read 体验放宽预算。文件路径与沙箱、FIFO/增长文件、
+  临时文件防线均复用旧工具；跨进程仍是 whole-document last-writer-wins，不扩跨文件
+  事务、CAS 或不丢更新承诺。skill 里各自携带的 `json_patch.py` 应随之退役；
 - **validate**（#443，opt-in，不进默认 `--tools`）：无参数，对 cwd 跑输出契约检查，供
   agent 跑中自查、就地修复。三态：全过返回 `contract ok (N files checked)`；有违约返回
   编号违约清单（`is_error`，文案面向模型可行动）；skill 目录都没有可解析契约段时返回
@@ -653,6 +663,16 @@ pi                      # 交互式完成认证
 
 之后把 workflow 中每个目标 agent 节点的 `execution.runtime` 设为 `pi` 并发布即可。
 
+### `json patch` 的 Host/Worker 版本偏斜（#1684）
+
+Host `tool_catalog_json.py` 与新二进制的 `json` spec 逐字镜像，`name=json`、`tier=opt-in`
+和其他 catalog entry 顺序不变，manifest 仍只携带既有 `tools` 字符串数组。新 Host + 旧
+Worker 时，模型实际看到的是旧 velites 生成的 spec，其中没有 `op=patch`；若绕过 spec
+伪造该 op，旧二进制按未知操作快速失败，必须先升级 Worker 挂载的 velites 再使用 patch。
+旧 Host + 新 Worker 不会经 Host 目录/API 指导模型使用新 op，直接伪造则由运行时按参数
+契约处理。此能力不需要 Worker Python、claim/discovery、frontend types 或事件协议变更，
+功能 PR 不锁步 bump Cargo 版本。
+
 ### `read_media` 的 Host/Worker 版本偏斜（#1603）
 
 Host `server/app/agent_runtime/tool_catalog.py` 是 `velites tools list --json` 的静态镜像，
@@ -743,6 +763,9 @@ CLI 或自定义 prompt 传递。
   session/event 无 Base64；Python Host/Worker parity 与真二进制 + stub SSE 垂直 E2E 覆盖
   固定联系表第二请求、映射/证据/不确定性的脚本化数据流和归档。该 E2E 不冒充真实模型视觉
   语义验收；真实视觉 smoke 只有在运维者显式配置能力且凭据可用时才执行，否则交付中标记未执行；
+  #1684 定向 patch 以 raw-bytes 不变断言覆盖 selector/Unicode/白名单/有序 undo/中间预算/
+  重复 key/沙箱与 rename 故障，另有真二进制 patch→get、双进程完整批次、Host catalog 对账、
+  有效 mutation 及显式 4 MiB 严格解析和 128 项×近 300k nodes CPU/RSS 复测；
 - **文档**：README 增 velites 章节；本文件进 `docs/architecture/`；
   AGENTS.md 第 6 节 executor 扩展链补 velites 边界说明。
 
