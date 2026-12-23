@@ -1,12 +1,18 @@
 """Run-time package-share authorization pins and exact replay guards (#1664).
 
 Authorization freeze matrix: exact target material/bundle identities only,
-canonicalized with the run item resolver. For one input, any active ready Share
-is sufficient (OR); every package-dependent input in a run needs one (AND).
-Accept freezes the complete active set. Chunks recheck only that frozen set, so
-a later Share cannot rescue an old acceptance. Independent replay jobs inherit
-the complete run freeze without package-membership requirements; malformed or
-cross-run inputs still fail closed.
+canonicalized with the run item resolver. Generic submission candidates are inputs
+to check, not resolved dependencies: every canonical candidate enters transactional
+accept even when the advisory prequery freeze is empty. Accept resolves them under
+the Share input/target locks. No Share history yields an empty freeze and preserves
+legacy namespace and duplicate handling; revoked-only history fails closed; active
+Shares yield their current complete freeze, digest, run id, and combined namespace.
+For one input, any active ready Share is sufficient (OR); every package-dependent
+input in a run needs one (AND). Chunks recheck only that frozen set, so a later
+Share cannot rescue an old acceptance. Expansion keeps its active-manifest prequery
+and passes complete candidates through both the run-id probe and accept.
+Independent replay jobs inherit the complete run freeze without package-membership
+requirements; malformed or cross-run inputs still fail closed.
 """
 
 from __future__ import annotations

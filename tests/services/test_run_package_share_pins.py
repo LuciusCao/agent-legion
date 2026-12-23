@@ -5,6 +5,11 @@ import json
 import pytest
 
 from server.app.jobs.queries.package_share_lifecycle import PackageShareLifecycleQueries
+from server.app.jobs.queries.package_share_run_pins import (
+    digest_with_execution_pins,
+    execution_job_namespace,
+)
+from server.app.jobs.queries.run_healing import deterministic_run_id
 from server.app.services.job_errors import InvalidOperationError
 from server.app.services.materials import MaterialsService
 from server.app.services.package_shares import PackageSharesService
@@ -439,3 +444,148 @@ def test_preflight_new_share_changes_namespace_and_revoke_has_no_side_effect(
             materialize_text=False,
         )
     assert service.list_runs(TARGET) == before
+
+
+def _empty_prequery_candidate(job_db, settings):
+    storage = FakeObjectStorage()
+    job_db.create_workspace(SOURCE)
+    job_db.create_workspace(TARGET)
+    materials = MaterialsService(job_db, storage)
+    material_id = ready_material(
+        materials,
+        storage,
+        TARGET,
+        b"shared-lightweight-payload",
+        "independent.json",
+    )
+    package_id = seed_lightweight_package(
+        job_db, storage, 1, source_workspace_id=SOURCE, target_workspace_id=TARGET
+    )
+    publish_expansion_workflow(job_db, TARGET, with_expansion=False)
+    service = expansion_service(job_db, settings, storage)
+    items = [{"type": "material", "material_id": material_id}]
+    freeze = job_db.current_package_share_pins(TARGET, [{"type": "material", "id": material_id}])
+    assert freeze["inputs"] == []
+    return storage, service, package_id, material_id, items
+
+
+def _create_run(service, mode: str, items):
+    if mode == "sync":
+        return service.create_run(TARGET, workflow_key=TARGET, items=items)
+    return service.create_run_async(TARGET, workflow_key=TARGET, items=items)
+
+
+def _after_prequery(monkeypatch, mode: str, action) -> dict:
+    from server.app.services import run_batch, run_service
+
+    module, name = (
+        (run_service, "accept_resource_run") if mode == "sync" else (run_batch, "accept_items_run")
+    )
+    original = getattr(module, name)
+    observed = {"calls": 0}
+
+    def wrapped(job_db, **kwargs):
+        observed["calls"] += 1
+        observed["digest_payload"] = dict(kwargs["digest_payload"])
+        observed["action_result"] = action()
+        return original(job_db, **kwargs)
+
+    monkeypatch.setattr(module, name, wrapped)
+    return observed
+
+
+def _execution_counts(job_db) -> dict[str, int]:
+    with job_db.read() as conn:
+        return {
+            table: int(conn.execute(f"select count(*) as n from {table}").fetchone()["n"])
+            for table in ("runs", "jobs", "run_batches")
+        }
+
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+def test_empty_prequery_share_revoked_before_accept_rejects(
+    job_db, settings, monkeypatch, mode
+) -> None:
+    storage, service, package_id, material_id, items = _empty_prequery_candidate(job_db, settings)
+
+    def share_then_revoke():
+        receipt = _share(job_db, storage, package_id, f"empty-prequery-revoked-{mode}")
+        assert _artifact_material(job_db, receipt["id"]) == material_id
+        _revoke(job_db, package_id)
+        return receipt
+
+    observed = _after_prequery(monkeypatch, mode, share_then_revoke)
+    with pytest.raises(InvalidOperationError, match="revoked or unavailable"):
+        _create_run(service, mode, items)
+
+    assert observed["calls"] == 1
+    assert _execution_counts(job_db) == {"runs": 0, "jobs": 0, "run_batches": 0}
+
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+def test_empty_prequery_new_share_drives_accept_freeze_digest_and_run_id(
+    job_db, settings, monkeypatch, mode
+) -> None:
+    storage, service, package_id, material_id, items = _empty_prequery_candidate(job_db, settings)
+    independent = _create_run(service, mode, items)
+    assert "package_shares" not in _freeze(job_db, independent["run"]["id"])
+
+    observed = _after_prequery(
+        monkeypatch,
+        mode,
+        lambda: _share(job_db, storage, package_id, f"empty-prequery-active-{mode}"),
+    )
+    accepted = _create_run(service, mode, items)
+    run_id = str(accepted["run"]["id"])
+    run = job_db.get_run(run_id)
+    freeze = _freeze(job_db, run_id)
+    package_freeze = freeze["package_shares"]
+    receipt = observed["action_result"]
+
+    assert observed["calls"] == 1
+    assert run_id != independent["run"]["id"]
+    assert package_freeze["inputs"] == [
+        {
+            "type": "material",
+            "id": material_id,
+            "pins": [{"share_id": receipt["id"], "target_generation": 1}],
+        }
+    ]
+    assert freeze["job_namespace_hash"] == execution_job_namespace(
+        "", str(package_freeze["pins_hash"])
+    )
+    expected_digest = digest_with_execution_pins(observed["digest_payload"], run)
+    assert expected_digest["package_share_pins"] == package_freeze["pins_hash"]
+    assert run_id == deterministic_run_id(TARGET, TARGET, "items", expected_digest)
+    if mode == "sync":
+        assert accepted["job_ids"][0] != independent["job_ids"][0]
+    else:
+        batch = job_db.get_run_batch(run_id)
+        target_spec = json.loads(str(batch["target_spec_json"]))
+        assert target_spec["job_namespace_hash"] == freeze["job_namespace_hash"]
+
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+def test_empty_prequery_independent_input_keeps_legacy_namespace(
+    job_db, settings, monkeypatch, mode
+) -> None:
+    _storage, service, _package_id, _material_id, items = _empty_prequery_candidate(
+        job_db, settings
+    )
+    observed = _after_prequery(monkeypatch, mode, lambda: None)
+
+    accepted = _create_run(service, mode, items)
+    run_id = str(accepted["run"]["id"])
+    freeze = _freeze(job_db, run_id)
+
+    assert observed["calls"] == 1
+    assert "package_shares" not in freeze
+    assert "job_namespace_hash" not in freeze
+    assert run_id == deterministic_run_id(TARGET, TARGET, "items", observed["digest_payload"])
+    if mode == "sync":
+        assert len(_jobs(job_db, run_id)) == 1
+    else:
+        batch = job_db.get_run_batch(run_id)
+        target_spec = json.loads(str(batch["target_spec_json"]))
+        assert target_spec["resource_pins_hash"] == ""
+        assert "job_namespace_hash" not in target_spec

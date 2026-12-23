@@ -188,6 +188,7 @@ class PackageShareLifecycleService:
 def package_input_freeze(
     job_db: Any, workspace_id: str, items: list[dict[str, Any]]
 ) -> dict[str, Any]:
+    """Read the advisory prequery snapshot; accept re-resolves under locks."""
     result: dict[str, Any] = job_db.current_package_share_pins(
         workspace_id, canonical_run_item_inputs(items)
     )
@@ -197,8 +198,14 @@ def package_input_freeze(
 def package_acceptance_fields(
     job_db: Any, workspace_id: str, items: list[dict[str, Any]], shared_hash: str
 ) -> dict[str, Any]:
+    """Return prequery fields without confusing candidates with resolved dependencies.
+
+    Every canonical candidate must enter transactional accept, even when this prequery
+    finds no active Share. Only the accept-time resolved freeze decides dependencies,
+    digest, run id, and the authoritative job namespace.
+    """
     freeze = package_input_freeze(job_db, workspace_id, items)
     return {
-        "package_inputs": canonical_run_item_inputs(items) if freeze["inputs"] else [],
+        "package_inputs": canonical_run_item_inputs(items),
         "job_namespace_hash": execution_job_namespace(shared_hash, str(freeze["pins_hash"])),
     }

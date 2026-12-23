@@ -34,6 +34,11 @@ def accept_resource_run(
     package_inputs: Iterable[Mapping[str, Any]] = (),
     created_by: str = "",
 ) -> tuple[dict[str, Any], bool, str] | None:
+    """Resolve declarations and every supplied candidate in one accept transaction.
+
+    Empty candidates alone select the legacy no-package path. Nonempty candidates
+    must remain present even when an advisory prequery resolved no active Shares.
+    """
     package_inputs = tuple(package_inputs)
     if not declarations and not package_inputs:
         return None

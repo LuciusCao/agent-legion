@@ -43,7 +43,10 @@ from typing import TYPE_CHECKING, Any
 
 from server.app.events import JobEventManager
 from server.app.jobs import JobQueries
-from server.app.jobs.queries.package_share_run_pins import digest_with_execution_pins
+from server.app.jobs.queries.package_share_run_pins import (
+    digest_with_execution_pins,
+    package_share_freeze_from_run,
+)
 from server.app.scheduler_wakeup import notify_schedulable_work
 from server.app.services import run_batch, run_item_params
 from server.app.services.job_creation_pipeline import JobCreationPipeline
@@ -141,6 +144,7 @@ class RunService:
         node_config = preparation["node_config"]
         node_code_versions = preparation["node_code_versions"]
         digest_payload = preparation["digest_payload"]
+        declarations = declarations_for(definition)
         accepted = accept_resource_run(
             self.job_db,
             workspace_id=workspace_id,
@@ -149,7 +153,7 @@ class RunService:
             digest_payload=digest_payload,
             status="created",
             node_code_versions=node_code_versions,
-            declarations=declarations_for(definition),
+            declarations=declarations,
             package_inputs=preparation.get("package_inputs", []),
             created_by=created_by,
         )
@@ -170,9 +174,15 @@ class RunService:
                     digest_with_execution_pins(digest_payload, precreated),
                     align_created_count=True,
                 )
-                return create_run_response(_run_record(healed or precreated), [], len(items))
-            self.job_db.delete_run_without_jobs(str(precreated["id"]))
-            raise InvalidOperationError("No tasks were resolved from input")
+                if (
+                    healed is not None
+                    or declarations
+                    or package_share_freeze_from_run(precreated)["inputs"]
+                ):
+                    return create_run_response(_run_record(healed or precreated), [], len(items))
+            if created:
+                self.job_db.delete_run_without_jobs(str(precreated["id"]))
+                raise InvalidOperationError("No tasks were resolved from input")
         if not fresh:
             # #501：全量重复提交不再一律 400——同 digest 的 failed run（上次
             # 分块提交中途失败、所有 job 已由重试/他路补齐的场景）用同一
