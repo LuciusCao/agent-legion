@@ -142,6 +142,16 @@ _EFFECTING_WRITE_ROUTES: list[tuple[str, str, dict | None]] = [
     ("PATCH", "/api/workspaces/{workspace_id}/packages/{package_id:int}", None),
     ("POST", "/api/workspaces/{workspace_id}/packages/{package_id:int}/retry", None),
     ("POST", "/api/workspaces/{workspace_id}/packages/{package_id:int}/shares", None),
+    (
+        "POST",
+        "/api/workspaces/{workspace_id}/packages/{package_id:int}/share-targets/{target_workspace_id}/revoke-operations",
+        None,
+    ),
+    (
+        "POST",
+        "/api/workspaces/{workspace_id}/packages/{package_id:int}/share-target-operations/{operation_id}/confirm",
+        None,
+    ),
     ("POST", "/api/workspaces/{workspace_id}/jobs/package", None),
     (
         "PUT",
@@ -404,6 +414,7 @@ _PATH_PARAM_VALUES = {
     "token_id": "token-x",
     "session_id": "session-x",
     "request_id": "request-x",
+    "operation_id": "operation-x",
     "material_id": "mat-x",
     "bundle_id": "bundle-x",
     "op_id": "op-x",

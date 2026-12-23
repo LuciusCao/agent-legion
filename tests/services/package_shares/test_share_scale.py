@@ -118,7 +118,7 @@ def test_distinct_hash_jobs_have_constant_db_round_trips(job_db, monkeypatch, co
         for sql in executes
     )
     inserts = sum("expires_at, object_etag)" in sql for sql in executes)
-    assert len(executes) == 18, (
+    assert len(executes) == 22, (
         f"execute={len(executes)}, intent deletes={deletes}, publish inserts={inserts}\n"
         + "\n".join(statements[:80])
     )

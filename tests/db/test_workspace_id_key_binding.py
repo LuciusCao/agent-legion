@@ -100,10 +100,17 @@ def test_renames_ids_to_keys_and_cascades_children() -> None:
             " on conflict do nothing"
         )
         conn.execute(
+            "insert into package_share_targets(id, source_workspace_id, source_package_id,"
+            " workspace_id, generation, status) values ('bind-target-1', 'bind-source-audit', 1,"
+            " 'bind-rename-ws', 1, 'active')"
+        )
+        conn.execute(
             "insert into package_shares(id, source_workspace_id, source_package_id,"
-            " target_workspace_id, idempotency_key, request_hash, package_manifest_hash, status)"
+            " target_workspace_id, idempotency_key, request_hash, package_manifest_hash, status,"
+            " target_id, target_generation, receipt_json)"
             " values ('bind-share-1', 'bind-source-audit', 1, 'bind-rename-ws',"
-            " 'share-key', 'request', 'package', 'ready')"
+            " 'share-key', 'request', 'package', 'ready', 'bind-target-1', 1,"
+            ' \'{"manifest_material_id":"bind-manifest"}\')'
         )
 
     from server.app.db.migrations.workspace_id_key_binding import (
@@ -132,8 +139,14 @@ def test_renames_ids_to_keys_and_cascades_children() -> None:
             "select allowed_workspaces_json from agent_workers where worker_id='bind-worker-1'"
         ).fetchone()["allowed_workspaces_json"]
         share = conn.execute(
-            "select source_workspace_id, target_workspace_id from package_shares"
-            " where id='bind-share-1'"
+            "select source_workspace_id, target_workspace_id, target_id, target_generation,"
+            " receipt_json from package_shares where id='bind-share-1'"
+        ).fetchone()
+        target = conn.execute(
+            "select id, workspace_id, generation from package_share_targets where id='bind-target-1'"
+        ).fetchone()
+        trigger = conn.execute(
+            "select tgenabled from pg_trigger where tgname='package_share_targets_lifecycle'"
         ).fetchone()
     # Renamed workspace: id now equals its key.
     assert "bind-rename-ws" not in ws
@@ -145,6 +158,12 @@ def test_renames_ids_to_keys_and_cascades_children() -> None:
     assert worker_scope == '["bind_renamed_flow"]'
     assert share["target_workspace_id"] == "bind_renamed_flow"
     assert share["source_workspace_id"] == "bind-source-audit"
+    assert share["target_id"] == "bind-target-1"
+    assert share["target_generation"] == 1
+    assert share["receipt_json"] == '{"manifest_material_id":"bind-manifest"}'
+    assert target["workspace_id"] == "bind_renamed_flow"
+    assert target["generation"] == 1
+    assert trigger["tgenabled"] == "O"
     # Leave the v64 shape behind for the rest of this worker's suite.
     with write_transaction(TEST_DATABASE_URL) as conn:
         for column in (

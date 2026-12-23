@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - velites `json` 定向 patch（#1684）：单个 JSON 文件可按字符串直接字段精确选择数组元素，一批执行 1–128 个有序 `set`/浅 `merge`，支持 merge 专用 `allowed_keys` 防误改；严格拒绝重复对象键，逐项检查既有节点/字节预算并聚合稳定错误，任一失败原字节不变，全部成功才 compact 原子写回一次。跨进程仍是 whole-document last-writer-wins，不承诺跨文件事务、CAS 或不丢更新。
+- 发布包授权撤回与新 Job 执行冻结（#1664，schema v122）：源 editor/admin 经 full-session 确认按目标撤回后续使用授权，sync/async/expansion 在新 job 受理事务内重新核验精确 material/bundle 输入并冻结 Share/target generation 与组合 namespace，空 prequery 也不能绕过复核，撤权后的新创建 fail-closed；已产生 job、lineage、rerun/quality replay 与历史 ready receipt 保持可追溯。本阶段仅含后端能力，不含真实管理 UI、target/source 删除或物理 GC。
 
 ### 升级注意
 

@@ -65,6 +65,9 @@ size/SHA256。目标是普通材料 key，上传前已由 uploading intent 行�
 JSON PUT 与 artifact CopyObject 都在 DB 事务外，最终 materials/bundles/
 provenance/receipt 同事务发布。失败补偿只删仍未被材料行引用的本次目标 key，
 残留与普通材料孤儿一样经过单次使用文法、年龄和删除前新鲜反查三道门。
+schema v122 的 target revoke 只关闭目标后续新 job 的授权，不改 `package_shares.status`、
+receipt、已产生 job/lineage 或任何对象字节；本阶段不实现 target/source delete 或物理 GC，
+因此无需为撤权调整 bucket 生命周期规则。
 
 ## 1. 组件与配置面
 
@@ -274,10 +277,13 @@ EOF
 ### 3.3 启动后检查
 
 - 后端启动时在 PostgreSQL advisory 迁移锁下自动执行 schema 迁移；当前版本
-  以 `server/app/db/schema.py` 的 `SCHEMA_VERSION` 为准（目前 v121）——该数字由
+  以 `server/app/db/schema.py` 的 `SCHEMA_VERSION` 为准（目前 v122）——该数字由
   `scripts/architecture/docs_consistency.py` 与代码对账，迁移链在
   `server/app/db/migration_chain.py`（及其 `migration_chain_recent.py` /
-  `migration_chain_latest.py`）。v121 新增 `job_labels`，以 `(job_id, label)`
+  `migration_chain_latest.py`）。v122 新增 `package_share_targets` 与
+  `package_share_lifecycle_operations`，按稳定三元组保存授权代次、撤权确认与审计；
+  历史 Share 按三元组回填到同一 target，复制状态、复制代次与 ready receipt 不变。
+  v121 新增 `job_labels`，以 `(job_id, label)`
   唯一关联持久化用户 Label，并以 `(label, job_id)` 索引支持筛选。v120 新增
   `studio_agent_action_request_keys`，
   将初始与复用 idempotency key 规范映射到 canonical action request，并只回填

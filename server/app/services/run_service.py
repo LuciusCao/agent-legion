@@ -47,6 +47,7 @@ from server.app.scheduler_wakeup import notify_schedulable_work
 from server.app.services import run_batch, run_item_params
 from server.app.services.job_creation_pipeline import JobCreationPipeline
 from server.app.services.job_errors import InvalidOperationError, NotFoundError
+from server.app.services.package_shares.duplicate_accept import duplicate_run_response
 from server.app.services.run_batches.feeding_gate import batch_with_feeding_gate
 from server.app.services.run_expansion import RunExpansionService
 from server.app.services.run_item_resolution import create_run_response
@@ -140,6 +141,7 @@ class RunService:
         node_config = preparation["node_config"]
         node_code_versions = preparation["node_code_versions"]
         digest_payload = preparation["digest_payload"]
+        declarations = declarations_for(definition)
         accepted = accept_resource_run(
             self.job_db,
             workspace_id=workspace_id,
@@ -148,46 +150,30 @@ class RunService:
             digest_payload=digest_payload,
             status="created",
             node_code_versions=node_code_versions,
-            declarations=declarations_for(definition),
+            declarations=declarations,
+            package_inputs=preparation.get("package_inputs", []),
             created_by=created_by,
         )
-        precreated, created, pins_hash = accepted or (None, False, "")
+        precreated, created, pins_hash, _was_failed = accepted or (None, False, "", False)
         fresh = preparation["fresh_candidates"]
         with run_item_params.empty_run_guard(self.job_db, precreated, created):
-            if fresh is None or pins_hash != preparation["resource_pins_hash"]:
+            if fresh is None or pins_hash != preparation["job_namespace_hash"]:
                 fresh = self.pipeline.collect_fresh_candidates(
                     workspace_id, preparation["candidates"], pins_hash
                 )
-        if not fresh and accepted is not None:
-            assert precreated is not None
-            if not created:
-                healed = self.job_db.heal_failed_run_if_duplicate(
-                    workspace_id,
-                    workflow_key,
-                    ITEMS_SOURCE_KIND,
-                    {**digest_payload, "shared_resource_pins": pins_hash},
-                    align_created_count=True,
-                )
-                return create_run_response(_run_record(healed or precreated), [], len(items))
-            self.job_db.delete_run_without_jobs(str(precreated["id"]))
-            raise InvalidOperationError("No tasks were resolved from input")
         if not fresh:
-            # #501：全量重复提交不再一律 400——同 digest 的 failed run（上次
-            # 分块提交中途失败、所有 job 已由重试/他路补齐的场景）用同一
-            # 确定性 run id 治愈：status 回 created、created_count 对齐
-            # run 实际 job 数、error_message 清空，返回 created_count=0。
-            # digest 相同意味着 items 逐字节相同——run id 与失败那次是同一
-            # 行；无 failed run（首次全重复/重复提交已成功的 run）保持
-            # 「No tasks were resolved」的现行为。
-            healed = self.job_db.heal_failed_run_if_duplicate(
-                workspace_id, workflow_key, ITEMS_SOURCE_KIND, digest_payload
+            duplicate = duplicate_run_response(
+                self.job_db,
+                workspace_id=workspace_id,
+                workflow_key=workflow_key,
+                source_kind=ITEMS_SOURCE_KIND,
+                digest_payload=digest_payload,
+                accepted=accepted,
+                declarations=declarations,
+                item_count=len(items),
             )
-            if healed is not None:
-                # 治愈路径上全部条目都是重复（fresh 为空才走到这里）。
-                return create_run_response(_run_record(healed), [], len(items))
-            # 文案是对外机器契约（docs/workspace-api-tokens.md 教调用方精确
-            # 相等判断「已存在」），不得改动或追加计数后缀；人读侧的可读化
-            # 由前端 toast 承担（#1157 phase0，tower 裁决 A）。
+            if duplicate is not None:
+                return duplicate
             raise InvalidOperationError("No tasks were resolved from input")
 
         run, job_ids = self.pipeline.create_run_and_jobs(

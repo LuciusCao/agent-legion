@@ -1,8 +1,9 @@
 """Chunked frozen-input reads for run-item dedup (#1565).
 
 Separated from ``run_item_probes`` for its file budget. The query mirrors the
-existing dedup-key probe exactly, including its resource-pins namespace, but
-returns the actual hit rows' ``input_json`` so callers never infer a job id.
+existing dedup-key probe exactly, including its derived execution-input
+namespace (legacy shared-resource pins included), but returns the actual hit
+rows' ``input_json`` so callers never infer a job id.
 """
 
 from __future__ import annotations
@@ -17,7 +18,8 @@ _DEDUP_INPUT_SQL = (
 _DEDUP_RESOURCE_INPUT_SQL = (
     "select j.source_type, j.source_id, j.input_json from jobs j join runs r on r.id=j.run_id"
     " where j.workspace_id=%s and (j.source_type, j.source_id) in ({pairs})"
-    " and r.frozen_pins_json::jsonb #>> '{{shared_resources,pins_hash}}'=%s"
+    " and coalesce(r.frozen_pins_json::jsonb #>> '{{job_namespace_hash}}',"
+    " r.frozen_pins_json::jsonb #>> '{{shared_resources,pins_hash}}')=%s"
 )
 _PROBE_CHUNK = 500
 

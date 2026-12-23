@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from server.app.jobs.queries.batch_queue_sql import RUN_UPSERT_CONFLICT
 from server.app.jobs.queries.connection import ConnectionQueriesMixin
+from server.app.jobs.queries.package_share_run_pins import (
+    inherit_package_replay_freeze,
+    prepare_execution_run_accept_tx,
+)
 from server.app.jobs.queries.run_healing import deterministic_run_id
 from server.app.jobs.queries.studio_agent_run_acceptances import (
     record_studio_agent_run_acceptance_tx,
@@ -129,14 +133,19 @@ def create_resource_run_tx(
     status: str,
     frozen_pins: dict[str, Any],
     declarations: Mapping[str, list[str]],
+    package_inputs: Iterable[Mapping[str, Any]] = (),
     created_by: str = "",
-) -> tuple[dict[str, Any], bool]:
-    freeze = resolve_current_resource_pins_tx(conn, workspace_id, declarations)
-    digest = {**digest_payload, "shared_resource_pins": freeze["pins_hash"]}
-    run_id = deterministic_run_id(workspace_id, workflow_key, source_kind, digest)
-    pins_json = json.dumps(
-        {**frozen_pins, "shared_resources": freeze}, ensure_ascii=False, sort_keys=True
+) -> tuple[dict[str, Any], bool, bool]:
+    """Return (run, inserted, was_failed) with pre-upsert state locked in this transaction."""
+    freeze = (
+        resolve_current_resource_pins_tx(conn, workspace_id, declarations) if declarations else {}
     )
+    digest, pins = prepare_execution_run_accept_tx(
+        conn, workspace_id, digest_payload, frozen_pins, freeze, package_inputs
+    )
+    run_id = deterministic_run_id(workspace_id, workflow_key, source_kind, digest)
+    pins_json = json.dumps(pins, ensure_ascii=False, sort_keys=True)
+    previous = conn.execute("select status from runs where id=%s for update", (run_id,)).fetchone()
     row = conn.execute(
         f"""
         insert into runs(id, workspace_id, source_kind, status, frozen_pins_json, queue_payload_json, created_by)
@@ -149,10 +158,8 @@ def create_resource_run_tx(
     if row is None:
         raise RuntimeError("resource run upsert did not return a row")
     record_studio_agent_run_acceptance_tx(conn, created_by, run_id)
-    created = bool(row["inserted"])
     result = dict(row)
-    result.pop("inserted", None)
-    return result, created
+    return result, bool(result.pop("inserted")), bool(previous and previous["status"] == "failed")
 
 
 def inherit_replay_resource_freeze(
@@ -160,17 +167,21 @@ def inherit_replay_resource_freeze(
 ) -> dict[str, Any]:
     replay = frozen_pins.get("quality_replay")
     source_job_id = str(replay.get("source_job_id") or "") if isinstance(replay, Mapping) else ""
-    if not source_job_id or "shared_resources" in frozen_pins:
+    if not source_job_id:
         return frozen_pins
     row = conn.execute(
-        "select r.frozen_pins_json from jobs j join runs r on r.id=j.run_id"
+        "select j.input_json, r.frozen_pins_json from jobs j join runs r on r.id=j.run_id"
         " where j.id=%s and j.workspace_id=%s and r.workspace_id=%s",
         (source_job_id, workspace_id, workspace_id),
     ).fetchone()
     if row is None:
         return frozen_pins
-    freeze = resource_freeze_from_run(row)
-    return {**frozen_pins, "shared_resources": freeze} if freeze else frozen_pins
+    inherited = dict(frozen_pins)
+    if "shared_resources" not in inherited:
+        freeze = resource_freeze_from_run(row)
+        if freeze:
+            inherited["shared_resources"] = freeze
+    return inherit_package_replay_freeze(inherited, row)
 
 
 class SharedResourceRunQueriesMixin(ConnectionQueriesMixin):
@@ -190,8 +201,9 @@ class SharedResourceRunQueriesMixin(ConnectionQueriesMixin):
         status: str,
         frozen_pins: dict[str, Any],
         declarations: Mapping[str, list[str]],
+        package_inputs: Iterable[Mapping[str, Any]] = (),
         created_by: str = "",
-    ) -> tuple[dict[str, Any], bool]:
+    ) -> tuple[dict[str, Any], bool, bool]:
         with self.connect() as conn:
             return create_resource_run_tx(
                 conn,
@@ -202,5 +214,6 @@ class SharedResourceRunQueriesMixin(ConnectionQueriesMixin):
                 status=status,
                 frozen_pins=frozen_pins,
                 declarations=declarations,
+                package_inputs=package_inputs,
                 created_by=created_by,
             )

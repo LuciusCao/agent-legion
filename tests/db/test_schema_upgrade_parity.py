@@ -43,14 +43,20 @@ from server.app.db.schema import SCHEMA_VERSION, init_db
 from server.app.db.transaction import read_connection, write_transaction
 from tests.postgres_support import BASE_DATABASE_URL, TEST_DATABASE_URL, TEST_SCHEMA
 
-# Effects the newest migration (v121, job labels) must leave behind so the
-# undo step rewinds a current-shape database to v120.
-_NEWEST_MIGRATION_TABLES: tuple[str, ...] = ("job_labels",)
-_NEWEST_MIGRATION_COLUMNS: tuple[tuple[str, str, str], ...] = ()
+# Effects the newest migration (v122, package-share lifecycle) must leave behind
+# so the undo step rewinds a current-shape database to v121.
+_NEWEST_MIGRATION_TABLES: tuple[str, ...] = ()
+_NEWEST_MIGRATION_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("package_shares", "target_id", "text"),
+    ("package_shares", "target_generation", "bigint"),
+)
 _NEWEST_MIGRATION_INDEXES: tuple[str, ...] = ()
-_NEWEST_MIGRATION_NAME = "job_labels"
+_NEWEST_MIGRATION_NAME = "package_share_lifecycle"
 _NEWEST_MIGRATION_COLUMNS_RESTORE: tuple[tuple[str, str], ...] = ()
-_NEWEST_MIGRATION_UNDO_DDL: tuple[str, ...] = ()
+_NEWEST_MIGRATION_UNDO_DDL: tuple[str, ...] = (
+    "drop table if exists package_share_lifecycle_operations",
+    "drop table if exists package_share_targets",
+)
 
 # (table, column, data_type) and (table, index, indexdef) triples.
 _CatalogColumns = set[tuple[str, str, str]]

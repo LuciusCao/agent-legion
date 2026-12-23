@@ -102,13 +102,13 @@ def test_tokenless_submission_keeps_job_id_and_digest_payload(client, job_db, mo
     _insert_ready_material(job_db, workspace_id, "mat-a")
     captured: list[dict] = []
     app_db = client.app.state.job_db
-    original = app_db.create_run
+    original = app_db.create_resource_run
 
     def spy(workflow_key, source_kind, digest_payload, **kwargs):
         captured.append(copy.deepcopy(digest_payload))
         return original(workflow_key, source_kind, digest_payload, **kwargs)
 
-    monkeypatch.setattr(app_db, "create_run", spy)
+    monkeypatch.setattr(app_db, "create_resource_run", spy)
 
     response = _create_run(client, workspace_id, [{"type": "material", "material_id": "mat-a"}])
 

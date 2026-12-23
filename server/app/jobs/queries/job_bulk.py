@@ -22,6 +22,7 @@ from server.app.jobs.queries.job_bulk_sql import (
     lock_rows_for_key_share,
 )
 from server.app.jobs.queries.job_item_params import verify_chunk_item_params
+from server.app.jobs.queries.package_share_run_pins import guard_package_share_chunk_tx
 from server.app.jobs.queries.shared_resources.job_bulk_pins import (
     insert_run_resource_pins,
     scoped_job_id,
@@ -68,8 +69,11 @@ class JobBulkQueriesMixin(ConnectionQueriesMixin):
 
         Each job carries the run's frozen config + its own input doc
         (RUN-FREEZE-001); a same-run re-submitted job takes the new freeze.
-        Resource runs scope the job id by pins hash and write exact job pins
-        in the same chunk transaction; no current selection is read here.
+        Resource runs scope the job id by the derived execution-input hash and
+        write exact job pins in the same chunk transaction. Package Share chunks
+        recheck only their accept-time frozen authorization; replay validates
+        the original freeze instead of reading current grants. No current
+        Shared Resource selection is read here.
 
         #467 A3 — chunked-commit protocol: ≤CREATE_CHUNK_ROWS-row chunks, one
         transaction each. Every chunk FOR KEY SHARE-locks exactly its own
@@ -200,6 +204,9 @@ class JobBulkQueriesMixin(ConnectionQueriesMixin):
                 # concurrent same-token params change cannot become a dedup hit.
                 existing = verify_chunk_identities(conn, chunk)
                 verify_chunk_item_params(conn, chunk)
+                guard_package_share_chunk_tx(
+                    conn, run_id, workspace_id, chunk, job_refs, job_namespace=resource_pins_hash
+                )
                 for job_id in chunk_ids:
                     if job_id not in existing:
                         job_storage_dir(self.jobs_dir, workspace_id, job_id).mkdir(

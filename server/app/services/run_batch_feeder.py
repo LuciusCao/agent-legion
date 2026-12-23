@@ -208,7 +208,9 @@ class RunBatchFeeder:
         start_index: int = 0,
     ) -> None:
         workspace_id = str(batch["workspace_id"])
-        pins_hash = str(payload.get("resource_pins_hash") or "")
+        pins_hash = str(
+            payload.get("job_namespace_hash") or payload.get("resource_pins_hash") or ""
+        )
         # Text items materialize per chunk (content-hash idempotent), then the
         # whole chunk resolves through the run item families — the sync path's
         # two-phase probe order exists to fail the REQUEST fast; the feeder's

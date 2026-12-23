@@ -3172,6 +3172,74 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/workspaces/{workspace_id}/packages/{package_id}/share-target-operations/{operation_id}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Package Share Lifecycle Operation */
+    get: operations['get_package_share_lifecycle_operation_api_workspaces__workspace_id__packages__package_id__share_target_operations__operation_id__get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/packages/{package_id}/share-target-operations/{operation_id}/confirm': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /** Confirm Package Share Revoke Operation */
+    post: operations['confirm_package_share_revoke_operation_api_workspaces__workspace_id__packages__package_id__share_target_operations__operation_id__confirm_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/packages/{package_id}/share-targets': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** List Package Share Targets */
+    get: operations['list_package_share_targets_api_workspaces__workspace_id__packages__package_id__share_targets_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/packages/{package_id}/share-targets/{target_workspace_id}/revoke-operations': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /** Create Package Share Revoke Operation */
+    post: operations['create_package_share_revoke_operation_api_workspaces__workspace_id__packages__package_id__share_targets__target_workspace_id__revoke_operations_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/workspaces/{workspace_id}/packages/{package_id}/shares': {
     parameters: {
       query?: never
@@ -6875,6 +6943,55 @@ export interface components {
       /** Target Workspace Id */
       target_workspace_id: string
     }
+    /** PackageShareLifecycleOperationConfirm */
+    PackageShareLifecycleOperationConfirm: {
+      /** Confirmation Key */
+      confirmation_key: string
+      /** Expected Payload Hash */
+      expected_payload_hash: string
+      /** Expected Version */
+      expected_version: number
+    }
+    /** PackageShareLifecycleOperationRecord */
+    PackageShareLifecycleOperationRecord: {
+      /** Confirmation Key */
+      confirmation_key?: string | null
+      /** Confirmed By */
+      confirmed_by?: string | null
+      /** Created At */
+      created_at?: string | null
+      /** Expected Generation */
+      expected_generation: number
+      /** Expires At */
+      expires_at: string
+      /** Id */
+      id: string
+      /**
+       * Kind
+       * @constant
+       */
+      kind: 'revoke'
+      /** Payload Hash */
+      payload_hash: string
+      /** Requested By */
+      requested_by: string
+      /** Resolved At */
+      resolved_at?: string | null
+      result?: components['schemas']['PackageShareRevokeResult'] | null
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: 'pending' | 'confirmed' | 'cancelled' | 'expired'
+      /** Target Id */
+      target_id: string
+      /** Version */
+      version: number
+    }
+    /** PackageShareLifecycleOperationResponse */
+    PackageShareLifecycleOperationResponse: {
+      operation: components['schemas']['PackageShareLifecycleOperationRecord']
+    }
     /** PackageShareReceipt */
     PackageShareReceipt: {
       /** Bundles */
@@ -6917,6 +7034,75 @@ export interface components {
     /** PackageShareResponse */
     PackageShareResponse: {
       share: components['schemas']['PackageShareReceipt']
+    }
+    /** PackageShareRevokeOperationCreate */
+    PackageShareRevokeOperationCreate: {
+      /** Expected Generation */
+      expected_generation: number
+      /** Idempotency Key */
+      idempotency_key: string
+      /**
+       * Ttl Seconds
+       * @default 3600
+       */
+      ttl_seconds: number
+    }
+    /** PackageShareRevokeResult */
+    PackageShareRevokeResult: {
+      /** Changed */
+      changed: boolean
+      /** Generation */
+      generation: number
+      /** Revoked At */
+      revoked_at?: string | null
+      /** Revoked By */
+      revoked_by: string
+      /**
+       * Status
+       * @constant
+       */
+      status: 'revoked'
+      /** Target Id */
+      target_id: string
+    }
+    /** PackageShareTargetRecord */
+    PackageShareTargetRecord: {
+      /** Created At */
+      created_at?: string | null
+      /** Generation */
+      generation: number
+      /** Id */
+      id: string
+      /** Latest Available */
+      latest_available: boolean
+      /** Latest Share Generation */
+      latest_share_generation?: number | null
+      /** Latest Share Id */
+      latest_share_id?: string | null
+      /** Latest Share Status */
+      latest_share_status?: ('copying' | 'ready' | 'failed') | null
+      /** Package Manifest Hash */
+      package_manifest_hash: string
+      /** Revoked At */
+      revoked_at?: string | null
+      /** Revoked By */
+      revoked_by?: string | null
+      /** Source Package Id */
+      source_package_id: number
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: 'active' | 'revoked'
+      /** Target Workspace Id */
+      target_workspace_id: string
+      /** Updated At */
+      updated_at?: string | null
+    }
+    /** PackageShareTargetsResponse */
+    PackageShareTargetsResponse: {
+      /** Targets */
+      targets: components['schemas']['PackageShareTargetRecord'][]
     }
     /** PreviewContextJobSummary */
     PreviewContextJobSummary: {
@@ -18269,6 +18455,145 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['JobBatchOperationAcceptedResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  get_package_share_lifecycle_operation_api_workspaces__workspace_id__packages__package_id__share_target_operations__operation_id__get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        package_id: number
+        operation_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['PackageShareLifecycleOperationResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  confirm_package_share_revoke_operation_api_workspaces__workspace_id__packages__package_id__share_target_operations__operation_id__confirm_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        package_id: number
+        operation_id: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PackageShareLifecycleOperationConfirm']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['PackageShareLifecycleOperationResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  list_package_share_targets_api_workspaces__workspace_id__packages__package_id__share_targets_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        package_id: number
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['PackageShareTargetsResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  create_package_share_revoke_operation_api_workspaces__workspace_id__packages__package_id__share_targets__target_workspace_id__revoke_operations_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        package_id: number
+        target_workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PackageShareRevokeOperationCreate']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['PackageShareLifecycleOperationResponse']
         }
       }
       /** @description Validation Error */

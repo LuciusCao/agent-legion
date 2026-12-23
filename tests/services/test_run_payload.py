@@ -104,6 +104,37 @@ def test_sdk_batch_row_synthesizes_the_legacy_payload_key() -> None:
     assert sdk_batch_row(None, _job(None, None)) is None
 
 
+def test_sdk_batch_row_redacts_package_pins_without_changing_authoritative_pins() -> None:
+    package_freeze = {
+        "format": "agent-legion-package-share-pins-v1",
+        "inputs": [
+            {
+                "type": "material",
+                "id": "mat-1",
+                "pins": [{"share_id": "share-1", "target_generation": 3}],
+            }
+        ],
+        "pins_hash": "a" * 64,
+    }
+    run = _run(
+        {
+            "node_code_versions": {"n1": {"version": 1}},
+            "package_shares": package_freeze,
+            "job_namespace_hash": "package-share-v1_namespace",
+        }
+    )
+
+    row = sdk_batch_row(run, _job({"type": "material", "material_id": "mat-1"}, {}))
+
+    assert row is not None
+    public_pins = json.loads(row["frozen_pins_json"])
+    assert public_pins == {"node_code_versions": {"n1": {"version": 1}}}
+    assert json.loads(run["frozen_pins_json"])["package_shares"] == package_freeze
+    assert json.loads(run["frozen_pins_json"])["job_namespace_hash"] == (
+        "package-share-v1_namespace"
+    )
+
+
 def test_pin_readers_resolve_from_the_reconstructed_payload() -> None:
     """Replay semantics equivalence: pins read from run columns, not payloads."""
     pins = {

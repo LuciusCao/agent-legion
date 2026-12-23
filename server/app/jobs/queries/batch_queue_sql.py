@@ -9,8 +9,8 @@
 # ('queued' = async intake carrier; 'created' = sync runs, #467 review P1-2):
 # a chunked sync creation that failed partway leaves the run row 'failed'
 # with its committed chunks; resubmitting the SAME items resolves to the same
-# deterministic run id and must heal the row, not keep it failed while its
-# jobs run.
+# deterministic run id and must heal the row and align its live job count, not
+# keep it failed while its jobs run.
 RUN_UPSERT_CONFLICT = """
 on conflict(id) do update set
   status=case
@@ -23,6 +23,8 @@ on conflict(id) do update set
   end,
   frozen_pins_json=case when not exists (select 1 from jobs where run_id=runs.id)
     then excluded.frozen_pins_json else runs.frozen_pins_json end,
+  created_count=case when runs.status='failed'
+    then (select count(*) from jobs where run_id=runs.id) else runs.created_count end,
   updated_at=current_timestamp
 """
 

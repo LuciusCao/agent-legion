@@ -38,9 +38,12 @@ def _association_count(job_db) -> int:
 
 
 def test_v121_job_labels_schema_has_minimal_identity_and_indexes(job_db) -> None:
-    assert SCHEMA_VERSION == 121
-    assert MIGRATIONS[-1].version == 121
-    assert MIGRATIONS[-1].name == "job_labels"
+    assert SCHEMA_VERSION == 122
+    assert MIGRATIONS[-1].version == 122
+    assert MIGRATIONS[-1].name == "package_share_lifecycle"
+    assert any(
+        migration.version == 121 and migration.name == "job_labels" for migration in MIGRATIONS
+    )
     with job_db.read() as conn:
         columns = {
             str(row["column_name"]): str(row["data_type"])

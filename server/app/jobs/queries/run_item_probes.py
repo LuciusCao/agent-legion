@@ -11,8 +11,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from typing import Any, TypeVar
 
-from server.app.jobs.queries.connection import ConnectionQueriesMixin
 from server.app.jobs.queries.job_dedup_inputs import fetch_dedup_inputs
+from server.app.jobs.queries.package_share_run_pins import PackageShareRunQueriesMixin
 
 # One IN probe per ≤500 ids — the same bound as the intake resolver chunk
 # (job_intake_chunks.INTAKE_RESOLUTION_CHUNK_SIZE).
@@ -42,7 +42,8 @@ _DEDUP_SQL = (
 _DEDUP_RESOURCE_SQL = (
     "select j.source_type, j.source_id from jobs j join runs r on r.id=j.run_id"
     " where j.workspace_id=%s and (j.source_type, j.source_id) in ({pairs})"
-    " and r.frozen_pins_json::jsonb #>> '{{shared_resources,pins_hash}}'=%s"
+    " and coalesce(r.frozen_pins_json::jsonb #>> '{{job_namespace_hash}}',"
+    " r.frozen_pins_json::jsonb #>> '{{shared_resources,pins_hash}}')=%s"
 )
 
 
@@ -54,7 +55,7 @@ def _chunked(items: list[_T]) -> Iterator[list[_T]]:
         yield items[start : start + _PROBE_CHUNK]
 
 
-class RunItemProbeQueriesMixin(ConnectionQueriesMixin):
+class RunItemProbeQueriesMixin(PackageShareRunQueriesMixin):
     def fetch_materials_by_ids(
         self, workspace_id: str, material_ids: list[str]
     ) -> dict[str, dict[str, Any]]:
@@ -107,6 +108,8 @@ class RunItemProbeQueriesMixin(ConnectionQueriesMixin):
     ) -> set[tuple[str, str]]:
         """Subset of ``keys`` present as this workspace's jobs (#467 A2).
 
+        The optional namespace is the derived execution-input hash (Shared
+        Resource and/or package Share), with legacy shared-only pins as fallback.
         Same workspace-scoped dedup semantics as
         ``list_job_dedup_keys`` (job_keys), but the chunked IN probe hits
         the index: cost tracks the submission size, not the workspace's job

@@ -10,6 +10,14 @@ from server.app.jobs.queries.material_intent import (
     release_material_intents_tx,
     stage_material_intents_tx,
 )
+from server.app.jobs.queries.package_share_lifecycle import (
+    lock_share_target_tx,
+    require_share_target_active,
+)
+from server.app.jobs.queries.package_share_run_pins import (
+    insert_share_provenances_tx,
+    lock_share_inputs_tx,
+)
 from server.app.services.job_errors import ConflictError, NotFoundError
 from server.app.services.package_shares.fields import SHARE_ITEM_DB_COLUMNS as _ITEM_COLUMNS
 
@@ -109,6 +117,8 @@ class PackageShareQueries:
         share = plan.share
         previous_keys: list[str] = []
         with self._job_db.write() as conn:
+            lock_share_inputs_tx(conn, plan)
+            target = lock_share_target_tx(conn, share, activate=False)
             conn.execute(
                 "select pg_advisory_xact_lock(hashtextextended(%s, 0))",
                 (f"package-share:{share['source_workspace_id']}:{share['idempotency_key']}",),
@@ -138,6 +148,15 @@ class PackageShareQueries:
             elif expected_generation != 0 or int(share["generation"]) != 1:
                 raise ConflictError("package share attempt changed concurrently; retry")
 
+            if existing is None:
+                if str(target["status"]) == "revoked":
+                    target = lock_share_target_tx(conn, share, activate=True)
+                share["target_id"] = str(target["id"])
+                share["target_generation"] = int(target["generation"])
+            else:
+                share["target_id"] = str(existing["target_id"])
+                share["target_generation"] = int(existing["target_generation"])
+            require_share_target_active(target, share)
             package = conn.execute(
                 "select status, kind, package_manifest_hash from workspace_packages"
                 " where workspace_id=%s and id=%s and package_manifest_hash=%s",
@@ -155,9 +174,9 @@ class PackageShareQueries:
                     insert into package_shares(
                       id, source_workspace_id, source_package_id, target_workspace_id,
                       idempotency_key, request_hash, package_manifest_hash, status,
-                      generation, claim_token, claimed_at, created_by
+                      generation, claim_token, claimed_at, created_by, target_id, target_generation
                     ) values (%s, %s, %s, %s, %s, %s, %s, 'copying', %s, %s,
-                      current_timestamp, %s)
+                      current_timestamp, %s, %s, %s)
                     """,
                     (
                         share["id"],
@@ -170,6 +189,8 @@ class PackageShareQueries:
                         share["generation"],
                         claim_token,
                         share["created_by"],
+                        share["target_id"],
+                        share["target_generation"],
                     ),
                 )
             else:
@@ -231,6 +252,7 @@ class PackageShareQueries:
         """Atomically publish materials, bundles, provenance and the receipt."""
         share = plan.share
         with self._job_db.write() as conn:
+            target = lock_share_target_tx(conn, share, activate=False)
             current = conn.execute(
                 "select * from package_shares where id=%s for update", (share["id"],)
             ).fetchone()
@@ -238,6 +260,7 @@ class PackageShareQueries:
                 return None
             if current["status"] == "ready":
                 return dict(current)
+            require_share_target_active(target, current)
             if (
                 current["status"] != "copying"
                 or int(current["generation"]) != int(share["generation"])
@@ -288,7 +311,7 @@ class PackageShareQueries:
                 storage_keys,
                 {str(intent["material_id"]) for intent in plan.intents},
             )
-            self._insert_provenances_tx(conn, plan, material_ids)
+            insert_share_provenances_tx(conn, plan, material_ids)
             receipt = dict(plan.receipt)
             manifest = next(item for item in plan.items if item["item_kind"] == "manifest")
             receipt["manifest_material_id"] = material_ids[str(manifest["target_content_hash"])]
@@ -375,52 +398,6 @@ class PackageShareQueries:
             " status=%s, updated_at=current_timestamp"
             " where id=%s and share_id=%s and generation=%s",
             values,
-        )
-
-    @staticmethod
-    def _insert_provenances_tx(
-        conn: Any, plan: SharePlan, material_ids: dict[str, str | None]
-    ) -> None:
-        rows = []
-        for item in plan.items:
-            manifest = item["item_kind"] == "manifest"
-            details = {
-                "share_id": plan.share["id"],
-                "generation": plan.share["generation"],
-                "created_by": plan.share["created_by"],
-                "source_package_id": plan.share["source_package_id"],
-                "package_manifest_hash": plan.share["package_manifest_hash"],
-                "source_job_id": item.get("source_job_id", ""),
-                "workflow_revision_id": item.get("source_workflow_revision_id", ""),
-                "node_key": item.get("source_node_key", ""),
-                "artifact_name": item.get("source_artifact_name", ""),
-                "artifact_version": item.get("source_artifact_version", ""),
-                "entry_path": item.get("source_entry_path", ""),
-                "target_bundle_id": item.get("target_bundle_id", ""),
-            }
-            rows.append(
-                (
-                    f"package-share:{item['id']}",
-                    material_ids[item["target_content_hash"]],
-                    plan.share["target_workspace_id"],
-                    "package_share_manifest" if manifest else "release_package_item",
-                    plan.share["source_workspace_id"],
-                    plan.share["id"] if manifest else item["source_package_item_id"],
-                    str(plan.share["generation"]) if manifest else item["source_artifact_version"],
-                    item["source_content_hash"],
-                    plan.share["id"],
-                    json.dumps(details, ensure_ascii=False, sort_keys=True),
-                )
-            )
-        conn.executemany(
-            """
-            insert into material_provenances(
-              id, material_id, workspace_id, source_kind, source_workspace_id,
-              source_id, source_version, source_hash, operation_id, provenance_json
-            ) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            on conflict do nothing
-            """,
-            rows,
         )
 
     def mark_failed(

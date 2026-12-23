@@ -45,7 +45,10 @@ class RunItemSourceQueries:
     ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
         with self._job_db.read() as conn:
             share = conn.execute(
-                "select * from package_shares where id=%s and target_workspace_id=%s",
+                "select s.*, t.status as authorization_status,"
+                " t.generation as current_target_generation from package_shares s"
+                " join package_share_targets t on t.id=s.target_id"
+                " where s.id=%s and s.target_workspace_id=%s",
                 (share_id, workspace_id),
             ).fetchone()
             if share is None:

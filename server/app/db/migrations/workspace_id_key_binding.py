@@ -175,7 +175,7 @@ def migrate_workspace_id_key_binding(conn: Any) -> None:
     # the plain UPDATE on those PKs collision-free.
     # package_shares uses the same migration-only trigger suspension so its
     # target follows the renamed workspace while source identity stays fixed.
-    _TRIGGER_REWRITE_TABLES = ("jobs", "job_nodes", "package_shares")
+    _TRIGGER_REWRITE_TABLES = ("jobs", "job_nodes", "package_shares", "package_share_targets")
     for table in _TRIGGER_REWRITE_TABLES:
         conn.execute(f"alter table if exists {table} disable trigger user")
     try:

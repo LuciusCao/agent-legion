@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 from server.app.db.rowmap import iso_optional
 from server.app.jobs import JobQueries
+from server.app.jobs.queries.package_share_run_pins import execution_pin_fields
 from server.app.jobs.queries.run_expansion_batches import RunExpansionBatchQueries
 from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
 from server.app.services.job_intake_workspace import get_workspace
@@ -113,11 +114,7 @@ def accept_async_response(
     created_by: str,
 ) -> dict[str, Any]:
     """accept_async_run + response assembly (RunService.create_run_async's body)."""
-    return batch_response(
-        *accept_async_run(
-            service, workspace_id, workflow_key=workflow_key, items=items, created_by=created_by
-        )
-    )
+    return batch_response(*accept_async_run(service, workspace_id, workflow_key=workflow_key, items=items, created_by=created_by))  # fmt: skip
 
 
 def accept_async_run(
@@ -170,6 +167,7 @@ def accept_async_run(
         digest_payload=digest_payload,
         status="created",
         node_code_versions=preparation["node_code_versions"],
+        package_inputs=preparation.get("package_inputs", []),
     )
     start_node = definition.start_node
     text_input = start_node.text_input if start_node is not None else None
@@ -179,7 +177,7 @@ def accept_async_run(
         "node_config": preparation["node_config"],
         "node_code_versions": preparation["node_code_versions"],
         "text_default_filename": text_input.filename if text_input is not None else "",
-        **({"resource_pins_hash": pins_hash} if pins_hash else {}),
+        **execution_pin_fields(run, pins_hash),
     }
     service.job_db.create_run_batch(
         str(run["id"]), workspace_id, target_spec, len(items), created_by

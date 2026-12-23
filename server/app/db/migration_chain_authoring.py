@@ -1,7 +1,7 @@
 """The post-v112 authoring and job-metadata migrations, split from the latest chain."""
 
 from server.app.db.migration_entry import SchemaMigration
-from server.app.db.migrations import job_labels as jl
+from server.app.db.migrations import job_labels, package_share_lifecycle
 from server.app.db.migrations import studio_agent_action_request_keys as ak
 from server.app.db.migrations import studio_agent_authoring_action_kinds as aa
 from server.app.db.migrations import studio_agent_node_code_acceptance_cascade as nc
@@ -11,6 +11,7 @@ from server.app.db.migrations import studio_chat_home_switch as hs
 from server.app.db.migrations import studio_chat_startup_attempts as sa
 from server.app.db.migrations import workspace_default_entity_retirement as wde
 
+# fmt: off
 AUTHORING_MIGRATIONS: list[SchemaMigration] = [
     # v113 (#1613): drop the default intake entity after the legacy chain reads it.
     SchemaMigration(113, "workspace_default_entity_retirement", wde.migrate_113),
@@ -23,11 +24,7 @@ AUTHORING_MIGRATIONS: list[SchemaMigration] = [
         115, "studio_agent_node_code_acceptances", na.migrate_studio_agent_node_code_acceptances
     ),
     # v116 (#1636): entity deletion also removes its transaction acceptance.
-    SchemaMigration(
-        116,
-        "studio_agent_node_code_acceptance_cascade",
-        nc.migrate_studio_agent_node_code_acceptance_cascade,
-    ),
+    SchemaMigration(116, "studio_agent_node_code_acceptance_cascade", nc.migrate_studio_agent_node_code_acceptance_cascade),
     # v117 (#1636): durable Home identity, monotonic generation and replay-safe intents.
     SchemaMigration(117, "studio_chat_home_switch", hs.migrate_studio_chat_home_switch),
     # v118 (#1636): internal identity for create/resume/Home startup CAS.
@@ -41,5 +38,8 @@ AUTHORING_MIGRATIONS: list[SchemaMigration] = [
         120, "studio_agent_action_request_keys", ak.migrate_studio_agent_action_request_keys
     ),
     # v121 (#1676): idempotent user-managed job label associations.
-    SchemaMigration(121, "job_labels", jl.migrate_job_labels),
+    SchemaMigration(121, "job_labels", job_labels.migrate_job_labels),
+    # v122 (#1664): stable package-target authorization generations and confirmations.
+    SchemaMigration(122, "package_share_lifecycle", package_share_lifecycle.migrate_package_share_lifecycle),
 ]
+# fmt: on

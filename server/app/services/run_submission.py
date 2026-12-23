@@ -7,6 +7,7 @@ from typing import Any
 from server.app.services import run_batch
 from server.app.services.job_errors import InvalidOperationError
 from server.app.services.materials import MaterialStorageUnavailableError
+from server.app.services.package_share_lifecycle import package_acceptance_fields
 from server.app.services.run_expansion import RunExpansionService
 from server.app.services.run_expansion_submission import (
     ITEMS_SOURCE_KIND,
@@ -101,8 +102,13 @@ def prepare_run_submission(
         declarations = declarations_for(definition)
         try:
             service.job_db.current_resource_pins(workspace_id, declarations)
+            package_freeze = service.job_db.current_package_share_pins(
+                workspace_id, expansion["package_inputs"]
+            )
         except ValueError as exc:
             raise InvalidOperationError(str(exc)) from exc
+        if not package_freeze["inputs"]:
+            raise InvalidOperationError("run_expansion requires an active package-share manifest")
         return {"kind": "expansion", "prepared": prepared, "expansion": expansion}
     if mode == "async":
         materials = service.materials_service
@@ -146,9 +152,15 @@ def prepare_run_submission(
     except ValueError as exc:
         raise InvalidOperationError(str(exc)) from exc
     result["resource_pins_hash"] = str(freeze["pins_hash"]) if declarations else ""
+    try:
+        # fmt: off
+        result.update(package_acceptance_fields(service.job_db, workspace_id, _items, result["resource_pins_hash"]))
+        # fmt: on
+    except ValueError as exc:
+        raise InvalidOperationError(str(exc)) from exc
     if result["kind"] == "sync" and result["dedup_complete"]:
         result["fresh_candidates"] = service.pipeline.collect_fresh_candidates(
-            workspace_id, result["candidates"], result["resource_pins_hash"]
+            workspace_id, result["candidates"], result["job_namespace_hash"]
         )
     else:
         result["fresh_candidates"] = None
