@@ -67,6 +67,24 @@ fn tools_list_json_emits_the_catalog() {
         assert!(tool["description"].is_string());
         assert!(tool["parameters"].is_object());
     }
+    let json_tool = tools.iter().find(|tool| tool["name"] == "json").unwrap();
+    assert_eq!(json_tool["tier"], "opt-in");
+    assert_eq!(
+        json_tool["parameters"]["properties"]["op"]["enum"],
+        serde_json::json!(["get", "set", "delete", "patch"])
+    );
+    let operations = &json_tool["parameters"]["properties"]["operations"];
+    assert_eq!(operations["minItems"], 1);
+    assert_eq!(operations["maxItems"], 128);
+    assert_eq!(operations["items"]["additionalProperties"], false);
+    assert_eq!(
+        operations["items"]["properties"]["selector"]["additionalProperties"],
+        false
+    );
+    assert!(json_tool["description"]
+        .as_str()
+        .unwrap()
+        .contains("json` with `op=get"));
 }
 
 #[test]

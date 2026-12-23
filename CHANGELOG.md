@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to [Semantic Versioning](https://semver.org/) once 1.0.0 is released.
 
+## [Unreleased]
+
+### Added
+
+- velites `json` 定向 patch（#1684）：单个 JSON 文件可按字符串直接字段精确选择数组元素，一批执行 1–128 个有序 `set`/浅 `merge`，支持 merge 专用 `allowed_keys` 防误改；严格拒绝重复对象键，逐项检查既有节点/字节预算并聚合稳定错误，任一失败原字节不变，全部成功才 compact 原子写回一次。跨进程仍是 whole-document last-writer-wins，不承诺跨文件事务、CAS 或不丢更新。
+
+### 升级注意
+
+- 使用 `json` 的 `op=patch` 前须升级 Worker 挂载的 velites；旧二进制的工具 spec 不含 patch，伪造该操作会快速失败。Host 静态工具目录与既有 manifest `tools` 字符串数组形状保持兼容，本功能 PR 不锁步调整 Cargo 版本。
+
 ## [0.9.1] - 2026-12-16
 
 本版完成「工作流输入与 Agent 能力」主题：批量任务操作、Agent 普通材料与图片输入、跨 workspace 定向创作和会话内 Home 切换形成完整工作流，同时统一 Studio 高风险操作的确认交互。Host/main 落版 0.9.1，Worker 落版 0.9.1、协议前进到 v9，velites 落版 0.5.13；schema 从 v112 前进到 v118。

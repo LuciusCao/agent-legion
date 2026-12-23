@@ -16,17 +16,19 @@
 //! - the pretty-serialized BYTES (write side — bounds width
 //!   amplification, enforced DURING serialization so the transient string
 //!   never exceeds the budget either);
-//! - the `set` VALUE size (before a model-argument value is spliced into a
-//!   tree — upstream only bounds the whole arguments blob at 32 MiB).
+//! - the `set`/patch-operation VALUE size (before a model-argument value is
+//!   spliced into a tree — upstream only bounds the whole arguments blob at 32 MiB).
 //!
-//! With all three enforced, peak working memory for one `json` tool call
+//! With all three enforced, legacy `get`/`set`/`delete` peak working memory
 //! stays within roughly 10x the 4 MiB cap: the tree at ≤ 300k nodes costs
 //! ≤ ~32 MiB (measured 56-107 B per node on arm64 depending on shape —
 //! wide/flat number arrays at the low end, unique-key objects at the high
 //! end; deep nesting adds depth, not per-node cost), the pretty text ≤ 8 MiB,
-//! the raw input ≤ 4 MiB. Serialization itself is serde_json driven (a
-//! counting/wrapping `io::Write`), so output bytes stay identical to
-//! `to_string`/`to_string_pretty`.
+//! the raw input ≤ 4 MiB. Patch adds one undo clone at a time, so its bound
+//! is two budgeted roots plus the raw source and argument values, rather than
+//! the legacy 10x figure; it never accumulates one shadow tree per operation.
+//! Serialization itself is serde_json driven (a counting/wrapping `io::Write`),
+//! so output bytes stay identical to `to_string`/`to_string_pretty`.
 
 use std::io::Write;
 
@@ -62,7 +64,7 @@ pub enum JsonBudget {
     Nodes,
     /// The pretty serialization would exceed [`MAX_PRETTY_BYTES`] bytes.
     PrettyBytes,
-    /// The `set` value's compact size exceeds the whole-file read cap.
+    /// A set/patch-operation value's compact size exceeds the whole-file read cap.
     ValueBytes,
 }
 
@@ -138,8 +140,8 @@ pub fn parse_bounded(raw: &str) -> Result<(Value, usize), ParseBoundedError> {
     }
 }
 
-/// Check one `set` value against the budgets before it is spliced into a
-/// tree: the value is model arguments (bounded upstream only by the
+/// Check one `set` or patch-operation value against the budgets before it is
+/// spliced into a tree: the value is model arguments (bounded upstream only by the
 /// provider's 32 MiB arguments blob cap), so without its own budget a
 /// 32 MiB string could be written into a 4 MiB file (measured: 226 MB
 /// peak, 46 MiB on disk). Both checks run BEFORE the tree is mutated, so
