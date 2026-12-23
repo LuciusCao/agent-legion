@@ -205,6 +205,17 @@ describe('studio agent action request model', () => {
     },
     {
       action: {
+        kind: 'node_code_publish',
+        node_key: 'review',
+        expected_draft_hash: 'e'.repeat(64),
+        expected_capability: '',
+      },
+      tool: 'request_node_code_publish',
+      title: '发布节点「review」的代码',
+      confirmation: '发布代码',
+    },
+    {
+      action: {
         kind: 'node_prompt_save',
         node_key: 'review',
         prompt: '检查最新内容',
@@ -257,8 +268,131 @@ describe('studio agent action request model', () => {
     }
   )
 
-  it('keeps node_code_publish outside the generic receipt mapping', () => {
-    expect(actionToolName('node_code_publish')).toBeUndefined()
+  it('parses a confirmed publish receipt only with its original acceptance result', () => {
+    const action = {
+      kind: 'node_code_publish',
+      node_key: 'review',
+      expected_draft_hash: 'e'.repeat(64),
+      expected_capability: 'review.code',
+    } as const
+    const result = {
+      node_key: 'review',
+      node_code_version: 7,
+      node_code_hash: 'e'.repeat(64),
+      operation_id: null,
+      workflow_generation: null,
+    }
+    const request = makeStudioActionRequest(
+      { status: 'confirmed', result },
+      action
+    )
+    expect(actionStatusLabel(request)).toBe('已发布')
+    for (const title of [
+      'request_node_code_publish',
+      `${MCP_QUALIFIED_TOOL_PREFIX}request_node_code_publish`,
+    ]) {
+      expect(
+        actionRequestFromToolCall(call({ request }, title, 'completed'))?.result
+      ).toEqual(result)
+    }
+
+    for (const invalid of [
+      null,
+      { ...result, node_key: 'other' },
+      { ...result, node_code_version: 0 },
+      { ...result, node_code_hash: 'f'.repeat(64) },
+      { ...result, run_id: 'forged-effect' },
+      { ...result, unexpected: true },
+      { ...result, unexpected: null },
+    ]) {
+      const forged = makeStudioActionRequest(
+        { status: 'confirmed', result: invalid },
+        action
+      )
+      expect(
+        actionRequestFromToolCall(
+          call(
+            { request: forged },
+            `${MCP_QUALIFIED_TOOL_PREFIX}request_node_code_publish`,
+            'completed'
+          )
+        )
+      ).toBeNull()
+      expect(actionStatusLabel(forged)).toBe('结果待核对')
+    }
+  })
+
+  it.each([
+    { node_key: '' },
+    { expected_draft_hash: 'not-a-hash' },
+    { expected_capability: null },
+    { expected_capability: undefined },
+    { unexpected: true },
+  ])('rejects a forged node publish payload %j', (change) => {
+    const action = {
+      kind: 'node_code_publish',
+      node_key: 'review',
+      expected_draft_hash: 'e'.repeat(64),
+      expected_capability: '',
+      ...change,
+    }
+    const request = makeStudioActionRequest(
+      {},
+      action as StudioActionRequest['action']
+    )
+    for (const title of [
+      'request_node_code_publish',
+      `${MCP_QUALIFIED_TOOL_PREFIX}request_node_code_publish`,
+    ]) {
+      expect(actionRequestFromToolCall(call({ request }, title))).toBeNull()
+    }
+  })
+
+  it.each([
+    ['payload_hash', 'not-a-hash'],
+    ['version', 0],
+    ['version', 1.5],
+    ['expires_at', null],
+    ['target_workspace_id', ''],
+  ])('rejects an invalid publish record %s', (field, value) => {
+    const request = {
+      ...makeStudioActionRequest(
+        {},
+        {
+          kind: 'node_code_publish',
+          node_key: 'review',
+          expected_draft_hash: 'e'.repeat(64),
+          expected_capability: '',
+        }
+      ),
+      [field]: value,
+    }
+    expect(
+      actionRequestFromToolCall(
+        call(
+          { request },
+          `${MCP_QUALIFIED_TOOL_PREFIX}request_node_code_publish`
+        )
+      )
+    ).toBeNull()
+  })
+
+  it.each([
+    'request_node_code_draft_save',
+    'mcp__agent-legion-studio__request_node_code_draft_save',
+    'mcp__agent-legion-studio__request_node_code_publish_extra',
+    'prefix-mcp__agent-legion-studio__request_node_code_publish',
+  ])('rejects a publish receipt from the wrong tool %s', (title) => {
+    const request = makeStudioActionRequest(
+      {},
+      {
+        kind: 'node_code_publish',
+        node_key: 'review',
+        expected_draft_hash: 'e'.repeat(64),
+        expected_capability: '',
+      }
+    )
+    expect(actionRequestFromToolCall(call({ request }, title))).toBeNull()
   })
 
   it('uses Unicode code points for authoring field max lengths', () => {

@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react'
 import type { StudioActionRequest } from '../../../api/studioAgentWorkspace'
 import { StudioAgentAuthoringChangesDialog } from './StudioAgentAuthoringChangesDialog'
 import { isStudioAuthoringRequest } from './studioAgentAuthoringChanges'
+import { isStudioNodeCodePublishRequest } from './studioAgentNodeCodePublishChanges'
 import styles from './StudioAgentActionRequest.module.css'
 
 export function useStudioAuthoringReview({
@@ -14,6 +15,10 @@ export function useStudioAuthoringReview({
   sessionId: string
 }) {
   const authoringRequest = isStudioAuthoringRequest(request) ? request : null
+  const publishRequest = isStudioNodeCodePublishRequest(request)
+    ? request
+    : null
+  const reviewRequest = authoringRequest ?? publishRequest
   const suggestionIdentity = `${request.id}:${request.payload_hash}`
   const [openIdentity, setOpenIdentity] = useState<string | null>(null)
   const [outdatedIdentity, setOutdatedIdentity] = useState<string | null>(null)
@@ -38,8 +43,8 @@ export function useStudioAuthoringReview({
   )
 
   return {
-    isAuthoring: authoringRequest !== null,
-    open: authoringRequest !== null && openIdentity === suggestionIdentity,
+    isAuthoring: reviewRequest !== null,
+    open: reviewRequest !== null && openIdentity === suggestionIdentity,
     outdated: outdatedIdentity === suggestionIdentity,
     confirmationNote:
       confirmationNote?.identity === suggestionIdentity
@@ -54,7 +59,7 @@ export function useStudioAuthoringReview({
       disabled: boolean
       onOpen: () => void
     }) =>
-      authoringRequest ? (
+      reviewRequest ? (
         <button
           ref={triggerRef}
           type="button"
@@ -68,9 +73,9 @@ export function useStudioAuthoringReview({
           查看变更
         </button>
       ) : null,
-    dialog: authoringRequest ? (
+    dialog: reviewRequest ? (
       <StudioAgentAuthoringChangesDialog
-        request={authoringRequest}
+        request={reviewRequest}
         homeWorkspaceId={homeWorkspaceId}
         sessionId={sessionId}
         open={openIdentity === suggestionIdentity}

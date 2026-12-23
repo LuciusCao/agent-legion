@@ -3,6 +3,28 @@ import { describe, expect, it, vi } from 'vitest'
 import { makeStudioActionRequest } from '../../../testing/studioAgentWorkspaceFixtures'
 import type { StudioActionRequest } from '../../../api/studioAgentWorkspace'
 import { invalidateStudioAuthoringActionQueries } from './studioActionInvalidation'
+import { STUDIO_NODE_CODE_DRAFT_SAVED_EVENT } from './studioNodeCodeEvents'
+
+const PUBLISH_ACTION = {
+  kind: 'node_code_publish',
+  node_key: 'review',
+  expected_draft_hash: 'd'.repeat(64),
+  expected_capability: 'review.code',
+} as const
+
+function notificationSpy(
+  overrides: Partial<StudioActionRequest> = {},
+  action: StudioActionRequest['action'] = PUBLISH_ACTION
+) {
+  const listener = vi.fn()
+  window.addEventListener(STUDIO_NODE_CODE_DRAFT_SAVED_EVENT, listener)
+  invalidateStudioAuthoringActionQueries(
+    new QueryClient(),
+    makeStudioActionRequest(overrides, action)
+  )
+  window.removeEventListener(STUDIO_NODE_CODE_DRAFT_SAVED_EVENT, listener)
+  return listener
+}
 
 function invalidationSpy(action: StudioActionRequest['action']) {
   const queryClient = new QueryClient()
@@ -78,6 +100,34 @@ describe('target-authoring confirmation invalidation', () => {
       queryKey: ['workspaceSharedMaterialFile', 'target'],
     })
     expect(spy).toHaveBeenCalledTimes(2)
+  })
+
+  it('notifies the code consumer only for a confirmed publish', () => {
+    const listener = notificationSpy({ status: 'confirmed' })
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(listener.mock.calls[0][0].detail).toEqual({
+      workspaceId: 'target',
+      nodeKey: 'review',
+    })
+  })
+
+  it.each(['pending', 'cancelled', 'expired'] as const)(
+    'does not notify the code consumer for a %s publish',
+    (status) => {
+      expect(notificationSpy({ status })).not.toHaveBeenCalled()
+    }
+  )
+
+  it('does not notify the code consumer for another confirmed kind', () => {
+    expect(
+      notificationSpy(
+        { status: 'confirmed' },
+        {
+          kind: 'run_create',
+          items: [{ type: 'text', filename: 'one.txt', content: 'one' }],
+        }
+      )
+    ).not.toHaveBeenCalled()
   })
 
   it('does not invent query invalidation for code or legacy actions', () => {

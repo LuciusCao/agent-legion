@@ -20,6 +20,11 @@ export type StudioTargetAuthoringSnapshot =
       active: StudioTargetWorkflow
     }
   | { kind: 'node_code_draft_save'; code: StudioTargetNodeCode }
+  | {
+      kind: 'node_code_publish'
+      code: StudioTargetNodeCode
+      active: StudioTargetWorkflow
+    }
   | ({
       kind: 'skill_version_save'
     } & S['StudioAgentSkillVersionPreviewResponse'])
@@ -52,6 +57,20 @@ export async function fetchStudioTargetAuthoringSnapshot(
       { signal }
     )
     return { kind: action.kind, code }
+  }
+  if (action.kind === 'node_code_publish') {
+    const [code, active] = await Promise.all([
+      api<StudioTargetNodeCode>(
+        `${target}/nodes/${encodeURIComponent(action.node_key)}/code`,
+        { signal }
+      ),
+      fetchStudioTargetWorkflow(
+        workspaceId,
+        request.target_workspace_id,
+        signal
+      ),
+    ])
+    return { kind: action.kind, code, active }
   }
   if (action.kind === 'skill_version_save') {
     const preview = await api<S['StudioAgentSkillVersionPreviewResponse']>(

@@ -22,6 +22,7 @@ const ACTION_KINDS = new Set([
   'package_share_create',
   'run_create',
   'run_expansion_resume',
+  'node_code_publish',
   ...STUDIO_AUTHORING_KINDS,
 ])
 const STATUSES = new Set([

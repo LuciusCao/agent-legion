@@ -178,8 +178,9 @@ export function StudioAgentActionRequestCard({
       )}
       {authoringOutdated && !terminal && (
         <div className={styles.inlineWarning} role="note">
-          目标内容已更新，这份建议不能直接保存。请查看变更，并让 Agent
-          根据最新内容重新提出。
+          {request.action.kind === 'node_code_publish'
+            ? '节点或原草稿已更新，这份建议不能直接发布。请查看变更，并让 Agent 根据最新内容重新提出。'
+            : '目标内容已更新，这份建议不能直接保存。请查看变更，并让 Agent 根据最新内容重新提出。'}
         </div>
       )}
       {!canRequest && !terminal && (
@@ -199,9 +200,11 @@ export function StudioAgentActionRequestCard({
         <span className={styles.actionNote}>
           {terminal
             ? '如需继续，请让 Agent 根据最新内容重新提出操作建议。'
-            : authoringReview.isAuthoring
-              ? '每项建议分别确认；保存与发布是分开的操作。'
-              : '确认前会重新核对具体内容与当前权限。'}
+            : request.action.kind === 'node_code_publish'
+              ? '每个节点分别确认；确认前会重新核对原草稿、capability 与当前权限。'
+              : authoringReview.isAuthoring
+                ? '每项建议分别确认；保存与发布是分开的操作。'
+                : '确认前会重新核对具体内容与当前权限。'}
         </span>
         {authoringReview.button({
           busy,

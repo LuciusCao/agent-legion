@@ -4,6 +4,10 @@ import {
   authoringActionDetails,
   isStudioAuthoringRequest,
 } from './studioAgentAuthoringChanges'
+import {
+  isStudioNodeCodePublishRequest,
+  nodeCodePublishActionDetails,
+} from './studioAgentNodeCodePublishChanges'
 
 export function actionWorkspaceName(
   access: StudioWorkspaceAccess,
@@ -20,6 +24,8 @@ export function actionDetails(
   const action = request.action
   if (isStudioAuthoringRequest(request))
     return authoringActionDetails(request.action)
+  if (isStudioNodeCodePublishRequest(request))
+    return nodeCodePublishActionDetails(request, completionVisible)
   const details: { label: string; value: string; full?: boolean }[] = []
   if (action.kind === 'package_share_create') {
     details.push({ label: '发布包', value: `#${action.source_package_id}` })

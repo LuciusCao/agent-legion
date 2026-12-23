@@ -1,5 +1,6 @@
 import type { StudioActionRequest } from '../../../api/studioAgentWorkspace'
 import { STUDIO_AUTHORING_KINDS } from './studioAgentAuthoringChanges'
+import * as publish from './studioAgentNodeCodePublishChanges'
 
 export function actionKindLabel(request: StudioActionRequest): string {
   switch (request.action.kind) {
@@ -17,6 +18,8 @@ export function actionKindLabel(request: StudioActionRequest): string {
       return '保存 Workflow 草稿'
     case 'node_code_draft_save':
       return '保存节点代码草稿'
+    case 'node_code_publish':
+      return `发布节点「${request.action.node_key}」的代码`
     case 'node_prompt_save':
       return '保存节点 Prompt 草稿'
     case 'skill_version_save':
@@ -32,6 +35,8 @@ export function actionStatusLabel(request: StudioActionRequest): string {
   if (request.status === 'pending') return '待确认'
   if (request.status === 'confirming') return '正在执行'
   if (request.status === 'confirmed') {
+    if (publish.isStudioNodeCodePublishRequest(request))
+      return publish.nodeCodePublishStatusLabel(request)
     if (STUDIO_AUTHORING_KINDS.has(request.action.kind)) return '已保存'
     if (request.result?.batch_status === 'awaiting_confirmation')
       return '待确认下一步'
@@ -53,6 +58,7 @@ export function actionConfirmationLabel(request: StudioActionRequest): string {
       release_package_create: '创建发布包',
       workflow_draft_save: '保存草稿',
       node_code_draft_save: '保存草稿',
+      node_code_publish: '发布代码',
       node_prompt_save: '保存草稿',
       skill_version_save: '保存本地版本',
       shared_materials_save: '保存共享文件',
@@ -61,6 +67,8 @@ export function actionConfirmationLabel(request: StudioActionRequest): string {
 }
 
 export function actionStatusSubtitle(request: StudioActionRequest): string {
+  if (publish.isStudioNodeCodePublishRequest(request))
+    return publish.nodeCodePublishStatusSubtitle(request)
   if (request.status === 'pending')
     return 'Agent 已整理好具体内容。请核对后确认，确认前不会执行。'
   if (request.status === 'confirming')
@@ -81,12 +89,11 @@ export function actionStatusPresentation(
   authoritative: boolean,
   readFailed: boolean
 ): { label: string; subtitle: string } {
-  if (request.status === 'confirmed' && !authoritative) {
+  if (request.status === 'confirmed' && !authoritative)
     return {
       label: readFailed ? '读取失败' : '正在核对',
       subtitle: '尚未读取到权威完成状态；不会根据工具回执显示保存或操作成功。',
     }
-  }
   return {
     label: actionStatusLabel(request),
     subtitle: actionStatusSubtitle(request),
@@ -114,6 +121,8 @@ export function actionSummary(
       return `将把 Agent 建议保存为「${targetName}」的未发布 Workflow 草稿，覆盖目标现有的未发布 Workflow；已发布版本不变，也不会运行。`
     case 'node_code_draft_save':
       return `将把「${action.node_key}」的代码保存为「${targetName}」的未发布草稿；已发布代码和运行任务不变。`
+    case 'node_code_publish':
+      return `将把这份建议绑定的「${action.node_key}」草稿发布为「${targetName}」的生效代码；之后的新执行会使用它。本次只发布该节点，不会发布 Workflow 或其他节点。`
     case 'node_prompt_save': {
       const mode =
         action.prompt_mode === 'overwrite'
