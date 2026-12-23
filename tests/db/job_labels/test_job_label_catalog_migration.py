@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import unicodedata
 from datetime import UTC, datetime
 
 import pytest
@@ -8,6 +9,7 @@ from psycopg.errors import CheckViolation, UniqueViolation
 from server.app.db.migration_registry import MIGRATIONS
 from server.app.db.migrations.job_label_catalog import JOB_LABEL_PALETTE
 from server.app.db.schema import SCHEMA_VERSION, init_db
+from server.app.services.job_errors import ConflictError
 from tests.postgres_support import TEST_DATABASE_URL
 
 pytestmark = pytest.mark.fresh_schema
@@ -29,6 +31,12 @@ def _job(job_db, workspace_id: str, source_id: str, run_id: str = "") -> str:
             node_keys=[],
         )["id"]
     )
+
+
+def _actor(job_db, workspace_id: str) -> dict:
+    user = job_db.create_user(f"actor-{workspace_id}", password_hash=None)
+    job_db.upsert_workspace_member(workspace_id, user["id"], "editor")
+    return user
 
 
 def _rewind_v123(job_db) -> None:
@@ -176,6 +184,83 @@ def test_v123_backfill_is_exact_repeatable_and_preserves_jobs_and_associations(j
     assert all(row["label_id"] for row in after_associations)
     assert by_name[(first_workspace, "Batch")]["id"] != by_name[(second_workspace, "Batch")]["id"]
     assert by_name[(first_workspace, "e\u0301")]["id"] != by_name[(first_workspace, "é")]["id"]
+
+
+def test_v123_upgrade_preserves_legacy_unicode_names_exactly(job_db) -> None:
+    workspace_id = _workspace(job_db, "catalog-legacy-unicode")
+    first = _job(job_db, workspace_id, "wrapped")
+    second = _job(job_db, workspace_id, "whitespace-only")
+    actor = _actor(job_db, workspace_id)
+    legacy_whitespace = tuple(
+        chr(cp)
+        for cp in range(0x110000)
+        if chr(cp).isspace() and chr(cp) != " " and unicodedata.category(chr(cp)) != "Cc"
+    )
+    assert len(legacy_whitespace) == 18
+    _rewind_v123(job_db)
+    created_at = datetime(2020, 1, 2, tzinfo=UTC)
+    with job_db.write() as conn:
+        for character in legacy_whitespace:
+            conn.execute(
+                "insert into job_labels(job_id, label, created_at) values (%s, %s, %s)",
+                (first, f"{character}Batch{character}", created_at),
+            )
+            conn.execute(
+                "insert into job_labels(job_id, label, created_at) values (%s, %s, %s)",
+                (second, character, created_at),
+            )
+        before_jobs = conn.execute(
+            "select id, workspace_id, source_id, title, status, created_at, updated_at"
+            " from jobs order by id"
+        ).fetchall()
+        before_associations = conn.execute(
+            "select job_id, label, created_at from job_labels order by job_id, label"
+        ).fetchall()
+
+    init_db(TEST_DATABASE_URL)
+
+    with job_db.read() as conn:
+        after_jobs = conn.execute(
+            "select id, workspace_id, source_id, title, status, created_at, updated_at"
+            " from jobs order by id"
+        ).fetchall()
+        after_associations = conn.execute(
+            "select job_id, label, label_id, created_at from job_labels order by job_id, label"
+        ).fetchall()
+        catalog = conn.execute(
+            "select id, workspace_id, name from job_label_catalog where workspace_id=%s",
+            (workspace_id,),
+        ).fetchall()
+    assert after_jobs == before_jobs
+    assert len(after_associations) == len(before_associations) == 36
+    assert [(row["job_id"], row["label"], row["created_at"]) for row in after_associations] == [
+        (row["job_id"], row["label"], row["created_at"]) for row in before_associations
+    ]
+    assert all(row["label_id"] for row in after_associations)
+    assert len(catalog) == 36
+    catalog_ids = {row["name"]: row["id"] for row in catalog}
+    assert set(catalog_ids) == {row["label"] for row in after_associations}
+    assert all(row["label_id"] == catalog_ids[row["label"]] for row in after_associations)
+
+    created = job_db.create_workspace_job_label(workspace_id, "Batch", "blue", actor)
+    assert created.label is not None and created.label["id"] not in set(catalog_ids.values())
+    with pytest.raises(ConflictError):
+        job_db.create_workspace_job_label(workspace_id, "\u00a0Batch\u00a0", "red", actor)
+    legacy_name = "\u00a0Batch\u00a0"
+    assert legacy_name in job_db.list_job_labels(workspace_id, [first])[first]
+    recolored = job_db.update_workspace_job_label(
+        workspace_id, catalog_ids[legacy_name], None, "red", actor
+    )
+    assert recolored.label is not None and recolored.label["name"] == legacy_name
+    assert legacy_name in job_db.list_job_labels(workspace_id, [first])[first]
+    renamed = job_db.update_workspace_job_label(
+        workspace_id, catalog_ids[legacy_name], "\u2003Canonical\u2003", None, actor
+    )
+    assert renamed.label is not None
+    assert renamed.label["id"] == catalog_ids[legacy_name]
+    assert renamed.label["name"] == "Canonical"
+    labels = job_db.list_job_labels(workspace_id, [first])[first]
+    assert "Canonical" in labels and legacy_name not in labels
 
 
 def test_v123_constraints_reject_duplicate_names_and_colors_without_losing_rows(job_db) -> None:

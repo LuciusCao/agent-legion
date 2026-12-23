@@ -12,6 +12,7 @@ from server.app.jobs import JobQueries
 from server.app.services.job_errors import (
     ConflictError,
     ForbiddenError,
+    InvalidOperationError,
     NotFoundError,
 )
 from tests.postgres_support import TEST_DATABASE_URL
@@ -57,19 +58,36 @@ def _association_count(job_db) -> int:
 
 
 @pytest.mark.fresh_schema
-def test_catalog_db_trim_matches_python_strip_for_every_whitespace(job_db) -> None:
+def test_catalog_db_preserves_legacy_whitespace_while_authoring_trims(job_db) -> None:
     workspace_id = _workspace(job_db, "catalog-unicode-whitespace")
     actor = _actor(job_db, workspace_id)
     whitespace = tuple(chr(cp) for cp in range(0x110000) if chr(cp).isspace())
     assert len(whitespace) == 29
-    for character in whitespace:
+    legacy_whitespace = tuple(
+        character
+        for character in whitespace
+        if character != " " and unicodedata.category(character) != "Cc"
+    )
+    assert len(legacy_whitespace) == 18
+    for character in legacy_whitespace:
         codepoint = ord(character)
-        with pytest.raises(CheckViolation), job_db.write() as conn:
+        name = f"{character}Legacy{character}"
+        with job_db.write() as conn:
             conn.execute(
                 "insert into job_label_catalog(id, workspace_id, name, color)"
                 " values (%s, %s, %s, 'blue')",
-                (f"space-{codepoint:04x}", workspace_id, f"{character}Batch{character}"),
+                (f"space-{codepoint:04x}", workspace_id, name),
             )
+            stored = conn.execute(
+                "select name from job_label_catalog where id=%s",
+                (f"space-{codepoint:04x}",),
+            ).fetchone()
+        assert stored is not None and stored["name"] == name
+        with job_db.write() as conn:
+            conn.execute("delete from job_label_catalog where id=%s", (f"space-{codepoint:04x}",))
+
+    for character in whitespace:
+        codepoint = ord(character)
         if unicodedata.category(character) == "Cc":
             with pytest.raises(CheckViolation), job_db.write() as conn:
                 conn.execute(
@@ -77,6 +95,8 @@ def test_catalog_db_trim_matches_python_strip_for_every_whitespace(job_db) -> No
                     " values (%s, %s, %s, 'blue')",
                     (f"control-{codepoint:04x}", workspace_id, f"A{character}B"),
                 )
+            with pytest.raises(InvalidOperationError):
+                job_db.create_workspace_job_label(workspace_id, f"A{character}B", "blue", actor)
             continue
         created = job_db.create_workspace_job_label(
             workspace_id, f"{character}Batch{character}", "blue", actor

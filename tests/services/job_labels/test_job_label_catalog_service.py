@@ -141,6 +141,100 @@ def test_manager_only_label_services_share_monotonic_legacy_revisions(job_db, se
     assert visible == revisions
 
 
+def test_legacy_allocator_lock_has_deterministic_interleaving(job_db, monkeypatch) -> None:
+    workspace_id = "catalog-allocator-deterministic"
+    bus = InProcessEventBus()
+    bus.attach_loop(asyncio.new_event_loop())
+    manager = JobEventManager(bus)
+    queue = bus.subscribe(workspace_channel(workspace_id))
+    allocator = LegacyJobLabelRevisionAllocator(job_db)
+    first_allocated = threading.Event()
+    second_attempted = threading.Event()
+    second_allocated = threading.Event()
+    second_published = threading.Event()
+    allow_first_publish = threading.Event()
+    revisions: list[int] = []
+    call_count = 0
+    count_lock = threading.Lock()
+    second_ident = 0
+    real_next = allocator._buffer.next_revision
+    real_publish = manager.broadcast_job_label_catalog_changed
+
+    def next_revision() -> int:
+        if threading.get_ident() == second_ident:
+            second_allocated.set()
+        return real_next()
+
+    def publish(workspace: str, revision: int) -> None:
+        nonlocal call_count
+        with count_lock:
+            call_count += 1
+            index = call_count
+        if index == 1:
+            first_allocated.set()
+            if not allow_first_publish.wait(timeout=10):
+                raise TimeoutError("first publish was not released")
+        real_publish(workspace, revision)
+        revisions.append(revision)
+        if index == 2:
+            second_published.set()
+
+    monkeypatch.setattr(allocator._buffer, "next_revision", next_revision)
+    monkeypatch.setattr(manager, "broadcast_job_label_catalog_changed", publish)
+    first = threading.Thread(target=allocator.broadcast, args=(manager, workspace_id))
+
+    def second_broadcast() -> None:
+        nonlocal second_ident
+        second_ident = threading.get_ident()
+        second_attempted.set()
+        allocator.broadcast(manager, workspace_id)
+
+    second = threading.Thread(target=second_broadcast)
+    first.start()
+    try:
+        assert first_allocated.wait(timeout=10)
+        second.start()
+        assert second_attempted.wait(timeout=10)
+        if allocator._lock.locked():
+            assert not second_allocated.is_set()
+            assert not second_published.is_set()
+        else:
+            assert second_allocated.wait(timeout=10)
+            assert second_published.wait(timeout=10)
+    finally:
+        allow_first_publish.set()
+    first.join(timeout=15)
+    second.join(timeout=15)
+    assert not first.is_alive() and not second.is_alive()
+    assert revisions == [1, 2]
+    assert json.loads(queue.get_nowait())["revision"] == 1
+    assert json.loads(queue.get_nowait())["revision"] == 2
+
+
+def test_legacy_allocator_releases_lock_after_publish_failure(job_db, monkeypatch) -> None:
+    workspace_id = "catalog-allocator-publish-failure"
+    bus = InProcessEventBus()
+    bus.attach_loop(asyncio.new_event_loop())
+    manager = JobEventManager(bus)
+    queue = bus.subscribe(workspace_channel(workspace_id))
+    allocator = LegacyJobLabelRevisionAllocator(job_db)
+    real_publish = manager.broadcast_job_label_catalog_changed
+    attempts = 0
+
+    def fail_once(workspace: str, revision: int) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("injected publish failure")
+        real_publish(workspace, revision)
+
+    monkeypatch.setattr(manager, "broadcast_job_label_catalog_changed", fail_once)
+    with pytest.raises(RuntimeError, match="injected publish failure"):
+        allocator.broadcast(manager, workspace_id)
+    allocator.broadcast(manager, workspace_id)
+    assert json.loads(queue.get_nowait())["revision"] == 2
+
+
 def test_legacy_revision_allocator_serializes_concurrency(job_db) -> None:
     workspace_id = "catalog-allocator-concurrency"
     bus = InProcessEventBus()

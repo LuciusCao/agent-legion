@@ -15,11 +15,12 @@ from server.app.services.job_labels import JobLabelService
 def create_job_labels_router(
     job_labels: JobLabelService, label_catalog: JobLabelCatalogService
 ) -> APIRouter:
-    router = APIRouter(dependencies=[Depends(reject_studio_agent_scope)])
+    router = APIRouter()
 
     @router.post(
         "/workspaces/{workspace_id}/jobs/batch-add-label",
         response_model=BatchAddJobLabelResponse,
+        dependencies=[Depends(reject_studio_agent_scope)],
     )
     def batch_add_job_label(
         workspace_id: str,

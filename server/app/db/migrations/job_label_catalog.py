@@ -1,4 +1,4 @@
-"""Schema v123 (#1676): stable labels; DB trim covers Python isspace's 29 code points."""
+"""Schema v123 (#1676): preserve legacy names; only new authoring applies full trim."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ JOB_LABEL_PALETTE = (
     "brown",
 )
 
-_DDL = r"""
+_DDL = """
 create table if not exists job_label_catalog (
   id text primary key default gen_random_uuid()::text,
   workspace_id text not null references workspaces(id) on delete cascade,
@@ -25,8 +25,7 @@ create table if not exists job_label_catalog (
   updated_at timestamptz not null default current_timestamp,
   unique(workspace_id, name),
   constraint job_label_catalog_name_valid check (
-    name = btrim(name, U&'\0009\000A\000B\000C\000D\001C\001D\001E\001F\0020\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000')
-    and char_length(name) between 1 and 80
+    char_length(name) between 1 and 80
     and name !~ '[[:cntrl:]]'
   ),
   constraint job_label_catalog_color_valid check (

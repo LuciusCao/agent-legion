@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from server.app.auth import scoped_tokens
 from tests.helpers import publish_builtin_revision
 
 CSRF = {"x-agent-legion-request": "1"}
@@ -186,6 +187,29 @@ def test_cross_workspace_ids_and_invalid_payloads_do_not_leak_or_mutate(client) 
     ):
         assert client.post(f"{base}/job-labels", json=payload).status_code == 422
     assert client.patch(f"{base}/job-labels/{foreign_label['id']}", json={}).status_code == 422
+
+
+def test_scoped_identity_can_read_catalog_but_cannot_write(client) -> None:
+    workspace_id = _workspace(client, "catalog-api-scoped-get")
+    job_id = _job(client, workspace_id, "one")
+    _create(client, workspace_id)
+    admin_id = str(client.app.state.job_db.get_user_credentials("admin")["id"])
+    token = scoped_tokens.mint_scoped_token(
+        client.app.state.job_db, admin_id, workspace_id=workspace_id
+    )
+    scoped = client.__class__(client.app)
+    scoped.headers["authorization"] = f"Bearer {token}"
+
+    assert scoped.get(f"/api/workspaces/{workspace_id}/jobs/snapshot").status_code == 200
+    assert scoped.get(f"/api/workspaces/{workspace_id}/job-labels").status_code == 200
+    assert _create(scoped, workspace_id, "Scoped").status_code == 403
+    assert (
+        scoped.post(
+            f"/api/workspaces/{workspace_id}/jobs/batch-add-label",
+            json={"job_ids": [job_id], "label": "Scoped"},
+        ).status_code
+        == 403
+    )
 
 
 def test_catalog_job_count_excludes_internal_planning_jobs(client) -> None:
