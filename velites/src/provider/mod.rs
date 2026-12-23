@@ -75,8 +75,10 @@ impl ProviderError {
 pub trait Provider: Send + Sync {
     async fn complete(&self, req: &CompletionRequest<'_>) -> Result<Message, ProviderError>;
 
-    /// Purpose stays at the internal call boundary, so existing request literals
-    /// and provider wire bodies remain unchanged.
+    /// Purpose stays at the internal call boundary. The default delegates to
+    /// `complete` for compatibility; adapters override it for purpose-specific
+    /// wire contracts (context compaction disables tool calls, primary turns
+    /// keep their existing body).
     async fn complete_with_kind(
         &self,
         req: &CompletionRequest<'_>,

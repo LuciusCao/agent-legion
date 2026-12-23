@@ -10,7 +10,7 @@ use agent_loop_support::{
     assistant_text, base_config, event_types, large_tool_turn, session_messages, valid_summary,
     ScriptedProvider, VALID_SUMMARY,
 };
-use common::{MockResponse, MockServer};
+use common::{MockResponse, MockServer, RecordedRequest};
 use serde_json::{json, Value};
 use velites::agent::{run, CompactionConfig, CompactionMode};
 use velites::events::{
@@ -39,6 +39,32 @@ fn compaction_events(sink: &MemorySink) -> Vec<&ContextCompactionEvent> {
             _ => None,
         })
         .collect()
+}
+
+fn summary_tool_protocol_guard(request: &RecordedRequest) -> Result<(), String> {
+    let body = request.body_json();
+    let has_tool_history = body["messages"].as_array().is_some_and(|messages| {
+        messages.iter().any(|message| {
+            message.get("tool_calls").is_some()
+                || message.get("tool_call_id").is_some()
+                || message["content"].as_array().is_some_and(|blocks| {
+                    blocks.iter().any(|block| {
+                        matches!(block["type"].as_str(), Some("tool_use" | "tool_result"))
+                    })
+                })
+        })
+    });
+    if has_tool_history
+        && body["tools"]
+            .as_array()
+            .is_none_or(|tools| tools.is_empty())
+    {
+        return Err("tool history requires the run's tool definitions".into());
+    }
+    match body.get("tool_choice") {
+        Some(value) if value == "none" || value == &json!({"type": "none"}) => Ok(()),
+        _ => Err("context compaction requires tool_choice none".into()),
+    }
 }
 
 fn assert_complete_tool_pairs(messages: &[Message]) {
@@ -154,7 +180,7 @@ async fn applies_one_summary_and_preserves_instruction_recent_group_and_audit() 
     assert_eq!(requests[2].kind, RequestKind::ContextCompaction);
     assert_eq!(requests[2].model, "stub");
     assert_eq!(requests[2].thinking.as_deref(), Some("high"));
-    assert!(requests[2].tool_names.is_empty());
+    assert_eq!(requests[2].tool_names, ["read"]);
     assert!(requests[2]
         .system
         .starts_with("system + skill bytes\n逐值保留"));
@@ -422,7 +448,8 @@ async fn openai_wire_after_compaction_keeps_only_complete_recent_tool_group() {
     let server = MockServer::start(vec![
         MockResponse::sse(openai_tool_response("call-1", &long)),
         MockResponse::sse(openai_tool_response("call-2", &long)),
-        MockResponse::sse(openai_reasoning_summary_response()),
+        MockResponse::sse(openai_reasoning_summary_response())
+            .with_guard(summary_tool_protocol_guard),
         MockResponse::sse(openai_text_response("done")),
     ])
     .await;
@@ -457,10 +484,17 @@ async fn openai_wire_after_compaction_keeps_only_complete_recent_tool_group() {
     let recorded = server.recorded();
     assert_eq!(recorded.len(), 4);
     let summary = recorded[2].body_json();
-    assert!(summary.get("tools").is_none());
+    assert_eq!(summary["tools"][0]["type"], "function");
+    assert_eq!(summary["tools"][0]["function"]["name"], "read");
+    assert_eq!(summary["tool_choice"], "none");
     assert_eq!(summary["reasoning_effort"], "high");
     assert_eq!(summary["messages"][2]["tool_calls"][0]["id"], "call-1");
     assert_eq!(summary["messages"][3]["tool_call_id"], "call-1");
+    for (index, request) in recorded.iter().enumerate() {
+        if index != 2 {
+            assert!(request.body_json().get("tool_choice").is_none());
+        }
+    }
 
     let final_body = recorded[3].body_json();
     let messages = final_body["messages"].as_array().unwrap();
@@ -553,7 +587,8 @@ async fn anthropic_wire_after_compaction_preserves_recent_signed_thinking_and_to
     let server = MockServer::start(vec![
         MockResponse::sse(anthropic_signed_tool_response("call-1", "old")),
         MockResponse::sse(anthropic_signed_tool_response("call-2", "recent")),
-        MockResponse::sse(anthropic_reasoning_summary_response()),
+        MockResponse::sse(anthropic_reasoning_summary_response())
+            .with_guard(summary_tool_protocol_guard),
         MockResponse::sse(anthropic_text_response("done")),
     ])
     .await;
@@ -600,12 +635,19 @@ async fn anthropic_wire_after_compaction_preserves_recent_signed_thinking_and_to
     let recorded = server.recorded();
     assert_eq!(recorded.len(), 4);
     let summary = recorded[2].body_json();
-    assert!(summary.get("tools").is_none());
+    assert_eq!(summary["tools"][0]["name"], "read");
+    assert!(summary["tools"][0]["input_schema"].is_object());
+    assert_eq!(summary["tool_choice"], json!({"type": "none"}));
     assert_eq!(summary["thinking"]["budget_tokens"], 4096);
     assert!(summary["system"]
         .as_str()
         .unwrap_or_default()
         .starts_with("test system prompt"));
+    for (index, request) in recorded.iter().enumerate() {
+        if index != 2 {
+            assert!(request.body_json().get("tool_choice").is_none());
+        }
+    }
 
     let final_body = recorded[3].body_json();
     assert_eq!(final_body["system"], "test system prompt");

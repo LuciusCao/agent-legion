@@ -233,7 +233,9 @@ Worker 归档脱敏与 Host 侧 `summaryUsage` 汇总均已接入；节点可显
   包括 toolCallId、参数、isError、Anthropic signed thinking 与图片私有字节。任何 orphan
   toolCall/toolResult 都不能进入 candidate。重复压缩把 previous summary 与新折叠组合并成一个摘要，
   previous summary 不占最近 N，模型历史中不累积摘要链。
-- **摘要调用**：复用同一 provider/model/thinking，`tools=[]`；主轮 system 不变，摘要 system 是原文加
+- **摘要调用**：复用同一 provider/model/thinking，保留本 run 原有 ToolSpec 定义并禁止新工具调用
+  （Anthropic `tool_choice: {"type":"none"}` / OpenAI `tool_choice: "none"`；主轮 wire 不带
+  `tool_choice`）。历史 tool_use/tool_result 不转文本。主轮 system 不变，摘要 system 是原文加
   内置 v1 固定指令。请求消息为初始 instruction + previous summary（如有）+ 待折叠历史。仅接受
   `stopReason=stop` 且恰好一个可见结构化 text block 的响应，必须依序含非空 `## Decisions`、`## Constraints`、
   `## Paths`、`## Open Tasks`、`## Tool Evidence` 五段。Thinking 与 provider-private signed/redacted

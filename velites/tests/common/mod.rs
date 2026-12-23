@@ -34,6 +34,8 @@ impl RecordedRequest {
     }
 }
 
+pub type RequestGuard = fn(&RecordedRequest) -> Result<(), String>;
+
 /// One scripted response.
 #[derive(Debug, Clone)]
 pub struct MockResponse {
@@ -52,6 +54,8 @@ pub struct MockResponse {
     /// each piece after the first (simulating a real token-by-token stream
     /// so client-side timing measurements have a stable lower bound).
     pub pace: Option<(usize, std::time::Duration)>,
+    /// Validate the actual request before scripting the response.
+    pub request_guard: Option<RequestGuard>,
 }
 
 impl MockResponse {
@@ -63,6 +67,7 @@ impl MockResponse {
             truncate_at: None,
             stall: None,
             pace: None,
+            request_guard: None,
         }
     }
 
@@ -74,7 +79,14 @@ impl MockResponse {
             truncate_at: None,
             stall: None,
             pace: None,
+            request_guard: None,
         }
+    }
+
+    #[allow(dead_code)]
+    pub fn with_guard(mut self, guard: RequestGuard) -> Self {
+        self.request_guard = Some(guard);
+        self
     }
 
     /// An SSE response whose body drips out in `chunk_size`-byte pieces with
@@ -160,11 +172,19 @@ async fn handle_connection(
     responses: Arc<Mutex<VecDeque<MockResponse>>>,
 ) -> std::io::Result<()> {
     let request = read_request(&mut socket).await?;
-    requests.lock().unwrap().push(request);
+    requests.lock().unwrap().push(request.clone());
 
-    let response = responses.lock().unwrap().pop_front().unwrap_or_else(|| {
+    let mut response = responses.lock().unwrap().pop_front().unwrap_or_else(|| {
         MockResponse::json(500, r#"{"error":{"message":"unexpected request"}}"#)
     });
+    if let Some(guard) = response.request_guard {
+        if let Err(message) = guard(&request) {
+            response = MockResponse::json(
+                400,
+                serde_json::json!({"error": {"message": message}}).to_string(),
+            );
+        }
+    }
 
     let reason = match response.status {
         200 => "OK",
