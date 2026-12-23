@@ -25,21 +25,17 @@ from server.app.services.job_artifact_objects import JobArtifactObjectStore
 from server.app.services.job_artifact_row_prefix import refuse_row_outside_job_prefix
 from server.app.services.job_creation_pipeline import JobCreationPipeline
 from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
+from server.app.services.package_shares.expansion_accept import accept_expansion_batch
 from server.app.services.run_expansion_share import RUN_ITEMS_MAX_BYTES
 from server.app.services.run_expansion_share import (
     parse_json_strict as _parse_json,
 )
-from server.app.services.run_expansion_share import (
-    share_context_spec as _share_context_spec,
-)
-from server.app.services.run_expansion_submission import ITEMS_SOURCE_KIND
 from server.app.services.run_item_client_token import scoped_entity_id
 from server.app.services.run_item_params import canonical_item_params, validate_item_params
 from server.app.services.run_item_resolution import resolve_run_items
 from server.app.storage_paths import resolve_job_dir
 from server.app.workflows.definition import workflow_definition_from_dict
 from server.app.workflows.shared_resource_run import accept_items_run
-from server.app.workflows.shared_resources import declarations_for
 from server.app.workflows.start_run_expansion import expansion_item_title, public_config_schema
 
 if TYPE_CHECKING:
@@ -160,62 +156,17 @@ class RunExpansionService:
         preparation = preparation or self.prepare_accept(
             workspace_id, workflow_key=workflow_key, prepared=prepared
         )
-        active_revision = preparation["revision"]
-        definition = preparation["definition"]
-        items = preparation["items"]
-        expansion = preparation["expansion"]
-        node_config = preparation["node_config"]
-        node_code_versions = preparation["node_code_versions"]
-        context = preparation["context"]
-        digest_payload = preparation["digest_payload"]
-        run_id = self.batch_queries.accepted_run_id(workspace_id, workflow_key, ITEMS_SOURCE_KIND, digest_payload, declarations_for(definition))  # fmt: skip
-        batch = self.job_db.get_run_batch(run_id)
-        if batch is not None:
-            run = self.job_db.get_run(run_id)
-            planning_run_id = str(batch["planning_run_id"])
-        else:
-            run, pins_hash = accept_items_run(
-                self.job_db,
-                definition=definition,
-                workspace_id=workspace_id,
-                workflow_key=workflow_key,
-                source_kind=ITEMS_SOURCE_KIND,
-                digest_payload=digest_payload,
-                status="created",
-                node_code_versions=node_code_versions,
-            )
-            planning_run = self.batch_queries.accept_planning_run(
-                run,
-                workspace_id=workspace_id,
-                workflow_key=workflow_key,
-            )
-            run_id = str(run["id"])
-            planning_run_id = str(planning_run["id"])
-            batch = self.job_db.get_run_batch(run_id)
-            if batch is None:
-                spec = {
-                    "phase": "planning",
-                    "items": items,
-                    "workflow_revision_id": str(active_revision["id"]),
-                    "node_config": node_config,
-                    "node_code_versions": node_code_versions,
-                    "resource_pins_hash": pins_hash,
-                    "run_expansion": asdict(expansion),
-                    "share": _share_context_spec(context),
-                    "planning_attempt": 1,
-                }
-                self.job_db.create_run_batch(
-                    run_id,
-                    workspace_id,
-                    spec,
-                    0,
-                    created_by,
-                    status="planning",
-                    planning_run_id=planning_run_id,
-                )
-                batch = self.job_db.get_run_batch(run_id)
+        run, batch, planning_run_id = accept_expansion_batch(
+            self,
+            workspace_id,
+            workflow_key=workflow_key,
+            created_by=created_by,
+            preparation=preparation,
+            accept_run=accept_items_run,
+        )
         if run is None or batch is None:
             raise RuntimeError("run expansion accept did not return its rows")
+        run_id = str(run["id"])
         if str(batch["planning_run_id"]) != planning_run_id:
             raise ConflictError("Existing expansion has a different internal planning run")
         if batch["status"] in ("failed", "cancelled") or (
@@ -275,7 +226,9 @@ class RunExpansionService:
         item = dict(payload["items"][0])
         item["client_token"] = _planning_client_token(str(batch["planning_run_id"]), attempt)
         candidate = resolve_run_items(self.job_db, workspace_id, [item])[0]
-        pins_hash = str(payload.get("resource_pins_hash") or "")
+        pins_hash = str(
+            payload.get("job_namespace_hash") or payload.get("resource_pins_hash") or ""
+        )
         job_id = scoped_job_id(workspace_id, workspace_id, str(candidate["entity_id"]), pins_hash)
         job = self.job_db.get_job(job_id)
         if job is None:
@@ -457,7 +410,9 @@ class RunExpansionService:
             artifacts_by_source.setdefault(str(row["source_job_id"]), []).append(row)
         workspace_id = str(batch["workspace_id"])
         run_id = str(batch["run_id"])
-        pins_hash = str(payload.get("resource_pins_hash") or "")
+        pins_hash = str(
+            payload.get("job_namespace_hash") or payload.get("resource_pins_hash") or ""
+        )
         expected = []
         for index in range(start, min(end, len(payload["expanded_items"]))):
             item = payload["expanded_items"][index]

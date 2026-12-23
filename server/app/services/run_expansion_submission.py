@@ -49,6 +49,17 @@ def prepare_expansion_accept(
         "node_config": node_config,
         "node_code_versions": node_code_versions,
         "context": context,
+        "package_inputs": [
+            {"type": "material", "id": str(context["material"]["id"])},
+            *[
+                {"type": "material", "id": str(row["target_material_id"])}
+                for row in context["artifacts"]
+            ],
+            *[
+                {"type": "bundle", "id": str(bundle_id)}
+                for bundle_id in context["bundles"].values()
+            ],
+        ],
         "digest_payload": {
             "workflow_key": workflow_key,
             "source_kind": ITEMS_SOURCE_KIND,

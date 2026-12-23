@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, cast
 
 from server.app.jobs.queries import studio_agent_async_reset
+from server.app.jobs.queries.package_share_run_pins import (
+    accepted_expansion_run_id,
+    digest_with_execution_pins,
+)
 from server.app.jobs.queries.run_expansion_attempts import RunExpansionAttemptQueries
-from server.app.jobs.queries.run_healing import deterministic_run_id
 from server.app.jobs.queries.shared_resources.run_accept import resolve_current_resource_pins_tx
-from server.app.workflows.shared_resources import resource_freeze_from_run, resource_pins_hash
 
 
 class RunExpansionBatchQueries:
@@ -26,13 +28,22 @@ class RunExpansionBatchQueries:
         source_kind: str,
         digest_payload: dict[str, Any],
         declarations: Any,
+        package_inputs: Any = (),
     ) -> str:
-        digest = dict(digest_payload)
-        if declarations:
-            with self._job_db.write() as conn:
-                freeze = resolve_current_resource_pins_tx(conn, workspace_id, declarations)
-            digest["shared_resource_pins"] = freeze["pins_hash"]
-        return deterministic_run_id(workspace_id, workflow_key, source_kind, digest)
+        with self._job_db.write() as conn:
+            return accepted_expansion_run_id(
+                conn,
+                workspace_id,
+                workflow_key,
+                source_kind,
+                digest_payload,
+                (
+                    resolve_current_resource_pins_tx(conn, workspace_id, declarations)
+                    if declarations
+                    else {}
+                ),
+                package_inputs,
+            )
 
     def accept_planning_run(
         self,
@@ -42,19 +53,10 @@ class RunExpansionBatchQueries:
         workflow_key: str,
     ) -> dict[str, Any]:
         """Accept an internal planning run with the parent's exact complete freeze."""
-        pins_hash = resource_pins_hash(resource_freeze_from_run(parent_run))
-        digest_payload = {"parent_run_id": str(parent_run["id"])}
-        if pins_hash:
-            digest_payload["shared_resource_pins"] = pins_hash
-        result: dict[str, Any] = self._job_db.create_run(
-            workflow_key,
-            "run_expansion_planning",
-            digest_payload,
-            workspace_id=workspace_id,
-            status="created",
-            frozen_pins=json.loads(str(parent_run["frozen_pins_json"] or "{}")),
-        )
-        return result
+        # fmt: off
+        digest_payload = digest_with_execution_pins({"parent_run_id": str(parent_run["id"])}, parent_run)
+        return cast(dict[str, Any], self._job_db.create_run(workflow_key, "run_expansion_planning", digest_payload, workspace_id=workspace_id, status="created", frozen_pins=json.loads(str(parent_run["frozen_pins_json"] or "{}"))))
+        # fmt: on
 
     def transition_run_batch(
         self, run_id: str, *, from_statuses: tuple[str, ...], to_status: str

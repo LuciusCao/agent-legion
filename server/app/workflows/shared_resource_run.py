@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
+from server.app.jobs.queries import package_share_run_pins as package_pins
 from server.app.services.job_errors import InvalidOperationError
 from server.app.workflows.shared_resources import (
     declarations_for,
@@ -30,9 +31,11 @@ def accept_resource_run(
     status: str,
     node_code_versions: dict[str, Any],
     declarations: Mapping[str, list[str]],
+    package_inputs: Iterable[Mapping[str, Any]] = (),
     created_by: str = "",
 ) -> tuple[dict[str, Any], bool, str] | None:
-    if not declarations:
+    package_inputs = tuple(package_inputs)
+    if not declarations and not package_inputs:
         return None
     try:
         run, created = job_db.create_resource_run(
@@ -43,11 +46,14 @@ def accept_resource_run(
             status=status,
             frozen_pins={"node_code_versions": node_code_versions},
             declarations=declarations,
+            package_inputs=package_inputs,
             created_by=created_by,
         )
     except ValueError as exc:
         raise InvalidOperationError(str(exc)) from exc
-    return run, created, resource_pins_hash(resource_freeze_from_run(run))
+    shared_hash = resource_pins_hash(resource_freeze_from_run(run))
+    package_hash = str(package_pins.package_share_freeze_from_run(run)["pins_hash"])
+    return run, created, package_pins.execution_job_namespace(shared_hash, package_hash)
 
 
 def accept_items_run(
@@ -60,6 +66,7 @@ def accept_items_run(
     digest_payload: dict[str, Any],
     status: str,
     node_code_versions: dict[str, Any],
+    package_inputs: Iterable[Mapping[str, Any]] = (),
 ) -> tuple[dict[str, Any], str]:
     accepted = accept_resource_run(
         job_db,
@@ -70,6 +77,7 @@ def accept_items_run(
         status=status,
         node_code_versions=node_code_versions,
         declarations=declarations_for(definition),
+        package_inputs=package_inputs,
     )
     if accepted is not None:
         return accepted[0], accepted[2]

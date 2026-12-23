@@ -60,6 +60,8 @@ def sdk_batch_row(run: Mapping[str, Any] | None, job: Mapping[str, Any]) -> dict
     row = dict(run)
     public_pins = parse_object(row.get("frozen_pins_json"))
     public_pins.pop("shared_resources", None)
+    public_pins.pop("package_shares", None)
+    public_pins.pop("job_namespace_hash", None)
     row["frozen_pins_json"] = json.dumps(public_pins, ensure_ascii=False, sort_keys=True)
     row["source_payload_json"] = json.dumps(
         reconstruct_batch_payload(run, job), ensure_ascii=False, sort_keys=True

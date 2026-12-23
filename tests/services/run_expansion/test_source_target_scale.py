@@ -264,7 +264,11 @@ def test_one_thousand_shared_sources_expand_to_three_thousand_lineaged_jobs(
     assert [int(row["item_index"]) for row in rows] == list(range(TARGET_COUNT))
     completed_payload = json.loads(str(completed["target_spec_json"]))
     expanded_items = completed_payload["expanded_items"]
-    resource_pins_hash = str(completed_payload.get("resource_pins_hash") or "")
+    resource_pins_hash = str(
+        completed_payload.get("job_namespace_hash")
+        or completed_payload.get("resource_pins_hash")
+        or ""
+    )
     seen_source_variants = set()
     for position, row in enumerate(rows):
         descriptor = descriptors[position]

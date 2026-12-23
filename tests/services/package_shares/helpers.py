@@ -97,6 +97,7 @@ def seed_lightweight_package(
     source_workspace_id: str = SOURCE_WS,
     target_workspace_id: str = TARGET_WS,
     distinct_hashes: bool = False,
+    id_prefix: str = "light",
 ) -> int:
     for workspace_id in (source_workspace_id, target_workspace_id):
         if job_db.get_workspace(workspace_id) is None:
@@ -119,9 +120,9 @@ def seed_lightweight_package(
             if distinct_hashes:
                 payload = f"{seq:04d}".encode() * 16
                 digest = hashlib.sha256(payload).hexdigest()
-            job_id = f"light-job-{seq}"
-            package_job_id = f"light-package-job-{seq}"
-            item_id = f"light-package-item-{seq}"
+            job_id = f"{id_prefix}-job-{seq}"
+            package_job_id = f"{id_prefix}-package-job-{seq}"
+            item_id = f"{id_prefix}-package-item-{seq}"
             key = f"release-packages/{source_workspace_id}/{package_id}/{item_id}/raw"
             storage.objects[key] = payload
             job_rows.append((package_job_id, package_id, seq, job_id, "succeeded"))

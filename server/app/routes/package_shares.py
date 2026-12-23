@@ -21,6 +21,7 @@ from server.app.routes.package_share_contracts import (
     PackageShareCreateRequest,
     PackageShareResponse,
 )
+from server.app.routes.package_share_lifecycle import create_package_share_lifecycle_router
 from server.app.services.job_errors import JobServiceError
 from server.app.services.package_shares import (
     PackageShareCopyError,
@@ -107,4 +108,5 @@ def create_package_shares_router(deps: RouterDeps) -> APIRouter:
             {"provenances": service.provenance(workspace_id, material_id)}
         )
 
+    router.include_router(create_package_share_lifecycle_router(deps.job_db))
     return router

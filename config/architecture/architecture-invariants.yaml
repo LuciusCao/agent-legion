@@ -2250,12 +2250,30 @@ invariants:
         gate: quick
 
   - id: DB-PACKAGE-SHARE-001
-    statement: "Schema v110 package Share copies only ready immutable package-owned raw snapshots into ordinary target materials, with source-read plus target-editor authorization and no Shared Resource tables, grants or run-item types. Idempotency keys bind the exact source package manifest, target and actor; one claimed generation stages uploading intents before object I/O, verified conditional copies and JSON writes stay outside DB transactions. Before object I/O, Share reuses the release-package records reconcile for fresh operation state; the final active-copying publication holds the same per-package FileLock as cancel/fail/delete and feeder failure-status commits before starting its transaction, then locks the source package FOR UPDATE, rechecks ready status, manifest hash and bound operation availability (failed/cancelled rejected, synchronous packages without an operation unchanged), then publishes hash-deduped ready materials, one ordinary bundle per source job, a JSON manifest material, generic material provenance and the immutable ready receipt. Copy/hash/size/ETag or publication failure exposes no consumable partial bundle; retries use fresh generations and single-use target keys, cleanup deletes only unreferenced attempt objects, and uncertain commit outcomes preserve committed ready rows. Same-key ready receipts never revive deleted targets; a new key explicitly creates a new share. Source jobs/packages remain deletion-independent audit identities, target material provenance and public failures expose no storage keys or ETags, machine tokens remain off-allowlist, every source-job bundle enforces MAX_BUNDLE_MEMBERS before object I/O, and large packages use batched source/item reads and set-based material-intent drop/insert/lookup without ZIP rebuilding, per-job SQL or per-intent SQL."
+    statement: "Schema v110 package Share copies only ready immutable package-owned raw snapshots into ordinary target materials, with source-read plus target-editor authorization and no Shared Resource tables, grants or run-item types. Idempotency keys bind the exact source package manifest, target and actor; one claimed generation stages uploading intents before object I/O, verified conditional copies and JSON writes stay outside DB transactions. Before object I/O, Share reuses the release-package records reconcile for fresh operation state; the final active-copying publication holds the same per-package FileLock as cancel/fail/delete and feeder failure-status commits before starting its transaction, then locks the source package FOR UPDATE, rechecks ready status, manifest hash and bound operation availability (failed/cancelled rejected, synchronous packages without an operation unchanged), then publishes hash-deduped ready materials, one ordinary bundle per source job, a JSON manifest material, generic material provenance and the immutable ready receipt. Copy/hash/size/ETag or publication failure exposes no consumable partial bundle; retries use fresh generations and single-use target keys, cleanup deletes only unreferenced attempt objects, and uncertain commit outcomes preserve committed ready rows. Same-key ready receipts never revive deleted targets; a new key explicitly creates a new share. Source jobs/packages remain deletion-independent audit identities, target material provenance and public failures expose no storage keys or ETags, machine tokens remain off-allowlist, every source-job bundle enforces MAX_BUNDLE_MEMBERS before object I/O, and large packages use batched source/item reads and set-based material-intent drop/insert/lookup without ZIP rebuilding, per-job SQL or per-intent SQL. Schema v122 separates stable package_share_targets authorization generations from every Share's copy status/generation and immutable ready receipt; revoke and explicit re-Share advance the target generation, while same-key replay never revives old authorization and historical jobs/lineage/objects remain. Full-session source editor/admin revoke operations recheck the current role inside the confirmation transaction and bind expected generation, payload/version, DB-clock TTL, confirmation-key idempotency and audit without scoped/MCP kinds or authorization side effects on conflicts. Management DTOs omit source jobs, other targets, storage keys, ETags and source physical usage, and latest_available means the newest ready immutable package. Share claim/publication and revoke serialize on sorted input/target locks with no object I/O in a transaction. New sync/async/expansion accepts identify exact package-dependent material/bundle IDs (never content hashes), use OR across each input's active ready Shares and AND across inputs, freeze the complete sorted unique pin set into run digest and derived job namespace, and recheck only frozen pins before every job chunk; later Shares cannot rescue an old accept. Dispatch/claim/rerun use existing jobs, quality replay inherits the exact original run freeze plus input_json after anti-forgery validation, and ensure_lineage accepts ready receipts even after revocation. Target/source deletion and physical GC are outside this phase."
     owner: jobs
     risk: high
     evidence:
       - kind: integration
         target: tests/db/package_shares/test_package_share_migration.py
+        gate: quick
+      - kind: integration
+        target: tests/db/package_shares/test_package_share_lifecycle_migration.py
+        gate: quick
+      - kind: failure_injection
+        target: tests/services/package_shares/test_share_revocation.py
+        gate: quick
+      - kind: integration
+        target: tests/routes/package_shares/test_package_share_lifecycle_api.py
+        gate: quick
+      - kind: failure_injection
+        target: tests/services/test_run_package_share_pins.py
+        gate: quick
+      - kind: failure_injection
+        target: tests/services/run_expansion/test_run_expansion_revocation.py
+        gate: quick
+      - kind: failure_injection
+        target: tests/services/quality_replay/test_package_share_freeze.py
         gate: quick
       - kind: integration
         target: tests/services/package_shares/test_share_publication.py

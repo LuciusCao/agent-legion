@@ -191,5 +191,5 @@ def test_legacy_titles_keep_global_positions_across_all_chunks(
             "legacy-scale-target",
             "legacy-scale-target",
             scoped_entity_id(str(item["bundle_id"]), item),
-            str(payload.get("resource_pins_hash") or ""),
+            str(payload.get("job_namespace_hash") or payload.get("resource_pins_hash") or ""),
         )

@@ -1,0 +1,260 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from server.app.jobs.queries.package_share_lifecycle import PackageShareLifecycleQueries
+from server.app.services.job_errors import InvalidOperationError
+from server.app.services.materials import MaterialsService
+from server.app.services.package_shares import PackageSharesService
+from server.app.services.run_batch_feeder import RunBatchFeeder
+from server.app.services.run_partial_failure import PartialRunCreationError
+from tests.fakes.storage import FakeObjectStorage
+from tests.services.package_shares.helpers import seed_lightweight_package
+from tests.services.run_expansion.helpers import expansion_service, publish_expansion_workflow
+from tests.services.shared_resources.helpers import ready_material
+
+SOURCE = "run-pin-source"
+TARGET = "run-pin-target"
+
+
+def _share(job_db, storage, package_id: int, key: str):
+    return PackageSharesService(job_db, storage).share(
+        SOURCE,
+        package_id,
+        target_workspace_id=TARGET,
+        idempotency_key=key,
+        created_by="user:test",
+    )
+
+
+def _revoke(job_db, package_id: int, expected_generation: int = 1):
+    queries = PackageShareLifecycleQueries(job_db)
+    admin = job_db.get_user_credentials("run-pin-admin") or job_db.create_user(
+        "run-pin-admin", role="admin"
+    )
+    operation, _ = queries.create_revoke_operation(
+        SOURCE,
+        package_id,
+        TARGET,
+        expected_generation=expected_generation,
+        requested_by=str(admin["id"]),
+        idempotency_key=f"revoke-{package_id}-{expected_generation}",
+        ttl_seconds=3600,
+    )
+    outcome, receipt = queries.confirm_revoke(
+        SOURCE,
+        package_id,
+        str(operation["id"]),
+        expected_payload_hash=str(operation["payload_hash"]),
+        expected_version=int(operation["version"]),
+        confirmation_key=f"confirm-{package_id}-{expected_generation}",
+        confirmer=admin,
+    )
+    assert outcome == "confirmed"
+    return receipt
+
+
+def _artifact_material(job_db, share_id: str) -> str:
+    with job_db.read() as conn:
+        row = conn.execute(
+            "select target_material_id from package_share_items"
+            " where share_id=%s and item_kind='artifact'",
+            (share_id,),
+        ).fetchone()
+    assert row is not None
+    return str(row["target_material_id"])
+
+
+def _freeze(job_db, run_id: str):
+    run = job_db.get_run(run_id)
+    assert run is not None
+    return json.loads(str(run["frozen_pins_json"]))
+
+
+def _jobs(job_db, run_id: str):
+    with job_db.read() as conn:
+        rows = conn.execute("select * from jobs where run_id=%s", (run_id,)).fetchall()
+    return [dict(row) for row in rows]
+
+
+def _two_shares(job_db, settings):
+    storage = FakeObjectStorage()
+    first_package = seed_lightweight_package(
+        job_db, storage, 1, source_workspace_id=SOURCE, target_workspace_id=TARGET
+    )
+    second_package = seed_lightweight_package(
+        job_db,
+        storage,
+        1,
+        source_workspace_id=SOURCE,
+        target_workspace_id=TARGET,
+        id_prefix="second-light",
+    )
+    first = _share(job_db, storage, first_package, "first-share")
+    second = _share(job_db, storage, second_package, "second-share")
+    assert _artifact_material(job_db, first["id"]) == _artifact_material(job_db, second["id"])
+    publish_expansion_workflow(job_db, TARGET, with_expansion=False)
+    service = expansion_service(job_db, settings, storage)
+    return storage, service, first_package, second_package, first, second
+
+
+def test_multiple_active_shares_are_or_and_revoked_only_rejects(job_db, settings) -> None:
+    _storage, service, first_package, second_package, first, _second = _two_shares(job_db, settings)
+    material_id = _artifact_material(job_db, first["id"])
+    items = [{"type": "material", "material_id": material_id}]
+
+    accepted = service.create_run(TARGET, workflow_key=TARGET, items=items)
+    freeze = _freeze(job_db, accepted["run"]["id"])
+    pins = freeze["package_shares"]["inputs"][0]["pins"]
+    assert len(pins) == 2
+    first_job_id = accepted["job_ids"][0]
+
+    _revoke(job_db, first_package)
+    still_allowed = service.create_run(TARGET, workflow_key=TARGET, items=items)
+    remaining = _freeze(job_db, still_allowed["run"]["id"])["package_shares"]["inputs"][0]["pins"]
+    assert len(remaining) == 1
+    assert still_allowed["run"]["id"] != accepted["run"]["id"]
+    assert still_allowed["job_ids"][0] != first_job_id
+
+    _revoke(job_db, second_package)
+    with pytest.raises(InvalidOperationError, match="revoked or unavailable"):
+        service.create_run(TARGET, workflow_key=TARGET, items=items)
+    assert len(_jobs(job_db, still_allowed["run"]["id"])) == 1
+
+
+def test_independent_material_gains_package_namespace_only_after_explicit_share(
+    job_db, settings
+) -> None:
+    storage = FakeObjectStorage()
+    job_db.create_workspace(SOURCE)
+    job_db.create_workspace(TARGET)
+    publish_expansion_workflow(job_db, TARGET, with_expansion=False)
+    materials = MaterialsService(job_db, storage)
+    payload = b"shared-lightweight-payload"
+    material_id = ready_material(materials, storage, TARGET, payload, "independent.json")
+    service = expansion_service(job_db, settings, storage)
+    items = [{"type": "material", "material_id": material_id}]
+
+    independent = service.create_run(TARGET, workflow_key=TARGET, items=items)
+    assert "package_shares" not in _freeze(job_db, independent["run"]["id"])
+    package_id = seed_lightweight_package(
+        job_db, storage, 1, source_workspace_id=SOURCE, target_workspace_id=TARGET
+    )
+    receipt = _share(job_db, storage, package_id, "reuse-independent")
+    assert _artifact_material(job_db, receipt["id"]) == material_id
+
+    shared = service.create_run(TARGET, workflow_key=TARGET, items=items)
+    assert shared["run"]["id"] != independent["run"]["id"]
+    assert shared["job_ids"][0] != independent["job_ids"][0]
+    freeze = _freeze(job_db, shared["run"]["id"])
+    assert freeze["package_shares"]["inputs"][0]["pins"][0]["share_id"] == receipt["id"]
+    assert _jobs(job_db, independent["run"]["id"])[0]["status"] == "queued"
+
+
+def test_later_share_does_not_rescue_revoked_async_accept(job_db, settings) -> None:
+    storage = FakeObjectStorage()
+    first_package = seed_lightweight_package(
+        job_db, storage, 1, source_workspace_id=SOURCE, target_workspace_id=TARGET
+    )
+    first = _share(job_db, storage, first_package, "async-original")
+    material_id = _artifact_material(job_db, first["id"])
+    publish_expansion_workflow(job_db, TARGET, with_expansion=False)
+    service = expansion_service(job_db, settings, storage)
+    accepted = service.create_run_async(
+        TARGET,
+        workflow_key=TARGET,
+        items=[{"type": "material", "material_id": material_id}],
+    )
+    original_freeze = _freeze(job_db, accepted["run"]["id"])
+    assert len(original_freeze["package_shares"]["inputs"][0]["pins"]) == 1
+
+    _revoke(job_db, first_package)
+    second_package = seed_lightweight_package(
+        job_db,
+        storage,
+        1,
+        source_workspace_id=SOURCE,
+        target_workspace_id=TARGET,
+        id_prefix="second-light",
+    )
+    _share(job_db, storage, second_package, "async-later-rescue")
+    feeder = RunBatchFeeder(job_db, settings, materials_service=service.materials_service)
+    assert feeder.consume_once() is True
+
+    batch = job_db.get_run_batch(accepted["run"]["id"])
+    assert batch["status"] == "completed"
+    assert "revoked before job insertion" in batch["error_message"]
+    assert _jobs(job_db, accepted["run"]["id"]) == []
+    retried = service.create_run_async(
+        TARGET,
+        workflow_key=TARGET,
+        items=[{"type": "material", "material_id": material_id}],
+    )
+    assert retried["run"]["id"] != accepted["run"]["id"]
+
+
+def test_every_package_dependent_input_must_have_an_active_source(job_db, settings) -> None:
+    _storage, service, first_package, _second_package, first, _second = _two_shares(
+        job_db, settings
+    )
+    shared_id = _artifact_material(job_db, first["id"])
+    independent_id = ready_material(
+        service.materials_service,
+        service.materials_service.storage,
+        TARGET,
+        b"independent-other",
+        "independent-other.json",
+    )
+    _revoke(job_db, first_package)
+    _revoke(job_db, _second_package)
+
+    with pytest.raises(InvalidOperationError, match="revoked or unavailable"):
+        service.create_run(
+            TARGET,
+            workflow_key=TARGET,
+            items=[
+                {"type": "material", "material_id": independent_id},
+                {"type": "material", "material_id": shared_id},
+            ],
+        )
+    assert service.list_runs(TARGET) == []
+
+
+def test_revoke_between_sync_chunks_preserves_committed_jobs_and_rejects_next_chunk(
+    job_db, settings, monkeypatch
+) -> None:
+    storage = FakeObjectStorage()
+    package_id = seed_lightweight_package(
+        job_db, storage, 1, source_workspace_id=SOURCE, target_workspace_id=TARGET
+    )
+    receipt = _share(job_db, storage, package_id, "chunk-revoke")
+    material_id = _artifact_material(job_db, receipt["id"])
+    publish_expansion_workflow(job_db, TARGET, with_expansion=False)
+    service = expansion_service(job_db, settings, storage)
+    items = [
+        {"type": "material", "material_id": material_id, "client_token": f"token-{index}"}
+        for index in range(251)
+    ]
+
+    import server.app.jobs.queries.job_bulk as bulk
+
+    original = bulk.lock_job_mutations_sorted
+    calls = 0
+
+    def revoke_before_second_chunk(conn, job_ids):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            _revoke(job_db, package_id)
+        return original(conn, job_ids)
+
+    monkeypatch.setattr(bulk, "lock_job_mutations_sorted", revoke_before_second_chunk)
+    with pytest.raises(PartialRunCreationError) as caught:
+        service.create_run(TARGET, workflow_key=TARGET, items=items)
+
+    assert caught.value.created_so_far == 250
+    run_id = caught.value.run_id
+    assert len(_jobs(job_db, run_id)) == 250
+    assert job_db.get_run(run_id)["status"] == "failed"

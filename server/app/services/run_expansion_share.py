@@ -48,6 +48,7 @@ def share_context_spec(context: dict[str, Any]) -> dict[str, Any]:
     return {
         "share_id": str(share["id"]),
         "generation": int(share["generation"]),
+        "target_generation": int(share["target_generation"]),
         "source_workspace_id": str(share["source_workspace_id"]),
         "source_package_id": int(share["source_package_id"]),
         "manifest_material_id": str(material["id"]),
@@ -94,7 +95,12 @@ def load_share_context(
             str(provenance["operation_id"]),
             int(str(provenance["source_version"]) or 0),
         )
-        if share is not None and share["status"] == "ready":
+        if (
+            share is not None
+            and share["status"] == "ready"
+            and share["authorization_status"] == "active"
+            and int(share["current_target_generation"]) == int(share["target_generation"])
+        ):
             return _verify_share_context(material, document, provenance, details, share, rows)
     raise ConflictError("Material is not the manifest of a ready package share")
 

@@ -22,8 +22,11 @@ from server.app.services.job_errors import InvalidOperationError, JobServiceErro
 from server.app.services.material_cache import input_document
 from server.app.services.node_config_batch import frozen_node_config, run_frozen_payload
 from server.app.services.node_profile_pins import PIN_KEY as NODE_PROFILES_PIN_KEY
+from server.app.services.package_shares.replay import (
+    create_replay_run_with_package_freeze,
+    replay_frozen_pins,
+)
 from server.app.services.quality_replay_profiles import ReplayProfile
-from server.app.services.skill_commit_pins import PIN_KEY as SKILL_COMMITS_PIN_KEY
 from server.app.storage_paths import resolve_job_dir
 from server.app.workflows.capacity_metadata import node_capacity_requirements
 from server.app.workflows.definition import WorkflowDefinition, WorkflowNode
@@ -100,19 +103,15 @@ class QualityReplaySetup:
         if node_profiles:
             # Only when present: pre-#1079 replays keep their digest (run id).
             digest_payload[NODE_PROFILES_PIN_KEY] = node_profiles
-        batch = self.job_db.create_run(
-            workflow_key,
-            "quality_replay",
-            digest_payload,
-            workspace_id,
-            frozen_pins={
-                "quality_replay": quality_replay,
-                "node_code_versions": node_code_versions,
-                "agent_versions": agent_versions,
-                NODE_PROFILES_PIN_KEY: node_profiles,
-                # #322: commit pins are replay authority only, never digest input.
-                **({SKILL_COMMITS_PIN_KEY: skill_commits} if skill_commits else {}),
-            },
+        batch = create_replay_run_with_package_freeze(
+            self.job_db,
+            workflow_key=workflow_key,
+            workspace_id=workspace_id,
+            original_job=job,
+            digest_payload=digest_payload,
+            frozen_pins=replay_frozen_pins(
+                quality_replay, node_code_versions, agent_versions, node_profiles, skill_commits
+            ),
         )
         original_input = input_document(job)
         candidate = {

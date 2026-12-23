@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Any
 
 from server.app.events import JobEventManager
 from server.app.jobs import JobQueries
+from server.app.jobs.queries.package_share_run_pins import digest_with_execution_pins
 from server.app.scheduler_wakeup import notify_schedulable_work
 from server.app.services import run_batch, run_item_params
 from server.app.services.job_creation_pipeline import JobCreationPipeline
@@ -149,6 +150,7 @@ class RunService:
             status="created",
             node_code_versions=node_code_versions,
             declarations=declarations_for(definition),
+            package_inputs=preparation.get("package_inputs", []),
             created_by=created_by,
         )
         precreated, created, pins_hash = accepted or (None, False, "")
@@ -165,7 +167,7 @@ class RunService:
                     workspace_id,
                     workflow_key,
                     ITEMS_SOURCE_KIND,
-                    {**digest_payload, "shared_resource_pins": pins_hash},
+                    digest_with_execution_pins(digest_payload, precreated),
                     align_created_count=True,
                 )
                 return create_run_response(_run_record(healed or precreated), [], len(items))

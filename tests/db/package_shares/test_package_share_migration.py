@@ -46,10 +46,16 @@ def test_share_identity_generation_and_ready_receipt_are_immutable(job_db) -> No
     job_db.create_workspace("share-migration-target")
     with job_db.write() as conn:
         conn.execute(
+            "insert into package_share_targets(id, source_workspace_id, source_package_id,"
+            " workspace_id) values ('share-target', 'removed-source', 123,"
+            " 'share-migration-target')"
+        )
+        conn.execute(
             "insert into package_shares(id, source_workspace_id, source_package_id,"
             " target_workspace_id, idempotency_key, request_hash, package_manifest_hash,"
-            " status) values ('share-migration', 'removed-source', 123,"
-            " 'share-migration-target', 'key', 'request', 'package', 'copying')"
+            " status, target_id, target_generation) values ('share-migration', 'removed-source', 123,"
+            " 'share-migration-target', 'key', 'request', 'package', 'copying',"
+            " 'share-target', 1)"
         )
     with (
         pytest.raises(psycopg.DatabaseError, match="identity is immutable"),

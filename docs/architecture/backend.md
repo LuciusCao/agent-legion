@@ -195,6 +195,10 @@ server/app/
 | DELETE | `/workspaces/{workspace_id}/materials/{material_id}` | `delete_material` | routes/materials.py |
 | GET | `/metrics/overview` | `get_metrics_overview` | routes/metrics.py |
 | POST | `/workspaces/{workspace_id}/jobs/clear-packed` | `clear_workspace_jobs_packed_status` | routes/package_clear_packed.py |
+| GET | `` | `list_package_share_targets` | routes/package_share_lifecycle.py |
+| POST | `` | `create_package_share_revoke_operation` | routes/package_share_lifecycle.py |
+| GET | `` | `get_package_share_lifecycle_operation` | routes/package_share_lifecycle.py |
+| POST | `` | `confirm_package_share_revoke_operation` | routes/package_share_lifecycle.py |
 | POST | `/workspaces/{workspace_id}/packages/{package_id:int}/shares` | `share_package` | routes/package_shares.py |
 | GET | `/workspaces/{workspace_id}/packages/{package_id:int}/shares/{share_id}` | `get_package_share` | routes/package_shares.py |
 | GET | `/workspaces/{workspace_id}/materials/{material_id}/package-share-provenance` | `get_material_package_share_provenance` | routes/package_shares.py |
@@ -579,6 +583,7 @@ server/app/
 | PackageShareResponse | BaseModel | share: PackageShareReceipt | app/routes/package_share_contracts.py |
 | MaterialProvenanceRecord | BaseModel | id: str, material_id: str, workspace_id: str, source_kind: str, source_worksp... | app/routes/package_share_contracts.py |
 | MaterialProvenanceResponse | BaseModel | provenances: list[MaterialProvenanceRecord] | app/routes/package_share_contracts.py |
+| _StrictModel | BaseModel | — | app/routes/package_share_lifecycle_contracts.py |
 | QualitySampleFilters | BaseModel | node_keys: list[str] | None, statuses: list[str] | None, since: datetime | No... | app/routes/quality_contracts.py |
 | QualitySampleBatchCreateRequest | BaseModel | name: str, filters: QualitySampleFilters, sample_size: int, seed: str | None | app/routes/quality_contracts.py |
 | QualitySampleBatch | BaseModel | id: str, workspace_id: str, name: str, filters: dict[str, Any], sample_size: ... | app/routes/quality_contracts.py |
@@ -1176,6 +1181,14 @@ Studio 分离改造把 workflow 编辑分成两条通道。**结构通道**（�
 - `package_shares` / `package_share_items` 固定源 workspace/package/job/workflow revision/node/artifact/version/hash 和各代次目标身份；源 package/job 不设 FK，源 rerun 或删除不影响目标。`material_provenances` 是通用 target-material provenance，以 `operation_id` 区分复用同一 material 的多次 Share，经 `GET /workspaces/{target_id}/materials/{material_id}/package-share-provenance` 反查源包与精确 artifact 版本，API 不暴露 source/target storage key、source ETag 或内部逐代次管理细节。
 - 每个源 job 对应一个普通 `material_bundles` 清单，bundle members 是普通 materials，另有一份描述整次 share 的普通 JSON manifest material；它们沿用现有 Host/Worker 物化、删除保护和内容寻址缓存，不新增 run item 类型，也不复用 Shared Resource 表、grant 或权限模型。每个源 job 的 member 数在任何 staging/对象 I/O 前必须满足普通 `MAX_BUNDLE_MEMBERS=1000` 上限；material intent 的 DROP/ready INSERT/冲突与 reuse 复核在同一事务内集合化执行，DB round trips 不随 intent 数逐条增长。目标按 `(workspace_id, content_hash)` 去重时复用 ready identity 并追加 provenance，不重写既有 material。公共错误与失败 receipt 只含稳定码和安全描述，完整 storage key/ETag 仅留服务端日志；machine token 对 receipt/provenance GET 与其他非 intake GET 一样返回 404。
 
+### 发布包 target 授权与撤回（#1664 第一阶段，schema v122）
+
+`package_share_targets(source_workspace_id, source_package_id, workspace_id)` 是稳定的按目标授权记录，持单调 `generation` 与 active/revoked 管理状态。每条 Share 额外冻结 `target_id + target_generation`；`package_shares.status` 与复制 `generation` 仍只描述 copying/ready/failed 复制生命周期，与授权正交。revoke 推进 target 代次而不改历史 Share、ready receipt、已产生 job/lineage 或物理对象；显式新 idempotency key 的 Share 可重新激活并推进代次，旧 Share 的同 key ready/failed 重放均不恢复旧授权。多份历史 Share 回填后共享同一 target。
+
+- `GET /workspaces/{source}/packages/{package}/share-targets` 提供源 viewer 管理读取，DTO 仅含本 target 的授权、包 manifest、latest-ready-immutable 标记与同 target 最新 Share 摘要，不含源 jobs、其他目标、storage key、ETag 或源物理占用。revoke 使用专用 lifecycle operation：`POST .../share-targets/{target}/revoke-operations` 创建 pending 确认，再 `POST .../share-target-operations/{operation}/confirm`。两步均要求 source editor/admin、full-session + CSRF，确认事务实时重查角色并校验 expected payload/version、expected generation、DB-clock TTL 和 confirmation key；成功、no-op 与同 key 重放共享不可变审计回执，冲突不推进 target。没有新增 scoped 权限或 MCP kind。
+- Share claim 与发布按 input advisory → target row 的固定顺序加锁并复核 active generation；对象 I/O 继续全部在 DB 事务外。revoke 先于发布则发布回滚，发布先提交则 ready receipt 保留并随后撤权。
+- 新 sync/async/expansion accept 以精确 target material/bundle ID 判定 package-dependent 输入：独立既有材料不按 content hash 受撤权牵连；单输入的所有 active ready Share 为 OR，不同输入为 AND。accept 在同一锁边界冻结完整、排序去重的 `(share_id,target_generation)` 集合，分别把 package hash 写入 run digest、把派生组合 namespace 写入 job/dedup identity；Shared Resource pins 保持独立键。每个 job chunk 插入前只复核 freeze 内的 pin，accept 后新增 Share 不 rescue 旧 accept。已插入 job、dispatch/claim/rerun 不回读 current 授权；quality replay 校验原 run 完整 freeze 与原 `input_json` 后继承，`ensure_lineage` 继续接受 revoked target 的 ready receipt。本阶段不实现 target/source delete 或物理 GC。
+
 ### 通用 run expansion 与 lineage（#1565，schema v111）
 
 start entry 的 `run_expansion {node, artifact}` 将一份 package-share manifest material 的提交转为既有 `run_batches` 的内部 planning：内部 run/job 以同一 frozen revision/config/code 执行 `until_node`，读取精确 `run_items.json`，原 batch 进入 `awaiting_confirmation`，再由既有 `resume` 确认并按 500/chunk 创建真实 jobs。planning run 不出现在普通 runs 列表，planning/bundle/manifest 都不是新用户资源。
@@ -1202,7 +1215,7 @@ start entry 的 `run_expansion {node, artifact}` 将一份 package-share manifes
   - `studio_publish_requests` — agent 发起的 workflow 发布握手（schema v76，#416：pending → superseded/confirmed/rejected/expired 状态机，agent 经 MCP 挂起、用户在 Studio 确认）
   - `ops_runtime_profile_samples` — 运行画像 L1 指标（schema v72，#359：ops-metrics 采样循环每分钟一行六段管线指标 + 瓶颈分类，retention 共用 `monitoring.retention_days`）
   - `run_job_status_counts` — run 级 job 状态计数快照（schema v73，#358：触发器维护，run 详情读取从 group-by 变 PK 点查）
-  - `workspace_packages` — legacy ZIP 记录与不可变发布包 intent/状态/manifest hash（v109 扩列，不回填旧行）；`release_package_jobs` / `release_package_items` — 冻结的逐 job 结果与精确 raw artifact 身份，均不 FK 回源 job/artifact 清单；`package_shares` / `package_share_items` — 跨 workspace Share 的代次、目标身份与 receipt（schema v110，#1548）
+  - `workspace_packages` — legacy ZIP 记录与不可变发布包 intent/状态/manifest hash（v109 扩列，不回填旧行）；`release_package_jobs` / `release_package_items` — 冻结的逐 job 结果与精确 raw artifact 身份，均不 FK 回源 job/artifact 清单；`package_shares` / `package_share_items` — 跨 workspace Share 的代次、目标身份与 receipt（schema v110，#1548）；`package_share_targets` / `package_share_lifecycle_operations` — 稳定 target 的授权代次与 full-session 撤权确认/审计（schema v122，#1664）
   - `run_item_sources` — 通用展开 lineage（schema v111，#1565）：run item/job → source package/job/artifact/version/hash → 普通 target bundle/material/hash 与 params 快照；job 删除级联清除，既有行禁止更新。`run_batches` 同版本只增加内部 planning 状态与退避列，不新增 RunPlan 表
 - 初始化器在 PostgreSQL advisory lock 下按版本应用 schema。数据迁移经
   `MIGRATIONS` 注册表按版本有序应用（定义在 `server/app/db/migration_chain.py`，

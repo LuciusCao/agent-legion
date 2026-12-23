@@ -7,6 +7,7 @@ from typing import Any
 from server.app.services import run_batch
 from server.app.services.job_errors import InvalidOperationError
 from server.app.services.materials import MaterialStorageUnavailableError
+from server.app.services.package_share_lifecycle import active_package_inputs
 from server.app.services.run_expansion import RunExpansionService
 from server.app.services.run_expansion_submission import (
     ITEMS_SOURCE_KIND,
@@ -101,8 +102,13 @@ def prepare_run_submission(
         declarations = declarations_for(definition)
         try:
             service.job_db.current_resource_pins(workspace_id, declarations)
+            package_freeze = service.job_db.current_package_share_pins(
+                workspace_id, expansion["package_inputs"]
+            )
         except ValueError as exc:
             raise InvalidOperationError(str(exc)) from exc
+        if not package_freeze["inputs"]:
+            raise InvalidOperationError("run_expansion requires an active package-share manifest")
         return {"kind": "expansion", "prepared": prepared, "expansion": expansion}
     if mode == "async":
         materials = service.materials_service
@@ -140,6 +146,10 @@ def prepare_run_submission(
                 created_by=created_by,
             ),
         }
+    try:
+        result["package_inputs"] = active_package_inputs(service.job_db, workspace_id, _items)
+    except ValueError as exc:
+        raise InvalidOperationError(str(exc)) from exc
     declarations = declarations_for(definition)
     try:
         freeze = service.job_db.current_resource_pins(workspace_id, declarations)

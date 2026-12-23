@@ -117,8 +117,9 @@ def test_planning_run_inherits_parent_complete_freeze_across_selection_change(
     assert len(planning_pins) == 1
     assert planning_pins[0]["version"] == 1
     assert planning_pins[0]["manifest_hash"] == v1_manifest
+    job_namespace = json.loads(batch["target_spec_json"])["job_namespace_hash"]
     assert planning_job["id"] == scoped_job_id(
-        TARGET_WS, TARGET_WS, str(planning_job["source_id"]), parent_hash
+        TARGET_WS, TARGET_WS, str(planning_job["source_id"]), job_namespace
     )
 
     codes = NodeCodeService(job_db)
@@ -153,7 +154,9 @@ def test_planning_run_inherits_parent_complete_freeze_across_selection_change(
         assert len(pins) == 1
         assert pins[0]["version"] == 1
         assert pins[0]["manifest_hash"] == v1_manifest
-        assert row["id"] == scoped_job_id(TARGET_WS, TARGET_WS, str(row["source_id"]), parent_hash)
+        assert row["id"] == scoped_job_id(
+            TARGET_WS, TARGET_WS, str(row["source_id"]), job_namespace
+        )
     assert (
         json.loads(job_db.get_run(run_id)["frozen_pins_json"])["node_code_versions"]["prepare"][
             "version"
