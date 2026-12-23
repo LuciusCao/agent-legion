@@ -20,6 +20,7 @@ mod json_lenient;
 /// Bounded parse/serialize helpers shared by the `json` tool and the
 /// contract engine (`pub(crate)` for the latter).
 pub(crate) mod json_limits;
+mod json_patch;
 pub mod read;
 pub mod read_media;
 mod specs;

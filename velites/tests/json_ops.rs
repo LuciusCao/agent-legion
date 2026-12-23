@@ -190,3 +190,18 @@ async fn file_path_escapes_are_rejected_by_the_sandbox() {
     assert!(output.is_error);
     assert!(text(&output).contains("escapes the working directory"));
 }
+
+#[tokio::test]
+async fn legacy_get_keeps_serde_duplicate_key_compatibility() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("spec.json"), r#"{"a":1,"a":2}"#).unwrap();
+    let output = ToolKind::Json
+        .execute(&args("get", "a", None), &ctx(dir.path()))
+        .await;
+    assert!(!output.is_error);
+    assert_eq!(text(&output), "2");
+    assert_eq!(
+        std::fs::read(dir.path().join("spec.json")).unwrap(),
+        br#"{"a":1,"a":2}"#
+    );
+}

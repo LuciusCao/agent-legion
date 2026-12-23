@@ -14,6 +14,7 @@ parameters 必须随 runtime 走，不得借交集建立跨 runtime 统一语义
 from __future__ import annotations
 
 from server.app.agent_runtime.adapter import ToolCatalogEntry
+from server.app.agent_runtime.tool_catalog_json import JSON_TOOL_CATALOG_ENTRY
 from server.app.agent_runtime.tool_catalog_pi import PI_TOOL_CATALOG as PI_TOOL_CATALOG
 from server.app.agent_runtime.tool_catalog_read import READ_TOOL_CATALOG_ENTRY
 from server.app.agent_runtime.tool_catalog_read_media import READ_MEDIA_TOOL_CATALOG_ENTRY
@@ -124,70 +125,7 @@ VELITES_TOOL_CATALOG: tuple[ToolCatalogEntry, ...] = (
             "required": ["op"],
         },
     ),
-    # #518：JSON 字段级读-改-写原语——模型不再为改一个大 JSON 的一个字段
-    # 整文件重写或 bash heredoc 手写 python。get/set/delete 共用 op 模式
-    # （与 uuid 一致）；文件级沙箱与原子写回（tmp+rename）与 write 同协议。
-    ToolCatalogEntry(
-        name="json",
-        tier="opt-in",
-        description=(
-            "Read or modify one field of a JSON file via a JSON path — the "
-            "read-modify-write primitive for patching large JSON artifacts "
-            "you produced. NEVER rewrite a whole JSON file (write tool) to "
-            "change one field, and NEVER shell out to python for this. `get` "
-            "returns the value at the path (null when absent). `set` writes "
-            "any JSON value at the path and saves the file (compactly, "
-            "atomically; the value is capped at the 4MB whole-file limit). "
-            "`delete` removes the key/array element at the "
-            "path. Paths: dotted keys and [index] segments, e.g. "
-            '`steps[2].content` or `["a key.with.dots"].sub`; missing '
-            "intermediate keys are an error for set/delete (no auto-create), "
-            "and get reports null instead."
-        ),
-        parameters={
-            "type": "object",
-            "properties": {
-                "op": {
-                    "type": "string",
-                    "enum": ["get", "set", "delete"],
-                    "description": "Operation to perform.",
-                },
-                "path": {
-                    "type": "string",
-                    "description": "JSON file path, relative to the working directory.",
-                },
-                "query": {
-                    "type": "string",
-                    "description": (
-                        "JSON path to the field, e.g. `steps[2].content` or "
-                        '`["a key"].sub` (max 512 chars).'
-                    ),
-                },
-                "value": {
-                    # #747：与 velites specs.rs 逐字镜像（跨二进制契约测试锁
-                    # 全等）——容器直接以 JSON 值传入的正反例 + 运行时宽容
-                    # 解析行为（含无损与闸内两个前提，见 velites
-                    # json_lenient.rs 的 parse_double_encoded_container）。
-                    "description": (
-                        "set: any JSON value to write at the path "
-                        "(objects/arrays/strings/numbers/booleans/null). Pass "
-                        'containers directly as JSON — value: ["1.5", '
-                        '"2.5"] or {"k": 1} — never as a string holding '
-                        'JSON text like "[\\"1.5\\", \\"2.5\\"]". A value '
-                        "string that parses losslessly as a JSON array/object "
-                        "(within a size gate) is parsed as that container "
-                        "before writing; container text with lossy numbers, "
-                        "duplicate object keys, or over the gate stays "
-                        "literal, with a note saying so. To store "
-                        "container-shaped text literally, wrap it in an object "
-                        '(e.g. {"text": "..."}); rewriting the whole file with '
-                        "the `write` tool is only a last resort."
-                    )
-                },
-            },
-            "required": ["op", "path", "query"],
-        },
-    ),
+    JSON_TOOL_CATALOG_ENTRY,
     READ_MEDIA_TOOL_CATALOG_ENTRY,
     ToolCatalogEntry(
         name="validate",

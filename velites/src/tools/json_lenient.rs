@@ -12,9 +12,10 @@
 //! (every number must round-trip, and no object may repeat a key) and within
 //! a size gate; otherwise the string is written literally with a note
 //! explaining why. The salvage decision and its three-way outcome live here;
-//! the notes' wording and the write path stay in `json.rs`'s `set`.
+//! the notes' wording and the write path stay in `json.rs`'s `set`; patch `set`
+//! operations reuse the same salvage decision during argument preflight.
 
-mod duplicate_keys;
+pub(crate) mod duplicate_keys;
 
 use serde_json::Value;
 
