@@ -243,7 +243,9 @@ def test_mcp_discovers_shareable_package_and_hands_share_receipt_to_worker_run(
         first_gate = _confirm(session, run_pending, "run-handoff-full-run-confirm")
         assert first_gate.status_code == 200, first_gate.text
         first_result = first_gate.json()["request"]["result"]
-        assert first_result["batch_status"] == "planning"
+        # accept synchronously assigns the planning job; the feeder may then legally
+        # claim the batch for one tick before the receipt is read.
+        assert first_result["batch_status"] in {"planning", "running"}
         run_id = first_result["run_id"]
         batch = job_db.get_run_batch(run_id)
         planning_job = job_db.get_job(str(batch["planning_job_id"]))
