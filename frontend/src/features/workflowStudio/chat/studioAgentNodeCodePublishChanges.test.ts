@@ -213,6 +213,57 @@ describe('node code publish change model', () => {
     expect(JSON.stringify(model)).not.toContain('third-party')
   })
 
+  it('uses a confirming acceptance without requiring a draft or fabricating a diff', () => {
+    const accepted = request({
+      status: 'confirming',
+      result: {
+        node_key: 'transform',
+        node_code_version: 4,
+        node_code_hash: EXPECTED_HASH,
+      },
+    })
+    const current = snapshot({
+      code: {
+        code: 'THIRD_PARTY_CURRENT_CODE',
+        version: 99,
+        code_hash: 'f'.repeat(64),
+        has_draft: false,
+        draft_code: null,
+        draft_code_hash: null,
+        draft_version: null,
+      },
+    })
+    const model = buildNodeCodePublishChangeModel(accepted, current)
+    expect(studioNodeCodePublishResult(accepted)).toEqual({
+      nodeKey: 'transform',
+      version: 4,
+      hash: EXPECTED_HASH,
+    })
+    expect(model.current).toBe(true)
+    expect(model.currentLabel).toContain('transform v4')
+    expect(model.changes).toEqual([])
+    expect(JSON.stringify(model)).not.toContain('THIRD_PARTY_CURRENT_CODE')
+    expect(JSON.stringify(model)).not.toContain('v99')
+  })
+
+  it.each(['pending', 'cancelled', 'expired'] as const)(
+    'does not treat a result outside confirmed/confirming as an acceptance',
+    (status) => {
+      expect(
+        studioNodeCodePublishResult(
+          request({
+            status,
+            result: {
+              node_key: 'transform',
+              node_code_version: 4,
+              node_code_hash: EXPECTED_HASH,
+            },
+          })
+        )
+      ).toBeNull()
+    }
+  )
+
   it.each([
     null,
     {},

@@ -129,7 +129,7 @@ export function studioNodeCodePublishResult(
 ): StudioNodeCodePublishResult | null {
   if (
     !isStudioNodeCodePublishRequest(request) ||
-    request.status !== 'confirmed' ||
+    !['confirmed', 'confirming'].includes(request.status) ||
     !validStudioNodeCodePublishResult(request.action, request.result)
   ) {
     return null
@@ -156,7 +156,7 @@ export function buildNodeCodePublishChangeModel(
     throw new Error('Invalid node code publish preview')
   const action = request.action
   const result = studioNodeCodePublishResult(request)
-  if (request.status === 'confirmed') {
+  if (result || request.status === 'confirmed') {
     if (!result) throw new Error('Invalid node code publish result')
     return {
       current: true,

@@ -22,6 +22,7 @@ from server.app.services import studio_agent_run_requests as run_requests
 from server.app.services.job_artifact_names import canonical_downloadable_artifact_names
 from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
 from server.app.services.job_selection_resolver import EmptyJobSelectionError
+from server.app.services.studio_agent_acceptance_reads import accepted
 from server.app.services.studio_agent_action_support import _payload_hash as _payload_hash
 from server.app.services.studio_agent_authoring_requests import (
     AUTHORING_ACTION_KINDS,
@@ -172,7 +173,8 @@ class StudioAgentActionRequestsService:
         ):
             raise NotFoundError("Action request not found")
         self._role(target_workspace_id, user, "viewer")
-        return self._record(row)
+        record, acceptance = self._record(row), accepted(self, row)
+        return record | {"result": acceptance or record["result"]}
 
     def _validate_request(self, target_workspace_id: str, action: dict[str, Any]) -> None:
         action_support.validate_action_identifiers(action)

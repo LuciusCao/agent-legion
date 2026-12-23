@@ -480,7 +480,92 @@ describe('node code publish confirmation card', () => {
     expect(api.confirm.mock.calls[1][0].version).toBe(2)
   })
 
-  it.each(['payload', 'draft', 'capability', 'node_type', 'deleted'] as const)(
+  it('replays a committed acceptance after resolution failure without a second publish', async () => {
+    const user = userEvent.setup()
+    const request = publishRequest()
+    const attemptedKeys: string[] = []
+    let leaseExpired = false
+    const acceptance = {
+      node_key: 'transform',
+      node_code_version: 4,
+      node_code_hash: EXPECTED_HASH,
+    }
+    api.confirm.mockImplementation((attempt, key) => {
+      attemptedKeys.push(key)
+      if (attemptedKeys.length === 1) {
+        register({
+          ...attempt,
+          status: 'confirming',
+          version: attempt.version + 1,
+          confirmation_key: key,
+          result: acceptance,
+        })
+        return Promise.reject(
+          Object.assign(new Error('resolve failed after acceptance'), {
+            status: 409,
+          })
+        )
+      }
+      expect(leaseExpired).toBe(true)
+      const confirmed = {
+        ...attempt,
+        status: 'confirmed' as const,
+        version: attempt.version + 1,
+        confirmation_key: key,
+        confirmed_by: 'user-1',
+        result: acceptance,
+      }
+      register(confirmed)
+      return Promise.resolve({ request: confirmed })
+    })
+    api.snapshot.mockResolvedValue(
+      snapshot('transform', {
+        code: 'THIRD_PARTY_CURRENT_CODE',
+        version: 99,
+        code_hash: 'f'.repeat(64),
+        has_draft: false,
+        draft_code: null,
+        draft_code_hash: null,
+        draft_version: null,
+      })
+    )
+    renderCards([request])
+    const trigger = await screen.findByRole('button', { name: '发布代码' })
+    await waitFor(() => expect(trigger).toBeEnabled())
+    await user.click(trigger)
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: '发布代码',
+      })
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+    await waitFor(() => expect(api.snapshot).toHaveBeenCalledTimes(1))
+    const retry = await screen.findByRole('button', { name: '继续执行' })
+    await waitFor(() => expect(retry).toBeEnabled())
+    leaseExpired = true
+    await user.click(retry)
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: '继续执行' }))
+
+    expect(await screen.findByText('已发布')).toBeInTheDocument()
+    expect(cardFor(request)).toHaveTextContent('v4')
+    expect(cardFor(request)).not.toHaveTextContent('v99')
+    expect(attemptedKeys).toHaveLength(2)
+    expect(attemptedKeys[1]).toBe(attemptedKeys[0])
+    expect(api.confirm).toHaveBeenCalledTimes(2)
+    expect(cardFor(request)).not.toHaveTextContent('不能直接发布')
+  })
+
+  it.each([
+    'payload',
+    'draft',
+    'capability',
+    'node_type',
+    'deleted',
+    'consumed',
+  ] as const)(
     'rejects publish lease recovery when %s changes',
     async (change) => {
       const user = userEvent.setup()
@@ -520,6 +605,19 @@ describe('node code publish confirmation card', () => {
         api.snapshot.mockResolvedValue(
           snapshot('transform', {}, { node_type: 'agent' })
         )
+      } else if (change === 'consumed') {
+        register({ ...current, result: null })
+        api.snapshot.mockResolvedValue(
+          snapshot('transform', {
+            code: 'THIRD_PARTY_WITHOUT_ACCEPTANCE',
+            version: 99,
+            code_hash: 'f'.repeat(64),
+            has_draft: false,
+            draft_code: null,
+            draft_code_hash: null,
+            draft_version: null,
+          })
+        )
       } else {
         api.snapshot.mockResolvedValue(snapshot('transform', {}, {}, false))
       }
@@ -555,6 +653,27 @@ describe('node code publish confirmation card', () => {
       const retry = await screen.findByRole('button', { name: '继续执行' })
       await waitFor(() => expect(retry).toBeEnabled())
 
+      if (accessChange === 'revoked') {
+        register({
+          ...requests.get(request.id)!,
+          result: {
+            node_key: 'transform',
+            node_code_version: 4,
+            node_code_hash: EXPECTED_HASH,
+          },
+        })
+        api.snapshot.mockResolvedValue(
+          snapshot('transform', {
+            code: 'THIRD_PARTY_CURRENT_CODE',
+            version: 99,
+            code_hash: 'f'.repeat(64),
+            has_draft: false,
+            draft_code: null,
+            draft_code_hash: null,
+            draft_version: null,
+          })
+        )
+      }
       if (accessChange === 'viewer') {
         role = 'viewer'
       } else {
