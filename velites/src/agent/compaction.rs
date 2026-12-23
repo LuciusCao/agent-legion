@@ -141,11 +141,12 @@ pub(super) async fn maybe_compact<P: Provider>(
     }
     summary_messages.extend_from_slice(&messages[plan.fold_start..plan.fold_end]);
     let response = {
+        let summary_tools: Vec<_> = config.tools.iter().map(|kind| kind.spec()).collect();
         let request = CompletionRequest {
             model: &config.model,
             system: &summary_system,
             messages: &summary_messages,
-            tools: &[],
+            tools: &summary_tools,
             thinking: config.thinking.as_deref(),
         };
         tokio::select! {

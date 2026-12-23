@@ -48,6 +48,7 @@ RELEVANT_EVENT_TYPES = frozenset(
         "tool_execution_start",
         "tool_execution_end",
         "outputs_validation",
+        "context_compaction",
     }
 )
 

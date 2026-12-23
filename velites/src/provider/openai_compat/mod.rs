@@ -38,21 +38,20 @@
 
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Map, Value};
-
 use super::{CompletionRequest, Provider, ProviderError};
+#[cfg(test)]
+use serde_json::{json, Value};
 
 mod aggregate;
 mod builders;
 mod stream_error;
 mod wire;
 
-use crate::events::{Message, RequestTiming, Role, StopReason};
+use crate::events::{Message, RequestKind, RequestTiming, Role, StopReason};
 use crate::models::OutputTokensParam;
 use aggregate::{parse_non_streaming, read_sse_stream};
 #[cfg(test)]
 use wire::wire_message;
-use wire::{wire_messages, wire_tool};
 
 /// Bounds connection setup; streaming itself has no total deadline.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -115,43 +114,32 @@ impl OpenAiCompatProvider {
         self
     }
 
-    fn build_body(&self, req: &CompletionRequest<'_>) -> Result<Value, ProviderError> {
-        let mut messages = Vec::new();
-        if !req.system.is_empty() {
-            messages.push(json!({"role": "system", "content": req.system}));
-        }
-        messages.extend(wire_messages(req.messages)?);
+    pub fn with_image_input(mut self, supported: bool) -> Self {
+        self.image_input = supported;
+        self
+    }
 
-        let mut body = Map::new();
-        body.insert("model".into(), json!(req.model));
-        body.insert("messages".into(), Value::Array(messages));
-        body.insert("stream".into(), json!(true));
-        body.insert("stream_options".into(), json!({"include_usage": true}));
-        if let Some(max_output_tokens) = self.max_output_tokens {
-            let field = self.output_tokens_param.field_name();
-            body.insert(field.into(), json!(max_output_tokens));
-        }
-        if !req.tools.is_empty() {
-            body.insert(
-                "tools".into(),
-                Value::Array(req.tools.iter().map(wire_tool).collect()),
-            );
-        }
-        if let Some(thinking) = req.thinking {
-            // Conservative default (see module docs): OpenAI-compatible
-            // `reasoning_effort`, value passed through (`low`/`medium`/...).
-            body.insert("reasoning_effort".into(), json!(thinking));
-        }
-        Ok(Value::Object(body))
+    /// Override the per-read idle timeout (tests).
+    pub fn with_read_idle_timeout(mut self, timeout: Duration) -> Self {
+        self.read_idle_timeout = timeout;
+        self
     }
 }
 
 impl Provider for OpenAiCompatProvider {
     async fn complete(&self, req: &CompletionRequest<'_>) -> Result<Message, ProviderError> {
+        self.complete_with_kind(req, RequestKind::AgentTurn).await
+    }
+
+    async fn complete_with_kind(
+        &self,
+        req: &CompletionRequest<'_>,
+        kind: RequestKind,
+    ) -> Result<Message, ProviderError> {
         super::media::ensure_image_capability(req, &self.name, self.image_input)?;
         // Serialized manually so the reqwest `json` feature stays off.
         let body = super::media::serialize_request_body(
-            &self.build_body(req)?,
+            &self.build_body(req, kind)?,
             super::media::contains_image(req.messages),
         )?;
         // Request-level timing starts at the POST, before connect+TLS.

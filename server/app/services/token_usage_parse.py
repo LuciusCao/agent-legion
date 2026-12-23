@@ -42,12 +42,16 @@ def _read_run_json(run_dir: Path) -> dict[str, Any]:
 
 
 def _extract_usage(event: dict[str, Any]) -> dict[str, int] | None:
-    if event.get("type") != "message_end":
+    event_type = event.get("type")
+    if event_type == "message_end":
+        message = event.get("message")
+        if not isinstance(message, dict):
+            return None
+        usage = message.get("usage")
+    elif event_type == "context_compaction" and event.get("status") in ("applied", "failed"):
+        usage = event.get("summaryUsage")
+    else:
         return None
-    message = event.get("message")
-    if not isinstance(message, dict):
-        return None
-    usage = message.get("usage")
     if not isinstance(usage, dict):
         return None
     try:

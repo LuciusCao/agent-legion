@@ -84,6 +84,60 @@ def test_tool_output_secret_redacted_before_archive_leaves_worker(
     assert kept[1]["result"]["content"][0]["text"] == "LLM_GATEWAY_TOKEN=***"
 
 
+def test_context_compaction_canaries_redacted_before_archive(tmp_path: Path, monkeypatch) -> None:
+    secret = "sk-live-context-compaction-archive-1671"
+    monkeypatch.setenv("LLM_GATEWAY_TOKEN", secret)
+    work_root = tmp_path / "work"
+    common = {
+        "type": "context_compaction",
+        "compactionId": 1,
+        "reason": "tokenThreshold",
+        "strategy": "summary",
+        "beforeTokens": 120000,
+        "tokenBasis": "estimated",
+        "observedBeforeTokens": 121500,
+        "compactedThroughTurn": 37,
+        "keptTurns": 3,
+        "provider": "gateway",
+        "model": "kimi-k2.6",
+        "summaryUsage": {"input": 90000, "output": 1200, "cacheRead": 0},
+    }
+    _events_with_tool_output(
+        work_root,
+        [
+            {
+                **common,
+                "status": "applied",
+                "afterTokens": 30000,
+                "summary": f"## Decisions\ncredential={secret}",
+            },
+            {
+                **common,
+                "compactionId": 2,
+                "previousCompactionId": 1,
+                "status": "failed",
+                "afterTokens": 120000,
+                "error": f"summary provider returned {secret}",
+            },
+            {"type": "agent_end"},
+        ],
+    )
+
+    report, face = _deliver_and_capture_events(work_root)
+
+    assert report["status"] == "completed"
+    assert secret.encode() not in face
+    kept = [json.loads(line) for line in face.decode("utf-8").splitlines()]
+    assert [event["type"] for event in kept] == [
+        "context_compaction",
+        "context_compaction",
+        "agent_end",
+    ]
+    assert kept[0]["summary"] == "## Decisions\ncredential=***"
+    assert kept[1]["error"] == "summary provider returned ***"
+    assert kept[1]["summaryUsage"] == {"input": 90000, "output": 1200, "cacheRead": 0}
+
+
 def test_model_error_secret_redacted_into_metadata(tmp_path: Path, monkeypatch) -> None:
     """#842 metadata 面：provider 报错（message_end errorMessage）回显已注册
     密钥——error_message 归因串与压缩事件都只剩 ***（error_message 流进 DB 行

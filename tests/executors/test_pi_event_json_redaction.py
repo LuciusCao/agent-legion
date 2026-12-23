@@ -72,6 +72,42 @@ def _compress(tmp_path, events: list[dict], *secrets: str) -> list[dict]:
     return [json.loads(line) for line in events_path.read_text(encoding="utf-8").splitlines()]
 
 
+@pytest.mark.parametrize("status", ["applied", "failed"])
+def test_context_compaction_summary_and_error_canaries_are_redacted(tmp_path, status):
+    secret = "sk-live-context-compaction-canary-1671"
+    applied = status == "applied"
+    event = {
+        "type": "context_compaction",
+        "compactionId": 1,
+        "reason": "tokenThreshold",
+        "strategy": "summary",
+        "status": status,
+        "beforeTokens": 120000,
+        "afterTokens": 30000 if applied else 120000,
+        "tokenBasis": "estimated",
+        "observedBeforeTokens": 121500,
+        "compactedThroughTurn": 37,
+        "keptTurns": 3,
+        "provider": "gateway",
+        "model": "kimi-k2.6",
+        "summaryUsage": {"input": 90000, "output": 1200, "cacheRead": 0},
+    }
+    if applied:
+        event["summary"] = f"## Decisions\ncredential={secret}"
+    else:
+        event["error"] = f"summary provider returned {secret}"
+
+    kept = _compress(tmp_path, [event], secret)
+
+    assert len(kept) == 1
+    compacted = kept[0]
+    assert compacted["type"] == "context_compaction"
+    assert compacted["summaryUsage"] == {"input": 90000, "output": 1200, "cacheRead": 0}
+    field = "summary" if applied else "error"
+    assert secret not in compacted[field]
+    assert REDACTED in compacted[field]
+
+
 def test_tool_output_secret_redacted_in_compressed_events(tmp_path):
     """#842 复现形态（修复前密钥逐字随压缩文件外发）：bash ``env`` 回显已注册
     的 LLM_GATEWAY_TOKEN——压缩后只剩 ***，事件结构与其余字段原样。"""

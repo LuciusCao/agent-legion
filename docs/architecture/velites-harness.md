@@ -221,8 +221,8 @@ TPS 不冗余存储：消费方按 `usage.output / (streamMs / 1000)` 自行计�
 
 ### 上下文压缩（#1671 P1）
 
-P1 只交付 Rust CLI/library 核心；Host 节点 config→argv 映射、归档 allowlist 与 Host 侧
-`summaryUsage` 汇总由后续集成任务接入。在这些消费方同步升级前，不能通过 Host 开启本特性。
+P1 交付 Rust CLI/library 核心及 Host/Worker 集成：Host 节点 config→argv 映射、归档 allowlist、
+Worker 归档脱敏与 Host 侧 `summaryUsage` 汇总均已接入；节点可显式开启，默认 off 与旧 replay 不变。
 
 - **触发与估算**：`pressure = max(最近主轮 usage.input + usage.cacheRead, 当前模型侧历史的统一估算)`，
   比较使用 `>=` 与 saturating arithmetic。`beforeTokens` / `afterTokens` 始终由同一估算器计算，
@@ -233,7 +233,9 @@ P1 只交付 Rust CLI/library 核心；Host 节点 config→argv 映射、归档
   包括 toolCallId、参数、isError、Anthropic signed thinking 与图片私有字节。任何 orphan
   toolCall/toolResult 都不能进入 candidate。重复压缩把 previous summary 与新折叠组合并成一个摘要，
   previous summary 不占最近 N，模型历史中不累积摘要链。
-- **摘要调用**：复用同一 provider/model/thinking，`tools=[]`；主轮 system 不变，摘要 system 是原文加
+- **摘要调用**：复用同一 provider/model/thinking，保留本 run 原有 ToolSpec 定义并禁止新工具调用
+  （Anthropic `tool_choice: {"type":"none"}` / OpenAI `tool_choice: "none"`；主轮 wire 不带
+  `tool_choice`）。历史 tool_use/tool_result 不转文本。主轮 system 不变，摘要 system 是原文加
   内置 v1 固定指令。请求消息为初始 instruction + previous summary（如有）+ 待折叠历史。仅接受
   `stopReason=stop` 且恰好一个可见结构化 text block 的响应，必须依序含非空 `## Decisions`、`## Constraints`、
   `## Paths`、`## Open Tasks`、`## Tool Evidence` 五段。Thinking 与 provider-private signed/redacted
@@ -245,7 +247,8 @@ P1 只交付 Rust CLI/library 核心；Host 节点 config→argv 映射、归档
   下一主轮及其全部 retry 只能看到同一 candidate。
 - **计量**：`summaryUsage` 以 saturating addition 计入 run `total_tokens`，但不增加 `turn_index`，
   不发 summary `message_end`。压缩后回到 loop 顶重新检查预算；若摘要 usage 使 token 越界，只注入
-  既有的一次 wrap-up。Host 计量需由后续集成只读 `summaryUsage`，不能同时再伪造 message usage。
+  既有的一次 wrap-up。Host 只累计 applied/failed 的 `summaryUsage` 且各计一次，cancelled、未知或
+  缺失状态跳过，不能同时再伪造 message usage。
 
 | 状态 | 历史与后续语义 |
 |---|---|
@@ -401,10 +404,11 @@ velites --mode json \
   两者都未配置时两个字段都不发，Anthropic 则保留既有 8192 兜底。该单次上限与累计预算
   `--max-tokens` 无关；触顶归因与续写见
   [llm-output-budget-design.md](llm-output-budget-design.md)。
-- `--context-compaction-mode off|summary` 默认 off；`summary` 必须同时显式提供正整数
-  `--context-compaction-trigger-tokens N`，off 携带会被忽略的 threshold 也直接报错。
-  `--context-compaction-keep-turns` 默认 3（正整数），`--context-compaction-failure-policy`
-  默认 `continue`，可选 `fail`。ratio/custom prompt 等 P2+ 参数仍是未知 flag，按既有纪律硬失败。
+- `--context-compaction-mode off|summary` 默认 off；`summary` 必须同时显式提供
+  `--context-compaction-trigger-tokens N`（u64，`1..=2**64-1`），off 携带会被忽略的
+  threshold 也直接报错。`--context-compaction-keep-turns` 默认 3（u32，`1..=2**32-1`），
+  `--context-compaction-failure-policy` 默认 `continue`，可选 `fail`。ratio/custom prompt 等
+  P2+ 参数仍是未知 flag，按既有纪律硬失败。
 
 ### `velites sandbox wrap`（EXEC-CODE-003）
 
@@ -663,10 +667,13 @@ discovery 或 claim 协议；Worker 按既有二进制探测启用 runtime 即�
 ### `context_compaction` 的 Host/Worker 版本偏斜（#1671 P1）
 
 新 Host 向旧二进制传压缩 flag 会按未知参数 fail-fast；旧 Host + 新二进制因无 flag 而保持 off。
-新二进制产生的 `context_compaction` / `requestKind` 还需要 Host/Worker 归档与计量同步升级：
-旧 allowlist 会丢归档，旧 token parser 不会累计 `summaryUsage`。P1 仅提供 Rust 核心与静态 schema
-契约，Host 映射、归档脱敏/canary 和单次计量必须在后续集成验收后才能对节点启用。
-摘要复用同一 provider/model，不新增凭据来源或数据目的地；secret 仍不得经 CLI 或自定义 prompt 传递。
+P1 Host/Worker 集成已落地：Host 只映射 manifest config 中四个已解析的白名单非 secret
+compaction 键，旧 manifest 与无压缩配置的 replay 不发 flag；shared allowlist 保留
+`context_compaction`，Worker 归档沿用现有 summary/error 脱敏，Host token parser 对每个 applied/failed
+`summaryUsage` 单次计量且主轮 `message_end` 不变。新二进制产生的 `context_compaction` /
+`requestKind` 仍要求 Host/Worker 同步升级：旧 allowlist 会丢归档，旧 token parser 不会累计
+`summaryUsage`。摘要复用同一 provider/model，不新增凭据来源或数据目的地；secret 仍不得经
+CLI 或自定义 prompt 传递。
 
 ### 新增 agent runtime 接入指南
 

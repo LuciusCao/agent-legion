@@ -22,7 +22,7 @@ use futures_util::StreamExt;
 use serde_json::{json, Map, Value};
 
 use super::{CompletionRequest, Provider, ProviderError};
-use crate::events::{ContentBlock, Message, RequestTiming, Role, StopReason, Usage};
+use crate::events::{ContentBlock, Message, RequestKind, RequestTiming, Role, StopReason, Usage};
 
 mod wire;
 #[cfg(test)]
@@ -100,7 +100,11 @@ impl AnthropicProvider {
         self
     }
 
-    fn build_body(&self, req: &CompletionRequest<'_>) -> Result<Value, ProviderError> {
+    fn build_body(
+        &self,
+        req: &CompletionRequest<'_>,
+        kind: RequestKind,
+    ) -> Result<Value, ProviderError> {
         let mut body = Map::new();
         body.insert("model".into(), json!(req.model));
         body.insert(
@@ -129,6 +133,9 @@ impl AnthropicProvider {
                 ),
             );
         }
+        if kind == RequestKind::ContextCompaction {
+            body.insert("tool_choice".into(), json!({"type": "none"}));
+        }
         if let Some(level) = req.thinking {
             let budget = self.thinking_budgets.get(level).ok_or_else(|| {
                 ProviderError::Call(format!(
@@ -153,9 +160,17 @@ impl AnthropicProvider {
 
 impl Provider for AnthropicProvider {
     async fn complete(&self, req: &CompletionRequest<'_>) -> Result<Message, ProviderError> {
+        self.complete_with_kind(req, RequestKind::AgentTurn).await
+    }
+
+    async fn complete_with_kind(
+        &self,
+        req: &CompletionRequest<'_>,
+        kind: RequestKind,
+    ) -> Result<Message, ProviderError> {
         super::media::ensure_image_capability(req, &self.name, self.image_input)?;
         let body = super::media::serialize_request_body(
-            &self.build_body(req)?,
+            &self.build_body(req, kind)?,
             super::media::contains_image(req.messages),
         )?;
         let started = Instant::now();
@@ -574,18 +589,22 @@ mod tests {
             parameters: json!({"type":"object"}),
         }];
         let body = provider
-            .build_body(&CompletionRequest {
-                model: "claude-sonnet",
-                system: "system",
-                messages: &messages,
-                tools: &tools,
-                thinking: Some("high"),
-            })
+            .build_body(
+                &CompletionRequest {
+                    model: "claude-sonnet",
+                    system: "system",
+                    messages: &messages,
+                    tools: &tools,
+                    thinking: Some("high"),
+                },
+                RequestKind::AgentTurn,
+            )
             .unwrap();
         assert_eq!(body["model"], "claude-sonnet");
         assert_eq!(body["max_tokens"], 8192);
         assert_eq!(body["thinking"]["budget_tokens"], 4096);
         assert_eq!(body["tools"][0]["input_schema"]["type"], "object");
+        assert!(body.get("tool_choice").is_none());
     }
 
     #[test]

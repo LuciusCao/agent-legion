@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
+import yaml
 
 from server.app.agent_catalog import AgentDefinition
-from server.app.config_schema import ConfigSchemaError
+from server.app.config_schema import ConfigSchemaError, manifest_safe_config, validate_config_schema
 from server.app.services.node_config import (
     capability_config_schemas,
     dispatch_effective_config,
@@ -171,6 +174,119 @@ def test_dispatch_effective_config_prefers_frozen_snapshot() -> None:
     frozen = {"node_config": {"generate": {"page_size": 7}}}
     assert dispatch_effective_config(SCHEMA, node, "wf", workspace, frozen) == {"page_size": 7}
     assert dispatch_effective_config(SCHEMA, node, "wf", workspace, None) == {"page_size": 10}
+
+
+CONTEXT_COMPACTION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "context_compaction_mode": {
+            "type": "string",
+            "enum": ["off", "summary"],
+            "default": "off",
+        },
+        "context_compaction_trigger_tokens": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2**64 - 1,
+        },
+        "context_compaction_keep_turns": {
+            "type": "integer",
+            "default": 3,
+            "minimum": 1,
+            "maximum": 2**32 - 1,
+        },
+        "context_compaction_failure_policy": {
+            "type": "string",
+            "enum": ["continue", "fail"],
+            "default": "continue",
+        },
+    },
+}
+
+
+@pytest.mark.no_db
+def test_examples_compaction_yaml_preserves_string_off_and_cli_bounds() -> None:
+    readme = (Path(__file__).parents[2] / "examples" / "README.md").read_text(encoding="utf-8")
+    section = readme.split("## Agent 长上下文与确定性工作", 1)[1]
+    block = section.split("```yaml\n", 1)[1].split("\n```", 1)[0]
+    example = yaml.safe_load(block)
+    schema = example["config_schema"]
+    mode = schema["properties"]["context_compaction_mode"]
+
+    assert mode["enum"] == ["off", "summary"]
+    assert all(isinstance(value, str) for value in mode["enum"])
+    assert mode["default"] == "off" and isinstance(mode["default"], str)
+    assert example["config"]["context_compaction_mode"] == "off"
+    assert isinstance(example["config"]["context_compaction_mode"], str)
+    validate_config_schema(schema)
+    assert resolve_node_config(schema, example["config"], {})["context_compaction_mode"] == "off"
+    assert schema["properties"]["context_compaction_trigger_tokens"]["maximum"] == 2**64 - 1
+    assert schema["properties"]["context_compaction_keep_turns"]["maximum"] == 2**32 - 1
+
+    with pytest.raises(ConfigSchemaError, match="must be of type string"):
+        resolve_node_config(schema, {"context_compaction_mode": False}, {})
+
+
+def test_context_compaction_config_stays_intake_frozen() -> None:
+    assert runtime_mutable_keys(CONTEXT_COMPACTION_SCHEMA) == frozenset()
+    node = _definition().nodes["generate"]
+    frozen_values = {
+        "context_compaction_mode": "summary",
+        "context_compaction_trigger_tokens": 120000,
+        "context_compaction_keep_turns": 2,
+        "context_compaction_failure_policy": "fail",
+    }
+    frozen = {"node_config": {"generate": frozen_values}}
+    workspace = {
+        "node_config": {
+            "wf": {
+                "generate": {
+                    "context_compaction_mode": "off",
+                    "context_compaction_trigger_tokens": 1,
+                    "context_compaction_keep_turns": 9,
+                    "context_compaction_failure_policy": "continue",
+                }
+            }
+        }
+    }
+
+    effective = dispatch_effective_config(CONTEXT_COMPACTION_SCHEMA, node, "wf", workspace, frozen)
+
+    assert effective == frozen_values
+
+
+@pytest.mark.parametrize(
+    ("key", "overflow"),
+    [
+        ("context_compaction_trigger_tokens", 2**64),
+        ("context_compaction_keep_turns", 2**32),
+    ],
+)
+def test_context_compaction_config_rejects_values_beyond_cli_ranges(key, overflow) -> None:
+    with pytest.raises(ConfigSchemaError, match="must be <="):
+        resolve_node_config(CONTEXT_COMPACTION_SCHEMA, {key: overflow}, {})
+
+
+def test_context_compaction_manifest_uses_only_whitelisted_non_secret_keys() -> None:
+    schema = {
+        **CONTEXT_COMPACTION_SCHEMA,
+        "properties": {
+            **CONTEXT_COMPACTION_SCHEMA["properties"],
+            "api_key": {"type": "string", "secret": True},
+        },
+    }
+    values = {
+        "context_compaction_mode": "summary",
+        "context_compaction_trigger_tokens": 120000,
+        "context_compaction_keep_turns": 3,
+        "context_compaction_failure_policy": "continue",
+        "api_key": "must-not-reach-manifest",
+        "undeclared": "must-not-reach-manifest",
+    }
+
+    assert manifest_safe_config(schema, values) == {
+        key: value for key, value in values.items() if key.startswith("context_compaction_")
+    }
 
 
 MUTABLE_SCHEMA = {

@@ -48,6 +48,112 @@ def test_parse_sums_message_end_usage(tmp_path):
     assert summary.skill_version == "v1"
 
 
+def test_parse_adds_each_compaction_summary_usage_once(tmp_path):
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    events = [
+        {
+            "type": "message_end",
+            "message": {
+                "provider": "gateway",
+                "model": "primary-model",
+                "usage": {"input": 100, "output": 50, "cacheRead": 10},
+            },
+        },
+        {
+            "type": "context_compaction",
+            "status": "applied",
+            "provider": "gateway",
+            "model": "primary-model",
+            "summaryUsage": {"input": 1000, "output": 80, "cacheRead": 30},
+        },
+        {
+            "type": "message_end",
+            "message": {
+                "provider": "gateway",
+                "model": "primary-model",
+                "usage": {"input": 200, "output": 100, "cacheRead": 20},
+            },
+        },
+        {
+            "type": "context_compaction",
+            "status": "failed",
+            "provider": "gateway",
+            "model": "primary-model",
+            "summaryUsage": {"input": 500, "output": 40, "cacheRead": 10},
+            "error": "summary validation failed",
+        },
+        {"type": "context_compaction", "status": "cancelled"},
+    ]
+    _write_events(run_dir, events)
+
+    summary = parse_run_usage(run_dir, {"id": 1})
+
+    assert summary is not None
+    assert summary.input_tokens == 1800
+    assert summary.output_tokens == 270
+    assert summary.cache_read_tokens == 70
+    assert summary.total_tokens == 2140
+    assert summary.message_count == 4
+    assert summary.provider == "gateway"
+    assert summary.model == "primary-model"
+
+
+def test_parse_ignores_compaction_without_summary_usage(tmp_path):
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    _write_events(
+        run_dir,
+        [
+            {
+                "type": "message_end",
+                "message": {"usage": {"input": 10, "output": 5, "cacheRead": 1}},
+            },
+            {"type": "context_compaction", "status": "cancelled"},
+            {"type": "context_compaction", "status": "failed", "summaryUsage": None},
+        ],
+    )
+
+    summary = parse_run_usage(run_dir, {"id": 1})
+
+    assert summary is not None
+    assert (summary.input_tokens, summary.output_tokens, summary.cache_read_tokens) == (10, 5, 1)
+    assert summary.total_tokens == 16
+    assert summary.message_count == 1
+
+
+@pytest.mark.parametrize(
+    "status",
+    ["cancelled", "unknown", None, pytest.param([], id="list"), pytest.param({}, id="dict")],
+)
+def test_parse_ignores_summary_usage_for_non_billable_compaction_status(tmp_path, status):
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    compaction = {
+        "type": "context_compaction",
+        "summaryUsage": {"input": 700, "output": 300, "cacheRead": 200},
+    }
+    if status is not None:
+        compaction["status"] = status
+    _write_events(
+        run_dir,
+        [
+            {
+                "type": "message_end",
+                "message": {"usage": {"input": 10, "output": 5, "cacheRead": 1}},
+            },
+            compaction,
+        ],
+    )
+
+    summary = parse_run_usage(run_dir, {"id": 1})
+
+    assert summary is not None
+    assert (summary.input_tokens, summary.output_tokens, summary.cache_read_tokens) == (10, 5, 1)
+    assert summary.total_tokens == 16
+    assert summary.message_count == 1
+
+
 def test_parse_returns_none_when_events_missing(tmp_path):
     run_dir = tmp_path / "run"
     run_dir.mkdir()
