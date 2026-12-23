@@ -1933,7 +1933,7 @@ invariants:
         gate: quick
 
   - id: DB-JOB-LABEL-001
-    statement: "Job labels are display metadata persisted in schema v121 job_labels(job_id, label, created_at) with PK(job_id,label), a (label,job_id) index and ON DELETE CASCADE, without workspace redundancy. The explicit-id synchronous batch endpoint trims but otherwise preserves case and Unicode identity, rejects control characters, extra selection modes and every partial target; one transaction locks sorted ids FOR KEY SHARE under jobs.workspace_id + USER_VISIBLE_JOB_CLAUSE, answers unknown/foreign/internal targets with uniform 404 and zero writes, and derives added/existing only from INSERT ON CONFLICT DO NOTHING RETURNING. Labels never mutate jobs.status/updated_at/execution_generation. Only actual inserted ids invalidate the shared workspace list aggregate cache and record post-commit updates; no-ops emit neither. Reads join through visible workspace jobs, attach sorted labels to snapshot/legacy/detail/SSE summaries, filter by exact EXISTS without row multiplication, preserve keyset pagination and compute label_counts with only the label dimension excluded; JobFilterPayload retains the same label. Viewer reads and editor/admin writes use existing membership, scoped-token, CSRF and revocation guards."
+    statement: "Schema v123 adds job_label_catalog(id,workspace_id,name,color,created_at,updated_at) and nullable job_labels.label_id while preserving the v121 PK(job_id,label), (label,job_id) index and text mirror; UNIQUE(job_id,label_id) and INDEX(label_id,job_id) enforce stable identity. Exact workspace+name backfill includes internal associations and never merges case/NFC variants, drops associations, or rewrites jobs/names/created_at; completion asserts no legacy NULL remains. Storage preserves exact legacy names, including all 18 non-Cc Unicode-whitespace forms accepted by v121/v122, with C-collation identity and only non-empty 1-80 code-point/Cc/color checks; migration never trims or merges stored names. New create/rename applies Python strip over the full 29-code-point isspace set, rejects empty names and exact duplicates with 409, while stored legacy reads and color-only updates preserve original text; DB/API store only the eight palette keys; batch accepts exactly one of legacy label or label_id, never recolors implicitly, and keeps single-value exact text filtering. Every label write uses one JobQueries transaction with a workspace advisory lock, FOR SHARE workspace/user/member role and disabled rechecks, sorted visible job FOR KEY SHARE validation, prepare-before-apply and full rollback; viewer/nonmember/disabled, foreign/internal/unknown targets fail closed, and no actor-less write path exists. Rename updates catalog and every mirror atomically, recolor refreshes visible job summaries, single-job removal retains the catalog, and catalog deletion removes associations without deleting jobs. Actual changes alone invalidate the shared cache after commit; each catalog change emits one workspace job_label_catalog_changed revision even with zero jobs, affected visible jobs emit updates, and compaction/overflow/resync preserve those semantics. JobServices injects one DB-backed allocator into both label services, locking allocation plus legacy publication so alternating and concurrent writes stay unique and monotonic. Snapshot/legacy/detail/SSE share sorted labels plus label_details, facets add label_colors, GET allows viewer and properly bound scoped reads, while writes require editor/admin full-session+CSRF with scoped identities rejected."
     owner: jobs
     risk: high
     evidence:
@@ -1954,6 +1954,21 @@ invariants:
         gate: quick
       - kind: integration
         target: tests/routes/test_job_list.py
+        gate: quick
+      - kind: integration
+        target: tests/db/job_labels/test_job_label_catalog_migration.py
+        gate: quick
+      - kind: integration
+        target: tests/db/job_labels/test_job_label_catalog_queries.py
+        gate: quick
+      - kind: integration
+        target: tests/services/job_labels/test_job_label_catalog_service.py
+        gate: quick
+      - kind: integration
+        target: tests/routes/job_labels/test_job_label_catalog_api.py
+        gate: quick
+      - kind: integration
+        target: tests/events/test_job_label_catalog_events.py
         gate: quick
       - kind: integration
         target: tests/db/test_schema_upgrade_parity.py
@@ -2245,10 +2260,6 @@ invariants:
       - kind: integration
         target: tests/services/test_workspace_job_control_flow.py
         gate: quick
-      - kind: integration
-        target: tests/db/test_schema_upgrade_parity.py
-        gate: quick
-
   - id: DB-PACKAGE-SHARE-001
     statement: "Schema v110 package Share copies only ready immutable package-owned raw snapshots into ordinary target materials, with source-read plus target-editor authorization and no Shared Resource tables, grants or run-item types. Idempotency keys bind the exact source package manifest, target and actor; one claimed generation stages uploading intents before object I/O, verified conditional copies and JSON writes stay outside DB transactions. Before object I/O, Share reuses the release-package records reconcile for fresh operation state; the final active-copying publication holds the same per-package FileLock as cancel/fail/delete and feeder failure-status commits before starting its transaction, then locks the source package FOR UPDATE, rechecks ready status, manifest hash and bound operation availability (failed/cancelled rejected, synchronous packages without an operation unchanged), then publishes hash-deduped ready materials, one ordinary bundle per source job, a JSON manifest material, generic material provenance and the immutable ready receipt. Copy/hash/size/ETag or publication failure exposes no consumable partial bundle; retries use fresh generations and single-use target keys, cleanup deletes only unreferenced attempt objects, and uncertain commit outcomes preserve committed ready rows. Same-key ready receipts never revive deleted targets; a new key explicitly creates a new share. Source jobs/packages remain deletion-independent audit identities, target material provenance and public failures expose no storage keys or ETags, machine tokens remain off-allowlist, every source-job bundle enforces MAX_BUNDLE_MEMBERS before object I/O, and large packages use batched source/item reads and set-based material-intent drop/insert/lookup without ZIP rebuilding, per-job SQL or per-intent SQL. Schema v122 separates stable package_share_targets authorization generations from every Share's copy status/generation and immutable ready receipt; revoke and explicit re-Share advance the target generation, while same-key replay never revives old authorization and historical jobs/lineage/objects remain. Full-session source editor/admin revoke operations recheck the current role inside the confirmation transaction and bind expected generation, payload/version, DB-clock TTL, confirmation-key idempotency and audit without scoped/MCP kinds or authorization side effects on conflicts. Management DTOs omit source jobs, other targets, storage keys, ETags and source physical usage, and latest_available means the newest ready immutable package. Share claim/publication and revoke serialize on sorted input/target locks with no object I/O in a transaction. New sync/async/expansion accepts identify exact package-dependent material/bundle IDs (never content hashes), use OR across each input's active ready Shares and AND across inputs, freeze the complete sorted unique pin set into run digest and derived job namespace, and recheck only frozen pins before every job chunk; later Shares cannot rescue an old accept. Dispatch/claim/rerun use existing jobs, quality replay inherits the exact original run freeze plus input_json after anti-forgery validation, and ensure_lineage accepts ready receipts even after revocation. Target/source deletion and physical GC are outside this phase."
     owner: jobs

@@ -24,9 +24,11 @@ def test_sorted_labels_are_shared_by_snapshot_legacy_detail_and_sse(job_db, sett
             node_keys=[],
         )["id"]
     )
+    actor = job_db.create_user("label-projection-admin", password_hash=None, role="admin")
     for label in ("zeta", "Alpha", "batch"):
-        job_db.add_job_labels(workspace_id, [job_id], label)
+        job_db.add_job_labels(workspace_id, [job_id], label, actor=actor)
     expected = ["Alpha", "batch", "zeta"]
+    _, expected_details = job_db.list_job_label_projection(workspace_id, [job_id])
 
     patch_queries = JobPatchQueryService(job_db, settings)
     list_queries = JobListQueryService(job_db, settings)
@@ -49,3 +51,13 @@ def test_sorted_labels_are_shared_by_snapshot_legacy_detail_and_sse(job_db, sett
     assert detail["job"]["labels"] == expected
     assert patches[0]["labels"] == expected
     assert sse["jobs"][0]["labels"] == expected
+    for projection in (
+        snapshot["jobs"][0],
+        legacy[0],
+        detail["job"],
+        patches[0],
+        sse["jobs"][0],
+    ):
+        assert projection["label_details"] == expected_details[job_id]
+        assert {item["name"] for item in projection["label_details"]} == set(expected)
+        assert all(item["id"] and item["color"] for item in projection["label_details"])

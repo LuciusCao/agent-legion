@@ -13,7 +13,13 @@ if TYPE_CHECKING:
     )
     from server.app.events.aggregator import broadcast_job_update as broadcast_job_update
     from server.app.events.aggregator import (
+        build_job_label_catalog_changed_payload as build_job_label_catalog_changed_payload,
+    )
+    from server.app.events.aggregator import (
         build_workspace_event_aggregator as build_workspace_event_aggregator,
+    )
+    from server.app.events.aggregator import (
+        record_job_label_catalog_change as record_job_label_catalog_change,
     )
     from server.app.events.aggregator import record_job_update as record_job_update
     from server.app.events.buffer import JobEventBuffer as JobEventBuffer
@@ -32,7 +38,9 @@ _EXPORTS = {
     "JobEventManager": "sse",
     "WorkspaceJobEventAggregator": "aggregator",
     "broadcast_job_update": "aggregator",
+    "build_job_label_catalog_changed_payload": "aggregator",
     "build_workspace_event_aggregator": "aggregator",
+    "record_job_label_catalog_change": "aggregator",
     "record_job_update": "aggregator",
     "workspace_channel": "bus",
 }

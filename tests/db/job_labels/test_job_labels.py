@@ -31,6 +31,19 @@ def _job(job_db, workspace_id: str, source_id: str, run_id: str = "") -> str:
     )
 
 
+def _actor(job_db) -> dict:
+    existing = job_db.get_user_credentials("admin") or job_db.get_user_credentials(
+        "label-test-admin"
+    )
+    if existing is not None:
+        return existing
+    return job_db.create_user("label-test-admin", password_hash=None, role="admin")
+
+
+def _add_labels(job_db, workspace_id: str, job_ids, label: str):
+    return job_db.add_job_labels(workspace_id, job_ids, label, actor=_actor(job_db))
+
+
 def _association_count(job_db) -> int:
     with job_db.read() as conn:
         row = conn.execute("select count(*) as n from job_labels").fetchone()
@@ -38,9 +51,9 @@ def _association_count(job_db) -> int:
 
 
 def test_v121_job_labels_schema_has_minimal_identity_and_indexes(job_db) -> None:
-    assert SCHEMA_VERSION == 122
-    assert MIGRATIONS[-1].version == 122
-    assert MIGRATIONS[-1].name == "package_share_lifecycle"
+    assert SCHEMA_VERSION == 123
+    assert MIGRATIONS[-1].version == 123
+    assert MIGRATIONS[-1].name == "job_label_catalog"
     assert any(
         migration.version == 121 and migration.name == "job_labels" for migration in MIGRATIONS
     )
@@ -70,6 +83,7 @@ def test_v121_job_labels_schema_has_minimal_identity_and_indexes(job_db) -> None
     assert columns == {
         "job_id": "text",
         "label": "text",
+        "label_id": "text",
         "created_at": "timestamp with time zone",
     }
     assert primary is not None and primary["definition"] == "PRIMARY KEY (job_id, label)"
@@ -91,8 +105,8 @@ def test_job_labels_reject_invalid_stored_labels(job_db, label: str) -> None:
 def test_unique_association_and_delete_cascade(job_db) -> None:
     workspace_id = _workspace(job_db, "label-cascade")
     job_id = _job(job_db, workspace_id, "one")
-    first = job_db.add_job_labels(workspace_id, [job_id], "Batch")
-    repeat = job_db.add_job_labels(workspace_id, [job_id], "Batch")
+    first = _add_labels(job_db, workspace_id, [job_id], "Batch")
+    repeat = _add_labels(job_db, workspace_id, [job_id], "Batch")
     assert (first.added_count, first.existing_count) == (1, 0)
     assert (repeat.added_count, repeat.existing_count) == (0, 1)
     with pytest.raises(UniqueViolation), job_db.write() as conn:
@@ -108,9 +122,9 @@ def test_mixed_batch_dedupes_ids_and_preserves_exact_label(job_db) -> None:
     workspace_id = _workspace(job_db, "label-mixed")
     first = _job(job_db, workspace_id, "one")
     second = _job(job_db, workspace_id, "two")
-    job_db.add_job_labels(workspace_id, [second], "Batch")
+    _add_labels(job_db, workspace_id, [second], "Batch")
 
-    result = job_db.add_job_labels(workspace_id, [second, first, first], "  Batch  ")
+    result = _add_labels(job_db, workspace_id, [second, first, first], "  Batch  ")
     assert result.selected_count == 2
     assert result.added_count == 1
     assert result.existing_count == 1
@@ -121,7 +135,7 @@ def test_mixed_batch_dedupes_ids_and_preserves_exact_label(job_db) -> None:
     }
 
     for label in ("batch", "e\u0301", "é", "Alpha"):
-        job_db.add_job_labels(workspace_id, [first], label)
+        _add_labels(job_db, workspace_id, [first], label)
     assert job_db.list_job_labels(workspace_id, [first])[first] == sorted(
         ["Batch", "batch", "e\u0301", "é", "Alpha"]
     )
@@ -145,7 +159,7 @@ def test_any_unusable_target_rolls_back_the_whole_batch(job_db, bad_kind: str) -
         bad_id = _job(job_db, workspace_id, "internal", str(run["id"]))
 
     with pytest.raises(NotFoundError, match="^Job not found$"):
-        job_db.add_job_labels(workspace_id, [valid_id, bad_id], "Batch")
+        _add_labels(job_db, workspace_id, [valid_id, bad_id], "Batch")
     assert _association_count(job_db) == 0
 
 
@@ -153,7 +167,7 @@ def test_label_write_does_not_touch_job_execution_fields(job_db) -> None:
     workspace_id = _workspace(job_db, "label-fields")
     job_id = _job(job_db, workspace_id, "one")
     before = job_db.get_job(job_id)
-    job_db.add_job_labels(workspace_id, [job_id], "Batch")
+    _add_labels(job_db, workspace_id, [job_id], "Batch")
     after = job_db.get_job(job_id)
     assert before is not None and after is not None
     assert {key: after[key] for key in ("status", "updated_at", "execution_generation")} == {
@@ -164,11 +178,12 @@ def test_label_write_does_not_touch_job_execution_fields(job_db) -> None:
 def test_concurrent_overlapping_batches_are_idempotent(job_db) -> None:
     workspace_id = _workspace(job_db, "label-concurrent")
     ids = [_job(job_db, workspace_id, str(index)) for index in range(3)]
+    _actor(job_db)
     barrier = threading.Barrier(2)
 
     def add(selected: list[str]):
         barrier.wait(timeout=10)
-        return job_db.add_job_labels(workspace_id, selected, "Batch")
+        return _add_labels(job_db, workspace_id, selected, "Batch")
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(add, [[ids[0], ids[1]], [ids[2], ids[1], ids[0]]]))
@@ -184,6 +199,7 @@ def test_delete_race_never_leaves_an_orphan_label(job_db, monkeypatch) -> None:
     job_id = _job(job_db, workspace_id, "one")
     label_db = JobQueries(job_db.dsn_identity, job_db.jobs_dir)
     delete_db = JobQueries(job_db.dsn_identity, job_db.jobs_dir)
+    actor = _actor(job_db)
     locked = threading.Event()
     allow_insert = threading.Event()
     delete_attempted = threading.Event()
@@ -225,7 +241,9 @@ def test_delete_race_never_leaves_an_orphan_label(job_db, monkeypatch) -> None:
 
     def add() -> None:
         try:
-            outcomes["added"] = label_db.add_job_labels(workspace_id, [job_id], "Batch").added_count
+            outcomes["added"] = label_db.add_job_labels(
+                workspace_id, [job_id], "Batch", actor=actor
+            ).added_count
         except Exception as exc:  # pragma: no cover - asserted below
             outcomes["add_error"] = exc
 

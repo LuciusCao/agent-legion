@@ -75,7 +75,7 @@ def include_job_routes(
     )
     router.include_router(create_job_pause_router(services.pause))
     router.include_router(create_job_approvals_router(services.approvals))
-    router.include_router(create_job_labels_router(services.labels))
+    router.include_router(create_job_labels_router(services.labels, services.label_catalog))
     router.include_router(create_job_snapshot_router(services.list_queries))
     stress_router = create_job_stress_events_router(job_event_buffer)
     if stress_router is not None:

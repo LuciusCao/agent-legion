@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import Request
 from fastapi.responses import StreamingResponse
 
+from server.app.events.aggregator import build_job_label_catalog_changed_payload as catalog_payload
 from server.app.events.bus import _EVICTED, EventBus, workspace_channel
 
 HEARTBEAT_SECONDS = 15.0
@@ -99,6 +100,9 @@ class JobEventManager:
         if jobs is not None:
             payload["jobs"] = jobs
         return json.dumps(payload)
+
+    def broadcast_job_label_catalog_changed(self, workspace_id: str, revision: int) -> None:
+        self.bus.publish(workspace_channel(workspace_id), catalog_payload(workspace_id, revision))
 
     def broadcast_jobs_created(
         self,

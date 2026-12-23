@@ -26,7 +26,8 @@ class JobListQueryService(JobPatchQueryService):
 
     def _cached_facets(self, workspace_id: str, job_filter: JobListFilter) -> dict[str, Any]:
         return self._aggregate_cache.get_or_compute(
-            (workspace_id, job_filter), lambda: job_facets(self.job_db, workspace_id, job_filter)
+            (workspace_id, job_filter),
+            lambda: job_facets(self.job_db, workspace_id, job_filter, include_label_colors=True),
         )
 
     def invalidate_workspace(self, workspace_id: str) -> None:
@@ -87,4 +88,5 @@ class JobListQueryService(JobPatchQueryService):
                 (node_key or ""): count for node_key, count in raw["node_counts"].items()
             },
             "label_counts": dict(raw["label_counts"]),
+            "label_colors": dict(raw["label_colors"]),
         }

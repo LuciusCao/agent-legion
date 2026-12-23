@@ -40,6 +40,7 @@ class WorkspaceJobEventAggregator:
             set(compacted.updated_job_ids_by_workspace)
             | set(compacted.created_job_ids_by_workspace)
             | set(compacted.deleted_job_ids_by_workspace)
+            | set(compacted.label_catalog_revisions)
             | compacted.resync_workspace_ids
         )
         workspace_stats: list[dict[str, Any]] = []
@@ -56,6 +57,12 @@ class WorkspaceJobEventAggregator:
                     ),
                 )
                 continue
+            catalog_revision = compacted.label_catalog_revisions.get(workspace_id)
+            if catalog_revision is not None:
+                self.bus.publish(
+                    workspace_channel(workspace_id),
+                    build_job_label_catalog_changed_payload(workspace_id, catalog_revision),
+                )
             changed_ids = sorted(
                 compacted.created_job_ids_by_workspace.get(workspace_id, set())
                 | compacted.updated_job_ids_by_workspace.get(workspace_id, set())
@@ -139,6 +146,16 @@ def build_job_patch_batch_payload(
     )
 
 
+def build_job_label_catalog_changed_payload(workspace_id: str, revision: int) -> str:
+    return json.dumps(
+        {
+            "type": "job_label_catalog_changed",
+            "workspace_id": workspace_id,
+            "revision": revision,
+        }
+    )
+
+
 def build_resync_required_payload(
     workspace_id: str,
     latest_revision: int,
@@ -152,6 +169,17 @@ def build_resync_required_payload(
             "reason": reason,
         }
     )
+
+
+def record_job_label_catalog_change(job_event_buffer: Any | None, workspace_id: str) -> None:
+    try:
+        if job_event_buffer is not None:
+            job_event_buffer.record_job_label_catalog_changed(workspace_id)
+    except Exception:
+        # #204 broad-except audit: sequence/buffer bookkeeping is observability, not a
+        # business failure family; the committed catalog write stays successful and a
+        # later change can refresh clients. Keep the full traceback for diagnosis.
+        logger.exception("Failed to record job label catalog update for %s", workspace_id)
 
 
 def record_job_update(

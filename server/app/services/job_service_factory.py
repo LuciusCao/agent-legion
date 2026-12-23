@@ -12,6 +12,10 @@ from server.app.services.job_artifacts import JobArtifactService
 from server.app.services.job_deletion import JobDeletionService
 from server.app.services.job_execution import JobExecutionService
 from server.app.services.job_intake import JobIntakeService
+from server.app.services.job_label_catalog import (
+    JobLabelCatalogService,
+    LegacyJobLabelRevisionAllocator,
+)
 from server.app.services.job_labels import JobLabelService
 from server.app.services.job_list_queries import JobListQueryService
 from server.app.services.job_logs import JobLogService
@@ -62,11 +66,12 @@ class JobServices:
         )
         self.list_queries = JobListQueryService(job_db, settings, job_event_buffer=job_event_buffer)
         self.patch_queries = self.list_queries
+        legacy = LegacyJobLabelRevisionAllocator(job_db)
         self.labels = JobLabelService(
-            job_db,
-            self.list_queries,
-            job_event_manager=job_event_manager,
-            job_event_buffer=job_event_buffer,
+            job_db, self.list_queries, job_event_manager, job_event_buffer, legacy
+        )
+        self.label_catalog = JobLabelCatalogService(
+            job_db, self.list_queries, job_event_manager, job_event_buffer, legacy
         )
         self.artifacts = JobArtifactService(job_db, object_store=object_store)
         self.logs = JobLogService(settings, job_db)

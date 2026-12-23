@@ -277,13 +277,15 @@ EOF
 ### 3.3 启动后检查
 
 - 后端启动时在 PostgreSQL advisory 迁移锁下自动执行 schema 迁移；当前版本
-  以 `server/app/db/schema.py` 的 `SCHEMA_VERSION` 为准（目前 v122）——该数字由
+  以 `server/app/db/schema.py` 的 `SCHEMA_VERSION` 为准（目前 v123）——该数字由
   `scripts/architecture/docs_consistency.py` 与代码对账，迁移链在
   `server/app/db/migration_chain.py`（及其 `migration_chain_recent.py` /
-  `migration_chain_latest.py`）。v122 新增 `package_share_targets` 与
-  `package_share_lifecycle_operations`，按稳定三元组保存授权代次、撤权确认与审计；
-  历史 Share 按三元组回填到同一 target，复制状态、复制代次与 ready receipt 不变。
-  v121 新增 `job_labels`，以 `(job_id, label)`
+  `migration_chain_latest.py`）。v123 新增 `job_label_catalog`，并为 `job_labels`
+  增加可空 `label_id`、`(job_id, label_id)` 唯一约束与 `(label_id, job_id)` 索引；
+  按 workspace 与精确名称回填稳定身份，保留原关联、名称、Job 与时间戳，不改旧筛选文本镜像。
+  v122 新增 `package_share_targets` 与 `package_share_lifecycle_operations`，
+  按稳定三元组保存授权代次、撤权确认与审计；历史 Share 按三元组回填到同一 target，
+  复制状态、复制代次与 ready receipt 不变。v121 新增 `job_labels`，以 `(job_id, label)`
   唯一关联持久化用户 Label，并以 `(label, job_id)` 索引支持筛选。v120 新增
   `studio_agent_action_request_keys`，
   将初始与复用 idempotency key 规范映射到 canonical action request，并只回填

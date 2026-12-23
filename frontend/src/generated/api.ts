@@ -2416,6 +2416,42 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/workspaces/{workspace_id}/job-labels': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** List Job Labels */
+    get: operations['list_job_labels_api_workspaces__workspace_id__job_labels_get']
+    put?: never
+    /** Create Job Label */
+    post: operations['create_job_label_api_workspaces__workspace_id__job_labels_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/job-labels/{label_id}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    post?: never
+    /** Delete Job Label */
+    delete: operations['delete_job_label_api_workspaces__workspace_id__job_labels__label_id__delete']
+    options?: never
+    head?: never
+    /** Patch Job Label */
+    patch: operations['patch_job_label_api_workspaces__workspace_id__job_labels__label_id__patch']
+    trace?: never
+  }
   '/api/workspaces/{workspace_id}/jobs': {
     parameters: {
       query?: never
@@ -2768,6 +2804,23 @@ export interface paths {
     put?: never
     post?: never
     delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/jobs/{job_id}/labels/{label_id}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    post?: never
+    /** Delete Job Label Association */
+    delete: operations['delete_job_label_association_api_workspaces__workspace_id__jobs__job_id__labels__label_id__delete']
     options?: never
     head?: never
     patch?: never
@@ -5122,10 +5175,25 @@ export interface components {
     }
     /** BatchAddJobLabelRequest */
     BatchAddJobLabelRequest: {
+      /** Color */
+      color?:
+        | (
+            | 'blue'
+            | 'orange'
+            | 'green'
+            | 'purple'
+            | 'red'
+            | 'teal'
+            | 'pink'
+            | 'brown'
+          )
+        | null
       /** Job Ids */
       job_ids: string[]
       /** Label */
-      label: string
+      label?: string | null
+      /** Label Id */
+      label_id?: string | null
     }
     /** BatchAddJobLabelResponse */
     BatchAddJobLabelResponse: {
@@ -5135,6 +5203,8 @@ export interface components {
       existing_count: number
       /** Label */
       label: string
+      /** Label Id */
+      label_id: string
       /** Selected Count */
       selected_count: number
     }
@@ -6164,6 +6234,10 @@ export interface components {
     }
     /** JobFacetsResponse */
     JobFacetsResponse: {
+      /** Label Colors */
+      label_colors?: {
+        [key: string]: string
+      }
       /** Label Counts */
       label_counts?: {
         [key: string]: number
@@ -6224,6 +6298,112 @@ export interface components {
       run_id: string
       /** Sources */
       sources?: components['schemas']['RunItemSourceRecord'][]
+    }
+    /** JobLabelAssociationDeleteResponse */
+    JobLabelAssociationDeleteResponse: {
+      /** Job Id */
+      job_id: string
+      label: components['schemas']['JobLabelRecordResponse']
+      /** Label Id */
+      label_id: string
+      /** Removed */
+      removed: boolean
+    }
+    /** JobLabelCatalogResponse */
+    JobLabelCatalogResponse: {
+      /** Labels */
+      labels: components['schemas']['JobLabelRecordResponse'][]
+      /** Palette */
+      palette: (
+        | 'blue'
+        | 'orange'
+        | 'green'
+        | 'purple'
+        | 'red'
+        | 'teal'
+        | 'pink'
+        | 'brown'
+      )[]
+    }
+    /** JobLabelCreateRequest */
+    JobLabelCreateRequest: {
+      /** Color */
+      color?:
+        | (
+            | 'blue'
+            | 'orange'
+            | 'green'
+            | 'purple'
+            | 'red'
+            | 'teal'
+            | 'pink'
+            | 'brown'
+          )
+        | null
+      /** Name */
+      name: string
+    }
+    /** JobLabelDeleteResponse */
+    JobLabelDeleteResponse: {
+      /** Id */
+      id: string
+      /** Removed Job Count */
+      removed_job_count: number
+    }
+    /** JobLabelDetailResponse */
+    JobLabelDetailResponse: {
+      /** Color */
+      color: string
+      /** Id */
+      id: string
+      /** Name */
+      name: string
+    }
+    /** JobLabelPatchRequest */
+    JobLabelPatchRequest: {
+      /** Color */
+      color?:
+        | (
+            | 'blue'
+            | 'orange'
+            | 'green'
+            | 'purple'
+            | 'red'
+            | 'teal'
+            | 'pink'
+            | 'brown'
+          )
+        | null
+      /** Name */
+      name?: string | null
+    }
+    /** JobLabelRecordResponse */
+    JobLabelRecordResponse: {
+      /**
+       * Color
+       * @enum {string}
+       */
+      color:
+        | 'blue'
+        | 'orange'
+        | 'green'
+        | 'purple'
+        | 'red'
+        | 'teal'
+        | 'pink'
+        | 'brown'
+      /** Created At */
+      created_at: string
+      /** Id */
+      id: string
+      /** Job Count */
+      job_count: number
+      /** Name */
+      name: string
+      /** Updated At */
+      updated_at: string
+      /** Workspace Id */
+      workspace_id: string
     }
     /** JobLogResponse */
     JobLogResponse: {
@@ -6446,6 +6626,8 @@ export interface components {
        * @default false
        */
       is_workflow_outdated: boolean
+      /** Label Details */
+      label_details?: components['schemas']['JobLabelDetailResponse'][]
       /** Labels */
       labels?: string[]
       /** Node Summaries */
@@ -16556,6 +16738,140 @@ export interface operations {
       }
     }
   }
+  list_job_labels_api_workspaces__workspace_id__job_labels_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['JobLabelCatalogResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  create_job_label_api_workspaces__workspace_id__job_labels_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['JobLabelCreateRequest']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['JobLabelRecordResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  delete_job_label_api_workspaces__workspace_id__job_labels__label_id__delete: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        label_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['JobLabelDeleteResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  patch_job_label_api_workspaces__workspace_id__job_labels__label_id__patch: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        label_id: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['JobLabelPatchRequest']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['JobLabelRecordResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
   list_workspace_jobs_api_workspaces__workspace_id__jobs_get: {
     parameters: {
       query?: {
@@ -17400,6 +17716,39 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['JobInputSourcesResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  delete_job_label_association_api_workspaces__workspace_id__jobs__job_id__labels__label_id__delete: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        job_id: string
+        label_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['JobLabelAssociationDeleteResponse']
         }
       }
       /** @description Validation Error */

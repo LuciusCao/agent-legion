@@ -32,10 +32,11 @@ def test_snapshot_facets_legacy_and_detail_expose_consistent_sorted_labels(clien
     workspace_id, ids = _workspace_with_jobs(client)
     first, second, third = ids
     job_db = client.app.state.job_db
-    job_db.add_job_labels(workspace_id, [first], "red")
-    job_db.add_job_labels(workspace_id, [first], "Alpha")
-    job_db.add_job_labels(workspace_id, [second], "red")
-    job_db.add_job_labels(workspace_id, [third], "blue")
+    actor = job_db.get_user_credentials("admin")
+    job_db.add_job_labels(workspace_id, [first], "red", actor=actor)
+    job_db.add_job_labels(workspace_id, [first], "Alpha", actor=actor)
+    job_db.add_job_labels(workspace_id, [second], "red", actor=actor)
+    job_db.add_job_labels(workspace_id, [third], "blue", actor=actor)
     job_db.update_job_status(second, "running")
 
     snapshot = client.get(

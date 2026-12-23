@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+import hashlib
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from server.app.db.migrations.job_label_catalog import JOB_LABEL_PALETTE
 from server.app.jobs.queries.job_bulk import JobBulkQueriesMixin
-from server.app.jobs.queries.job_visibility import USER_VISIBLE_JOB_CLAUSE
-from server.app.services.job_errors import NotFoundError
 
 
 @dataclass(frozen=True)
@@ -14,6 +14,10 @@ class JobLabelMutationResult:
     label: str
     selected_count: int
     inserted_job_ids: tuple[str, ...]
+    label_id: str = ""
+    affected_job_ids: tuple[str, ...] = ()
+    catalog_changed: bool = False
+    color: str = ""
 
     @property
     def added_count(self) -> int:
@@ -22,6 +26,15 @@ class JobLabelMutationResult:
     @property
     def existing_count(self) -> int:
         return self.selected_count - self.added_count
+
+    @property
+    def changed_job_ids(self) -> tuple[str, ...]:
+        return self.affected_job_ids or self.inserted_job_ids
+
+
+def legacy_job_label_color(label: str) -> str:
+    digest = hashlib.sha256(label.encode("utf-8")).digest()
+    return JOB_LABEL_PALETTE[digest[0] % len(JOB_LABEL_PALETTE)]
 
 
 def add_label_filter(
@@ -38,13 +51,28 @@ def add_label_filter(
     return clauses, params
 
 
-def job_label_counts(conn: Any, where: str, params: list[Any]) -> dict[str, int]:
+def job_label_facets(
+    conn: Any, where: str, params: list[Any]
+) -> tuple[dict[str, int], dict[str, str]]:
+    where = where.replace("where workspace_id =", "where jobs.workspace_id =", 1)
     rows = conn.execute(
-        "select job_labels.label, count(*) as cnt from job_labels"
-        f" join jobs on jobs.id=job_labels.job_id{where} group by job_labels.label",
+        "select job_labels.label, job_label_catalog.color, count(*) as cnt from job_labels"
+        " join jobs on jobs.id=job_labels.job_id"
+        " left join job_label_catalog on job_label_catalog.id=job_labels.label_id"
+        " and job_label_catalog.workspace_id=jobs.workspace_id"
+        f"{where} group by job_labels.label, job_label_catalog.color",
         params,
     )
-    return {str(row["label"]): int(row["cnt"]) for row in rows}
+    counts: dict[str, int] = {}
+    colors: dict[str, str] = {}
+    for row in rows:
+        label = str(row["label"])
+        counts[label] = counts.get(label, 0) + int(row["cnt"])
+        if row["color"] is not None:
+            colors[label] = str(row["color"])
+        else:
+            colors.setdefault(label, legacy_job_label_color(label))
+    return counts, colors
 
 
 class JobLabelQueriesMixin(JobBulkQueriesMixin):
@@ -53,59 +81,21 @@ class JobLabelQueriesMixin(JobBulkQueriesMixin):
         workspace_id: str,
         job_ids: Sequence[str],
         label: str,
+        *,
+        color: str | None = None,
+        actor: Mapping[str, Any],
     ) -> JobLabelMutationResult:
-        selected = sorted(set(job_ids))
-        label = label.strip()
-        if not selected:
-            return JobLabelMutationResult(label, 0, ())
-        with self.write() as conn:
-            matched = conn.execute(
-                f"""
-                select jobs.id from jobs
-                where jobs.id = any(%s::text[])
-                  and jobs.workspace_id = %s
-                  and {USER_VISIBLE_JOB_CLAUSE}
-                order by jobs.id
-                for key share
-                """,
-                (selected, workspace_id),
-            ).fetchall()
-            if len(matched) != len(selected):
-                raise NotFoundError("Job not found")
-            inserted = conn.execute(
-                """
-                insert into job_labels(job_id, label)
-                select requested.job_id, %s
-                from unnest(%s::text[]) as requested(job_id)
-                order by requested.job_id
-                on conflict (job_id, label) do nothing
-                returning job_id
-                """,
-                (label, selected),
-            ).fetchall()
-        inserted_ids = tuple(sorted(str(row["job_id"]) for row in inserted))
-        return JobLabelMutationResult(label, len(selected), inserted_ids)
+        return self.add_job_labels_authorized(  # type: ignore[attr-defined,no-any-return]
+            workspace_id,
+            job_ids,
+            label=label,
+            color=color,
+            actor=actor,
+        )
 
     def list_job_labels(
         self,
         workspace_id: str,
         job_ids: Sequence[str],
     ) -> dict[str, list[str]]:
-        selected = list(dict.fromkeys(job_ids))
-        grouped: dict[str, list[str]] = {job_id: [] for job_id in selected}
-        if not selected:
-            return grouped
-        with self._connect_read() as conn:
-            rows = conn.execute(
-                f"""
-                select job_labels.job_id, job_labels.label from job_labels
-                join jobs on jobs.id = job_labels.job_id
-                where jobs.workspace_id = %s
-                  and job_labels.job_id = any(%s::text[])
-                  and {USER_VISIBLE_JOB_CLAUSE}
-                """,
-                (workspace_id, selected),
-            ).fetchall()
-        for row in rows:
-            grouped[str(row["job_id"])].append(str(row["label"]))
-        return {job_id: sorted(labels) for job_id, labels in grouped.items()}
+        return self.list_job_label_projection(workspace_id, job_ids)[0]  # type: ignore[attr-defined,no-any-return]
