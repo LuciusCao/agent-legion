@@ -42,6 +42,7 @@ class TtlCache:
         self._ttl = ttl_seconds
         self._max_entries = max_entries
         self._entries: dict[Hashable, tuple[float, object]] = {}
+        self._generation = 0
         # Single-flight (Codex P2 on #374): sync FastAPI handlers share one
         # service instance across the threadpool, so a cold/expired key under
         # a refresh storm would otherwise run one full-scan compute per
@@ -63,32 +64,41 @@ class TtlCache:
             return lock
 
     def get_or_compute(self, key: Hashable, compute: Callable[[], T]) -> T:
-        """Return the cached value for ``key`` or compute, cache, and return it.
-
-        Same-key computes are single-flight: concurrent misses block on the
-        per-key lock and the first finisher's value serves everyone.
-        """
-        now = time.monotonic()
-        hit = self._entries.get(key)
-        if hit is not None and now - hit[0] < self._ttl:
-            return cast(T, hit[1])
-        with self._lock_for(key):
-            # Re-check under the lock: the first finisher may have refreshed
-            # the entry while this thread was blocked.
+        """Return a fresh cached value, restarting computes crossed by invalidation."""
+        while True:
             now = time.monotonic()
             hit = self._entries.get(key)
             if hit is not None and now - hit[0] < self._ttl:
                 return cast(T, hit[1])
-            value = compute()
-            if len(self._entries) >= self._max_entries:
-                # Soft bound: drop the oldest inserted entries (dicts keep
-                # insertion order; no LRU bookkeeping needed at this cardinality).
-                for stale_key in list(self._entries)[: len(self._entries) - self._max_entries + 1]:
-                    self._entries.pop(stale_key, None)
-            self._entries[key] = (now, value)
-            return value
+            with self._lock_for(key):
+                now = time.monotonic()
+                hit = self._entries.get(key)
+                if hit is not None and now - hit[0] < self._ttl:
+                    return cast(T, hit[1])
+                with self._locks_guard:
+                    generation = self._generation
+                value = compute()
+                with self._locks_guard:
+                    if generation != self._generation:
+                        continue
+                    if len(self._entries) >= self._max_entries:
+                        for stale_key in list(self._entries)[
+                            : len(self._entries) - self._max_entries + 1
+                        ]:
+                            self._entries.pop(stale_key, None)
+                    self._entries[key] = (time.monotonic(), value)
+                return value
+
+    def invalidate_where(self, predicate: Callable[[Hashable], bool]) -> None:
+        """Remove matching entries and prevent older in-flight computes from caching."""
+        with self._locks_guard:
+            stale_keys = [key for key in self._entries if predicate(key)]
+            self._generation += 1
+            for key in stale_keys:
+                self._entries.pop(key, None)
 
     def clear(self) -> None:
-        self._entries.clear()
         with self._locks_guard:
+            self._generation += 1
+            self._entries.clear()
             self._locks.clear()

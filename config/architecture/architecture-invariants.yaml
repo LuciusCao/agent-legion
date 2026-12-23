@@ -1932,6 +1932,33 @@ invariants:
         target: tests/db/test_workspace_default_entity_retirement.py
         gate: quick
 
+  - id: DB-JOB-LABEL-001
+    statement: "Job labels are display metadata persisted in schema v121 job_labels(job_id, label, created_at) with PK(job_id,label), a (label,job_id) index and ON DELETE CASCADE, without workspace redundancy. The explicit-id synchronous batch endpoint trims but otherwise preserves case and Unicode identity, rejects control characters, extra selection modes and every partial target; one transaction locks sorted ids FOR KEY SHARE under jobs.workspace_id + USER_VISIBLE_JOB_CLAUSE, answers unknown/foreign/internal targets with uniform 404 and zero writes, and derives added/existing only from INSERT ON CONFLICT DO NOTHING RETURNING. Labels never mutate jobs.status/updated_at/execution_generation. Only actual inserted ids invalidate the shared workspace list aggregate cache and record post-commit updates; no-ops emit neither. Reads join through visible workspace jobs, attach sorted labels to snapshot/legacy/detail/SSE summaries, filter by exact EXISTS without row multiplication, preserve keyset pagination and compute label_counts with only the label dimension excluded; JobFilterPayload retains the same label. Viewer reads and editor/admin writes use existing membership, scoped-token, CSRF and revocation guards."
+    owner: jobs
+    risk: high
+    evidence:
+      - kind: integration
+        target: tests/db/job_labels/test_job_labels.py
+        gate: quick
+      - kind: integration
+        target: tests/services/job_labels/test_job_label_service.py
+        gate: quick
+      - kind: integration
+        target: tests/services/test_job_list_queries.py
+        gate: quick
+      - kind: integration
+        target: tests/services/test_job_patch_query_summaries.py
+        gate: quick
+      - kind: integration
+        target: tests/routes/job_labels/test_batch_add_label.py
+        gate: quick
+      - kind: integration
+        target: tests/routes/test_job_list.py
+        gate: quick
+      - kind: integration
+        target: tests/db/test_schema_upgrade_parity.py
+        gate: quick
+
   - id: EXEC-APPROVAL-001
     statement: "A ``type: approval`` node never dispatches to any executor or Agent: the workflow worker parks its job_node at awaiting_approval (no lease, no node_run), downstream nodes stay blocked until the node completes, and the only transition out is an approval-API decision from a human session — studio_agent scoped tokens are rejected on the decision route, and every decision is recorded as an insert-only approval_decisions row with the uniform user:{id} actor."
     owner: workflow-worker

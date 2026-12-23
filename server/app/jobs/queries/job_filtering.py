@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
+from server.app.jobs.queries.job_labels import add_label_filter, job_label_counts
 from server.app.jobs.queries.job_visibility import user_visible_workspace_where
 
 if TYPE_CHECKING:
@@ -60,6 +61,7 @@ class JobListFilter:
     # with 422 (it would scope to legacy run-less rows, never what a caller
     # means); an internal caller passing '' still filters literally.
     run_id: str | None = None
+    label: str | None = None
 
 
 def _escape_like(term: str) -> str:
@@ -101,7 +103,7 @@ def filter_clauses(f: JobListFilter) -> tuple[list[str], list[Any]]:
     if f.run_id is not None:
         clauses.append("run_id = %s")
         params.append(f.run_id)
-    return clauses, params
+    return add_label_filter(f.label, clauses, params)
 
 
 def _where(workspace_id: str, f: JobListFilter) -> tuple[str, list[Any]]:
@@ -131,8 +133,8 @@ def job_facets(job_db: JobQueries, workspace_id: str, f: JobListFilter) -> dict[
     # total shares one scan with the node dimension's base count (every filter
     # except active_node_key): the active-node predicate rides a FILTER
     # aggregate instead of a second count, and with no active_node_key the
-    # two counts are the same number — 5 serial queries on 5 connections
-    # become 4 on one.
+    # two counts are the same number. Every facet statement shares this one
+    # read connection, including the label dimension.
     node_where, node_params = _where(workspace_id, replace(f, active_node_key=None))
     with job_db._connect_read() as conn:
         if f.active_node_key:
@@ -167,6 +169,8 @@ def job_facets(job_db: JobQueries, workspace_id: str, f: JobListFilter) -> dict[
         )
         version_counts = {row["workflow_version"]: int(row["cnt"]) for row in rows}
 
+        label_counts = job_label_counts(conn, *_where(workspace_id, replace(f, label=None)))
+
         # Resolve the active node from the job_nodes side: active-status rows
         # are a tiny subset, so a per-job lateral over every filtered job is
         # needlessly expensive at 10万+ job scale (30s on a 259k-job workspace).
@@ -199,4 +203,5 @@ def job_facets(job_db: JobQueries, workspace_id: str, f: JobListFilter) -> dict[
         "status_counts": status_counts,
         "version_counts": version_counts,
         "node_counts": node_counts,
+        "label_counts": label_counts,
     }

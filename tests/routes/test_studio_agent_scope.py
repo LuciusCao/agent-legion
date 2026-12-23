@@ -83,6 +83,7 @@ _EFFECTING_WRITE_ROUTES: list[tuple[str, str, dict | None]] = [
     ("POST", "/api/jobs/{job_id}/run-to", None),
     ("POST", "/api/jobs/{job_id}/continue", None),
     ("POST", "/api/workspaces/{workspace_id}/jobs/batch-rerun", None),
+    ("POST", "/api/workspaces/{workspace_id}/jobs/batch-add-label", None),
     # R8 P2-2 on #745: preview now mounts reject_studio_agent_scope like the
     # other job POSTs (the job guard's scoped effecting short-circuit relies
     # on this), so it belongs to the guarded effecting set.

@@ -1,4 +1,4 @@
-"""#957: job_facets 合并查询——结果与改动前的 5 次独立查询逐项相等。
+"""job_facets 合并查询——结果与独立查询 oracle 逐项相等（含 label 维度）。
 
 total 与节点维度基数同一次扫描（active_node_key 走 FILTER 聚合），全部
 facet 语句共用一个读连接；为空的 active_node_key 不再重复 count。
@@ -24,13 +24,14 @@ _WS = "facet-ws"
 
 
 def _reference_facets(job_db, workspace_id: str, f: JobListFilter) -> dict[str, Any]:
-    """The pre-#957 algorithm, statement for statement (oracle)."""
+    """The independent-statement algorithm, statement for statement (oracle)."""
     total = count_jobs_filtered(job_db, workspace_id, f)
     status_where, status_params = _where(workspace_id, replace(f, status=None))
     version_where, version_params = _where(
         workspace_id, replace(f, workflow_version=None, workflow_version_none=False)
     )
     node_where, node_params = _where(workspace_id, replace(f, active_node_key=None))
+    label_where, label_params = _where(workspace_id, replace(f, label=None))
     with job_db._connect_read() as conn:
         status_counts = {
             str(r["bucket"]): int(r["cnt"])
@@ -59,6 +60,14 @@ def _reference_facets(job_db, workspace_id: str, f: JobListFilter) -> dict[str, 
                 node_params,
             )
         }
+        label_counts = {
+            str(r["label"]): int(r["cnt"])
+            for r in conn.execute(
+                "select job_labels.label, count(*) as cnt from job_labels"
+                f" join jobs on jobs.id=job_labels.job_id{label_where} group by job_labels.label",
+                label_params,
+            )
+        }
     no_node = count_jobs_filtered(job_db, workspace_id, replace(f, active_node_key=None)) - sum(
         node_counts.values()
     )
@@ -69,6 +78,7 @@ def _reference_facets(job_db, workspace_id: str, f: JobListFilter) -> dict[str, 
         "status_counts": status_counts,
         "version_counts": version_counts,
         "node_counts": node_counts,
+        "label_counts": label_counts,
     }
 
 
@@ -95,6 +105,11 @@ def _seed(job_db) -> None:
                     "insert into job_nodes(job_id, node_key, status) values (%s, %s, %s)",
                     (job_id, node_key, node_status),
                 )
+        for job_id, label in (("j1", "red"), ("j1", "blue"), ("j2", "red"), ("j3", "blue")):
+            conn.execute(
+                "insert into job_labels(job_id, label) values (%s, %s)",
+                (job_id, label),
+            )
 
 
 _FILTERS = [
@@ -108,6 +123,9 @@ _FILTERS = [
     JobListFilter(active_node_key="", status="failed"),
     JobListFilter(active_node_key="a", workflow_version=1, status="running"),
     JobListFilter(active_node_key="zzz"),
+    JobListFilter(label="red"),
+    JobListFilter(label="red", status="pending"),
+    JobListFilter(label="missing", workflow_version=1),
 ]
 
 
@@ -118,7 +136,7 @@ def test_facets_match_pre_957_reference(job_db, job_filter: JobListFilter) -> No
 
 
 @pytest.mark.parametrize("active_node_key", [None, "a"])
-def test_facets_run_four_statements_on_one_connection(
+def test_facets_run_five_statements_on_one_connection(
     job_db, monkeypatch, active_node_key: str | None
 ) -> None:
     _seed(job_db)
@@ -145,4 +163,4 @@ def test_facets_run_four_statements_on_one_connection(
     job_facets(job_db, _WS, JobListFilter(active_node_key=active_node_key))
 
     assert len(opened) == 1
-    assert len(opened[0]) == 4
+    assert len(opened[0]) == 5

@@ -55,6 +55,7 @@ def test_v116_sessions_upgrade_with_home_and_startup_identity(job_db) -> None:
         118: "studio_chat_startup_attempts",
         119: "studio_agent_node_code_publish",
         120: "studio_agent_action_request_keys",
+        121: "job_labels",
     }
 
 

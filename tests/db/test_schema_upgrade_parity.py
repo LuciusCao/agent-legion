@@ -43,12 +43,12 @@ from server.app.db.schema import SCHEMA_VERSION, init_db
 from server.app.db.transaction import read_connection, write_transaction
 from tests.postgres_support import BASE_DATABASE_URL, TEST_DATABASE_URL, TEST_SCHEMA
 
-# Effects the newest migration (v120, canonical action-request key aliases) must
-# leave behind so the undo step rewinds a current-shape database to v119.
-_NEWEST_MIGRATION_TABLES: tuple[str, ...] = ("studio_agent_action_request_keys",)
+# Effects the newest migration (v121, job labels) must leave behind so the
+# undo step rewinds a current-shape database to v120.
+_NEWEST_MIGRATION_TABLES: tuple[str, ...] = ("job_labels",)
 _NEWEST_MIGRATION_COLUMNS: tuple[tuple[str, str, str], ...] = ()
 _NEWEST_MIGRATION_INDEXES: tuple[str, ...] = ()
-_NEWEST_MIGRATION_NAME = "studio_agent_action_request_keys"
+_NEWEST_MIGRATION_NAME = "job_labels"
 _NEWEST_MIGRATION_COLUMNS_RESTORE: tuple[tuple[str, str], ...] = ()
 _NEWEST_MIGRATION_UNDO_DDL: tuple[str, ...] = ()
 

@@ -2450,6 +2450,23 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/workspaces/{workspace_id}/jobs/batch-add-label': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /** Batch Add Job Label */
+    post: operations['batch_add_job_label_api_workspaces__workspace_id__jobs_batch_add_label_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/workspaces/{workspace_id}/jobs/batch-approve': {
     parameters: {
       query?: never
@@ -5035,6 +5052,24 @@ export interface components {
       /** Hash */
       hash: string
     }
+    /** BatchAddJobLabelRequest */
+    BatchAddJobLabelRequest: {
+      /** Job Ids */
+      job_ids: string[]
+      /** Label */
+      label: string
+    }
+    /** BatchAddJobLabelResponse */
+    BatchAddJobLabelResponse: {
+      /** Added Count */
+      added_count: number
+      /** Existing Count */
+      existing_count: number
+      /** Label */
+      label: string
+      /** Selected Count */
+      selected_count: number
+    }
     /**
      * BatchAgentClaimResponse
      * @description Batch claim answer (#546; the route's only shape since #547 retired
@@ -6061,6 +6096,10 @@ export interface components {
     }
     /** JobFacetsResponse */
     JobFacetsResponse: {
+      /** Label Counts */
+      label_counts?: {
+        [key: string]: number
+      }
       /** Node Counts */
       node_counts: {
         [key: string]: number
@@ -6085,6 +6124,8 @@ export interface components {
     JobFilterPayload: {
       /** Active Node Key */
       active_node_key?: string | null
+      /** Label */
+      label?: string | null
       /** Packed */
       packed?: number | null
       /** Paused */
@@ -6337,6 +6378,8 @@ export interface components {
        * @default false
        */
       is_workflow_outdated: boolean
+      /** Labels */
+      labels?: string[]
       /** Node Summaries */
       node_summaries?: components['schemas']['JobNodeSummaryResponse'][]
       /**
@@ -16406,6 +16449,41 @@ export interface operations {
       }
     }
   }
+  batch_add_job_label_api_workspaces__workspace_id__jobs_batch_add_label_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['BatchAddJobLabelRequest']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['BatchAddJobLabelResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
   batch_approve_api_workspaces__workspace_id__jobs_batch_approve_post: {
     parameters: {
       query?: never
@@ -16804,6 +16882,7 @@ export interface operations {
         packed?: number | null
         paused?: boolean | null
         run_id?: string | null
+        label?: string | null
       }
       header?: never
       path: {
@@ -16934,6 +17013,7 @@ export interface operations {
         packed?: number | null
         paused?: boolean | null
         run_id?: string | null
+        label?: string | null
       }
       header?: never
       path: {

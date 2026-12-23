@@ -64,6 +64,42 @@ class TestTtlCache:
         cache.clear()
         assert cache.get_or_compute("k", lambda: "fresh") == "fresh"
 
+    def test_invalidate_where_removes_only_matching_entries(self) -> None:
+        cache = TtlCache(ttl_seconds=60)
+        cache.get_or_compute(("ws-a", "all"), lambda: 1)
+        cache.get_or_compute(("ws-b", "all"), lambda: 2)
+        cache.invalidate_where(lambda key: key[0] == "ws-a")
+        assert cache.get_or_compute(("ws-a", "all"), lambda: 3) == 3
+        assert cache.get_or_compute(("ws-b", "all"), lambda: 4) == 2
+
+    def test_inflight_stale_compute_restarts_after_invalidation(self) -> None:
+        import threading
+
+        cache = TtlCache(ttl_seconds=60)
+        started = threading.Event()
+        release = threading.Event()
+        calls = []
+
+        def compute() -> str:
+            calls.append(1)
+            if len(calls) == 1:
+                started.set()
+                assert release.wait(timeout=10)
+                return "stale"
+            return "fresh"
+
+        results = []
+        thread = threading.Thread(target=lambda: results.append(cache.get_or_compute("k", compute)))
+        thread.start()
+        assert started.wait(timeout=10)
+        cache.invalidate_where(lambda key: key == "k")
+        release.set()
+        thread.join(timeout=10)
+        assert not thread.is_alive()
+        assert results == ["fresh"]
+        assert cache.get_or_compute("k", lambda: "wrong") == "fresh"
+        assert len(calls) == 2
+
 
 def _filter(**overrides) -> JobListFilter:
     return JobListFilter(**overrides)

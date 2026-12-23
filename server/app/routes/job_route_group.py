@@ -16,6 +16,7 @@ from server.app.routes.job_batch_operations_retry import (
 )
 from server.app.routes.job_batches import create_job_batches_router
 from server.app.routes.job_invalid_paths import create_job_invalid_paths_router
+from server.app.routes.job_labels import create_job_labels_router
 from server.app.routes.job_mutations import create_job_mutations_router
 from server.app.routes.job_pause_batch import create_job_pause_router
 from server.app.routes.job_rerun_preview import create_batch_rerun_preview_router
@@ -74,7 +75,8 @@ def include_job_routes(
     )
     router.include_router(create_job_pause_router(services.pause))
     router.include_router(create_job_approvals_router(services.approvals))
-    router.include_router(create_job_snapshot_router(services.patch_queries, settings))
+    router.include_router(create_job_labels_router(services.labels))
+    router.include_router(create_job_snapshot_router(services.list_queries))
     stress_router = create_job_stress_events_router(job_event_buffer)
     if stress_router is not None:
         router.include_router(stress_router)

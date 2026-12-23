@@ -40,3 +40,4 @@ class JobFacetsResponse(BaseModel):
     version_counts: dict[str, int]
     # Jobs without a running/failed node are keyed "" (empty string).
     node_counts: dict[str, int]
+    label_counts: dict[str, int] = Field(default_factory=dict)

@@ -16,6 +16,12 @@ def summarize_paginated_jobs(
     """Summarize jobs with per-workflow caches to avoid N+1 lookups."""
     job_ids = [str(job["id"]) for job in jobs]
     nodes_by_job = job_db.list_job_nodes_for_jobs(job_ids)
+    labels_by_job: dict[str, list[str]] = {}
+    ids_by_workspace: dict[str, list[str]] = {}
+    for job in jobs:
+        ids_by_workspace.setdefault(str(job["workspace_id"]), []).append(str(job["id"]))
+    for workspace_id, workspace_job_ids in ids_by_workspace.items():
+        labels_by_job.update(job_db.list_job_labels(workspace_id, workspace_job_ids))
     definitions: dict[tuple[str, str], WorkflowDefinition] = {}
     active_revisions: dict[tuple[str, str], dict[str, Any] | None] = {}
 
@@ -39,7 +45,10 @@ def summarize_paginated_jobs(
 
     return [
         query_service._job_summary(
-            job, nodes_by_job.get(str(job["id"]), []), _definition(job), _active(job)
+            {**job, "labels": labels_by_job.get(str(job["id"]), [])},
+            nodes_by_job.get(str(job["id"]), []),
+            _definition(job),
+            _active(job),
         )
         for job in jobs
     ]

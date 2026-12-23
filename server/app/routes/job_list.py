@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from server.app.auth.api_scope_surface import API_SCOPE_INTAKE_TAG
 from server.app.jobs.queries.job_filtering import JobListFilter
+from server.app.routes.job_label_contracts import JobLabelQuery
 from server.app.routes.job_list_contracts import JobCursor, JobFacetsResponse, JobsPageResponse
 from server.app.services.job_list_queries import JobListQueryService
 
@@ -28,6 +29,7 @@ def _job_list_filter(
     packed: int | None,
     paused: bool | None,
     run_id: str | None = None,
+    label: str | None = None,
 ) -> JobListFilter:
     if workflow_version is not None and workflow_version_none:
         raise HTTPException(
@@ -43,6 +45,7 @@ def _job_list_filter(
         packed=packed,
         paused=paused,
         run_id=run_id,
+        label=label,
     )
 
 
@@ -73,6 +76,7 @@ def create_job_list_router(
         packed: int | None = None,
         paused: bool | None = None,
         run_id: _NonEmptyFilter = None,
+        label: JobLabelQuery = None,
     ) -> JobsPageResponse:
         job_filter = _job_list_filter(
             status,
@@ -83,6 +87,7 @@ def create_job_list_router(
             packed,
             paused,
             run_id,
+            label,
         )
         return JobsPageResponse(
             **job_list_queries.page(workspace_id, job_filter, limit=limit, cursor=cursor)
@@ -99,6 +104,7 @@ def create_job_list_router(
         packed: int | None = None,
         paused: bool | None = None,
         run_id: _NonEmptyFilter = None,
+        label: JobLabelQuery = None,
     ) -> JobFacetsResponse:
         job_filter = _job_list_filter(
             status,
@@ -109,6 +115,7 @@ def create_job_list_router(
             packed,
             paused,
             run_id,
+            label,
         )
         return JobFacetsResponse(**job_list_queries.facets(workspace_id, job_filter))
 

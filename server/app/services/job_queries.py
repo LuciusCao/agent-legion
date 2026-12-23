@@ -126,6 +126,7 @@ class JobQueryService:
             # Wire compatibility: the API field keeps the legacy name while
             # the column is jobs.run_id (schema v53); the value is the run id.
             "batch_id": wire_batch_id(job),
+            "labels": list(job.get("labels", [])),
             "workflow_revision_id": job.get("workflow_revision_id", ""),
             "workflow_version": job_workflow_version,
             "workflow_definition_hash": job.get("workflow_definition_hash", ""),
@@ -165,6 +166,12 @@ class JobQueryService:
 
     def detail(self, job_id: str) -> dict[str, Any]:
         job = self._job_or_404(job_id)
+        job = {
+            **job,
+            "labels": self.job_db.list_job_labels(str(job["workspace_id"]), [job_id]).get(
+                job_id, []
+            ),
+        }
         definition = self._definition_for_job(job)
         nodes = self.job_db.list_job_nodes(job_id)
         nodes_with_definition = job_nodes_with_definition(nodes, definition)
