@@ -154,7 +154,7 @@ class RunService:
             package_inputs=preparation.get("package_inputs", []),
             created_by=created_by,
         )
-        precreated, created, pins_hash = accepted or (None, False, "")
+        precreated, created, pins_hash, _was_failed = accepted or (None, False, "", False)
         fresh = preparation["fresh_candidates"]
         with run_item_params.empty_run_guard(self.job_db, precreated, created):
             if fresh is None or pins_hash != preparation["job_namespace_hash"]:

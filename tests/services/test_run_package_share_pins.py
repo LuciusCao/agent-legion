@@ -589,3 +589,98 @@ def test_empty_prequery_independent_input_keeps_legacy_namespace(
         target_spec = json.loads(str(batch["target_spec_json"]))
         assert target_spec["resource_pins_hash"] == ""
         assert "job_namespace_hash" not in target_spec
+
+
+def _duplicate_accept_fixture(job_db, settings, freeze_kind: str):
+    from tests.services.shared_resources.helpers import create_resource
+
+    storage = FakeObjectStorage()
+    job_db.create_workspace(SOURCE)
+    job_db.create_workspace(TARGET)
+    shared_resource_id = ""
+    if freeze_kind == "package":
+        package_id = seed_lightweight_package(
+            job_db, storage, 1, source_workspace_id=SOURCE, target_workspace_id=TARGET
+        )
+        receipt = _share(job_db, storage, package_id, f"duplicate-{freeze_kind}")
+        material_id = _artifact_material(job_db, receipt["id"])
+    else:
+        material_id = ready_material(
+            MaterialsService(job_db, storage),
+            storage,
+            TARGET,
+            f"duplicate-{freeze_kind}".encode(),
+            "duplicate.json",
+        )
+    if freeze_kind == "shared":
+        source_material = ready_material(
+            MaterialsService(job_db, storage),
+            storage,
+            SOURCE,
+            b"duplicate-shared-resource",
+            "shared.json",
+        )
+        resources = SharedResourcesService(job_db, storage)
+        resource = create_resource(resources, SOURCE, "material", source_material)
+        shared_resource_id = str(resource["id"])
+        resources.share(SOURCE, shared_resource_id, target_workspace_id=TARGET, actor_id="owner")
+    publish_expansion_workflow(
+        job_db, TARGET, shared_resource_id=shared_resource_id, with_expansion=False
+    )
+    service = expansion_service(job_db, settings, storage)
+    return service, [{"type": "material", "material_id": material_id}]
+
+
+@pytest.mark.parametrize("freeze_kind", ["empty", "shared", "package"])
+@pytest.mark.parametrize("count_state", ["aligned", "mismatch"])
+@pytest.mark.parametrize("mode", ["sync", "async"])
+def test_failed_duplicate_matrix_heals_regardless_of_prior_count(
+    job_db, settings, freeze_kind, count_state, mode
+) -> None:
+    service, items = _duplicate_accept_fixture(job_db, settings, freeze_kind)
+    first = _create_run(service, mode, items)
+    run_id = str(first["run"]["id"])
+    if mode == "async":
+        feeder = RunBatchFeeder(job_db, settings, materials_service=service.materials_service)
+        assert feeder.consume_once() is True
+    before_jobs = _jobs(job_db, run_id)
+    assert len(before_jobs) == 1
+    job_count = len(before_jobs)
+    with job_db.write() as conn:
+        conn.execute(
+            "update runs set status='failed', error_message='partway', created_count=%s where id=%s",
+            (job_count if count_state == "aligned" else job_count + 1, run_id),
+        )
+
+    retried = _create_run(service, mode, items)
+    run = job_db.get_run(run_id)
+
+    assert str(retried["run"]["id"]) == run_id
+    assert run["status"] == "created"
+    assert run["error_message"] == ""
+    assert run["created_count"] == job_count
+    assert _jobs(job_db, run_id) == before_jobs
+    assert len(service.list_runs(TARGET)) == 1
+    if mode == "sync":
+        assert retried["created_count"] == 0
+        assert retried["job_ids"] == []
+        assert retried["skipped_count"] == 1
+    else:
+        assert retried["batch"]["run_id"] == run_id
+
+
+def test_successful_independent_sync_duplicate_preserves_run_and_jobs(job_db, settings) -> None:
+    service, items = _duplicate_accept_fixture(job_db, settings, "empty")
+    first = _create_run(service, "sync", items)
+    run_id = str(first["run"]["id"])
+    before = job_db.get_run(run_id)
+    before_jobs = _jobs(job_db, run_id)
+
+    with pytest.raises(InvalidOperationError, match="No tasks were resolved"):
+        _create_run(service, "sync", items)
+
+    after = job_db.get_run(run_id)
+    for key in ("status", "error_message", "created_count", "frozen_pins_json"):
+        assert after[key] == before[key]
+    assert _jobs(job_db, run_id) == before_jobs
+    assert len(service.list_runs(TARGET)) == 1

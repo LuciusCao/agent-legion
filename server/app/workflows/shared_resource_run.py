@@ -33,7 +33,7 @@ def accept_resource_run(
     declarations: Mapping[str, list[str]],
     package_inputs: Iterable[Mapping[str, Any]] = (),
     created_by: str = "",
-) -> tuple[dict[str, Any], bool, str] | None:
+) -> tuple[dict[str, Any], bool, str, bool] | None:
     """Resolve declarations and every supplied candidate in one accept transaction.
 
     Empty candidates alone select the legacy no-package path. Nonempty candidates
@@ -43,7 +43,7 @@ def accept_resource_run(
     if not declarations and not package_inputs:
         return None
     try:
-        run, created = job_db.create_resource_run(
+        run, created, was_failed = job_db.create_resource_run(
             workflow_key,
             source_kind,
             digest_payload,
@@ -58,7 +58,7 @@ def accept_resource_run(
         raise InvalidOperationError(str(exc)) from exc
     shared_hash = resource_pins_hash(resource_freeze_from_run(run))
     package_hash = str(package_pins.package_share_freeze_from_run(run)["pins_hash"])
-    return run, created, package_pins.execution_job_namespace(shared_hash, package_hash)
+    return run, created, package_pins.execution_job_namespace(shared_hash, package_hash), was_failed
 
 
 def accept_items_run(

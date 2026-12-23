@@ -47,8 +47,8 @@ class RunHealingQueriesMixin(ConnectionQueriesMixin):
         same run id as the submission that failed partway; an atomic guarded
         UPDATE (matching only status='failed') flips it back to 'created',
         clears error_message, and aligns created_count with the run's live
-        job count. ``align_created_count`` also covers a resource-run upsert
-        that already flipped failed→created but left a stale count; the default
+        job count. ``align_created_count`` also corrects stale counts on resource-run
+        duplicates after the upsert has already healed failed rows itself; the default
         preserves the legacy success-run behavior. None = no healable row under
         that id (caller keeps the legacy "No tasks were resolved" 400). The status matches the
         partial-resume healing contract (RUN_UPSERT_CONFLICT's

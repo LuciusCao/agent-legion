@@ -135,7 +135,8 @@ def create_resource_run_tx(
     declarations: Mapping[str, list[str]],
     package_inputs: Iterable[Mapping[str, Any]] = (),
     created_by: str = "",
-) -> tuple[dict[str, Any], bool]:
+) -> tuple[dict[str, Any], bool, bool]:
+    """Return (run, inserted, was_failed) with pre-upsert state locked in this transaction."""
     freeze = (
         resolve_current_resource_pins_tx(conn, workspace_id, declarations) if declarations else {}
     )
@@ -144,6 +145,7 @@ def create_resource_run_tx(
     )
     run_id = deterministic_run_id(workspace_id, workflow_key, source_kind, digest)
     pins_json = json.dumps(pins, ensure_ascii=False, sort_keys=True)
+    previous = conn.execute("select status from runs where id=%s for update", (run_id,)).fetchone()
     row = conn.execute(
         f"""
         insert into runs(id, workspace_id, source_kind, status, frozen_pins_json, queue_payload_json, created_by)
@@ -156,10 +158,8 @@ def create_resource_run_tx(
     if row is None:
         raise RuntimeError("resource run upsert did not return a row")
     record_studio_agent_run_acceptance_tx(conn, created_by, run_id)
-    created = bool(row["inserted"])
     result = dict(row)
-    result.pop("inserted", None)
-    return result, created
+    return result, bool(result.pop("inserted")), bool(previous and previous["status"] == "failed")
 
 
 def inherit_replay_resource_freeze(
@@ -203,7 +203,7 @@ class SharedResourceRunQueriesMixin(ConnectionQueriesMixin):
         declarations: Mapping[str, list[str]],
         package_inputs: Iterable[Mapping[str, Any]] = (),
         created_by: str = "",
-    ) -> tuple[dict[str, Any], bool]:
+    ) -> tuple[dict[str, Any], bool, bool]:
         with self.connect() as conn:
             return create_resource_run_tx(
                 conn,

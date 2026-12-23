@@ -20,14 +20,21 @@ def duplicate_run_response(
     workflow_key: str,
     source_kind: str,
     digest_payload: dict[str, Any],
-    accepted: tuple[dict[str, Any], bool, str] | None,
+    accepted: tuple[dict[str, Any], bool, str, bool] | None,
     declarations: Mapping[str, list[str]],
     item_count: int,
 ) -> dict[str, Any] | None:
-    """Return a duplicate response, or None for the caller's public no-tasks error."""
+    """Use pre-upsert status and resolved freeze, never heal-row presence, to respond.
+
+    Failed duplicates heal with empty new-job ids whether counts were aligned or stale.
+    Successful independent duplicates fall through to the legacy public error; actual
+    Shared Resource or package freezes keep the resource idempotent response.
+    """
     if accepted is not None:
-        precreated, created, _pins_hash = accepted
-        if not created:
+        precreated, created, _pins_hash, was_failed = accepted
+        if not created and (
+            was_failed or declarations or package_share_freeze_from_run(precreated)["inputs"]
+        ):
             healed = job_db.heal_failed_run_if_duplicate(
                 workspace_id,
                 workflow_key,
@@ -35,12 +42,7 @@ def duplicate_run_response(
                 digest_with_execution_pins(digest_payload, precreated),
                 align_created_count=True,
             )
-            if (
-                healed is not None
-                or declarations
-                or package_share_freeze_from_run(precreated)["inputs"]
-            ):
-                return create_run_response(run_record(healed or precreated), [], item_count)
+            return create_run_response(run_record(healed or precreated), [], item_count)
         if created:
             job_db.delete_run_without_jobs(str(precreated["id"]))
             return None

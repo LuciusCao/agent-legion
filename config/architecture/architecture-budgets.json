@@ -2174,7 +2174,7 @@
     "server/app/services/ops_metrics/workspace_sampling.py": 70,
     "server/app/services/package_share_lifecycle.py": 182,
     "server/app/services/package_shares/__init__.py": 20,
-    "server/app/services/package_shares/duplicate_accept.py": 55,
+    "server/app/services/package_shares/duplicate_accept.py": 52,
     "server/app/services/package_shares/expansion_accept.py": 80,
     "server/app/services/package_shares/fields.py": 34,
     "server/app/services/package_shares/identity.py": 20,
