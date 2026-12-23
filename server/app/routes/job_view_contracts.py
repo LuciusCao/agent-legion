@@ -21,6 +21,7 @@ class JobSummaryResponse(JobClientTokenFields, BaseModel):
     source_id: str
     batch_id: str
     title: str
+    labels: list[str] = Field(default_factory=list)
     status: str
     storage_dir: str
     error_message: str

@@ -1,6 +1,7 @@
-"""The post-v112 action-request migrations, split from the full latest chain."""
+"""The post-v112 authoring and job-metadata migrations, split from the latest chain."""
 
 from server.app.db.migration_entry import SchemaMigration
+from server.app.db.migrations import job_labels as jl
 from server.app.db.migrations import studio_agent_action_request_keys as ak
 from server.app.db.migrations import studio_agent_authoring_action_kinds as aa
 from server.app.db.migrations import studio_agent_node_code_acceptance_cascade as nc
@@ -39,4 +40,6 @@ AUTHORING_MIGRATIONS: list[SchemaMigration] = [
     SchemaMigration(
         120, "studio_agent_action_request_keys", ak.migrate_studio_agent_action_request_keys
     ),
+    # v121 (#1676): idempotent user-managed job label associations.
+    SchemaMigration(121, "job_labels", jl.migrate_job_labels),
 ]

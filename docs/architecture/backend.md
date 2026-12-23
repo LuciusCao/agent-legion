@@ -166,6 +166,7 @@ server/app/
 | POST | `/workspaces/{workspace_id}/job-batch-operations/{op_id}/retry-failed` | `retry_failed_batch_operation` | routes/job_batch_operations_retry.py |
 | POST | `/workspaces/{workspace_id}/job-batches` | `create_workspace_job_batch` | routes/job_batches.py |
 | GET | `/jobs/{job_id}/{invalid_path:path}` | `reject_invalid_job_subpath` | routes/job_invalid_paths.py |
+| POST | `/workspaces/{workspace_id}/jobs/batch-add-label` | `batch_add_job_label` | routes/job_labels.py |
 | GET | `/workspaces/{workspace_id}/jobs/snapshot` | `snapshot_workspace_jobs` | routes/job_list.py |
 | GET | `/workspaces/{workspace_id}/jobs/facets` | `workspace_job_facets` | routes/job_list.py |
 | POST | `/workspaces/{workspace_id}/jobs/batch-rerun` | `batch_rerun_workspace_jobs` | routes/job_mutations.py |
@@ -517,6 +518,8 @@ server/app/
 | WorkspaceStatsResponse | BaseModel | workspace_id: str, name: str, workflow_label: str, job_stats: dict[str, int],... | app/routes/job_contracts.py |
 | DeleteWorkspaceResponse | BaseModel | deleted: str | app/routes/job_contracts.py |
 | ExecutionControlSummaryResponse | BaseModel | mode: Literal['full', 'until_node'], target_node_key: str | None, paused: boo... | app/routes/job_execution_control_contracts.py |
+| BatchAddJobLabelRequest | BaseModel | job_ids: list[Annotated[str, StringConstraints(min_length=1)]], label: str | app/routes/job_label_contracts.py |
+| BatchAddJobLabelResponse | BaseModel | label: str, selected_count: int, added_count: int, existing_count: int | app/routes/job_label_contracts.py |
 | JobsPageResponse | BaseModel | workspace_id: str, revision: int, total: int | None, stats: dict[str, int], j... | app/routes/job_list_contracts.py |
 | JobFacetsResponse | BaseModel | workspace_id: str, total: int, status_counts: dict[str, int], version_counts:... | app/routes/job_list_contracts.py |
 | JobMutationResultResponse | BaseModel | job_id: str, operation: Literal['rerun', 'run_to', 'continue', 'delete', 'pac... | app/routes/job_operation_contracts.py |
@@ -936,6 +939,27 @@ server/app/
 keyset 上界，feeder 按 chunk 增量解析，不物化全量 id；在途执行负载由 workspace backlog
 水位约束，误操作通过任务中心控制面止损。见 [batch-ops-async.md](batch-ops-async.md)。
 
+### Job Label 批量写入与筛选（#1676，DB-JOB-LABEL-001）
+
+`POST /workspaces/{workspace_id}/jobs/batch-add-label` 是独立的同步小批量写面，不创建
+`job_batch_operations`。请求仅含 1–500 个显式 `job_ids` 与一个 `label`，`extra=forbid`，
+不接受 `filter` / `exclude_ids` / `allMatching`；重复 id 去重后计入 `selected_count`。
+Label 先 trim，再要求 1–80 字符且无 Unicode 控制字符；存储与筛选保持大小写和 Unicode
+规范化形式原值，不做 casefold / NFKC。
+
+`JobQueries.add_job_labels` 在单事务内按 id 排序以 `FOR KEY SHARE` 锁定目标，同时校验
+workspace 与 `USER_VISIBLE_JOB_CLAUSE`；unknown、跨 workspace、internal planning 任一混入
+都统一 404 且零写入。`INSERT ... ON CONFLICT DO NOTHING RETURNING job_id` 是 added 的唯一
+权威，`existing_count = selected_count - added_count`。Label 不改 `jobs.status` /
+`updated_at` / `execution_generation`。提交后 service 仅对实际插入的 id 失效本 workspace
+列表聚合缓存并记录 job update，no-op 无缓存或事件副作用；事件读取因此能看到已提交 Label。
+
+snapshot 与既有批量 `JobFilterPayload` 共用 `JobListFilter.label`，过滤值沿用非空、长度与控制
+字符校验且不 trim，SQL 以 `EXISTS` 精确匹配，keyset 分页不会因多 Label 放大行数。`label_counts` 忽略自身 Label 条件、保留其他筛选；
+snapshot、legacy list、detail 与 SSE patch 摘要经同一批量投影附着排序 `labels`。viewer 可读，
+写要求 editor/admin；非成员、scoped identity、CSRF 缺失、撤权及跨 workspace 均按现有
+鉴权边界拒绝（DB-JOB-LABEL-001）。
+
 ## Workflow 节点失败声明与重跑规划（#9，EXEC-FAILURE-POLICY-001）
 
 可执行节点可声明以下可选字段；`start` 不执行，不产生失败策略：
@@ -1168,6 +1192,7 @@ start entry 的 `run_expansion {node, artifact}` 将一份 package-share manifes
   - `workspace_secrets` — vault 加密存储的 workspace 密钥（Fernet 密文，`(workspace_id, name)` 唯一，v16 新增）
   - `external_connections` / `instance_secrets` / `connection_tokens` — 实例级外部服务连接：连接只存非敏感配置，敏感字段 Fernet 加密入 `instance_secrets`（`conn:<key>:<field>` 引用），鉴权 token 加密缓存在 `connection_tokens`（v34 新增，见下文外部服务连接段）
   - `runs`, `jobs`, `job_nodes`, `node_runs` — DAG job 相关表（`job_batches` 已随 schema v53 drop，由 `runs` 取代）
+  - `job_labels` — 用户管理的 Job Label 关联（schema v121）：`(job_id, label)` 主键保证幂等，`job_id` 外键随 Job 删除级联，`(label, job_id)` 索引支撑精确筛选；不冗余 `workspace_id`，读写经 `jobs.workspace_id` 与 `USER_VISIBLE_JOB_CLAUSE` 限定
   - `approval_decisions` — `type: approval` 人工审批门的 insert-only 审计表（schema v65，EXEC-APPROVAL-001；每 (job_id, node_key) 的最新行即当前决策，历史行重建评审轮次；v104 增加 `payload_json` 与 nullable `batch_id` / `batch_selection`，批量决策仍逐行写入且 actor 保持 `user:{id}`）
   - `materials` — 材料（单文件条目）元数据；`material_bundles` / `material_bundle_members` — bundle 文件夹条目的冻结引用式清单（schema v55）；`material_provenances` — 普通 material 的通用来源审计（schema v110，#1548）
   - `job_artifacts` — Job 产物清单（权威副本在实例对象存储，schema v54）

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from server.app.jobs.queries.job_filtering import JobListFilter
+from server.app.routes.job_label_contracts import validate_job_label_filter
 
 
 class JobFilterPayload(BaseModel):
@@ -19,6 +20,12 @@ class JobFilterPayload(BaseModel):
     active_node_key: str | None = None
     packed: int | None = None
     paused: bool | None = None
+    label: str | None = Field(default=None, min_length=1, max_length=80)
+
+    @field_validator("label")
+    @classmethod
+    def check_label(cls, value: str | None) -> str | None:
+        return validate_job_label_filter(value)
 
     def to_filter(self) -> JobListFilter:
         return JobListFilter(
@@ -29,6 +36,7 @@ class JobFilterPayload(BaseModel):
             active_node_key=self.active_node_key,
             packed=self.packed,
             paused=self.paused,
+            label=self.label,
         )
 
 
