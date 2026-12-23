@@ -177,3 +177,30 @@ def test_revoked_ready_receipt_still_replays_lineage(job_db, settings, monkeypat
     assert lineage[0]["source_package_id"] == receipt["source_package_id"]
     original(current, 0, 1)
     assert len(source_rows(job_db, jobs[0]["id"])) == 1
+
+
+def test_manifest_whitespace_uses_canonical_expansion_authorization(job_db, settings) -> None:
+    storage = FakeObjectStorage()
+    receipt, source_jobs = seed_share(
+        job_db,
+        settings,
+        storage,
+        source_workspace_id=SOURCE,
+        target_workspace_id=TARGET,
+    )
+    publish_expansion_workflow(job_db, TARGET)
+    service = expansion_service(job_db, settings, storage)
+    item = manifest_item(receipt, source_jobs)
+    item["material_id"] = f"  {item['material_id']}\t"
+
+    accepted = service.create_run_async(
+        TARGET, workflow_key=TARGET, items=[item], created_by="user:test"
+    )
+
+    assert accepted["batch"]["status"] == "planning"
+    freeze = json.loads(job_db.get_run(accepted["run"]["id"])["frozen_pins_json"])
+    assert freeze["package_shares"]["inputs"]
+    _revoke(job_db, int(receipt["source_package_id"]))
+    with pytest.raises(ConflictError, match="ready package share"):
+        service.create_run_async(TARGET, workflow_key=TARGET, items=[item], created_by="user:test")
+    assert [run["id"] for run in service.list_runs(TARGET)] == [accepted["run"]["id"]]

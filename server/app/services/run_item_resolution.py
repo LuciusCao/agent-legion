@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import Any
 
 from server.app.services.job_errors import InvalidOperationError, NotFoundError
+from server.app.services.package_shares.identity import canonical_run_item_id
 from server.app.services.run_item_client_token import item_client_token, scoped_entity_id
 from server.app.services.run_item_params import input_with_params, validate_run_item_params
 from server.app.workflows.start_run_expansion import expansion_item_title
@@ -63,12 +64,12 @@ def resolve_run_items(
         item_type = item.get("type")
         item_client_token(item)
         if item_type == "material":
-            material_id = str(item.get("material_id") or "").strip()
+            material_id = canonical_run_item_id(item, "material")
             if not material_id:
                 raise InvalidOperationError("material item requires material_id")
             material_specs.append((index, item))
         elif item_type == "bundle":
-            bundle_id = str(item.get("bundle_id") or "").strip()
+            bundle_id = canonical_run_item_id(item, "bundle")
             if not bundle_id:
                 raise InvalidOperationError("bundle item requires bundle_id")
             bundle_specs.append((index, index + start_index, item))

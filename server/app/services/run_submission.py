@@ -7,7 +7,7 @@ from typing import Any
 from server.app.services import run_batch
 from server.app.services.job_errors import InvalidOperationError
 from server.app.services.materials import MaterialStorageUnavailableError
-from server.app.services.package_share_lifecycle import active_package_inputs
+from server.app.services.package_share_lifecycle import package_acceptance_fields
 from server.app.services.run_expansion import RunExpansionService
 from server.app.services.run_expansion_submission import (
     ITEMS_SOURCE_KIND,
@@ -146,19 +146,21 @@ def prepare_run_submission(
                 created_by=created_by,
             ),
         }
-    try:
-        result["package_inputs"] = active_package_inputs(service.job_db, workspace_id, _items)
-    except ValueError as exc:
-        raise InvalidOperationError(str(exc)) from exc
     declarations = declarations_for(definition)
     try:
         freeze = service.job_db.current_resource_pins(workspace_id, declarations)
     except ValueError as exc:
         raise InvalidOperationError(str(exc)) from exc
     result["resource_pins_hash"] = str(freeze["pins_hash"]) if declarations else ""
+    try:
+        # fmt: off
+        result.update(package_acceptance_fields(service.job_db, workspace_id, _items, result["resource_pins_hash"]))
+        # fmt: on
+    except ValueError as exc:
+        raise InvalidOperationError(str(exc)) from exc
     if result["kind"] == "sync" and result["dedup_complete"]:
         result["fresh_candidates"] = service.pipeline.collect_fresh_candidates(
-            workspace_id, result["candidates"], result["resource_pins_hash"]
+            workspace_id, result["candidates"], result["job_namespace_hash"]
         )
     else:
         result["fresh_candidates"] = None

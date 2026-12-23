@@ -5,12 +5,14 @@ import json
 import pytest
 
 from server.app.jobs.queries.package_share_lifecycle import PackageShareLifecycleQueries
+from server.app.services.materials import MaterialsService
 from server.app.services.package_shares import PackageSharesService
 from server.app.services.quality_replay_setup import QualityReplaySetup
 from server.app.workflows.definition import workflow_definition_from_dict
 from tests.fakes.storage import FakeObjectStorage
 from tests.services.package_shares.helpers import seed_lightweight_package
 from tests.services.run_expansion.helpers import expansion_service, publish_expansion_workflow
+from tests.services.shared_resources.helpers import ready_material
 
 SOURCE = "replay-share-source"
 TARGET = "replay-share-target"
@@ -144,3 +146,99 @@ def test_replay_chunk_rejects_input_that_differs_from_original(job_db, settings)
     with job_db.read() as conn:
         jobs = conn.execute("select * from jobs where run_id=%s", (replay_run["id"],)).fetchall()
     assert jobs == []
+
+
+def _mixed_original(job_db, settings):
+    storage = FakeObjectStorage()
+    package_id = seed_lightweight_package(
+        job_db, storage, 1, source_workspace_id=SOURCE, target_workspace_id=TARGET
+    )
+    receipt = PackageSharesService(job_db, storage).share(
+        SOURCE,
+        package_id,
+        target_workspace_id=TARGET,
+        idempotency_key="mixed-replay-share",
+        created_by="user:test",
+    )
+    with job_db.read() as conn:
+        item = conn.execute(
+            "select target_material_id from package_share_items"
+            " where share_id=%s and item_kind='artifact'",
+            (receipt["id"],),
+        ).fetchone()
+    independent_material = ready_material(
+        MaterialsService(job_db, storage),
+        storage,
+        TARGET,
+        b"independent-replay-material",
+        "independent.txt",
+    )
+    publish_expansion_workflow(job_db, TARGET, with_expansion=False)
+    service = expansion_service(job_db, settings, storage)
+    accepted = service.create_run(
+        TARGET,
+        workflow_key=TARGET,
+        items=[
+            {"type": "material", "material_id": item["target_material_id"]},
+            {"type": "material", "material_id": independent_material},
+        ],
+    )
+    run_id = accepted["run"]["id"]
+    originals = [job_db.get_job(job_id) for job_id in accepted["job_ids"]]
+    reference = originals[0]
+    ref_job = job_db.create_job(
+        workflow_key=TARGET,
+        source_type="ref",
+        source_id="independent-ref",
+        run_id=run_id,
+        title="independent ref",
+        node_keys=["consume"],
+        workspace_id=TARGET,
+        workflow_revision_id=str(reference["workflow_revision_id"]),
+        workflow_version=int(reference["workflow_version"]),
+        workflow_definition_hash=str(reference["workflow_definition_hash"]),
+        workflow_definition_snapshot_json=str(reference["workflow_definition_snapshot_json"]),
+    )
+    with job_db.write() as conn:
+        conn.execute(
+            "update jobs set input_json=%s where id=%s",
+            (
+                json.dumps(
+                    {
+                        "type": "ref",
+                        "connection_key": "independent-connection",
+                        "external_id": "independent-ref",
+                    }
+                ),
+                ref_job["id"],
+            ),
+        )
+    originals.append(job_db.get_job(ref_job["id"]))
+    definition = workflow_definition_from_dict(
+        json.loads(str(reference["workflow_definition_snapshot_json"]))
+    )
+    return package_id, run_id, originals, definition
+
+
+def test_mixed_run_replay_allows_independent_material_and_ref_jobs_after_revoke(
+    job_db, settings
+) -> None:
+    package_id, run_id, originals, definition = _mixed_original(job_db, settings)
+    original_freeze = json.loads(job_db.get_run(run_id)["frozen_pins_json"])
+    _revoke(job_db, package_id)
+    setup = QualityReplaySetup(job_db, None)
+
+    for index, original in enumerate(originals):
+        copy_job_id = setup.build_copy_job(
+            TARGET,
+            {"id": f"mixed-replay-{index}"},
+            original,
+            definition,
+            definition.nodes["consume"],
+            f"mixed-replay-{index}",
+        )
+        copy_job = job_db.get_job(copy_job_id)
+        copy_freeze = json.loads(job_db.get_run(copy_job["run_id"])["frozen_pins_json"])
+        assert copy_freeze["package_shares"] == original_freeze["package_shares"]
+        assert json.loads(copy_job["input_json"]) == json.loads(original["input_json"])
+        assert copy_freeze["quality_replay"]["source_job_id"] == original["id"]

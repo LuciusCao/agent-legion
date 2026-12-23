@@ -10,6 +10,7 @@ from server.app.services.materials import MaterialsService
 from server.app.services.package_shares import PackageSharesService
 from server.app.services.run_batch_feeder import RunBatchFeeder
 from server.app.services.run_partial_failure import PartialRunCreationError
+from server.app.services.shared_resources.service import SharedResourcesService
 from tests.fakes.storage import FakeObjectStorage
 from tests.services.package_shares.helpers import seed_lightweight_package
 from tests.services.run_expansion.helpers import expansion_service, publish_expansion_workflow
@@ -258,3 +259,183 @@ def test_revoke_between_sync_chunks_preserves_committed_jobs_and_rejects_next_ch
     run_id = caught.value.run_id
     assert len(_jobs(job_db, run_id)) == 250
     assert job_db.get_run(run_id)["status"] == "failed"
+
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+def test_whitespace_material_id_uses_canonical_authorization_and_input(
+    job_db, settings, mode
+) -> None:
+    storage = FakeObjectStorage()
+    package_id = seed_lightweight_package(
+        job_db, storage, 1, source_workspace_id=SOURCE, target_workspace_id=TARGET
+    )
+    receipt = _share(job_db, storage, package_id, f"canonical-{mode}")
+    material_id = _artifact_material(job_db, receipt["id"])
+    publish_expansion_workflow(job_db, TARGET, with_expansion=False)
+    service = expansion_service(job_db, settings, storage)
+    items = [
+        {"type": "material", "material_id": f"  {material_id}\t"},
+        {"type": "material", "material_id": f"  {material_id}\t"},
+    ]
+
+    if mode == "sync":
+        accepted = service.create_run(TARGET, workflow_key=TARGET, items=items)
+        run_id = accepted["run"]["id"]
+    else:
+        accepted = service.create_run_async(TARGET, workflow_key=TARGET, items=items)
+        run_id = accepted["run"]["id"]
+        drain = RunBatchFeeder(job_db, settings, materials_service=service.materials_service)
+        assert drain.consume_once() is True
+
+    freeze = _freeze(job_db, run_id)
+    assert len(freeze["package_shares"]["inputs"]) == 1
+    jobs = _jobs(job_db, run_id)
+    assert len(jobs) == 1
+    assert json.loads(jobs[0]["input_json"]) == {"type": "material", "material_id": material_id}
+
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+def test_revoked_material_id_cannot_hide_behind_whitespace(job_db, settings, mode) -> None:
+    storage = FakeObjectStorage()
+    package_id = seed_lightweight_package(
+        job_db, storage, 1, source_workspace_id=SOURCE, target_workspace_id=TARGET
+    )
+    receipt = _share(job_db, storage, package_id, f"canonical-revoked-{mode}")
+    material_id = _artifact_material(job_db, receipt["id"])
+    publish_expansion_workflow(job_db, TARGET, with_expansion=False)
+    service = expansion_service(job_db, settings, storage)
+    _revoke(job_db, package_id)
+
+    with pytest.raises(InvalidOperationError, match="revoked or unavailable"):
+        if mode == "sync":
+            service.create_run(
+                TARGET,
+                workflow_key=TARGET,
+                items=[{"type": "material", "material_id": f"  {material_id}  "}],
+            )
+        else:
+            service.create_run_async(
+                TARGET,
+                workflow_key=TARGET,
+                items=[{"type": "material", "material_id": f"  {material_id}  "}],
+            )
+    with job_db.read() as conn:
+        runs = conn.execute(
+            "select count(*) as n from runs where workspace_id=%s", (TARGET,)
+        ).fetchone()
+        batches = conn.execute(
+            "select count(*) as n from run_batches where workspace_id=%s", (TARGET,)
+        ).fetchone()
+    assert runs["n"] == batches["n"] == 0
+
+
+def test_unknown_material_id_with_whitespace_keeps_normal_not_found(job_db, settings) -> None:
+    storage = FakeObjectStorage()
+    job_db.create_workspace(TARGET)
+    publish_expansion_workflow(job_db, TARGET, with_expansion=False)
+    service = expansion_service(job_db, settings, storage)
+
+    from server.app.services.job_errors import NotFoundError
+
+    with pytest.raises(NotFoundError, match="missing-material"):
+        service.create_run(
+            TARGET,
+            workflow_key=TARGET,
+            items=[{"type": "material", "material_id": "  missing-material\t"}],
+        )
+
+
+def test_preflight_combined_namespace_dedups_package_and_shared_inputs(job_db, settings) -> None:
+    from server.app.services.run_submission import prepare_run_submission
+    from tests.services.shared_resources.helpers import create_resource
+
+    storage = FakeObjectStorage()
+    package_id = seed_lightweight_package(
+        job_db, storage, 1, source_workspace_id=SOURCE, target_workspace_id=TARGET
+    )
+    receipt = _share(job_db, storage, package_id, "preflight-combined")
+    material_id = _artifact_material(job_db, receipt["id"])
+    materials = MaterialsService(job_db, storage)
+    source_material = ready_material(materials, storage, SOURCE, b"shared-rules", "rules.txt")
+    resource = create_resource(
+        SharedResourcesService(job_db, storage), SOURCE, "material", source_material
+    )
+    resource_id = str(resource["id"])
+    SharedResourcesService(job_db, storage).share(
+        SOURCE, resource_id, target_workspace_id=TARGET, actor_id="owner"
+    )
+    publish_expansion_workflow(job_db, TARGET, shared_resource_id=resource_id, with_expansion=False)
+    service = expansion_service(job_db, settings, storage)
+    item = {"type": "material", "material_id": material_id, "client_token": "combined-token"}
+    created = service.create_run(TARGET, workflow_key=TARGET, items=[item])
+    before = service.list_runs(TARGET)
+
+    preparation = prepare_run_submission(
+        service,
+        TARGET,
+        workflow_key=TARGET,
+        items=[item],
+        mode="sync",
+        record_intake=False,
+        materialize_text=False,
+    )
+
+    assert preparation["fresh_candidates"] == []
+    assert preparation["job_namespace_hash"] != preparation["resource_pins_hash"]
+    assert preparation["job_namespace_hash"].startswith("package-share-v1_")
+    assert service.list_runs(TARGET) == before
+    assert created["job_ids"]
+
+
+def test_preflight_new_share_changes_namespace_and_revoke_has_no_side_effect(
+    job_db, settings
+) -> None:
+    from server.app.services.run_submission import prepare_run_submission
+
+    _storage, service, first_package, second_package, first, second = _two_shares(job_db, settings)
+    material_id = _artifact_material(job_db, first["id"])
+    item = {"type": "material", "material_id": material_id, "client_token": "namespace-token"}
+    service.create_run(TARGET, workflow_key=TARGET, items=[item])
+    before = service.list_runs(TARGET)
+
+    preparation = prepare_run_submission(
+        service,
+        TARGET,
+        workflow_key=TARGET,
+        items=[item],
+        mode="sync",
+        record_intake=False,
+        materialize_text=False,
+    )
+    assert preparation["fresh_candidates"] == []
+    first_namespace = preparation["job_namespace_hash"]
+
+    explicit = _share(
+        job_db, service.materials_service.storage, second_package, "namespace-explicit-third"
+    )
+    third = prepare_run_submission(
+        service,
+        TARGET,
+        workflow_key=TARGET,
+        items=[item],
+        mode="sync",
+        record_intake=False,
+        materialize_text=False,
+    )
+    assert third["fresh_candidates"]
+    assert third["job_namespace_hash"] != first_namespace
+    assert explicit["id"] != second["id"]
+
+    _revoke(job_db, first_package)
+    _revoke(job_db, second_package)
+    with pytest.raises(InvalidOperationError, match="revoked or unavailable"):
+        prepare_run_submission(
+            service,
+            TARGET,
+            workflow_key=TARGET,
+            items=[item],
+            mode="sync",
+            record_intake=False,
+            materialize_text=False,
+        )
+    assert service.list_runs(TARGET) == before

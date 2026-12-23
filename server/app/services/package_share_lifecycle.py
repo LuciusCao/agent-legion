@@ -8,6 +8,7 @@ from typing import Any
 from server.app.auth.studio_agent_workspace_access import current_workspace_role
 from server.app.db.rowmap import iso_optional
 from server.app.jobs.queries.package_share_lifecycle import PackageShareLifecycleQueries
+from server.app.jobs.queries.package_share_run_pins import execution_job_namespace
 from server.app.services.input_validation import has_control_characters
 from server.app.services.job_errors import (
     ConflictError,
@@ -15,6 +16,7 @@ from server.app.services.job_errors import (
     InvalidOperationError,
     NotFoundError,
 )
+from server.app.services.package_shares.identity import canonical_run_item_inputs
 
 _ROLE_RANK = {"viewer": 1, "editor": 2, "admin": 3}
 
@@ -183,13 +185,20 @@ class PackageShareLifecycleService:
         return self._operation_record(row, key)
 
 
-def active_package_inputs(
+def package_input_freeze(
     job_db: Any, workspace_id: str, items: list[dict[str, Any]]
-) -> list[dict[str, str]]:
-    inputs = [
-        {"type": str(item["type"]), "id": str(item.get(f"{item['type']}_id") or "")}
-        for item in items
-        if item.get("type") in {"material", "bundle"}
-    ]
-    freeze = job_db.current_package_share_pins(workspace_id, inputs)
-    return inputs if freeze["inputs"] else []
+) -> dict[str, Any]:
+    result: dict[str, Any] = job_db.current_package_share_pins(
+        workspace_id, canonical_run_item_inputs(items)
+    )
+    return result
+
+
+def package_acceptance_fields(
+    job_db: Any, workspace_id: str, items: list[dict[str, Any]], shared_hash: str
+) -> dict[str, Any]:
+    freeze = package_input_freeze(job_db, workspace_id, items)
+    return {
+        "package_inputs": canonical_run_item_inputs(items) if freeze["inputs"] else [],
+        "job_namespace_hash": execution_job_namespace(shared_hash, str(freeze["pins_hash"])),
+    }

@@ -1,9 +1,12 @@
 """Run-time package-share authorization pins and exact replay guards (#1664).
 
-Authorization freeze matrix: exact target material/bundle identities only. For
-one input, any active ready Share is sufficient (OR); every package-dependent
-input in a run needs one (AND). Accept freezes the complete active set. Chunks
-recheck only that frozen set, so a later Share cannot rescue an old acceptance.
+Authorization freeze matrix: exact target material/bundle identities only,
+canonicalized with the run item resolver. For one input, any active ready Share
+is sufficient (OR); every package-dependent input in a run needs one (AND).
+Accept freezes the complete active set. Chunks recheck only that frozen set, so
+a later Share cannot rescue an old acceptance. Independent replay jobs inherit
+the complete run freeze without package-membership requirements; malformed or
+cross-run inputs still fail closed.
 """
 
 from __future__ import annotations
@@ -314,12 +317,7 @@ def validate_replay_package_inputs_tx(
     original_freeze = package_share_freeze_from_run(original)
     if _canonical(original_freeze) != _canonical(freeze):
         raise ValueError("Quality replay package share freeze differs from the original run")
-    kind = str(original_document.get("type") or "")
-    value = str(original_document.get(f"{kind}_id") or "")
-    if not any(
-        str(item["type"]) == kind and str(item["id"]) == value for item in original_freeze["inputs"]
-    ):
-        raise ValueError("Quality replay source input is outside its frozen package shares")
+    _validate_replay_source_input(original_document)
 
 
 def guard_package_share_chunk_tx(
@@ -445,6 +443,18 @@ def prepare_execution_run_accept_tx(
     return digest, pins
 
 
+def _validate_replay_source_input(original_input: Any) -> None:
+    if not isinstance(original_input, Mapping):
+        raise ValueError("Quality replay source input has an invalid shape")
+    kind = str(original_input.get("type") or "")
+    if kind == "ref":
+        if not str(original_input.get("external_id") or ""):
+            raise ValueError("Quality replay source input is missing its external id")
+        return
+    if kind not in {"material", "bundle"} or not str(original_input.get(f"{kind}_id") or ""):
+        raise ValueError("Quality replay source input has an unsupported or missing identity")
+
+
 def inherit_package_replay_freeze(
     inherited: dict[str, Any], original: Mapping[str, Any]
 ) -> dict[str, Any]:
@@ -456,13 +466,7 @@ def inherit_package_replay_freeze(
         raise ValueError("Quality replay package share freeze differs from the original run")
     if package_freeze["inputs"]:
         original_input = json.loads(str(original["input_json"] or "{}"))
-        kind = str(original_input.get("type") or "")
-        value = str(original_input.get(f"{kind}_id") or "")
-        if not any(
-            str(item["type"]) == kind and str(item["id"]) == value
-            for item in package_freeze["inputs"]
-        ):
-            raise ValueError("Quality replay source input is outside its frozen package shares")
+        _validate_replay_source_input(original_input)
         inherited[PACKAGE_SHARE_PINS_KEY] = package_freeze
     elif supplied is not None:
         raise ValueError("Quality replay cannot invent a package share freeze")

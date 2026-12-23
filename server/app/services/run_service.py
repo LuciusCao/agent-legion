@@ -156,7 +156,7 @@ class RunService:
         precreated, created, pins_hash = accepted or (None, False, "")
         fresh = preparation["fresh_candidates"]
         with run_item_params.empty_run_guard(self.job_db, precreated, created):
-            if fresh is None or pins_hash != preparation["resource_pins_hash"]:
+            if fresh is None or pins_hash != preparation["job_namespace_hash"]:
                 fresh = self.pipeline.collect_fresh_candidates(
                     workspace_id, preparation["candidates"], pins_hash
                 )
