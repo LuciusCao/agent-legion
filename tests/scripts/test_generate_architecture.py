@@ -103,6 +103,33 @@ class VideoRecord(TypedDict):
     assert "id: str" in result
 
 
+def test_package_share_lifecycle_routes_have_exact_static_paths():
+    result = extract_fastapi_routes(Path(__file__).resolve().parents[2])
+    base = "/workspaces/{workspace_id}/packages/{package_id:int}"
+    expected = (
+        ("GET", f"{base}/share-targets", "list_package_share_targets"),
+        (
+            "POST",
+            f"{base}/share-targets/{{target_workspace_id}}/revoke-operations",
+            "create_package_share_revoke_operation",
+        ),
+        (
+            "GET",
+            f"{base}/share-target-operations/{{operation_id}}",
+            "get_package_share_lifecycle_operation",
+        ),
+        (
+            "POST",
+            f"{base}/share-target-operations/{{operation_id}}/confirm",
+            "confirm_package_share_revoke_operation",
+        ),
+    )
+    for method, path, function in expected:
+        assert (
+            f"| {method} | `{path}` | `{function}` | routes/package_share_lifecycle.py |" in result
+        )
+
+
 # ---------------------------------------------------------------------------
 # Frontend extraction
 # ---------------------------------------------------------------------------

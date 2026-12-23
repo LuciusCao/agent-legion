@@ -35,9 +35,11 @@ def _mapped_errors(function: Callable[..., Any]) -> Callable[..., Any]:
 def create_package_share_lifecycle_router(job_db: Any) -> APIRouter:
     service = PackageShareLifecycleService(job_db)
     router = APIRouter(tags=["package-shares"])
-    base = "/workspaces/{workspace_id}/packages/{package_id:int}"
 
-    @router.get(f"{base}/share-targets", response_model=PackageShareTargetsResponse)
+    @router.get(
+        "/workspaces/{workspace_id}/packages/{package_id:int}/share-targets",
+        response_model=PackageShareTargetsResponse,
+    )
     @_mapped_errors
     def list_package_share_targets(
         workspace_id: str,
@@ -49,7 +51,7 @@ def create_package_share_lifecycle_router(job_db: Any) -> APIRouter:
         )
 
     @router.post(
-        f"{base}/share-targets/{{target_workspace_id}}/revoke-operations",
+        "/workspaces/{workspace_id}/packages/{package_id:int}/share-targets/{target_workspace_id}/revoke-operations",
         response_model=PackageShareLifecycleOperationResponse,
         dependencies=[Depends(reject_studio_agent_scope)],
     )
@@ -73,7 +75,7 @@ def create_package_share_lifecycle_router(job_db: Any) -> APIRouter:
         return PackageShareLifecycleOperationResponse.model_validate({"operation": operation})
 
     @router.get(
-        f"{base}/share-target-operations/{{operation_id}}",
+        "/workspaces/{workspace_id}/packages/{package_id:int}/share-target-operations/{operation_id}",
         response_model=PackageShareLifecycleOperationResponse,
     )
     @_mapped_errors
@@ -87,7 +89,7 @@ def create_package_share_lifecycle_router(job_db: Any) -> APIRouter:
         return PackageShareLifecycleOperationResponse.model_validate({"operation": operation})
 
     @router.post(
-        f"{base}/share-target-operations/{{operation_id}}/confirm",
+        "/workspaces/{workspace_id}/packages/{package_id:int}/share-target-operations/{operation_id}/confirm",
         response_model=PackageShareLifecycleOperationResponse,
         dependencies=[Depends(reject_studio_agent_scope)],
     )

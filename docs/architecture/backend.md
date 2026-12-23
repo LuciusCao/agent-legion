@@ -195,10 +195,10 @@ server/app/
 | DELETE | `/workspaces/{workspace_id}/materials/{material_id}` | `delete_material` | routes/materials.py |
 | GET | `/metrics/overview` | `get_metrics_overview` | routes/metrics.py |
 | POST | `/workspaces/{workspace_id}/jobs/clear-packed` | `clear_workspace_jobs_packed_status` | routes/package_clear_packed.py |
-| GET | `` | `list_package_share_targets` | routes/package_share_lifecycle.py |
-| POST | `` | `create_package_share_revoke_operation` | routes/package_share_lifecycle.py |
-| GET | `` | `get_package_share_lifecycle_operation` | routes/package_share_lifecycle.py |
-| POST | `` | `confirm_package_share_revoke_operation` | routes/package_share_lifecycle.py |
+| GET | `/workspaces/{workspace_id}/packages/{package_id:int}/share-targets` | `list_package_share_targets` | routes/package_share_lifecycle.py |
+| POST | `/workspaces/{workspace_id}/packages/{package_id:int}/share-targets/{target_workspace_id}/revoke-operations` | `create_package_share_revoke_operation` | routes/package_share_lifecycle.py |
+| GET | `/workspaces/{workspace_id}/packages/{package_id:int}/share-target-operations/{operation_id}` | `get_package_share_lifecycle_operation` | routes/package_share_lifecycle.py |
+| POST | `/workspaces/{workspace_id}/packages/{package_id:int}/share-target-operations/{operation_id}/confirm` | `confirm_package_share_revoke_operation` | routes/package_share_lifecycle.py |
 | POST | `/workspaces/{workspace_id}/packages/{package_id:int}/shares` | `share_package` | routes/package_shares.py |
 | GET | `/workspaces/{workspace_id}/packages/{package_id:int}/shares/{share_id}` | `get_package_share` | routes/package_shares.py |
 | GET | `/workspaces/{workspace_id}/materials/{material_id}/package-share-provenance` | `get_material_package_share_provenance` | routes/package_shares.py |

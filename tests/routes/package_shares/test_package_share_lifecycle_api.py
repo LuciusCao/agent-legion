@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from server.app.auth import scoped_tokens
+from server.app.jobs.queries.package_share_lifecycle import PackageShareLifecycleQueries
+from server.app.services.job_errors import ForbiddenError, NotFoundError
 from tests.fakes.storage import FakeObjectStorage
 from tests.routes.package_shares.helpers import ready_api_package as _ready_package
 from tests.routes.package_shares.helpers import share_url as _share_url
@@ -198,6 +202,93 @@ def test_revoke_full_session_csrf_scope_role_recheck_and_idempotent_receipt(clie
         f"share-target-operations/{operation['id']}"
     )
     assert foreign.status_code == 404
+
+
+@pytest.mark.parametrize("role", ["editor", "admin"])
+def test_disabled_user_cannot_confirm_revoke_without_side_effect(client, job_db, role) -> None:
+    package_id, _receipt = _shared_package(client)
+    user = job_db.create_user(
+        f"disabled-revoke-{role}", role="admin" if role == "admin" else "member"
+    )
+    job_db.upsert_workspace_member(SOURCE_WS, str(user["id"]), "editor")
+    queries = PackageShareLifecycleQueries(job_db)
+    operation, _ = queries.create_revoke_operation(
+        SOURCE_WS,
+        package_id,
+        TARGET_WS,
+        expected_generation=1,
+        requested_by=str(user["id"]),
+        idempotency_key=f"disabled-{role}",
+        ttl_seconds=3600,
+    )
+    job_db.update_user(str(user["id"]), disabled=True)
+
+    with pytest.raises(ForbiddenError, match="disabled"):
+        queries.confirm_revoke(
+            SOURCE_WS,
+            package_id,
+            str(operation["id"]),
+            expected_payload_hash=str(operation["payload_hash"]),
+            expected_version=int(operation["version"]),
+            confirmation_key=f"disabled-{role}-confirm",
+            confirmer=user,
+        )
+
+    _assert_authorization(job_db, package_id, "active", 1)
+    with job_db.read() as conn:
+        current = conn.execute(
+            "select status, version, confirmed_by, result_json from package_share_lifecycle_operations"
+            " where id=%s",
+            (operation["id"],),
+        ).fetchone()
+    assert current["status"] == "pending"
+    assert current["version"] == 1
+    assert current["confirmed_by"] == ""
+    assert current["result_json"] == "{}"
+
+    job_db.update_user(str(user["id"]), disabled=False)
+    outcome, receipt = queries.confirm_revoke(
+        SOURCE_WS,
+        package_id,
+        str(operation["id"]),
+        expected_payload_hash=str(operation["payload_hash"]),
+        expected_version=int(operation["version"]),
+        confirmation_key=f"disabled-{role}-confirm",
+        confirmer=user,
+    )
+    assert outcome == "confirmed"
+    assert receipt["status"] == "confirmed"
+
+
+def test_missing_user_cannot_confirm_revoke_without_side_effect(client, job_db) -> None:
+    package_id, _receipt = _shared_package(client)
+    user = job_db.create_user("missing-revoke-user")
+    job_db.upsert_workspace_member(SOURCE_WS, str(user["id"]), "editor")
+    queries = PackageShareLifecycleQueries(job_db)
+    operation, _ = queries.create_revoke_operation(
+        SOURCE_WS,
+        package_id,
+        TARGET_WS,
+        expected_generation=1,
+        requested_by=str(user["id"]),
+        idempotency_key="missing-user",
+        ttl_seconds=3600,
+    )
+    with job_db.write() as conn:
+        conn.execute("delete from users where id=%s", (user["id"],))
+
+    with pytest.raises(NotFoundError):
+        queries.confirm_revoke(
+            SOURCE_WS,
+            package_id,
+            str(operation["id"]),
+            expected_payload_hash=str(operation["payload_hash"]),
+            expected_version=int(operation["version"]),
+            confirmation_key="missing-user-confirm",
+            confirmer=user,
+        )
+
+    _assert_authorization(job_db, package_id, "active", 1)
 
 
 def test_ttl_and_generation_conflicts_have_no_authorization_side_effect(client, job_db) -> None:

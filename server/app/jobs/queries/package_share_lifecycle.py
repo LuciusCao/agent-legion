@@ -259,6 +259,10 @@ class PackageShareLifecycleQueries:
                 "select role, disabled_at from users where id=%s for share",
                 (str(confirmer["id"]),),
             ).fetchone()
+            if user is None:
+                raise NotFoundError("User not found")
+            if user["disabled_at"] is not None:
+                raise ForbiddenError("User is disabled")
             member = conn.execute(
                 "select role from workspace_members where workspace_id=%s and user_id=%s for share",
                 (source_workspace_id, str(confirmer["id"])),

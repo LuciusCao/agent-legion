@@ -6,6 +6,7 @@ from dataclasses import asdict
 from typing import Any
 
 from server.app.jobs.queries.package_share_run_pins import execution_pin_fields
+from server.app.services.job_errors import InvalidOperationError
 from server.app.services.run_expansion_share import share_context_spec
 from server.app.workflows.shared_resource_run import accept_items_run
 from server.app.workflows.shared_resources import declarations_for
@@ -24,14 +25,17 @@ def accept_expansion_batch(
     definition = preparation["definition"]
     digest_payload = preparation["digest_payload"]
     package_inputs = preparation["package_inputs"]
-    run_id = service.batch_queries.accepted_run_id(
-        workspace_id,
-        workflow_key,
-        "items",
-        digest_payload,
-        declarations_for(definition),
-        package_inputs,
-    )
+    try:
+        run_id = service.batch_queries.accepted_run_id(
+            workspace_id,
+            workflow_key,
+            "items",
+            digest_payload,
+            declarations_for(definition),
+            package_inputs,
+        )
+    except ValueError as exc:
+        raise InvalidOperationError(str(exc)) from exc
     batch = service.job_db.get_run_batch(run_id)
     if batch is not None:
         return service.job_db.get_run(run_id), batch, str(batch["planning_run_id"])
