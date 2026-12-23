@@ -66,6 +66,24 @@ def test_label_filter_uses_exists_and_keyset_pages_have_no_duplicates(job_db, se
     assert all(job["labels"] == sorted(job["labels"]) for job in first["jobs"])
 
 
+def test_label_filter_and_facets_qualify_search_id_with_jobs(job_db, settings) -> None:
+    workspace_id = _workspace(job_db, "label-search")
+    first = _job(job_db, workspace_id, "needle")
+    _job(job_db, workspace_id, "other")
+    _add_labels(job_db, workspace_id, [first], "red")
+    service = JobListQueryService(job_db, settings)
+    job_filter = JobListFilter(search="needle", label="red")
+
+    page = service.page(workspace_id, job_filter, limit=10)
+    facets = service.facets(workspace_id, job_filter)
+
+    assert page["total"] == 1
+    assert [job["id"] for job in page["jobs"]] == [first]
+    assert facets["total"] == 1
+    assert facets["label_counts"] == {"red": 1}
+    assert facets["label_colors"] == {"red": "blue"}
+
+
 def test_label_facets_ignore_own_dimension_but_keep_every_other_filter(job_db, settings) -> None:
     workspace_id = _workspace(job_db, "label-facets")
     first = _job(job_db, workspace_id, "first")

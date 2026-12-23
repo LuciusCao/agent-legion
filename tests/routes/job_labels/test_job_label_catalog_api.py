@@ -212,6 +212,41 @@ def test_scoped_identity_can_read_catalog_but_cannot_write(client) -> None:
     )
 
 
+def test_search_page_and_facets_are_unambiguous_with_label_catalog_join(client) -> None:
+    workspace_id = _workspace(client, "catalog-api-search")
+    matching = _job(client, workspace_id, "needle-title")
+    _job(client, workspace_id, "other")
+    foreign_workspace = _workspace(client, "catalog-api-search-foreign")
+    _job(client, foreign_workspace, "needle-title")
+    base = f"/api/workspaces/{workspace_id}"
+
+    for search in (matching[-16:], matching, "NEEDLE-TITLE"):
+        page = client.get(f"{base}/jobs/snapshot", params={"search": search})
+        assert page.status_code == 200, page.text
+        assert page.json()["total"] == 1
+        assert [job["id"] for job in page.json()["jobs"]] == [matching]
+        facets = client.get(f"{base}/jobs/facets", params={"search": search})
+        assert facets.status_code == 200, facets.text
+        assert facets.json()["total"] == 1
+    assert client.get(f"{base}/job-labels").json()["labels"] == []
+
+    added = client.post(
+        f"{base}/jobs/batch-add-label",
+        json={"job_ids": [matching], "label": "red"},
+    )
+    assert added.status_code == 200, added.text
+    filtered = client.get(
+        f"{base}/jobs/snapshot", params={"search": matching[-16:], "label": "red"}
+    )
+    assert filtered.status_code == 200, filtered.text
+    assert filtered.json()["total"] == 1
+    assert filtered.json()["next_cursor"] is None
+    facets = client.get(f"{base}/jobs/facets", params={"search": matching[-16:], "label": "red"})
+    assert facets.status_code == 200, facets.text
+    assert facets.json()["total"] == 1
+    assert facets.json()["label_counts"] == {"red": 1}
+
+
 def test_catalog_job_count_excludes_internal_planning_jobs(client) -> None:
     workspace_id = _workspace(client, "catalog-api-internal")
     visible = _job(client, workspace_id, "visible")
