@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import pytest
 
 from server.app.jobs.queries.job_filtering import JobListFilter
+from server.app.services.job_label_catalog import LegacyJobLabelRevisionAllocator
 from server.app.services.job_labels import JobLabelService
 from server.app.services.job_list_queries import JobListQueryService
 
@@ -62,7 +63,12 @@ def test_only_actual_inserts_invalidate_cache_and_emit_post_commit_events(
 
     monkeypatch.setattr(list_queries, "invalidate_workspace", invalidate)
     assert list_queries.facets(workspace_id, JobListFilter(label="Batch"))["total"] == 0
-    service = JobLabelService(job_db, list_queries, job_event_buffer=buffer)
+    service = JobLabelService(
+        job_db,
+        list_queries,
+        job_event_buffer=buffer,
+        legacy_revision_allocator=LegacyJobLabelRevisionAllocator(job_db),
+    )
 
     first = service.batch_add_label(workspace_id, [job_id], "Batch", actor=actor)
     assert first == {
@@ -118,7 +124,12 @@ def test_post_insert_failure_rolls_back_without_cache_or_event_side_effects(
             yield Conn()
 
     monkeypatch.setattr(job_db, "write", failing_write)
-    service = JobLabelService(job_db, list_queries, job_event_buffer=buffer)
+    service = JobLabelService(
+        job_db,
+        list_queries,
+        job_event_buffer=buffer,
+        legacy_revision_allocator=LegacyJobLabelRevisionAllocator(job_db),
+    )
     with pytest.raises(RuntimeError, match="injected after INSERT"):
         service.batch_add_label(workspace_id, [job_id], "Batch", actor=actor)
 

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -9,8 +11,15 @@ from server.app.events.bus import InProcessEventBus, workspace_channel
 from server.app.events.sse import JobEventManager
 from server.app.jobs.queries.job_filtering import JobListFilter
 from server.app.services.job_errors import ConflictError
-from server.app.services.job_label_catalog import JobLabelCatalogService
+from server.app.services.job_label_catalog import (
+    JobLabelCatalogService,
+    LegacyJobLabelRevisionAllocator,
+)
 from server.app.services.job_list_queries import JobListQueryService
+from server.app.services.job_service_factory import JobServices
+from server.app.services.workspace_execution_configuration import (
+    WorkspaceExecutionConfigurationService,
+)
 
 
 def _workspace_job(job_db, slug: str = "catalog-service") -> tuple[str, str]:
@@ -63,7 +72,12 @@ def test_zero_association_create_emits_catalog_event_and_noop_has_no_effects(
     buffer = RecordingBuffer(job_db)
     invalidated: list[str] = []
     monkeypatch.setattr(queries, "invalidate_workspace", lambda ws: invalidated.append(ws))
-    service = JobLabelCatalogService(job_db, queries, job_event_buffer=buffer)
+    service = JobLabelCatalogService(
+        job_db,
+        queries,
+        job_event_buffer=buffer,
+        legacy_revision_allocator=LegacyJobLabelRevisionAllocator(job_db),
+    )
 
     created = service.create(workspace_id, "Batch", None, actor)
     assert created["job_count"] == 0
@@ -82,6 +96,75 @@ def test_zero_association_create_emits_catalog_event_and_noop_has_no_effects(
     assert buffer.catalog_calls == [workspace_id]
 
 
+def test_manager_only_label_services_share_monotonic_legacy_revisions(job_db, settings) -> None:
+    workspace_id, job_id = _workspace_job(job_db, "catalog-service-shared-legacy")
+    actor = _actor(job_db, workspace_id)
+    bus = InProcessEventBus()
+    bus.attach_loop(asyncio.new_event_loop())
+    manager = JobEventManager(bus)
+    queue = bus.subscribe(workspace_channel(workspace_id))
+    services = JobServices(
+        job_db,
+        settings,
+        WorkspaceExecutionConfigurationService(job_db),
+        manager,
+        None,
+    )
+
+    services.labels.batch_add_label(workspace_id, [job_id], "First", actor=actor)
+    services.label_catalog.create(workspace_id, "Second", "red", actor)
+    services.labels.batch_add_label(workspace_id, [job_id], "Third", actor=actor)
+
+    payloads = []
+    while not queue.empty():
+        payloads.append(json.loads(queue.get_nowait()))
+    assert [payload["type"] for payload in payloads] == [
+        "job_label_catalog_changed",
+        "job_updated",
+        "job_label_catalog_changed",
+        "job_label_catalog_changed",
+        "job_updated",
+    ]
+    revisions = [
+        payload["revision"]
+        for payload in payloads
+        if payload["type"] == "job_label_catalog_changed"
+    ]
+    assert len(revisions) == len(set(revisions)) == 3
+    assert revisions == list(range(revisions[0], revisions[0] + 3))
+    watermark = 0
+    visible = []
+    for revision in revisions:
+        if revision > watermark:
+            visible.append(revision)
+            watermark = revision
+    assert visible == revisions
+
+
+def test_legacy_revision_allocator_serializes_concurrency(job_db) -> None:
+    workspace_id = "catalog-allocator-concurrency"
+    bus = InProcessEventBus()
+    bus.attach_loop(asyncio.new_event_loop())
+    manager = JobEventManager(bus)
+    queue = bus.subscribe(workspace_channel(workspace_id))
+    allocator = LegacyJobLabelRevisionAllocator(job_db)
+    barrier = threading.Barrier(4)
+
+    def publish(_: int) -> None:
+        barrier.wait(timeout=10)
+        allocator.broadcast(manager, workspace_id)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(publish, range(16)))
+    revisions = []
+    while not queue.empty():
+        payload = json.loads(queue.get_nowait())
+        assert payload["type"] == "job_label_catalog_changed"
+        revisions.append(payload["revision"])
+    assert len(revisions) == len(set(revisions)) == 16
+    assert revisions == list(range(revisions[0], revisions[0] + 16))
+
+
 def test_legacy_manager_uses_db_backed_catalog_revisions(job_db, settings) -> None:
     workspace_id, _ = _workspace_job(job_db, "catalog-service-legacy")
     actor = _actor(job_db, workspace_id)
@@ -93,6 +176,7 @@ def test_legacy_manager_uses_db_backed_catalog_revisions(job_db, settings) -> No
         job_db,
         JobListQueryService(job_db, settings),
         job_event_manager=manager,
+        legacy_revision_allocator=LegacyJobLabelRevisionAllocator(job_db),
     )
 
     service.create(workspace_id, "First", "blue", actor)
@@ -153,7 +237,12 @@ def test_recolor_invalidates_warm_cache_and_updates_visible_jobs_after_commit(
     queries = JobListQueryService(job_db, settings)
     assert queries.facets(workspace_id, JobListFilter())["label_colors"] == {"Batch": "blue"}
     buffer = RecordingBuffer(job_db)
-    service = JobLabelCatalogService(job_db, queries, job_event_buffer=buffer)
+    service = JobLabelCatalogService(
+        job_db,
+        queries,
+        job_event_buffer=buffer,
+        legacy_revision_allocator=LegacyJobLabelRevisionAllocator(job_db),
+    )
 
     updated = service.update(workspace_id, label["id"], None, "red", actor)
 
@@ -189,7 +278,10 @@ def test_remove_and_workspace_delete_emit_only_actual_visible_job_changes(job_db
     )
     buffer = RecordingBuffer(job_db)
     service = JobLabelCatalogService(
-        job_db, JobListQueryService(job_db, settings), job_event_buffer=buffer
+        job_db,
+        JobListQueryService(job_db, settings),
+        job_event_buffer=buffer,
+        legacy_revision_allocator=LegacyJobLabelRevisionAllocator(job_db),
     )
 
     removed = service.remove_association(workspace_id, first, label["id"], actor)

@@ -1,13 +1,19 @@
 from __future__ import annotations
 
 import threading
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
 import pytest
+from psycopg.errors import CheckViolation
 
 from server.app.jobs import JobQueries
-from server.app.services.job_errors import ConflictError, ForbiddenError, NotFoundError
+from server.app.services.job_errors import (
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+)
 from tests.postgres_support import TEST_DATABASE_URL
 
 
@@ -48,6 +54,48 @@ def _catalog_count(job_db) -> int:
 def _association_count(job_db) -> int:
     with job_db.read() as conn:
         return int(conn.execute("select count(*) as n from job_labels").fetchone()["n"])
+
+
+@pytest.mark.fresh_schema
+def test_catalog_db_trim_matches_python_strip_for_every_whitespace(job_db) -> None:
+    workspace_id = _workspace(job_db, "catalog-unicode-whitespace")
+    actor = _actor(job_db, workspace_id)
+    whitespace = tuple(chr(cp) for cp in range(0x110000) if chr(cp).isspace())
+    assert len(whitespace) == 29
+    for character in whitespace:
+        codepoint = ord(character)
+        with pytest.raises(CheckViolation), job_db.write() as conn:
+            conn.execute(
+                "insert into job_label_catalog(id, workspace_id, name, color)"
+                " values (%s, %s, %s, 'blue')",
+                (f"space-{codepoint:04x}", workspace_id, f"{character}Batch{character}"),
+            )
+        if unicodedata.category(character) == "Cc":
+            with pytest.raises(CheckViolation), job_db.write() as conn:
+                conn.execute(
+                    "insert into job_label_catalog(id, workspace_id, name, color)"
+                    " values (%s, %s, %s, 'blue')",
+                    (f"control-{codepoint:04x}", workspace_id, f"A{character}B"),
+                )
+            continue
+        created = job_db.create_workspace_job_label(
+            workspace_id, f"{character}Batch{character}", "blue", actor
+        )
+        assert created.label is not None and created.label["name"] == "Batch"
+        job_db.delete_workspace_job_label(workspace_id, created.label["id"], actor)
+
+
+def test_catalog_length_uses_codepoints_for_non_bmp_names(job_db) -> None:
+    workspace_id = _workspace(job_db, "catalog-non-bmp-length")
+    actor = _actor(job_db, workspace_id)
+    created = job_db.create_workspace_job_label(workspace_id, "😀" * 80, "blue", actor)
+    assert created.label is not None and len(created.label["name"]) == 80
+    with pytest.raises(CheckViolation), job_db.write() as conn:
+        conn.execute(
+            "insert into job_label_catalog(id, workspace_id, name, color)"
+            " values ('too-long', %s, %s, 'blue')",
+            (workspace_id, "😀" * 81),
+        )
 
 
 def test_create_add_rename_recolor_and_delete_keep_one_stable_identity(job_db) -> None:

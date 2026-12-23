@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from threading import Lock
 from typing import Any
 
 from server.app.events.aggregator import (
@@ -13,6 +14,19 @@ from server.app.jobs import JobQueries
 from server.app.services.job_list_queries import JobListQueryService
 
 
+class LegacyJobLabelRevisionAllocator:
+    """Allocate and publish legacy catalog revisions in one locked DB-backed action."""
+
+    def __init__(self, job_db: JobQueries) -> None:
+        self._buffer = JobEventBuffer(db_path=job_db)
+        self._lock = Lock()
+
+    def broadcast(self, job_event_manager: Any, workspace_id: str) -> None:
+        with self._lock:
+            revision = self._buffer.next_revision()
+            job_event_manager.broadcast_job_label_catalog_changed(workspace_id, revision)
+
+
 def publish_job_label_effects(
     job_db: JobQueries,
     job_list_queries: JobListQueryService,
@@ -20,7 +34,7 @@ def publish_job_label_effects(
     job_event_buffer: Any | None,
     workspace_id: str,
     *,
-    legacy_event_buffer: JobEventBuffer,
+    legacy_revision_allocator: LegacyJobLabelRevisionAllocator,
     catalog_changed: bool,
     affected_job_ids: tuple[str, ...],
 ) -> None:
@@ -31,9 +45,7 @@ def publish_job_label_effects(
         if job_event_buffer is not None:
             record_job_label_catalog_change(job_event_buffer, workspace_id)
         elif job_event_manager is not None:
-            job_event_manager.broadcast_job_label_catalog_changed(
-                workspace_id, legacy_event_buffer.next_revision()
-            )
+            legacy_revision_allocator.broadcast(job_event_manager, workspace_id)
     for job_id in affected_job_ids:
         if job_event_buffer is not None:
             record_job_update(job_db, job_event_buffer, job_id, workspace_id)
@@ -48,12 +60,15 @@ class JobLabelCatalogService:
         job_list_queries: JobListQueryService,
         job_event_manager: Any | None = None,
         job_event_buffer: Any | None = None,
+        legacy_revision_allocator: LegacyJobLabelRevisionAllocator | None = None,
     ) -> None:
+        if legacy_revision_allocator is None:
+            raise ValueError("legacy_revision_allocator is required")
         self.job_db = job_db
         self.job_list_queries = job_list_queries
         self.job_event_manager = job_event_manager
         self.job_event_buffer = job_event_buffer
-        self._legacy_event_buffer = JobEventBuffer(db_path=job_db)
+        self._legacy_revision_allocator = legacy_revision_allocator
 
     def _publish(
         self,
@@ -68,7 +83,7 @@ class JobLabelCatalogService:
             self.job_event_manager,
             self.job_event_buffer,
             workspace_id,
-            legacy_event_buffer=self._legacy_event_buffer,
+            legacy_revision_allocator=self._legacy_revision_allocator,
             catalog_changed=catalog_changed,
             affected_job_ids=affected_job_ids,
         )

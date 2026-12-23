@@ -3,9 +3,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from server.app.events.buffer import JobEventBuffer
 from server.app.jobs import JobQueries
-from server.app.services.job_label_catalog import publish_job_label_effects
+from server.app.services.job_label_catalog import (
+    LegacyJobLabelRevisionAllocator,
+    publish_job_label_effects,
+)
 from server.app.services.job_list_queries import JobListQueryService
 
 
@@ -16,12 +18,15 @@ class JobLabelService:
         job_list_queries: JobListQueryService,
         job_event_manager: Any | None = None,
         job_event_buffer: Any | None = None,
+        legacy_revision_allocator: LegacyJobLabelRevisionAllocator | None = None,
     ) -> None:
+        if legacy_revision_allocator is None:
+            raise ValueError("legacy_revision_allocator is required")
         self.job_db = job_db
         self.job_list_queries = job_list_queries
         self.job_event_manager = job_event_manager
         self.job_event_buffer = job_event_buffer
-        self._legacy_event_buffer = JobEventBuffer(db_path=job_db)
+        self._legacy_revision_allocator = legacy_revision_allocator
 
     def batch_add_label(
         self,
@@ -47,7 +52,7 @@ class JobLabelService:
             self.job_event_manager,
             self.job_event_buffer,
             workspace_id,
-            legacy_event_buffer=self._legacy_event_buffer,
+            legacy_revision_allocator=self._legacy_revision_allocator,
             catalog_changed=mutation.catalog_changed,
             affected_job_ids=mutation.changed_job_ids,
         )

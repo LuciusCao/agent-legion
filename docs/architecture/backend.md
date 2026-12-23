@@ -969,8 +969,9 @@ schema v123 在 v121 的 `job_labels(job_id, label, created_at)` 之后增加
 目录 API 为 `GET/POST /workspaces/{workspace_id}/job-labels`、
 `PATCH/DELETE /workspaces/{workspace_id}/job-labels/{label_id}`，单 Job 移除为
 `DELETE /workspaces/{workspace_id}/jobs/{job_id}/labels/{label_id}`。目录读取返回 palette 和含 0
-的 USER_VISIBLE `job_count`。名称 trim 后限 1–80 个 Unicode code point 且无控制字符；create 与
-rename 的精确同名均 409，稳定 ID 不做隐式合并。PATCH 改名在同一事务更新目录与全部文本镜像，
+的 USER_VISIBLE `job_count`。名称 trim 后限 1–80 个 Unicode code point 且无控制字符；DB CHECK
+使用与 Python `str.isspace()` 相同的 29 码点显式集合处理首尾空白，和运行时 `strip()` 语义一致。
+create 与 rename 的精确同名均 409，稳定 ID 不做隐式合并。PATCH 改名在同一事务更新目录与全部文本镜像，
 改色只改目录；两种操作都刷新实际关联的可见 Job 摘要。单 Job 移除保留目录，Workspace 删除移除
 目录与全部关联但绝不删除 Job。
 
@@ -993,7 +994,9 @@ snapshot 与既有批量 `JobFilterPayload` 共用 `JobListFilter.label`，仍�
 排序 `labels` 并新增 `label_details[{id,name,color}]`。实际目录 create/rename/recolor/delete 各记录
 一次 workspace 级 `job_label_catalog_changed{type,workspace_id,revision}`，包括 0 关联变化；每个实际
 受影响的可见 Job 记录 update，buffer compaction、overflow/resync 与 legacy manager 使用同一事件
-语义。GET 允许 viewer；写要求 editor/admin、full-session + CSRF，并拒绝 scoped identity。
+语义。`JobServices` 向两个标签 service 注入同一个 DB-backed legacy revision 分配器，分配器用一把锁
+覆盖发号与 publish，保证交替或并发写时 revision 唯一且发布顺序单调。GET 允许 viewer；写要求
+editor/admin、full-session + CSRF，并拒绝 scoped identity。
 
 ## Workflow 节点失败声明与重跑规划（#9，EXEC-FAILURE-POLICY-001）
 
