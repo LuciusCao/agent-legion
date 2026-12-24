@@ -18,7 +18,6 @@ export async function loadWorkspaceJobsSnapshot(
   workspaceId: string,
   isStale: () => boolean
 ): Promise<void> {
-  const generation = beginJobFacetsGeneration()
   const filterConfig = useJobStore.getState().filterConfig
   const params = toJobListFilterParams(filterConfig)
   const first = await fetchJobsSnapshot(workspaceId, 500, undefined, params)
@@ -36,11 +35,12 @@ export async function loadWorkspaceJobsSnapshot(
       first.total,
       first.next_cursor
     )
-  if (
-    useJobStore.getState().revision !== first.revision ||
-    !isJobFacetsGenerationCurrent(generation)
+  if (useJobStore.getState().revision !== first.revision) return
+  const generation = beginJobFacetsGeneration(
+    workspaceId,
+    first.revision,
+    filterConfig
   )
-    return
   const facets = await fetchJobFacets(workspaceId, params).catch(() => null)
   // facets 只是计数面板：失败独立降级（保持旧值/缺失），不向调用方抛出——
   // 列表已写入，抛出会被 createLoadSnapshot 的 catch 当整页失败调

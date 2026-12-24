@@ -16,11 +16,15 @@ export async function refreshJobFacets(
   isInactive: () => boolean
 ): Promise<void> {
   if (statsOnly) return
-  const generation = beginJobFacetsGeneration()
   const state = useJobStore.getState()
   if (state.jobsWorkspaceId !== workspaceId) return
   const filterConfig = state.filterConfig
   const revision = state.revision
+  const generation = beginJobFacetsGeneration(
+    workspaceId,
+    revision,
+    filterConfig
+  )
   try {
     const facets = await fetchJobFacets(
       workspaceId,

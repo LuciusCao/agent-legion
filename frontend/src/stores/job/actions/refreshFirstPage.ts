@@ -1,14 +1,11 @@
-import { fetchJobFacets, fetchJobsSnapshot } from '../../../api'
+import { fetchJobsSnapshot } from '../../../api'
 import type { JobSummary } from '../../../types/jobTypes'
 import { toJobListFilterParams } from '../listFilterParams'
 import type { JobState, JobStoreSet } from '../state'
 import { failJobFetch, resetJobListForFilterChange } from './fetch'
 import { applyJobPatchBatchUpdate } from './patchActions'
 import { setJobsSnapshotUpdate } from './snapshotActions'
-import {
-  beginJobFacetsGeneration,
-  isJobFacetsGenerationCurrent,
-} from '../facetGeneration'
+import { loadRefreshFirstPageFacets } from './refreshFirstPageFacets'
 
 export const PAGE_SIZE = 500
 
@@ -53,7 +50,6 @@ export function createRefreshFirstPage(
   return async function refreshFirstPage(workspaceId: string) {
     if (get().jobsWorkspaceId !== workspaceId) return
     const generation = ++refreshGeneration
-    const facetsGeneration = beginJobFacetsGeneration()
     // Cancel any in-flight page append; the list is about to be replaced.
     cancelLoadMore()
     const isCurrent = () =>
@@ -153,17 +149,14 @@ export function createRefreshFirstPage(
       })
       if (!applied) continue
       const facetRevision = get().revision
-      const facets = await fetchJobFacets(workspaceId, params).catch(() => null)
-      if (
-        !facets ||
-        !isCurrent() ||
-        !isJobFacetsGenerationCurrent(facetsGeneration) ||
-        get().filterConfig !== filterConfig ||
-        get().revision !== facetRevision
-      ) {
-        return
-      }
-      set({ facets })
+      await loadRefreshFirstPageFacets({
+        workspaceId,
+        filterConfig,
+        revision: facetRevision,
+        isCurrent,
+        get,
+        setFacets: (facets) => set({ facets }),
+      })
       return
     }
     // 重拉仍被并发整页快照抢跑耗尽（极端罕见）：诚实报错（错误页有
