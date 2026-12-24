@@ -1116,6 +1116,7 @@
     "frontend/src/stores/job/actions/upgradeRunners.ts": 52,
     "frontend/src/stores/job/actions/workspaceFilterState.ts": 17,
     "frontend/src/stores/job/facetGeneration.ts": 18,
+    "frontend/src/stores/job/facetGenerationTypes.ts": 18,
     "frontend/src/stores/job/filterConfig.ts": 22,
     "frontend/src/stores/job/filterLogic/facets.ts": 57,
     "frontend/src/stores/job/filterLogic/getVisibleJobs.ts": 17,
