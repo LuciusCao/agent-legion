@@ -14,6 +14,14 @@ const lifecycleCss = readFileSync(
   resolve(__dirname, 'packages/ReleasePackageLifecycle.module.css'),
   'utf-8'
 )
+const revokeCss = readFileSync(
+  resolve(__dirname, 'packages/PackageShareTargets.module.css'),
+  'utf-8'
+)
+const revokeComponent = readFileSync(
+  resolve(__dirname, 'packages/RevokePackageShareDialog.tsx'),
+  'utf-8'
+)
 
 describe('PackageHistoryDialog mobile layout', () => {
   it('uses a full-screen dialog and stacked detail actions', () => {
@@ -33,6 +41,17 @@ describe('PackageHistoryDialog mobile layout', () => {
     expect(mobile).toContain('min-width: 44px')
     expect(mobile).toContain('min-height: 44px')
     expect(lifecycleCss).toContain('min-width: 0')
+  })
+
+  it('keeps revoke confirmation wide on desktop and full-screen single-column on mobile', () => {
+    expect(revokeComponent).toContain('maxWidth="sm"')
+    expect(revokeComponent).toContain('fullScreen={compact}')
+    expect(revokeCss).toContain(
+      'grid-template-columns: minmax(0, 1.15fr) minmax(220px, 0.85fr)'
+    )
+    const mobile = revokeCss.split('@media (max-width: 600px)')[1]
+    expect(mobile).toContain('grid-template-columns: 1fr')
+    expect(mobile).toContain('min-height: 44px')
   })
 
   it('turns wide job and artifact tables into labelled narrow cards', () => {

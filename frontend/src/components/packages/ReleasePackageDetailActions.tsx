@@ -16,6 +16,7 @@ export function ReleasePackageDetailActions({
   onShare,
   onAction,
   onDelete,
+  onRename,
 }: {
   package: ReleasePackage
   canEdit: boolean
@@ -24,6 +25,7 @@ export function ReleasePackageDetailActions({
   onShare: () => void
   onAction: (action: ReleasePackageRetryableAction) => void
   onDelete: () => void
+  onRename: () => void
 }) {
   const canDownload = canDownloadReleasePackage(pkg)
   const busy = pending !== null
@@ -52,6 +54,16 @@ export function ReleasePackageDetailActions({
       >
         Share to Workspace
       </Button>
+      {canEdit && (
+        <Button
+          id={releasePackageActionId('detail', 'rename', pkg.id)}
+          variant="outlined"
+          onClick={onRename}
+          disabled={busy}
+        >
+          重命名
+        </Button>
+      )}
       {canEdit && hasFailedJobs && (
         <Button
           id={releasePackageActionId('detail', 'retry', pkg.id)}

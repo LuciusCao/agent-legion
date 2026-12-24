@@ -151,6 +151,20 @@ describe('job batch api', () => {
     )
   })
 
+  it('includes an explicit blank package name in the create payload', async () => {
+    const fetchMock = mockFetchJson({ results: [] })
+    global.fetch = fetchMock
+
+    await packageJobs('ws1', { jobIds: ['j1'] }, { name: '' })
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/workspaces/ws1/jobs/package',
+      expect.objectContaining({
+        body: JSON.stringify({ job_ids: ['j1'], name: '' }),
+      })
+    )
+  })
+
   it('deletes a batch with a DELETE body', async () => {
     const payload = { results: [] }
     const fetchMock = mockFetchJson(payload)

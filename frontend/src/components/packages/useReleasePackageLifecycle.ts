@@ -58,7 +58,10 @@ export function useReleasePackageLifecycle({
   setEntries: Dispatch<SetStateAction<PackageHistoryEntry[]>>
   selectedId: number | null
   setSelectedId: (id: number | null) => void
-  reload: (force?: boolean) => Promise<PackageHistoryEntry[] | null>
+  reload: (
+    force?: boolean,
+    queryOverride?: string
+  ) => Promise<PackageHistoryEntry[] | null>
 }) {
   const [pending, setPending] = useState<ReleasePackagePendingAction | null>(
     null
@@ -192,7 +195,7 @@ export function useReleasePackageLifecycle({
           if (isJobBatchAccepted(result)) {
             notifyJobBatchAccepted(workspaceId, result.operation)
           }
-          const refreshed = await reload(true)
+          const refreshed = await reload(true, '')
           const reportedId = isJobBatchAccepted(result)
             ? null
             : (result.package_id ?? null)

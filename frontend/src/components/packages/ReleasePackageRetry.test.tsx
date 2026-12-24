@@ -8,6 +8,7 @@ import {
   fetchReleasePackage,
   retryReleasePackage,
 } from '../../api/releasePackages'
+import { fetchPackageShareTargets } from '../../api/packageShares'
 import { TestQueryProvider } from '../../testing/testQueryClient'
 import { makeWorkspace } from '../../testing/workspaceFixtures'
 import {
@@ -22,6 +23,10 @@ vi.mock('../../api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api')>()),
   fetchWorkspacePackages: vi.fn(),
   fetchWorkspaces: vi.fn(),
+}))
+vi.mock('../../api/packageShares', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/packageShares')>()),
+  fetchPackageShareTargets: vi.fn(),
 }))
 vi.mock('../../api/releasePackages', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api/releasePackages')>()),
@@ -101,6 +106,7 @@ beforeEach(() => {
     }),
   ])
   vi.mocked(fetchAllReleasePackageItems).mockResolvedValue([])
+  vi.mocked(fetchPackageShareTargets).mockResolvedValue({ targets: [] })
   vi.mocked(retryReleasePackage).mockResolvedValue(retryResult)
 })
 
@@ -234,6 +240,17 @@ describe('immutable package retry', () => {
     })
     renderDialog()
     await openSourceDetail()
+    fireEvent.click(screen.getByRole('button', { name: '返回包历史' }))
+    fireEvent.change(screen.getByLabelText('按发布包编号或批次名检索'), {
+      target: { value: '#7' },
+    })
+    await waitFor(() =>
+      expect(fetchWorkspacePackages).toHaveBeenCalledWith('ws1', {
+        q: '#7',
+        limit: 20,
+      })
+    )
+    await openSourceDetail()
     includeRetriedPackage()
     fireEvent.click(screen.getByRole('button', { name: '重试失败 Jobs' }))
 
@@ -245,6 +262,8 @@ describe('immutable package retry', () => {
       opId: 'op-retry-1',
       opKind: 'package',
     })
+    const listCalls = vi.mocked(fetchWorkspacePackages).mock.calls
+    expect(listCalls[listCalls.length - 1]).toEqual(['ws1'])
   })
 
   it('reports an accepted request as unconfirmed when refresh cannot show it', async () => {

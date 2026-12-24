@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  confirmPackageShareRevokeOperation,
   confirmPackageShareTarget,
+  createPackageShareRevokeOperation,
   fetchPackageShare,
+  fetchPackageShareTargets,
   PackageShareTargetMissingError,
   shareReleasePackage,
+  type PackageShareLifecycleOperation,
 } from './packageShares'
 import {
   makeMaterialBundleResponse,
@@ -115,5 +119,80 @@ describe('package share api', () => {
       PackageShareTargetMissingError
     )
     await expect(promise).rejects.toMatchObject({ status: 403 })
+  })
+})
+
+describe('package share target lifecycle api', () => {
+  const operation: PackageShareLifecycleOperation = {
+    id: 'operation/1',
+    target_id: 'target-row',
+    kind: 'revoke',
+    status: 'pending',
+    version: 3,
+    requested_by: 'u1',
+    expected_generation: 4,
+    payload_hash: 'a'.repeat(64),
+    expires_at: '2026-12-24T00:05:00Z',
+  }
+
+  it('reads source-owned target authorization records', async () => {
+    const payload = { targets: [] }
+    const fetchMock = vi.fn().mockResolvedValue(response(payload))
+    global.fetch = fetchMock
+
+    await expect(fetchPackageShareTargets('ws 1', 7)).resolves.toEqual(payload)
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/workspaces/ws%201/packages/7/share-targets',
+      expect.objectContaining({ cache: 'no-store' })
+    )
+  })
+
+  it('creates a revoke using generation and idempotency fields only', async () => {
+    const payload = { operation }
+    const fetchMock = vi.fn().mockResolvedValue(response(payload))
+    global.fetch = fetchMock
+
+    await createPackageShareRevokeOperation('ws1', 7, 'ws/2', {
+      expectedGeneration: 4,
+      idempotencyKey: 'revoke-attempt',
+      ttlSeconds: 300,
+    })
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/workspaces/ws1/packages/7/share-targets/ws%2F2/revoke-operations',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          expected_generation: 4,
+          idempotency_key: 'revoke-attempt',
+          ttl_seconds: 300,
+        }),
+      })
+    )
+  })
+
+  it('confirms the exact operation hash, version and confirmation key', async () => {
+    const payload = { operation: { ...operation, status: 'confirmed' } }
+    const fetchMock = vi.fn().mockResolvedValue(response(payload))
+    global.fetch = fetchMock
+
+    await confirmPackageShareRevokeOperation(
+      'ws1',
+      7,
+      operation,
+      'confirmation-attempt'
+    )
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/workspaces/ws1/packages/7/share-target-operations/operation%2F1/confirm',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          expected_payload_hash: 'a'.repeat(64),
+          expected_version: 3,
+          confirmation_key: 'confirmation-attempt',
+        }),
+      })
+    )
   })
 })

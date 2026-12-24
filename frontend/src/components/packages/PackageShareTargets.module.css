@@ -1,0 +1,118 @@
+.sectionHeading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sectionHeading h4 {
+  margin: 0 0 4px;
+}
+
+.identity {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid #e0e0e0;
+  background: #fafafa;
+  overflow-wrap: anywhere;
+}
+
+.confirmContent {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.confirmColumns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(220px, 0.85fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.confirmImpact,
+.confirmProtection {
+  min-width: 0;
+}
+
+.confirmImpact > * + * {
+  margin-top: 12px;
+}
+
+.warning {
+  margin: 0;
+  color: #5f2120;
+}
+
+.protection {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid #e0e0e0;
+  border-radius: 4px;
+  background: #fafafa;
+}
+
+.protection h5 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+.protection dl {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.protection dt {
+  margin-top: 6px;
+  color: #616161;
+}
+
+.protection dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.metrics {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.metrics > div {
+  display: grid;
+  grid-template-columns: minmax(96px, 0.9fr) minmax(0, 1.1fr);
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid #e0e0e0;
+}
+
+.metrics dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+
+.targetName,
+.targetMeta {
+  overflow-wrap: anywhere;
+}
+
+.targetMeta {
+  color: #43474e;
+  font-size: 12px;
+}
+
+@media (max-width: 600px) {
+  .confirmColumns {
+    grid-template-columns: 1fr;
+  }
+
+  .confirmContent button,
+  .confirmContent + div button {
+    min-height: 44px;
+  }
+}

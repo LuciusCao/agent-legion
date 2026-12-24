@@ -194,6 +194,9 @@ export function SharePackageDialog({
         response
       )
       onReceipt(target.id, response.share)
+      await queryClient.invalidateQueries({
+        queryKey: ['package-share-targets', workspaceId, pkg.id],
+      })
       if (response.share.status === 'ready') {
         pendingCompletionRef.current = null
         completePackageShareRenewal(user.id, workspaceId, pkg.id, target.id)
@@ -232,7 +235,8 @@ export function SharePackageDialog({
       <DialogTitle>Share to Workspace</DialogTitle>
       <DialogContent>
         <p className={styles.muted}>
-          发布包 #{pkg.id} · 不可变快照 · {shortHash(pkg.package_manifest_hash)}
+          {pkg.name || '未命名'} · 发布包 #{pkg.id} · 不可变快照 ·{' '}
+          {shortHash(pkg.package_manifest_hash)}
         </p>
         <p className={styles.freezeNote}>
           只分享包内已冻结的可用 artifacts；失败项与源 Job

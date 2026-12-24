@@ -60,7 +60,7 @@ export function isLockedDeleteError(error: unknown) {
 
 export function releasePackageActionId(
   origin: 'list' | 'detail',
-  action: ReleasePackageLifecycleAction | 'open' | 'share',
+  action: ReleasePackageLifecycleAction | 'open' | 'share' | 'rename',
   packageId: number
 ) {
   return `release-package-${origin}-${action}-${packageId}`

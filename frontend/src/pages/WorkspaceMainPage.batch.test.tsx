@@ -420,6 +420,9 @@ describe('WorkspaceMainPage batch operations', () => {
     await loadJobsViaSSE()
 
     await clickMoreAction(/^打包/)
+    await act(async () => {
+      screen.getByRole('button', { name: '创建发布包' }).click()
+    })
 
     expect(mockPackageJobs).toHaveBeenCalledWith(
       'ws1',
@@ -430,7 +433,8 @@ describe('WorkspaceMainPage batch operations', () => {
         expectedReleaseManifestRevision: 3,
       }
     )
-    expect(await screen.findByText('包历史')).toBeInTheDocument()
+    expect(await screen.findByText(/发布包 #7 已创建/)).toBeInTheDocument()
+    expect(screen.getByText('包历史')).toBeInTheDocument()
     expect(openSpy).not.toHaveBeenCalled()
     openSpy.mockRestore()
   })
