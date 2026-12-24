@@ -35,10 +35,11 @@ import {
   JOB_LABEL_PALETTE,
   jobHasLabel,
   jobLabelLength,
+  JOB_LABEL_PERMISSION_MESSAGE,
   jobLabelPaletteEntry,
 } from './jobLabelPalette'
 
-function JobLabelColorDot({ color }: { color: string }) {
+export function JobLabelColorDot({ color }: { color: string }) {
   return (
     <Box
       component="span"
@@ -209,10 +210,10 @@ function JobLabelDialogContent({
         </Typography>
         {!canEdit && !result && (
           <Alert severity="info" sx={{ mt: 2 }}>
-            当前为只读权限或编辑权限已被撤销，无法添加标签。
+            {JOB_LABEL_PERMISSION_MESSAGE}
           </Alert>
         )}
-        {error && (
+        {error && (canEdit || error !== JOB_LABEL_PERMISSION_MESSAGE) && (
           <Alert severity="error" sx={{ mt: 2 }}>
             {error}
           </Alert>
@@ -275,6 +276,7 @@ function JobLabelDialogContent({
                   size="small"
                   variant="outlined"
                   aria-label={`向所选任务添加标签 ${label.name}`}
+                  sx={{ minHeight: 44 }}
                   disabled={
                     busy || !canEdit || allAssociated || Boolean(result)
                   }

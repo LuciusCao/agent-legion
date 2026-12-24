@@ -77,6 +77,19 @@ export const JOB_LABEL_PALETTE: readonly JobLabelPaletteEntry[] = [
   },
 ] as const
 
+export const JOB_LABEL_TOUCH_TARGET_SX = {
+  content: '""',
+  position: 'absolute',
+  width: 44,
+  height: 44,
+  left: '50%',
+  top: '50%',
+  transform: 'translate(-50%, -50%)',
+} as const
+
+export const JOB_LABEL_PERMISSION_MESSAGE =
+  '当前为只读权限或编辑权限已被撤销，无法修改标签。'
+
 export function jobLabelPaletteEntry(color: string): JobLabelPaletteEntry {
   return (
     JOB_LABEL_PALETTE.find((entry) => entry.key === color) ??

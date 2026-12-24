@@ -4,9 +4,11 @@ import {
   Button,
   Chip,
   FormControl,
+  IconButton,
   InputLabel,
   MenuItem,
   Select,
+  useMediaQuery,
 } from '@mui/material'
 import { Add, Cancel, Check } from '@mui/icons-material'
 import type { JobLabelDetail } from '../../api/jobLabels'
@@ -17,29 +19,17 @@ import { useJobStore } from '../../stores/jobStore'
 import { useUiStore } from '../../stores/uiStore'
 import type { JobSummary } from '../../types/jobTypes'
 import filterStyles from '../FilterControls.module.css'
-import { JobLabelDialog } from './JobLabelDialog'
-import { getJobLabelDetails, jobLabelPaletteEntry } from './jobLabelPalette'
-
-export function JobLabelColorDot({ color }: { color: string }) {
-  const palette = jobLabelPaletteEntry(color)
-  return (
-    <Box
-      component="span"
-      aria-hidden
-      sx={{
-        width: 10,
-        height: 10,
-        borderRadius: '50%',
-        backgroundColor: palette.color,
-        flexShrink: 0,
-      }}
-    />
-  )
-}
+import { JobLabelColorDot, JobLabelDialog } from './JobLabelDialog'
+import {
+  getJobLabelDetails,
+  JOB_LABEL_TOUCH_TARGET_SX,
+  jobLabelPaletteEntry,
+} from './jobLabelPalette'
 
 export interface JobLabelChipProps {
   label: JobLabelDetail
   fullName?: boolean
+  compact?: boolean
   disabled?: boolean
   onRemove?: (event: MouseEvent<HTMLElement>) => void
   removeLabel?: string
@@ -48,6 +38,7 @@ export interface JobLabelChipProps {
 export function JobLabelChip({
   label,
   fullName = false,
+  compact = false,
   disabled = false,
   onRemove,
   removeLabel,
@@ -64,13 +55,19 @@ export function JobLabelChip({
       disabled={disabled}
       onDelete={onRemove}
       deleteIcon={
-        onRemove ? <Cancel aria-label={removeLabel ?? '移除标签'} /> : undefined
+        onRemove ? (
+          <IconButton aria-label={removeLabel ?? '移除标签'}>
+            <Cancel />
+          </IconButton>
+        ) : undefined
       }
       label={label.name}
       sx={{
         height: fullName ? 'auto' : 24,
         minHeight: 24,
-        maxWidth: fullName ? '100%' : 220,
+        maxWidth: fullName ? '100%' : compact ? 120 : 220,
+        minWidth: fullName || !compact ? 0 : 64,
+        flexShrink: fullName ? 0 : 1,
         color: palette.text,
         backgroundColor: palette.background,
         borderColor: palette.border,
@@ -80,25 +77,28 @@ export function JobLabelChip({
           textOverflow: 'ellipsis',
           whiteSpace: fullName ? 'normal' : 'nowrap',
           overflowWrap: 'anywhere',
+          px: compact ? 0 : undefined,
           py: fullName ? 0.5 : 0,
         },
         '& .MuiChip-deleteIcon': {
           color: palette.text,
-          fontSize: 20,
-          width: 24,
-          minHeight: 32,
+          width: compact ? 14 : 24,
+          height: compact ? 24 : 32,
+          padding: 0,
+          marginRight: compact ? 0 : undefined,
+          position: 'relative',
+          '& .MuiSvgIcon-root': { fontSize: compact ? 16 : 20 },
+          '&::before': JOB_LABEL_TOUCH_TARGET_SX,
         },
       }}
     />
   )
 }
 
-interface JobLabelChipsProps {
-  job: JobSummary
-  workspaceId?: string
-}
+type JobLabelChipsProps = { job: JobSummary; workspaceId?: string }
 
 export function JobLabelChips({ job, workspaceId }: JobLabelChipsProps) {
+  const compact = useMediaQuery('(max-width:760px)')
   const access = useWorkspaceAccess(workspaceId, Boolean(workspaceId))
   const { removeAssociation } = useJobLabels(workspaceId)
   const showToast = useUiStore((state) => state.showToast)
@@ -106,7 +106,7 @@ export function JobLabelChips({ job, workspaceId }: JobLabelChipsProps) {
   const [busyId, setBusyId] = useState<string | null>(null)
   const busyRef = useRef(false)
   const labels = getJobLabelDetails(job)
-  const visible = labels.slice(0, 2)
+  const visible = labels.slice(0, compact ? 1 : 2)
   const overflow = labels.length - visible.length
   const canEdit = Boolean(workspaceId && access.canEdit)
 
@@ -136,8 +136,10 @@ export function JobLabelChips({ job, workspaceId }: JobLabelChipsProps) {
         gap: 0.5,
         alignItems: 'center',
         minWidth: 0,
-        overflow: 'hidden',
-        flexShrink: 1,
+        overflow: compact ? 'visible' : 'hidden',
+        flex: compact ? 1 : '0 1 auto',
+        position: 'relative',
+        zIndex: 1,
       }}
       onClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => event.stopPropagation()}
@@ -146,6 +148,7 @@ export function JobLabelChips({ job, workspaceId }: JobLabelChipsProps) {
         <JobLabelChip
           key={label.id || `legacy-${label.name}`}
           label={label}
+          compact={compact}
           disabled={busyId === label.id}
           onRemove={
             canEdit && label.id
@@ -174,14 +177,25 @@ export function JobLabelChips({ job, workspaceId }: JobLabelChipsProps) {
         <Button
           size="small"
           startIcon={<Add />}
-          sx={{ minHeight: 24, py: 0, textTransform: 'none', flexShrink: 0 }}
+          sx={{
+            minHeight: 24,
+            minWidth: compact ? 28 : 64,
+            width: compact ? 28 : 'auto',
+            py: 0,
+            px: compact ? 0 : 1,
+            textTransform: 'none',
+            flexShrink: 0,
+            position: 'relative',
+            '& .MuiButton-startIcon': { mr: compact ? 0 : 1 },
+            '&::before': JOB_LABEL_TOUCH_TARGET_SX,
+          }}
           aria-label={`为任务 ${job.title || job.source_id} 添加标签`}
           onClick={(event) => {
             event.stopPropagation()
             setAddOpen(true)
           }}
         >
-          添加标签
+          {compact ? null : '添加标签'}
         </Button>
       )}
       {workspaceId && (
@@ -198,7 +212,7 @@ export function JobLabelChips({ job, workspaceId }: JobLabelChipsProps) {
   )
 }
 
-interface LabelFilterOption {
+type LabelFilterOption = {
   id: string
   name: string
   color: string
@@ -282,7 +296,17 @@ export function JobLabelFilter({
       size="small"
       className={`${filterStyles.filterControl} ${className ?? ''}`}
     >
-      <InputLabel id="job-label-filter-label">标签</InputLabel>
+      <InputLabel
+        id="job-label-filter-label"
+        shrink
+        sx={{
+          '&.MuiInputLabel-shrink': {
+            transform: 'translate(12px, -9px) scale(1)',
+          },
+        }}
+      >
+        标签
+      </InputLabel>
       <Select
         labelId="job-label-filter-label"
         value={selectedKey}

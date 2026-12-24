@@ -5,7 +5,10 @@ import { useWorkspaceStreamStore } from '../stores/workspaceStreamStore'
 import { createRealtimeChannel } from '../lib/realtime'
 import { invalidateAgentWorkers } from '../lib/agentWorkersInvalidation'
 import { handleWorkspaceEvent } from './workspaceEventHandlers'
-import { refreshWorkspaceEvents } from './workspaceEventRefresh'
+import {
+  refreshJobLabelCatalog,
+  refreshWorkspaceEvents,
+} from './workspaceEventRefresh'
 import { refreshJobFacets } from './workspaceFacetsRefresh'
 import {
   createLoadSnapshot,
@@ -29,6 +32,9 @@ export function useWorkspaceEvents(
 ) {
   const queryClient = useQueryClient()
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const catalogRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  )
   const snapshotLoadingRef = useRef(!statsOnly)
   const pendingEventsRef = useRef<MessageEvent[]>([])
   useEffect(() => {
@@ -59,6 +65,15 @@ export function useWorkspaceEvents(
       }, jobUpdateRefreshDelay)
     }
 
+    const scheduleCatalogRefresh = () => {
+      if (catalogRefreshTimerRef.current)
+        clearTimeout(catalogRefreshTimerRef.current)
+      catalogRefreshTimerRef.current = setTimeout(() => {
+        void refreshJobLabelCatalog(queryClient, workspaceId)
+        scheduleJobRefresh()
+      }, jobUpdateRefreshDelay)
+    }
+
     const processEvent = (event: MessageEvent) => {
       handleWorkspaceEvent(
         queryClient,
@@ -67,7 +82,9 @@ export function useWorkspaceEvents(
         statsOnly,
         scheduleJobRefresh,
         loadSnapshot,
-        () => void refresh()
+        () => void refresh(),
+        () => void refreshJobLabelCatalog(queryClient, workspaceId),
+        scheduleCatalogRefresh
       )
     }
 
@@ -106,6 +123,7 @@ export function useWorkspaceEvents(
         // 自动恢复，无需手动刷新。
         useWorkspaceStreamStore.getState().setStatus(workspaceId, status)
         if (status !== 'open') return
+        void refreshJobLabelCatalog(queryClient, workspaceId)
         if (statsOnly) {
           snapshotLoadingRef.current = false
           void refresh()
@@ -119,6 +137,8 @@ export function useWorkspaceEvents(
       stale = true
       closed = true
       if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current)
+      if (catalogRefreshTimerRef.current)
+        clearTimeout(catalogRefreshTimerRef.current)
       channel.close()
     }
   }, [enabled, workspaceId, statsOnly, queryClient])

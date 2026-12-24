@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { JobLabelChips, JobLabelFilter } from './JobLabelChip'
 import { makeJob } from '../../testing/fixtures'
@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   canEdit: true,
   fetchJobLabels: vi.fn(),
   removeJobLabelAssociation: vi.fn(),
+  fetchJobsSnapshot: vi.fn(),
   fetchJobFacets: vi.fn(),
 }))
 vi.mock('../../features/sharedResources/useWorkspaceAccess', () => ({
@@ -31,6 +32,10 @@ vi.mock('../../api/jobLabels', async (importOriginal) => {
   }
 })
 vi.mock('../../api/jobFacets', () => ({ fetchJobFacets: mocks.fetchJobFacets }))
+vi.mock('../../api', () => ({
+  fetchJobsSnapshot: mocks.fetchJobsSnapshot,
+  fetchJobFacets: mocks.fetchJobFacets,
+}))
 
 const labels: JobLabelRecord[] = [
   {
@@ -63,6 +68,14 @@ const job = makeJob({
   ],
 })
 
+let serverJob = job
+
+const originalMatchMedia = globalThis.matchMedia
+
+afterEach(() => {
+  globalThis.matchMedia = originalMatchMedia
+})
+
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.canEdit = true
@@ -86,11 +99,33 @@ beforeEach(() => {
     version_counts: {},
     node_counts: {},
   })
-  mocks.removeJobLabelAssociation.mockResolvedValue({
-    job_id: 'j1',
-    label_id: 'l1',
-    removed: true,
-    label: { ...labels[0], job_count: 1 },
+  serverJob = { ...job }
+  mocks.fetchJobsSnapshot.mockImplementation(() =>
+    Promise.resolve({
+      workspace_id: 'ws1',
+      revision: useJobStore.getState().revision + 1,
+      stats: {},
+      jobs: [serverJob],
+      total: 1,
+      next_cursor: null,
+    })
+  )
+  mocks.removeJobLabelAssociation.mockImplementation(() => {
+    serverJob = {
+      ...serverJob,
+      labels: (serverJob.label_details ?? [])
+        .filter((detail) => detail.id !== 'l1')
+        .map((detail) => detail.name),
+      label_details: (serverJob.label_details ?? []).filter(
+        (detail) => detail.id !== 'l1'
+      ),
+    }
+    return Promise.resolve({
+      job_id: 'j1',
+      label_id: 'l1',
+      removed: true,
+      label: { ...labels[0], job_count: 1 },
+    })
   })
   useJobStore.setState({
     ...initialJobDataState,
@@ -164,6 +199,31 @@ describe('JobLabelChips', () => {
     )
   })
 
+  it('uses a meaningful compact presentation at 390px', () => {
+    globalThis.matchMedia = ((query: string) => ({
+      matches: query === '(max-width:760px)',
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    })) as unknown as typeof globalThis.matchMedia
+    render(
+      <TestQueryProvider>
+        <JobLabelChips job={job} workspaceId="ws1" />
+      </TestQueryProvider>
+    )
+
+    expect(screen.getByLabelText('待复核，橙色')).toBeInTheDocument()
+    expect(screen.getByText('+2')).toBeInTheDocument()
+    expect(screen.queryByText('旧原文')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: '为任务 勾股定理 添加标签' })
+    ).toHaveTextContent('')
+  })
+
   it('keeps labels and filtering available to viewers but hides every write entry', () => {
     mocks.canEdit = false
     render(
@@ -182,6 +242,55 @@ describe('JobLabelChips', () => {
   })
 })
 
+describe('JobLabelChips mutation ordering', () => {
+  it('does not erase a concurrent re-add after an older remove resolves', async () => {
+    let resolveRemove!: (value: unknown) => void
+    mocks.removeJobLabelAssociation.mockReturnValue(
+      new Promise((resolve) => {
+        resolveRemove = resolve
+      })
+    )
+    const user = userEvent.setup()
+    render(
+      <TestQueryProvider>
+        <JobLabelChips job={job} workspaceId="ws1" />
+      </TestQueryProvider>
+    )
+    await user.click(
+      screen.getByLabelText('从任务 勾股定理 移除标签 待复核；保留标签目录')
+    )
+
+    serverJob = {
+      ...serverJob,
+      labels: [...new Set([...(serverJob.labels ?? []), '待复核'])].sort(),
+      label_details: [
+        ...(serverJob.label_details ?? []).filter(
+          (detail) => detail.id !== 'l1'
+        ),
+        { id: 'l1', name: '待复核', color: 'orange' },
+      ],
+    }
+    useJobStore.getState().applyJobPatchBatch('ws1', 3, [serverJob], [])
+    await act(async () => {
+      resolveRemove({
+        job_id: 'j1',
+        label_id: 'l1',
+        removed: true,
+        label: { ...labels[0], job_count: 1 },
+      })
+    })
+
+    await waitFor(() => {
+      expect(useJobStore.getState().jobsById.j1.label_details).toContainEqual({
+        id: 'l1',
+        name: '待复核',
+        color: 'orange',
+      })
+    })
+    expect(mocks.fetchJobsSnapshot).toHaveBeenCalled()
+  })
+})
+
 describe('JobLabelFilter', () => {
   it('selects one managed label by stable id and replaces it on the next selection', async () => {
     const user = userEvent.setup()
@@ -195,6 +304,9 @@ describe('JobLabelFilter', () => {
           onChange={onChange}
         />
       </TestQueryProvider>
+    )
+    expect(document.getElementById('job-label-filter-label')).toHaveClass(
+      'MuiInputLabel-shrink'
     )
     expect(screen.getByRole('combobox', { name: '标签' })).toHaveTextContent(
       '全部标签'

@@ -13,6 +13,7 @@ const apiMocks = vi.hoisted(() => ({
   createJobLabel: vi.fn(),
   updateJobLabel: vi.fn(),
   deleteJobLabel: vi.fn(),
+  fetchJobsSnapshot: vi.fn(),
   fetchJobFacets: vi.fn(),
 }))
 
@@ -27,6 +28,10 @@ vi.mock('../../api/jobLabels', async (importOriginal) => {
   }
 })
 vi.mock('../../api/jobFacets', () => ({
+  fetchJobFacets: apiMocks.fetchJobFacets,
+}))
+vi.mock('../../api', () => ({
+  fetchJobsSnapshot: apiMocks.fetchJobsSnapshot,
   fetchJobFacets: apiMocks.fetchJobFacets,
 }))
 
@@ -61,6 +66,7 @@ const baseLabels: JobLabelRecord[] = [
 ]
 let labels: JobLabelRecord[]
 let job = makeJob()
+let serverJob = job
 
 function renderDialog(canEdit = true) {
   const onClose = vi.fn()
@@ -117,6 +123,16 @@ beforeEach(() => {
     version_counts: {},
     node_counts: {},
   })
+  apiMocks.fetchJobsSnapshot.mockImplementation(() =>
+    Promise.resolve({
+      workspace_id: 'ws1',
+      revision: useJobStore.getState().revision + 1,
+      stats: {},
+      jobs: [serverJob],
+      total: 1,
+      next_cursor: null,
+    })
+  )
   apiMocks.createJobLabel.mockImplementation(
     (_ws, request: { name: string; color: JobLabelColor }) => {
       const record = {
@@ -141,12 +157,32 @@ beforeEach(() => {
         color: request.color ?? previous.color,
       }
       labels = labels.map((label) => (label.id === id ? record : label))
+      serverJob = {
+        ...serverJob,
+        labels: (serverJob.label_details ?? []).map((detail) =>
+          detail.id === id ? record.name : detail.name
+        ),
+        label_details: (serverJob.label_details ?? []).map((detail) =>
+          detail.id === id
+            ? { id: record.id, name: record.name, color: record.color }
+            : detail
+        ),
+      }
       return Promise.resolve(record)
     }
   )
   apiMocks.deleteJobLabel.mockImplementation((_ws, id: string) => {
     const removed = labels.find((label) => label.id === id)!
     labels = labels.filter((label) => label.id !== id)
+    serverJob = {
+      ...serverJob,
+      labels: (serverJob.label_details ?? [])
+        .filter((detail) => detail.id !== id)
+        .map((detail) => detail.name),
+      label_details: (serverJob.label_details ?? []).filter(
+        (detail) => detail.id !== id
+      ),
+    }
     return Promise.resolve({ id, removed_job_count: removed.job_count })
   })
   job = makeJob({
@@ -158,6 +194,7 @@ beforeEach(() => {
       { id: 'l2', name: '已审核', color: 'green' },
     ],
   })
+  serverJob = { ...job }
   useJobStore.setState({
     ...initialJobDataState,
     selectedIds: new Set(),
@@ -168,16 +205,15 @@ beforeEach(() => {
 
 describe('JobLabelManagementDialog real API integration', () => {
   it('edits name/color and synchronizes catalog, loaded jobs and the active filter', async () => {
-    useJobStore.getState().setJobsSnapshot('ws1', 4, [
-      {
-        ...job,
-        labels: [...(job.labels ?? []), '课后复习'],
-        label_details: [
-          ...(job.label_details ?? []),
-          { id: 'l3', name: '课后复习', color: 'teal' },
-        ],
-      },
-    ])
+    serverJob = {
+      ...job,
+      labels: [...(job.labels ?? []), '课后复习'],
+      label_details: [
+        ...(job.label_details ?? []),
+        { id: 'l3', name: '课后复习', color: 'teal' },
+      ],
+    }
+    useJobStore.getState().setJobsSnapshot('ws1', 4, [serverJob])
     useJobStore.getState().setFilterConfig({ labelId: 'l3', label: '课后复习' })
     const user = userEvent.setup()
     renderDialog()
@@ -351,5 +387,69 @@ describe('JobLabelManagementDialog real API integration', () => {
     ).toBeDisabled()
     expect(apiMocks.updateJobLabel).not.toHaveBeenCalled()
     expect(apiMocks.deleteJobLabel).not.toHaveBeenCalled()
+  })
+})
+
+describe('JobLabelManagementDialog mutation ordering', () => {
+  it('does not let an older rename response overwrite a newer server rename', async () => {
+    let resolveUpdate!: (value: unknown) => void
+    apiMocks.updateJobLabel.mockReturnValue(
+      new Promise((resolve) => {
+        resolveUpdate = resolve
+      })
+    )
+    serverJob = {
+      ...serverJob,
+      labels: [...(serverJob.labels ?? []), '课后复习'],
+      label_details: [
+        ...(serverJob.label_details ?? []),
+        { id: 'l3', name: '课后复习', color: 'teal' },
+      ],
+    }
+    useJobStore.getState().setJobsSnapshot('ws1', 4, [serverJob])
+    useJobStore.getState().setFilterConfig({ labelId: 'l3', label: '课后复习' })
+    const user = userEvent.setup()
+    renderDialog()
+    await user.click(
+      await screen.findByRole('button', {
+        name: '编辑标签 课后复习，2 个关联任务',
+      })
+    )
+    await user.click(screen.getByRole('button', { name: '保存修改' }))
+
+    serverJob = {
+      ...serverJob,
+      labels: (serverJob.label_details ?? []).map((detail) =>
+        detail.id === 'l3' ? '服务端最新' : detail.name
+      ),
+      label_details: (serverJob.label_details ?? []).map((detail) =>
+        detail.id === 'l3'
+          ? { id: 'l3', name: '服务端最新', color: 'pink' }
+          : detail
+      ),
+    }
+    labels = labels.map((label) =>
+      label.id === 'l3'
+        ? { ...label, name: '服务端最新', color: 'pink' }
+        : label
+    )
+    useJobStore.getState().applyJobPatchBatch('ws1', 5, [serverJob], [])
+    await act(async () => {
+      resolveUpdate({
+        ...baseLabels[2],
+        name: '旧返回',
+        color: 'teal',
+      })
+    })
+
+    await waitFor(() => {
+      expect(useJobStore.getState().jobsById.j1.label_details).toContainEqual({
+        id: 'l3',
+        name: '服务端最新',
+        color: 'pink',
+      })
+      expect(useJobStore.getState().filterConfig.label).toBe('服务端最新')
+    })
+    expect(apiMocks.fetchJobsSnapshot).toHaveBeenCalled()
   })
 })

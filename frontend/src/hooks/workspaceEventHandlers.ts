@@ -27,7 +27,9 @@ export function handleWorkspaceEvent(
   statsOnly: boolean,
   scheduleJobRefresh: () => void,
   loadSnapshot: () => void,
-  refreshStats: () => void
+  refreshStats: () => void,
+  refreshCatalog?: () => void,
+  scheduleCatalogRefresh?: () => void
 ): void {
   if (!event.data || event.data.startsWith(':heartbeat')) return
   try {
@@ -51,13 +53,18 @@ export function handleWorkspaceEvent(
       return
     }
     if (payload.type === 'job_label_catalog_changed') {
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.jobLabels(workspaceId),
-      })
-      scheduleJobRefresh()
+      if (scheduleCatalogRefresh) {
+        scheduleCatalogRefresh()
+      } else {
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.jobLabels(workspaceId),
+        })
+        scheduleJobRefresh()
+      }
       return
     }
     if (payload.type === 'resync_required') {
+      refreshCatalog?.()
       if (statsOnly) {
         refreshStats()
       } else {

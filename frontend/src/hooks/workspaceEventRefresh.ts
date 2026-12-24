@@ -16,6 +16,15 @@ export function mergeWorkspaceEventStats(
   )
 }
 
+export async function refreshJobLabelCatalog(
+  queryClient: QueryClient,
+  workspaceId: string
+): Promise<void> {
+  await queryClient
+    .invalidateQueries({ queryKey: queryKeys.jobLabels(workspaceId) })
+    .catch(() => {})
+}
+
 // 失效该 workspace 的 stats 查询，由活跃观察者触发 refetch（无观察者时不
 // 发请求）。refetch 失败落在 stats 查询自身的错误状态（TanStack v5 保留
 // 已有成功数据），不触碰任务列表（#1183：窗口聚焦/事件防抖都会走到这里，

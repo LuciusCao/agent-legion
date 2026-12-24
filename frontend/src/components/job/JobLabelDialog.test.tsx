@@ -1,9 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { JobLabelAction, JobLabelDialog } from './JobLabelDialog'
 import { makeJob } from '../../testing/fixtures'
-import { TestQueryProvider } from '../../testing/testQueryClient'
+import {
+  createTestQueryClient,
+  TestQueryProvider,
+} from '../../testing/testQueryClient'
+import { queryKeys } from '../../lib/queryKeys'
 import { useJobStore } from '../../stores/jobStore'
 import { initialJobDataState } from '../../stores/job/initialState'
 import type {
@@ -15,6 +20,7 @@ const apiMocks = vi.hoisted(() => ({
   canEdit: true,
   fetchJobLabels: vi.fn(),
   batchAddJobLabel: vi.fn(),
+  fetchJobsSnapshot: vi.fn(),
   fetchJobFacets: vi.fn(),
 }))
 
@@ -28,6 +34,10 @@ vi.mock('../../api/jobLabels', async (importOriginal) => {
 })
 
 vi.mock('../../api/jobFacets', () => ({
+  fetchJobFacets: apiMocks.fetchJobFacets,
+}))
+vi.mock('../../api', () => ({
+  fetchJobsSnapshot: apiMocks.fetchJobsSnapshot,
   fetchJobFacets: apiMocks.fetchJobFacets,
 }))
 vi.mock('../../features/sharedResources/useWorkspaceAccess', () => ({
@@ -74,6 +84,8 @@ const jobs = [
     label_details: [],
   }),
 ]
+let serverJobs = jobs.map((job) => ({ ...job }))
+
 const facets = {
   workspace_id: 'ws1',
   total: 2,
@@ -133,17 +145,49 @@ beforeEach(() => {
     ],
   })
   apiMocks.fetchJobFacets.mockResolvedValue(facets)
+  serverJobs = jobs.map((job) => ({ ...job }))
+  apiMocks.fetchJobsSnapshot.mockImplementation(() =>
+    Promise.resolve({
+      workspace_id: 'ws1',
+      revision: useJobStore.getState().revision + 1,
+      stats: {},
+      jobs: serverJobs,
+      total: serverJobs.length,
+      next_cursor: null,
+    })
+  )
   apiMocks.batchAddJobLabel.mockImplementation(
-    (_workspaceId, request: BatchAddJobLabelRequest) =>
-      Promise.resolve({
-        label:
-          request.label ??
-          catalog.find((label) => label.id === request.label_id)?.name,
-        label_id: request.label_id ?? 'new-label',
+    (_workspaceId, request: BatchAddJobLabelRequest) => {
+      const catalogLabel = catalog.find(
+        (label) => label.id === request.label_id
+      )
+      const detail = {
+        id: request.label_id ?? 'new-label',
+        name: request.label ?? catalogLabel?.name ?? '',
+        color: request.color ?? catalogLabel?.color ?? 'blue',
+      }
+      serverJobs = serverJobs.map((job) =>
+        request.job_ids.includes(job.id)
+          ? {
+              ...job,
+              labels: [...new Set([...(job.labels ?? []), detail.name])].sort(),
+              label_details: [
+                ...(job.label_details ?? []).filter(
+                  (item) => item.id !== detail.id
+                ),
+                detail,
+              ],
+            }
+          : job
+      )
+      return Promise.resolve({
+        label: detail.name,
+        label_id: detail.id,
         selected_count: request.job_ids.length,
         added_count: request.job_ids.length,
         existing_count: 0,
       })
+    }
   )
   useJobStore.setState({
     ...initialJobDataState,
@@ -303,6 +347,74 @@ describe('JobLabelDialog real API integration', () => {
     expect(screen.getByRole('button', { name: '创建并添加' })).toBeDisabled()
     expect(apiMocks.batchAddJobLabel).not.toHaveBeenCalled()
     expect(onSuccess).not.toHaveBeenCalled()
+  })
+})
+
+describe('JobLabelDialog mutation ordering', () => {
+  it('does not resurrect a label deleted by another client while add is in flight', async () => {
+    let resolveRequest!: (value: unknown) => void
+    apiMocks.batchAddJobLabel.mockReturnValue(
+      new Promise((resolve) => {
+        resolveRequest = resolve
+      })
+    )
+    const user = userEvent.setup()
+    renderDialog({ jobs: [jobs[0]], visibleCount: 1 })
+    await user.click(
+      await screen.findByRole('button', { name: '向所选任务添加标签 待复核' })
+    )
+
+    serverJobs = [{ ...jobs[0], labels: [], label_details: [] }]
+    apiMocks.fetchJobLabels.mockResolvedValue({
+      labels: [],
+      palette: ['blue', 'orange'],
+    })
+    useJobStore.getState().applyJobPatchBatch('ws1', 2, serverJobs, [])
+    await act(async () => {
+      resolveRequest({
+        label: '待复核',
+        label_id: 'l1',
+        selected_count: 1,
+        added_count: 1,
+        existing_count: 0,
+      })
+    })
+
+    await screen.findByRole('alert')
+    await waitFor(() => {
+      expect(useJobStore.getState().jobsById.j1.label_details).toEqual([])
+      expect(useJobStore.getState().jobsById.j1.labels).toEqual([])
+    })
+    expect(apiMocks.fetchJobsSnapshot).toHaveBeenCalled()
+  })
+
+  it('invalidates workspace roles after an authoritative 403', async () => {
+    apiMocks.batchAddJobLabel.mockRejectedValue(
+      Object.assign(new Error('Forbidden'), { status: 403 })
+    )
+    const client = createTestQueryClient()
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    const user = userEvent.setup()
+    render(
+      <QueryClientProvider client={client}>
+        <JobLabelDialog
+          open
+          workspaceId="ws1"
+          jobs={[jobs[0]]}
+          visibleCount={1}
+          canEdit
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+    await user.click(
+      await screen.findByRole('button', { name: '向所选任务添加标签 待复核' })
+    )
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('权限已被撤销')
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: queryKeys.workspaces(),
+    })
   })
 })
 

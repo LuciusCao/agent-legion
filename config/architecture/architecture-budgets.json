@@ -941,7 +941,7 @@
     "frontend/src/hooks/useDebouncedCallback.ts": 29,
     "frontend/src/hooks/useJobDetailQuery.ts": 21,
     "frontend/src/hooks/useJobFilterRefetch.ts": 32,
-    "frontend/src/hooks/useJobLabels.ts": 271,
+    "frontend/src/hooks/useJobLabels.ts": 176,
     "frontend/src/hooks/useOpsMetrics.ts": 24,
     "frontend/src/hooks/useQuality.ts": 137,
     "frontend/src/hooks/useSettingsScrollSpy.ts": 43,

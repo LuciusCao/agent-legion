@@ -618,6 +618,61 @@ describe('useWorkspaceEvents', () => {
       queryKey: queryKeys.agentWorkers(),
     })
   })
+  it('invalidates the exact workspace catalog on open and required resync', async () => {
+    const invalidateSpy = vi.spyOn(testClient, 'invalidateQueries')
+    renderEvents('ws1')
+    const source = EventSourceMock.instances[0]
+
+    await act(async () => {
+      source.onopen?.()
+    })
+    await waitFor(() => expect(mockFetchJobsSnapshot).toHaveBeenCalled())
+    expect(invalidateCallsFor(invalidateSpy, 'jobLabels')).toHaveLength(1)
+
+    source.emitMessage({
+      type: 'resync_required',
+      workspace_id: 'ws1',
+      latest_revision: 12,
+      reason: 'test',
+    })
+    await waitFor(() => {
+      expect(invalidateCallsFor(invalidateSpy, 'jobLabels')).toHaveLength(2)
+    })
+  })
+
+  it('coalesces a catalog event burst and still refreshes facets', async () => {
+    vi.useFakeTimers()
+    const invalidateSpy = vi.spyOn(testClient, 'invalidateQueries')
+    renderEvents('ws1')
+    const source = EventSourceMock.instances[0]
+    await act(async () => {
+      source.onopen?.()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(mockFetchJobFacets).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      for (let revision = 1; revision <= 20; revision += 1) {
+        source.emitMessage({
+          type: 'job_label_catalog_changed',
+          workspace_id: 'ws1',
+          revision,
+        })
+      }
+    })
+    expect(invalidateCallsFor(invalidateSpy, 'jobLabels')).toHaveLength(1)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(750)
+    })
+    expect(invalidateCallsFor(invalidateSpy, 'jobLabels')).toHaveLength(2)
+    expect(mockFetchJobFacets).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(750)
+    })
+    expect(mockFetchJobFacets).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe('job label catalog events', () => {

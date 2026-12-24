@@ -26,6 +26,7 @@ import {
   defaultJobLabelColor,
   isDuplicateJobLabelName,
   jobLabelLength,
+  JOB_LABEL_PERMISSION_MESSAGE,
   jobLabelPaletteEntry,
 } from './jobLabelPalette'
 
@@ -171,14 +172,15 @@ function JobLabelManagementContent({
       <DialogContent aria-busy={busy} sx={{ overflowWrap: 'anywhere' }}>
         {!canEdit && (
           <Alert severity="info" sx={{ mb: 2 }}>
-            当前为只读权限或编辑权限已被撤销，无法修改标签。
+            {JOB_LABEL_PERMISSION_MESSAGE}
           </Alert>
         )}
-        {displayedError && (
-          <Alert severity="error" sx={{ mb: 2 }}>
-            {displayedError}
-          </Alert>
-        )}
+        {displayedError &&
+          (canEdit || displayedError !== JOB_LABEL_PERMISSION_MESSAGE) && (
+            <Alert severity="error" sx={{ mb: 2 }}>
+              {displayedError}
+            </Alert>
+          )}
         {notice && displayedView === 'list' && (
           <Alert severity="success" sx={{ mb: 2 }}>
             {notice}
@@ -244,6 +246,7 @@ function JobLabelManagementContent({
                   <IconButton
                     aria-label={`编辑标签 ${label.name}，${label.job_count} 个关联任务`}
                     title="编辑名称和颜色"
+                    sx={{ width: 44, height: 44 }}
                     disabled={!canEdit || busy}
                     autoFocus={focusId === label.id}
                     onClick={() => openForm('edit', label)}
@@ -253,6 +256,7 @@ function JobLabelManagementContent({
                   <IconButton
                     aria-label={`删除标签 ${label.name} 并移除全部 ${label.job_count} 个关联`}
                     title="Workspace 级删除"
+                    sx={{ width: 44, height: 44 }}
                     color="error"
                     disabled={!canEdit || busy}
                     onClick={() => {

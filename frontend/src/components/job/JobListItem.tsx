@@ -1,5 +1,6 @@
 import { memo } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useMediaQuery } from '@mui/material'
 import { JOB_STATUS_LABELS } from '../../labels'
 import type { JobSummary, JobNodeSummary } from '../../types/jobTypes'
 import { JobListItemDescription } from './JobListItemDescription'
@@ -104,6 +105,9 @@ export const JobListItem = memo(function JobListItem({
   workspaceId,
 }: JobListItemProps) {
   const navigate = useNavigate()
+  const compactLabels =
+    useMediaQuery('(max-width:760px)') &&
+    Boolean(job.label_details?.length || job.labels?.length)
 
   const handleRowClick = () => {
     if (workspaceId) {
@@ -151,14 +155,14 @@ export const JobListItem = memo(function JobListItem({
             : '未命名'}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <JobListItemDescription job={job} />
+          {!compactLabels && <JobListItemDescription job={job} />}
           <JobLabelChips job={job} workspaceId={workspaceId} />
         </div>
       </div>
       <div className={styles.statusEnd}>
         <div className={styles.statusEndRow}>
           <JobListItemDiagnosis job={job} workspaceId={workspaceId} />
-          {currentSummary && (
+          {currentSummary && !compactLabels && (
             <span
               className={`${styles.activeLabel} ${activeLabelClass(currentSummary.status)}`}
               title={currentSummary.label}
@@ -166,11 +170,13 @@ export const JobListItem = memo(function JobListItem({
               {currentSummary.label}
             </span>
           )}
-          <JobNodeStepper
-            nodeSummaries={job.node_summaries ?? []}
-            activeNodeKey={currentSummary?.node_key}
-            totalNodes={job.total_nodes ?? 0}
-          />
+          <div style={{ width: compactLabels ? 96 : undefined, flexShrink: 0 }}>
+            <JobNodeStepper
+              nodeSummaries={job.node_summaries ?? []}
+              activeNodeKey={currentSummary?.node_key}
+              totalNodes={job.total_nodes ?? 0}
+            />
+          </div>
           {job.packed ? <span className={styles.packed}>已打包</span> : null}
           {job.execution_control?.paused && job.status !== 'paused' ? (
             <span
