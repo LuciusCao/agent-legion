@@ -96,6 +96,11 @@
   font-weight: 500;
 }
 
+.revokeButton {
+  min-width: 44px;
+  min-height: 44px;
+}
+
 .targetName,
 .targetMeta {
   overflow-wrap: anywhere;

@@ -236,6 +236,7 @@ describe('immutable package retry', () => {
         created_at: null,
         updated_at: null,
         finished_at: null,
+        package_id: 8,
       },
     })
     renderDialog()
@@ -264,6 +265,45 @@ describe('immutable package retry', () => {
     })
     const listCalls = vi.mocked(fetchWorkspacePackages).mock.calls
     expect(listCalls[listCalls.length - 1]).toEqual(['ws1'])
+  })
+
+  it('does not substitute another lineage package when the accepted id is missing', async () => {
+    vi.mocked(retryReleasePackage).mockResolvedValueOnce({
+      operation: {
+        id: 'op-retry-missing-id',
+        workspace_id: 'ws1',
+        kind: 'package',
+        status: 'pending',
+        items_total: 1,
+        selection_complete: true,
+        processed_count: 0,
+        succeeded_count: 0,
+        skipped_count: 0,
+        failed_count: 0,
+        reason_counts: {},
+        output: {},
+        chunk_errors: [],
+        error_message: '',
+        created_by: 'user:u1',
+        created_at: null,
+        updated_at: null,
+        finished_at: null,
+        package_id: 9,
+      },
+    })
+    renderDialog()
+    await openSourceDetail()
+    includeRetriedPackage()
+    fireEvent.click(screen.getByRole('button', { name: '重试失败 Jobs' }))
+
+    expect(
+      await screen.findByText(/重试请求已受理，但刷新后的包历史中尚未显示新包/)
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: '发布包 #8' })).toBeNull()
+    expect(screen.queryByText(/已创建发布包 #8/)).toBeNull()
+    expect(
+      screen.getByRole('dialog', { name: '发布包 #7' })
+    ).toBeInTheDocument()
   })
 
   it('reports an accepted request as unconfirmed when refresh cannot show it', async () => {

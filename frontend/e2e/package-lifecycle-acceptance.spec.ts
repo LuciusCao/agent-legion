@@ -185,7 +185,23 @@ test('M159 真实生产 UI 验收：编号、创建、重命名、Share 与撤�
   await expect(targetRow).toBeVisible()
   await capture(page, '1664-package-lifecycle', '03-source-share-targets-1440')
 
-  await targetRow.getByRole('button', { name: '撤回', exact: true }).click()
+  const revokeEntry = targetRow.getByRole('button', {
+    name: '撤回',
+    exact: true,
+  })
+  const revokeEntryBox = await revokeEntry.boundingBox()
+  expect(revokeEntryBox?.height).toBeGreaterThanOrEqual(44)
+  expect(
+    await revokeEntry.evaluate((element) => {
+      const rect = element.getBoundingClientRect()
+      const hit = document.elementFromPoint(
+        rect.left + rect.width / 2,
+        rect.top + rect.height / 2
+      )
+      return hit === element || element.contains(hit)
+    })
+  ).toBe(true)
+  await revokeEntry.click()
   const revokeDialog = page.getByRole('dialog', { name: '确认撤回分享' })
   await expect(
     revokeDialog.getByRole('button', { name: '撤回分享' })
@@ -201,13 +217,32 @@ test('M159 真实生产 UI 验收：编号、创建、重命名、Share 与撤�
   await expect(history).toHaveCSS('width', '390px')
   await capture(page, '1683-package-identity', '09-package-list-390')
   await history.locator(`#release-package-list-open-${packageId}`).click()
-  await targetRow.getByRole('button', { name: '撤回', exact: true }).click()
+  const mobileRevokeEntry = targetRow.getByRole('button', {
+    name: '撤回',
+    exact: true,
+  })
+  await mobileRevokeEntry.scrollIntoViewIfNeeded()
+  const mobileRevokeEntryBox = await mobileRevokeEntry.boundingBox()
+  expect(mobileRevokeEntryBox?.height).toBeGreaterThanOrEqual(44)
+  expect(mobileRevokeEntryBox?.width).toBeGreaterThanOrEqual(44)
+  expect(
+    await mobileRevokeEntry.evaluate((element) => {
+      const rect = element.getBoundingClientRect()
+      const hit = document.elementFromPoint(
+        rect.left + rect.width / 2,
+        rect.top + rect.height / 2
+      )
+      return hit === element || element.contains(hit)
+    })
+  ).toBe(true)
+  await capture(page, '1664-package-lifecycle', '06-revoke-entry-390')
+  await mobileRevokeEntry.click()
   await expect(
     revokeDialog.getByRole('button', { name: '撤回分享' })
   ).toBeEnabled()
   await revokeDialog.getByRole('button', { name: '撤回分享' }).click()
   await expect(targetRow.getByText('已撤回', { exact: true })).toBeVisible()
-  await capture(page, '1664-package-lifecycle', '06-target-revoked-390')
+  await capture(page, '1664-package-lifecycle', '07-target-revoked-390')
 
   const username = `ui-package-viewer-${suffix}`
   const password = 'ui-package-viewer-password-1'
@@ -260,24 +295,24 @@ test('M159 真实生产 UI 验收：编号、创建、重命名、Share 与撤�
     viewerDetails.getByRole('button', { name: '撤回', exact: true })
   ).toHaveCount(0)
   await expect(viewerDetails).toHaveCSS('width', '390px')
-  await capture(viewer, '1664-package-lifecycle', '07-viewer-no-write-390')
+  await capture(viewer, '1664-package-lifecycle', '08-viewer-no-write-390')
   await viewerContext.close()
 
   mkdirSync(`${OUTPUT}/1664-package-lifecycle`, { recursive: true })
   mkdirSync(`${OUTPUT}/1683-package-identity`, { recursive: true })
   writeFileSync(
     `${OUTPUT}/1664-package-lifecycle/NOTES.md`,
-    `# #1664 包生命周期真实 UI 验收\n\n状态：已验证。真实 backend/frontend/PostgreSQL、对象存储与生产 MUI；Playwright Chromium，1440×900 与 390×844，deviceScaleFactor=2。\n\n- 01–02：真实 Share 目标选择与接收回执，显示当前包名、#source_package_id、Share ID 与 generation。\n- 03：源包详情共享目标状态。\n- 04：桌面 600px 双栏撤回确认；05：390px 全屏单列、44px 操作。\n- 06：真实 confirm 后目标变为已撤回，历史语义保留。\n- 07：viewer 可读取但没有重命名/撤回写入口。\n- 撤权 403/404、409、TTL、同键恢复与重复提交由 smoke-release-packages.spec.ts 和 Vitest 覆盖。\n- 本目录截图均来自运行中的真实生产 UI，不是 HTML 原型或 mock 组件截图。\n`,
+    `# #1664 包生命周期真实 UI 验收\n\n状态：已验证。真实 backend/frontend/PostgreSQL、对象存储与生产 MUI；Playwright Chromium，1440×900 与 390×844，deviceScaleFactor=2。\n\n- 01–02：真实 Share 目标选择与接收回执，显示当前包名、#source_package_id、Share ID 与 generation。\n- 03：源包详情共享目标状态。\n- 04：桌面 600px 双栏撤回确认；05：390px 全屏单列、44px 确认操作。\n- 06：390px 目标行撤回入口真实 44×44px，且中心点未被遮挡。\n- 07：真实 confirm 后目标变为已撤回，历史语义保留。\n- 08：viewer 可读取但没有重命名/撤回写入口。\n- R2 真实 confirm 409 只回读最新 generation，不自动新建 operation；只有显式点击重新准备才创建第二次操作，由 smoke-release-packages.spec.ts 和 Vitest 覆盖。\n- 撤权 403/404、TTL、同键恢复与重复提交由 smoke-release-packages.spec.ts 和 Vitest 覆盖。\n- 本目录截图均来自运行中的真实生产 UI，不是 HTML 原型或 mock 组件截图。\n`,
     { flag: 'wx' }
   )
   writeFileSync(
     `${OUTPUT}/1683-package-identity/NOTES.md`,
-    `# #1683 包编号与名称真实 UI 验收\n\n状态：已验证。真实 API 创建→#ID 精确检索→重命名→旧名不再命中→新名回读；同步/202 回执共用同一 PackageCreationReceipt。\n\n- 01–02：可选名称创建，桌面与 390px。\n- 03：创建回执与列表稳定编号、独立复制按钮。\n- 04：#ID 精确检索。\n- 05：长 Unicode 名称详情自然换行。\n- 06：rename 后 summary/detail 一致，#ID 不变。\n- 07：旧名无匹配。\n- 08–09：390px 长名称详情与列表。\n- 复制失败/连续复制、控制字符、120 code points、keyset、attempt key 和 retry_of 误用由 Vitest 覆盖。\n- 本目录截图均来自运行中的真实生产 UI，不是 HTML 原型或 mock 组件截图。\n`,
+    `# #1683 包编号与名称真实 UI 验收\n\n状态：已验证。真实 API 创建→#ID 精确检索→重命名→旧名不再命中→新名回读；同步/202 回执共用同一 PackageCreationReceipt。\n\n- 01–02：可选名称创建，桌面与 390px。\n- 03：创建回执与列表稳定编号、独立复制按钮。\n- 04：#ID 精确检索。\n- 05：长 Unicode 名称详情自然换行。\n- 06：rename 后 summary/detail 一致，#ID 不变。\n- 07：旧名无匹配。\n- 08–09：390px 长名称详情与列表。\n- R2 直接 retry 的 202 仅以 operation.package_id 确认新包；缺失时保持未确认，不从 retry_of/lineage 猜测。\n- R2 building 轮询保留全部已加载 keyset 页和 selected 详情，处理新包插入、去重与 rename 回读。\n- 复制失败/连续复制、控制字符、120 code points、keyset、attempt key 和 retry_of 误用由 Vitest 覆盖。\n- 本目录截图均来自运行中的真实生产 UI，不是 HTML 原型或 mock 组件截图。\n`,
     { flag: 'wx' }
   )
   writeFileSync(
     `${OUTPUT}/README.md`,
-    `# M159 UI 验收包\n\n- 1664-package-lifecycle：Share 目标状态/generation、600px/390px 撤回与 viewer——已验证。\n- 1683-package-identity：编号复制/检索、创建回执、重命名与长 Unicode——已验证。\n\n真实生产 UI + 真实 API；Chromium，deviceScaleFactor=2。自动模式目录假设：/tmp/agent-legion-m159-ui-acceptance-20261224，未覆盖既有产物。\n`,
+    `# M159 R2 UI 验收包\n\n- 1664-package-lifecycle：Share 目标状态/generation、600px/390px 撤回、真实 44px 撤回入口与 viewer——已验证。\n- 1683-package-identity：编号复制/检索、创建回执、重命名与长 Unicode——已验证。\n- R2 修复：409 只回读且显式重新准备、202 真实 package_id、keyset 全页轮询与 selected 保留。\n\n真实生产 UI + 真实 API；Chromium，deviceScaleFactor=2。验收目录：/tmp/agent-legion-m159-ui-acceptance-20261224-r2；未覆盖 R1 既有产物。\n`,
     { flag: 'wx' }
   )
 })

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import {
   confirmPackageShareRevokeOperation,
   createPackageShareRevokeOperation,
@@ -180,6 +180,84 @@ describe('RevokePackageShareDialog', () => {
       screen.getByRole('button', { name: '恢复并继续确认' })
     ).toBeDisabled()
     expect(confirmPackageShareRevokeOperation).toHaveBeenCalledOnce()
+  })
+
+  it('does not create a new operation when prepare 409 refreshes the target', async () => {
+    vi.mocked(createPackageShareRevokeOperation)
+      .mockRejectedValueOnce(
+        Object.assign(new Error('generation changed'), { status: 409 })
+      )
+      .mockResolvedValueOnce({
+        operation: operation({ expected_generation: 5 }),
+      })
+    const { onTargetsChanged, view } = renderRevoke()
+    expect(
+      await screen.findByText(/目标代次或操作状态已变化/)
+    ).toBeInTheDocument()
+    onTargetsChanged.mockImplementation(() => {
+      view.rerender(
+        <RevokePackageShareDialog
+          workspaceId="ws1"
+          package={makeReleasePackage({ id: 7, package_id: 7 })}
+          target={{ ...target, generation: 5 }}
+          targetName="目标教研"
+          onClose={vi.fn()}
+          onRevoked={vi.fn()}
+          onTargetsChanged={onTargetsChanged}
+        />
+      )
+    })
+    onTargetsChanged()
+    await act(async () => await Promise.resolve())
+
+    expect(createPackageShareRevokeOperation).toHaveBeenCalledOnce()
+    expect(screen.getByText(/目标代次或操作状态已变化/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '重新准备' }))
+    await waitFor(() =>
+      expect(createPackageShareRevokeOperation).toHaveBeenCalledTimes(2)
+    )
+    expect(
+      vi.mocked(createPackageShareRevokeOperation).mock.calls[1][3]
+    ).toMatchObject({ expectedGeneration: 5 })
+  })
+
+  it('does not create a new operation when confirm 409 refreshes the target', async () => {
+    vi.mocked(confirmPackageShareRevokeOperation).mockRejectedValue(
+      Object.assign(new Error('generation changed'), { status: 409 })
+    )
+    const { onTargetsChanged, view } = renderRevoke()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '撤回分享' })).toBeEnabled()
+    )
+    fireEvent.click(screen.getByRole('button', { name: '撤回分享' }))
+    expect(
+      await screen.findByText(/目标代次或操作状态已变化/)
+    ).toBeInTheDocument()
+    onTargetsChanged.mockImplementation(() => {
+      view.rerender(
+        <RevokePackageShareDialog
+          workspaceId="ws1"
+          package={makeReleasePackage({ id: 7, package_id: 7 })}
+          target={{ ...target, generation: 5 }}
+          targetName="目标教研"
+          onClose={vi.fn()}
+          onRevoked={vi.fn()}
+          onTargetsChanged={onTargetsChanged}
+        />
+      )
+    })
+    onTargetsChanged()
+    await act(async () => await Promise.resolve())
+
+    expect(createPackageShareRevokeOperation).toHaveBeenCalledOnce()
+    expect(screen.getByText(/目标代次或操作状态已变化/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '重新准备' }))
+    await waitFor(() =>
+      expect(createPackageShareRevokeOperation).toHaveBeenCalledTimes(2)
+    )
+    expect(
+      vi.mocked(createPackageShareRevokeOperation).mock.calls[1][3]
+    ).toMatchObject({ expectedGeneration: 5 })
   })
 
   it('requires a fresh operation after TTL expiry', async () => {

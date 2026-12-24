@@ -152,9 +152,6 @@ export function useReleasePackageLifecycle({
       if (action === 'lock' && pkg.locked) return
       if (action === 'unlock' && !pkg.locked) return
       const pendingAction = { action, packageId: pkg.id }
-      const previousIds = new Set(
-        entriesRef.current.map((entry) => entry.summary.id)
-      )
       if (action === 'retry' && !retryKeysRef.current.has(pkg.id)) {
         retryKeysRef.current.set(pkg.id, newSubmissionKey())
       }
@@ -197,15 +194,13 @@ export function useReleasePackageLifecycle({
           }
           const refreshed = await reload(true, '')
           const reportedId = isJobBatchAccepted(result)
-            ? null
+            ? (result.operation.package_id ?? null)
             : (result.package_id ?? null)
           const candidates = (refreshed ?? []).filter(
             (entry) =>
               entry.detail?.kind === 'immutable' &&
-              (reportedId !== null
-                ? entry.detail.id === reportedId
-                : entry.detail.retry_of_package_id === pkg.id &&
-                  !previousIds.has(entry.detail.id))
+              reportedId !== null &&
+              entry.detail.id === reportedId
           )
           const created = candidates.length === 1 ? candidates[0].detail : null
           if (!created) {

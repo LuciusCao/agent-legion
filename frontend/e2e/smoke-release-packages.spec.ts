@@ -320,8 +320,37 @@ test('不可变发布包与跨 Workspace 分享走真实 API，覆盖失败、�
   )
 
   await page.setViewportSize({ width: 1440, height: 900 })
-  const shareTargetRow = details.getByRole('row').filter({ hasText: targetId })
+  const shareTargetRow = page.locator('tr').filter({ hasText: targetId })
   await expect(shareTargetRow).toBeVisible()
+  const revokeEntry = shareTargetRow.getByRole('button', {
+    name: '撤回',
+    exact: true,
+  })
+  const revokeEntryBox = await revokeEntry.boundingBox()
+  expect(revokeEntryBox?.height).toBeGreaterThanOrEqual(44)
+  expect(
+    await revokeEntry.evaluate((element) => {
+      const rect = element.getBoundingClientRect()
+      const hit = document.elementFromPoint(
+        rect.left + rect.width / 2,
+        rect.top + rect.height / 2
+      )
+      return hit === element || element.contains(hit)
+    })
+  ).toBe(true)
+  let revokeCreateCount = 0
+  page.on('response', (response) => {
+    if (
+      response
+        .url()
+        .includes(
+          `/api/workspaces/${SOURCE}/packages/${packageId}/share-targets/${targetId}/revoke-operations`
+        ) &&
+      response.request().method() === 'POST'
+    ) {
+      revokeCreateCount += 1
+    }
+  })
   const [revokeOperationResponse] = await Promise.all([
     page.waitForResponse(
       (response) =>
@@ -366,6 +395,78 @@ test('不可变发布包与跨 Workspace 分享走真实 API，覆盖失败、�
       .getByRole('button', { name: '撤回分享' })
       .evaluate((element) => element.getBoundingClientRect().height)
   ).toBeGreaterThanOrEqual(44)
+  const preparedGeneration = targetAfterRename?.generation
+  expect(preparedGeneration).toBeTruthy()
+  const externalOperationResponse = await page.request.post(
+    `/api/workspaces/${SOURCE}/packages/${packageId}/share-targets/${targetId}/revoke-operations`,
+    {
+      headers: CSRF_HEADERS,
+      data: {
+        expected_generation: preparedGeneration,
+        idempotency_key: `e2e-conflict-revoke-${suffix}`,
+        ttl_seconds: 300,
+      },
+    }
+  )
+  expect(externalOperationResponse.ok()).toBeTruthy()
+  const externalOperation =
+    (await externalOperationResponse.json()) as components['schemas']['PackageShareLifecycleOperationResponse']
+  const externalConfirmResponse = await page.request.post(
+    `/api/workspaces/${SOURCE}/packages/${packageId}/share-target-operations/${externalOperation.operation.id}/confirm`,
+    {
+      headers: CSRF_HEADERS,
+      data: {
+        expected_payload_hash: externalOperation.operation.payload_hash,
+        expected_version: externalOperation.operation.version,
+        confirmation_key: `e2e-conflict-confirm-${suffix}`,
+      },
+    }
+  )
+  expect(externalConfirmResponse.ok()).toBeTruthy()
+  const conflictedGeneration = (preparedGeneration ?? 0) + 1
+  const [revokeConflictResponse] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.url().includes('/share-target-operations/') &&
+        response.url().endsWith('/confirm') &&
+        response.request().method() === 'POST'
+    ),
+    revokeDialog.getByRole('button', { name: '撤回分享' }).click(),
+  ])
+  expect(revokeConflictResponse.status()).toBe(409)
+  await expect(revokeDialog.getByText(/目标代次或操作状态已变化/)).toBeVisible()
+  await expect(
+    shareTargetRow.getByText(`generation ${conflictedGeneration}`, {
+      exact: false,
+    })
+  ).toBeVisible()
+  await expect(
+    revokeDialog
+      .locator('dl > div')
+      .filter({ hasText: '当前授权代次' })
+      .getByText(String(conflictedGeneration), { exact: true })
+  ).toBeVisible()
+  expect(revokeCreateCount).toBe(1)
+  await expect(
+    revokeDialog.getByRole('button', { name: '恢复并继续确认' })
+  ).toBeDisabled()
+
+  const [repreparedRevokeResponse] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response
+          .url()
+          .includes(
+            `/api/workspaces/${SOURCE}/packages/${packageId}/share-targets/${targetId}/revoke-operations`
+          ) && response.request().method() === 'POST'
+    ),
+    revokeDialog.getByRole('button', { name: '重新准备' }).click(),
+  ])
+  expect(repreparedRevokeResponse.ok()).toBeTruthy()
+  expect(revokeCreateCount).toBe(2)
+  await expect(
+    revokeDialog.getByRole('button', { name: '撤回分享' })
+  ).toBeEnabled()
   const [revokeConfirmResponse] = await Promise.all([
     page.waitForResponse(
       (response) =>
@@ -413,9 +514,21 @@ test('不可变发布包与跨 Workspace 分享走真实 API，覆盖失败、�
     details.getByRole('button', { name: '重试失败 Jobs' }).click(),
   ])
   expect(retryResponse.ok()).toBeTruthy()
-  const retryResult = (await retryResponse.json()) as WorkspacePackageResponse
-  const retryPackageId = retryResult.package_id
+  const retryResult = (await retryResponse.json()) as
+    | WorkspacePackageResponse
+    | JobBatchOperationAcceptedResponse
+  const retryPackageId =
+    'operation' in retryResult
+      ? retryResult.operation.package_id
+      : retryResult.package_id
   expect(retryPackageId).toBeTruthy()
+  if (process.env.AGENT_LEGION_BATCH_OPS_ASYNC_THRESHOLD === '0') {
+    expect(retryResponse.status()).toBe(202)
+    expect('operation' in retryResult).toBe(true)
+  }
+  if ('operation' in retryResult) {
+    expect(retryResult.operation.package_id).toBe(retryPackageId)
+  }
   expect(retryPackageId).not.toBe(packageId)
   const retryDetails = page.getByRole('dialog', {
     name: `发布包 #${retryPackageId}`,

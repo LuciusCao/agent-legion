@@ -159,6 +159,7 @@ export function PackageShareTargets({
                     {canEdit && target.status === 'active' ? (
                       <Button
                         size="small"
+                        className={targetStyles.revokeButton}
                         variant="outlined"
                         color="error"
                         onClick={() =>

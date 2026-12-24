@@ -23,8 +23,8 @@ import {
 import type { ReleasePackage } from '../../api/releasePackages'
 import { toErrorMessage } from '../../lib/queryError'
 import { useAuthStore } from '../../stores/authStore'
+import { RevokePackageShareAudit } from './RevokePackageShareAudit'
 import { packageRevokeAttempt } from './packageRevokeAttempts'
-import { shortHash } from './packagePresentation'
 import styles from './PackageShareTargets.module.css'
 
 export function RevokePackageShareDialog({
@@ -51,6 +51,11 @@ export function RevokePackageShareDialog({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const [now, setNow] = useState(0)
+  const [intentGeneration, setIntentGeneration] = useState(target.generation)
+  const targetGenerationRef = useRef(target.generation)
+  useLayoutEffect(() => {
+    targetGenerationRef.current = target.generation
+  }, [target.generation])
   const busyRef = useRef(false)
   const titleRef = useRef<HTMLHeadingElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
@@ -59,16 +64,20 @@ export function RevokePackageShareDialog({
   const prepare = useCallback(
     async (renew = false) => {
       if (!user || busyRef.current) return
+      const nextGeneration = renew
+        ? targetGenerationRef.current
+        : intentGeneration
       busyRef.current = true
       setBusy(true)
       setError(null)
       try {
+        if (renew) setIntentGeneration(nextGeneration)
         const attempt = packageRevokeAttempt(
           user.id,
           workspaceId,
           pkg.id,
           target.target_workspace_id,
-          target.generation,
+          nextGeneration,
           renew
         )
         const response = await createPackageShareRevokeOperation(
@@ -76,7 +85,7 @@ export function RevokePackageShareDialog({
           target.source_package_id,
           target.target_workspace_id,
           {
-            expectedGeneration: target.generation,
+            expectedGeneration: nextGeneration,
             idempotencyKey: attempt.idempotencyKey,
             ttlSeconds: 300,
           }
@@ -100,7 +109,7 @@ export function RevokePackageShareDialog({
       onRevoked,
       onTargetsChanged,
       pkg.id,
-      target.generation,
+      intentGeneration,
       target.source_package_id,
       target.target_workspace_id,
       user,
@@ -108,10 +117,14 @@ export function RevokePackageShareDialog({
     ]
   )
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => void prepare(), 0)
-    return () => window.clearTimeout(timer)
+  const prepareRef = useRef(prepare)
+  useLayoutEffect(() => {
+    prepareRef.current = prepare
   }, [prepare])
+  useEffect(() => {
+    const timer = window.setTimeout(() => void prepareRef.current(), 0)
+    return () => window.clearTimeout(timer)
+  }, [target.source_package_id, target.target_workspace_id])
 
   useEffect(() => {
     if (!operation || operation.status !== 'pending') return
@@ -135,7 +148,7 @@ export function RevokePackageShareDialog({
         workspaceId,
         pkg.id,
         target.target_workspace_id,
-        target.generation
+        intentGeneration
       )
       const response = await confirmPackageShareRevokeOperation(
         workspaceId,
@@ -231,38 +244,12 @@ export function RevokePackageShareDialog({
               </div>
             </dl>
           </section>
-          <aside
-            className={styles.confirmProtection}
-            aria-label="操作保护与审计"
-          >
-            <div className={styles.protection}>
-              <h5>操作保护与审计详情</h5>
-              <dl>
-                <dt>登录要求</dt>
-                <dd>完整登录会话 + CSRF；Studio scoped token 不可提交</dd>
-                <dt>Expected generation</dt>
-                <dd>{target.generation}（服务端提交时重新校验）</dd>
-                <dt>Payload hash</dt>
-                <dd>
-                  <code>
-                    {operation
-                      ? shortHash(operation.payload_hash)
-                      : '正在读取…'}
-                  </code>
-                </dd>
-                <dt>确认有效期</dt>
-                <dd>
-                  {operation
-                    ? expired
-                      ? '已过期'
-                      : `${remainingLabel}（5 分钟 TTL）`
-                    : '正在创建…'}
-                </dd>
-                <dt>幂等恢复</dt>
-                <dd>同一请求键返回原回执；重复点击只提交一次</dd>
-              </dl>
-            </div>
-          </aside>
+          <RevokePackageShareAudit
+            operation={operation}
+            intentGeneration={intentGeneration}
+            expired={expired}
+            remainingLabel={remainingLabel}
+          />
         </div>
         {busy && <p role="status">正在创建或确认撤回操作；请勿重复提交…</p>}
       </DialogContent>
@@ -276,9 +263,18 @@ export function RevokePackageShareDialog({
           关闭
         </Button>
         {status === 409 && (
-          <Button onClick={onTargetsChanged} disabled={busy}>
-            读取最新目标
-          </Button>
+          <>
+            <Button onClick={onTargetsChanged} disabled={busy}>
+              读取最新目标
+            </Button>
+            <Button
+              variant="outlined"
+              onClick={() => void prepare(true)}
+              disabled={busy}
+            >
+              重新准备
+            </Button>
+          </>
         )}
         {expired ? (
           <Button
@@ -288,7 +284,7 @@ export function RevokePackageShareDialog({
           >
             新建确认
           </Button>
-        ) : !operation && error !== null ? (
+        ) : !operation && error !== null && status !== 409 ? (
           <Button
             variant="contained"
             onClick={() => void prepare()}

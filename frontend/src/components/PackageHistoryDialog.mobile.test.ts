@@ -54,6 +54,11 @@ describe('PackageHistoryDialog mobile layout', () => {
     expect(mobile).toContain('min-height: 44px')
   })
 
+  it('keeps the revoke entry action at least 44px tall', () => {
+    expect(revokeCss).toContain('.revokeButton')
+    expect(revokeCss).toContain('min-height: 44px')
+  })
+
   it('turns wide job and artifact tables into labelled narrow cards', () => {
     const mobile = css.split('@media (max-width: 700px)')[1]
     expect(mobile).toContain('content: attr(data-label)')
