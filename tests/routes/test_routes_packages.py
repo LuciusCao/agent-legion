@@ -479,6 +479,38 @@ def test_list_search_escapes_like_and_scopes_exact_id(client) -> None:
     assert percent_decoy != percent and underscore_decoy != underscore
 
 
+def test_list_id_parser_bounds_conversion_and_leading_zeroes(client) -> None:
+    workspace = "identity-api-id-overflow"
+    other = "identity-api-id-overflow-other"
+    _workspace(client, workspace)
+    _workspace(client, other)
+    job_db = client.app.state.job_db
+    package_id = _legacy_package(job_db, workspace, "Boundary")
+    foreign = _legacy_package(job_db, other, "Foreign")
+    max_id = (1 << 63) - 1
+    with job_db.write() as conn:
+        conn.execute(
+            "insert into workspace_packages(id, workspace_id, path, name)"
+            " values (%s, %s, '', 'Max boundary')",
+            (max_id, workspace),
+        )
+    client.raise_server_exceptions = False
+    base = f"/api/workspaces/{workspace}/packages"
+
+    oversized = client.get(base, params={"q": "#" + "9" * 4301})
+    assert oversized.status_code == 200, oversized.text
+    assert oversized.json() == {"packages": [], "next_cursor": None}
+    assert _ids(client.get(base, params={"q": f"#{1 << 63}"})) == []
+    assert _ids(client.get(base, params={"q": f"#{max_id}"})) == [max_id]
+    assert _ids(client.get(base, params={"q": f"#000{package_id}"})) == [package_id]
+    assert _ids(client.get(base, params={"q": "#" + "0" * 4300 + str(package_id)})) == [package_id]
+    assert _ids(client.get(base, params={"q": f"#000{foreign}"})) == []
+
+    document = '{"q":"","created_at":"2026-01-02T03:04:05+00:00","id":' + "9" * 4301 + "}"
+    malformed = base64.urlsafe_b64encode(document.encode()).decode()
+    assert client.get(base, params={"cursor": malformed}).status_code == 400
+
+
 def test_list_keyset_tie_breaker_and_cursor_query_binding(client) -> None:
     workspace = "identity-api-keyset"
     _workspace(client, workspace)

@@ -13,7 +13,9 @@ from server.app.services.workspace_package_contracts import WorkspacePackageLife
 from server.app.storage_paths import ManagedPathError, resolve_data_path
 
 PACKAGE_NAME_MAX_CODE_POINTS = 120
-_PACKAGE_ID_QUERY = re.compile(r"#([1-9][0-9]*)")
+_PACKAGE_ID_QUERY = re.compile(r"#([0-9]+)")
+_PACKAGE_ID_MAX_DECIMAL = "9223372036854775807"
+_PACKAGE_ID_OVERFLOW = 1 << 63
 _CURSOR_FIELDS = {"q", "created_at", "id"}
 
 
@@ -42,7 +44,14 @@ def normalize_package_name(value: str | None) -> str | None:
 
 def package_id_query(value: str) -> int | None:
     match = _PACKAGE_ID_QUERY.fullmatch(value)
-    return int(match.group(1)) if match is not None else None
+    digits = match.group(1).lstrip("0") if match is not None else ""
+    if not digits:
+        return None
+    if len(digits) > len(_PACKAGE_ID_MAX_DECIMAL) or (
+        len(digits) == len(_PACKAGE_ID_MAX_DECIMAL) and digits > _PACKAGE_ID_MAX_DECIMAL
+    ):
+        return _PACKAGE_ID_OVERFLOW
+    return int(digits)
 
 
 def encode_package_cursor(q: str, created_at: Any, package_id: int) -> str:
