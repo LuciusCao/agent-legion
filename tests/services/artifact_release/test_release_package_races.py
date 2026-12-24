@@ -586,3 +586,81 @@ def test_zip_write_path_lock_matrix_covers_finalize_rebuild_reconcile_and_delete
     download = inspect.getsource(resolve_immutable_download)
     assert "with service.builder.package_lock" in download
     assert "service.records.reconcile" in download
+
+
+def _identity_package(job_db, settings, workspace: str):
+    storage = FakeObjectStorage()
+    from tests.services.artifact_release.release_package_helpers import make_service
+
+    service = make_service(job_db, settings, storage)
+    job = create_job(job_db, workspace, "identity-race")
+    put_artifact(job_db, storage, job, b"identity-race")
+    set_manifest(job_db, workspace, ["result.json"])
+    result = service.package(workspace, [str(job["id"])], idempotency_key="identity-race")
+    return service, int(result["package_id"])
+
+
+def test_concurrent_rename_is_last_write_wins_with_actual_return_rows(
+    job_db, settings, monkeypatch
+) -> None:
+    service, package_id = _identity_package(job_db, settings, "identity-rename-race")
+    workspace = "identity-rename-race"
+    original = job_db.update_workspace_package
+    first_entered = threading.Event()
+    release_first = threading.Event()
+
+    def gated_update(*args, **kwargs):
+        if kwargs.get("name") == "first":
+            first_entered.set()
+            assert release_first.wait(timeout=10)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(job_db, "update_workspace_package", gated_update)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first_future = pool.submit(
+            service.update_workspace_package,
+            workspace,
+            package_id,
+            name="first",
+            locked=False,
+        )
+        assert first_entered.wait(timeout=10)
+        second = service.update_workspace_package(workspace, package_id, name="second", locked=True)
+        release_first.set()
+        first = first_future.result(timeout=20)
+
+    current = job_db.get_workspace_package(workspace, package_id)
+    assert (second["name"], second["locked"]) == ("second", 1)
+    assert (first["name"], first["locked"]) == ("first", 0)
+    assert (current["name"], current["locked"]) == ("first", 0)
+    assert current["updated_at"] >= second["updated_at"]
+
+
+def test_rename_delete_race_returns_not_found_instead_of_false_success(
+    job_db, settings, monkeypatch
+) -> None:
+    service, package_id = _identity_package(job_db, settings, "identity-delete-race")
+    workspace = "identity-delete-race"
+    original = job_db.update_workspace_package
+    update_entered = threading.Event()
+    finish_delete = threading.Event()
+
+    def delete_before_update(*args, **kwargs):
+        update_entered.set()
+        assert finish_delete.wait(timeout=10)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(job_db, "update_workspace_package", delete_before_update)
+    from server.app.services.workspace_package_lifecycle import WorkspacePackageNotFoundError
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        renaming = pool.submit(
+            service.update_workspace_package, workspace, package_id, name="too-late"
+        )
+        assert update_entered.wait(timeout=10)
+        service.delete_workspace_package(workspace, package_id)
+        finish_delete.set()
+        with pytest.raises(WorkspacePackageNotFoundError):
+            renaming.result(timeout=20)
+
+    assert job_db.get_workspace_package(workspace, package_id) is None

@@ -1,22 +1,25 @@
 import re
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 
 from ..auth.dependencies import reject_studio_agent_scope
+from ..db.rowmap import iso_optional
 from ..jobs import JobQueries
 from ..security import validate_package_filename
+from ..services.job_errors import InvalidOperationError
 from ..services.job_packages import (
     JobPackageService,
     WorkspacePackageLockedError,
     WorkspacePackageNotFoundError,
 )
+from ..services.package_identity import package_history_item
 from ..settings import Settings
-from ..storage_paths import ManagedPathError, resolve_data_path, resolve_package_file
+from ..storage_paths import resolve_package_file
 from .package_clear_packed import register_clear_packed_route
 from .package_history_contracts import (
     WorkspacePackageDeleteResponse,
-    WorkspacePackageItemResponse,
     WorkspacePackagesResponse,
     WorkspacePackageUpdate,
     WorkspacePackageUpdateResponse,
@@ -35,27 +38,26 @@ def create_packages_router(
     router.include_router(create_release_packages_router(job_db, settings, job_packages))
 
     @router.get("/workspaces/{workspace_id}/packages", response_model=WorkspacePackagesResponse)
-    def list_workspace_packages(workspace_id: str) -> WorkspacePackagesResponse:
-        packages = job_packages.list_workspace_packages(workspace_id, limit=10)
-        workspace_packages_dir = settings.packages_dir / f"workspace-{workspace_id}"
-        result: list[WorkspacePackageItemResponse] = []
-        for pkg in packages:
-            stored_path = pkg.get("path") or ""
-            pkg_out = dict(pkg)
-            if "job_count" in pkg_out:
-                pkg_out["video_count"] = pkg_out.pop("job_count")
-            if stored_path:
-                try:
-                    resolved_path = resolve_data_path(
-                        stored_path, settings.data_dir, allow_missing=True
-                    )
-                    if not resolved_path.is_relative_to(workspace_packages_dir.resolve()):
-                        continue
-                except ManagedPathError:
-                    continue
-                pkg_out["path"] = str(resolved_path)
-            result.append(WorkspacePackageItemResponse.model_validate(pkg_out))
-        return WorkspacePackagesResponse(packages=result)
+    def list_workspace_packages(
+        workspace_id: str,
+        q: Annotated[str | None, Query()] = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 10,
+        cursor: Annotated[str | None, Query()] = None,
+    ) -> WorkspacePackagesResponse:
+        try:
+            page = job_packages.list_workspace_package_page(
+                workspace_id, limit=limit, q=q or "", cursor=cursor
+            )
+        except InvalidOperationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        result = [
+            item
+            for package in page["packages"]
+            if (item := package_history_item(package, settings)) is not None
+        ]
+        return WorkspacePackagesResponse.model_validate(
+            {"packages": result, "next_cursor": page["next_cursor"]}
+        )
 
     @router.delete(
         "/workspaces/{workspace_id}/packages/{package_id:int}",
@@ -82,18 +84,23 @@ def create_packages_router(
         workspace_id: str, package_id: int, body: WorkspacePackageUpdate
     ) -> WorkspacePackageUpdateResponse:
         try:
-            if body.name is not None:
-                job_packages.rename_workspace_package(workspace_id, package_id, body.name)
-            if body.locked is not None:
-                job_packages.lock_workspace_package(workspace_id, package_id, body.locked)
+            updated = job_packages.update_workspace_package(
+                workspace_id,
+                package_id,
+                name=body.name,
+                locked=body.locked,
+            )
         except WorkspacePackageNotFoundError:
             raise HTTPException(status_code=404, detail="Package not found") from None
         except WorkspacePackageLockedError:
             raise HTTPException(status_code=400, detail="Package is locked") from None
+        except InvalidOperationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
         return WorkspacePackageUpdateResponse(
-            id=package_id,
-            name=body.name if body.name is not None else None,
-            locked=body.locked if body.locked is not None else None,
+            id=int(updated["id"]),
+            name=str(updated["name"]),
+            locked=bool(updated["locked"]),
+            updated_at=iso_optional(updated["updated_at"]),
         )
 
     register_clear_packed_route(router, job_db, job_packages)

@@ -28,6 +28,7 @@ from server.app.services.job_selection_resolver import (
     EmptyJobSelectionError,
     resolve_batch_selection,
 )
+from server.app.services.package_identity import normalize_package_name
 from server.app.services.release_package_intake_jobs import (
     failed_frozen_job_record,
     frozen_job_record,
@@ -162,7 +163,9 @@ class ReleasePackageIntakeService:
         expected_manifest_hash: str | None = None,
         idempotency_key: str | None,
         created_by: str,
+        name: str | None = None,
     ) -> dict[str, Any]:
+        name = normalize_package_name(name)
         if self.job_db.get_workspace(workspace_id) is None:
             raise NotFoundError("Workspace not found")
         if (expected_manifest_revision is None) != (expected_manifest_hash is None):
@@ -175,6 +178,7 @@ class ReleasePackageIntakeService:
             {
                 "workspace_id": workspace_id,
                 "created_by": created_by,
+                **({"name": name} if name is not None else {}),
                 "job_ids": ids if job_filter is None else None,
                 "filter": asdict(job_filter) if job_filter is not None else None,
                 "exclude_ids": excluded,
@@ -210,6 +214,7 @@ class ReleasePackageIntakeService:
             request_hash=request_hash,
             key=key,
             created_by=created_by,
+            name=name,
         )
 
     def accept_retry(
@@ -279,6 +284,7 @@ class ReleasePackageIntakeService:
         key: str,
         created_by: str,
         retry_of_package_id: int | None = None,
+        name: str | None = None,
     ) -> dict[str, Any]:
         jobs, items, source_jobs, source_rows = self._freeze_selection(workspace_id, ids, manifest)
         package, created = self.job_db.create_release_package_intent(
@@ -290,6 +296,7 @@ class ReleasePackageIntakeService:
             items=items,
             created_by=created_by,
             retry_of_package_id=retry_of_package_id,
+            name=name,
             source_jobs=source_jobs,
             source_artifact_rows=source_rows,
         )

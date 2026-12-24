@@ -41,6 +41,7 @@ class JobBatchOperationResponse(FeedingGateFields):
     id: str
     workspace_id: str
     kind: JobBatchOperationKindParam
+    package_id: int | None = None
     status: JobBatchOperationStatus
     items_total: int = Field(ge=0)
     selection_complete: bool = Field(default_factory=lambda: True)
@@ -75,9 +76,7 @@ ACCEPTED_202: dict[int | str, dict[str, Any]] = {202: {"model": JobBatchOperatio
 def accepted_202_response(job_db: JobQueries, operation: dict[str, Any]) -> JSONResponse:
     """The 202 accept body, validated by construction (the response_model on
     the route stays the sync model, so the async branch returns a Response)."""
-    model = JobBatchOperationAcceptedResponse(
-        operation=JobBatchOperationResponse.model_validate(operation_record(job_db, operation))
-    )
+    model = JobBatchOperationAcceptedResponse(operation=operation_record(job_db, operation))  # type: ignore[arg-type]
     return JSONResponse(status_code=202, content=model.model_dump(mode="json"))
 
 

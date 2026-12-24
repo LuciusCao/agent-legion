@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import Any
 
 from server.app.jobs.queries.job_bulk_sql import id_chunks
-from server.app.jobs.queries.workspace_package_items import WorkspacePackageItemQueriesMixin
+from server.app.jobs.queries.workspace_package_history import WorkspacePackageHistoryQueriesMixin
 
 
-class WorkspacePackageQueriesMixin(WorkspacePackageItemQueriesMixin):
+class WorkspacePackageQueriesMixin(WorkspacePackageHistoryQueriesMixin):
     def insert_workspace_package(
         self,
         workspace_id: str,
@@ -42,17 +42,8 @@ class WorkspacePackageQueriesMixin(WorkspacePackageItemQueriesMixin):
             return int(row["id"])
 
     def list_workspace_packages(self, workspace_id: str, limit: int = 10) -> list[dict[str, Any]]:
-        with self._connect_read() as conn:
-            rows = conn.execute(
-                """
-                select * from workspace_packages
-                where workspace_id = %s
-                order by created_at desc
-                limit %s
-                """,
-                (workspace_id, limit),
-            )
-            return [cast(dict[str, Any], dict(row)) for row in rows]
+        packages, _ = self.list_workspace_package_history(workspace_id, limit=limit)
+        return packages
 
     def get_workspace_package(self, workspace_id: str, package_id: int) -> dict[str, Any] | None:
         with self._connect_read() as conn:
@@ -66,26 +57,12 @@ class WorkspacePackageQueriesMixin(WorkspacePackageItemQueriesMixin):
             return dict(row) if row else None
 
     def update_workspace_package_name(self, workspace_id: str, package_id: int, name: str) -> None:
-        with self.connect() as conn:
-            conn.execute(
-                """
-                update workspace_packages set name = %s
-                where workspace_id = %s and id = %s
-                """,
-                (name, workspace_id, package_id),
-            )
+        self.update_workspace_package(workspace_id, package_id, name=name)
 
     def update_workspace_package_locked(
         self, workspace_id: str, package_id: int, locked: int
     ) -> None:
-        with self.connect() as conn:
-            conn.execute(
-                """
-                update workspace_packages set locked = %s
-                where workspace_id = %s and id = %s
-                """,
-                (locked, workspace_id, package_id),
-            )
+        self.update_workspace_package(workspace_id, package_id, locked=locked)
 
     def delete_workspace_package(self, workspace_id: str, package_id: int) -> None:
         with self.connect() as conn:
