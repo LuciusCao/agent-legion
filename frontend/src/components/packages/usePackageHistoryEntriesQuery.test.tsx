@@ -436,4 +436,37 @@ describe('usePackageHistoryEntriesQuery', () => {
     )
     expect(fetchWorkspacePackages).toHaveBeenCalledTimes(4)
   })
+
+  it('rejects invalid timestamps without replacing current entries', async () => {
+    vi.mocked(fetchWorkspacePackages)
+      .mockResolvedValueOnce({
+        packages: [
+          makePackageSummary({
+            id: 10,
+            created_at: '2026-11-28T00:00:00.123400Z',
+          }),
+        ],
+        next_cursor: 'cursor-10',
+      })
+      .mockResolvedValueOnce({
+        packages: [makePackageSummary({ id: 9, created_at: 'invalid' })],
+        next_cursor: 'next',
+      })
+    const { result } = renderHook(() => usePackageHistoryEntriesQuery('ws1'))
+    await act(async () => await result.current.load(true))
+
+    let reloaded: unknown
+    await act(async () => {
+      reloaded = await result.current.load()
+    })
+
+    expect(reloaded).toBeNull()
+    expect(result.current.loadError).toEqual(
+      expect.objectContaining({ message: expect.stringMatching(/timestamp/) })
+    )
+    expect(result.current.entries.map((entry) => entry.summary.id)).toEqual([
+      10,
+    ])
+    expect(fetchWorkspacePackages).toHaveBeenCalledTimes(2)
+  })
 })

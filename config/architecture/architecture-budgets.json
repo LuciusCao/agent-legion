@@ -300,6 +300,7 @@
     "frontend/src/components/packages/packageCreationReceipt.ts": 54,
     "frontend/src/components/packages/packageHistoryPages.ts": 57,
     "frontend/src/components/packages/packageHistoryReload.ts": 63,
+    "frontend/src/components/packages/packageHistoryTimestamp.ts": 98,
     "frontend/src/components/packages/packageHistoryTypes.ts": 17,
     "frontend/src/components/packages/packageName.ts": 33,
     "frontend/src/components/packages/packagePresentation.ts": 38,

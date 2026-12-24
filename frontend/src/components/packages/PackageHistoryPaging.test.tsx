@@ -143,4 +143,86 @@ describe('package history keyset polling', () => {
       cursor: 'fresh-cursor-10',
     })
   })
+
+  it('preserves sub-millisecond precision when timestamps and ids are not monotonic', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const summary = (id: number, createdAt: string, name: string) =>
+      makePackageSummary({ id, kind: 'immutable', created_at: createdAt, name })
+    let polling = false
+    vi.mocked(fetchWorkspacePackages).mockImplementation(
+      async (_workspaceId, options) => {
+        const cursor = options?.cursor ?? null
+        if (!polling && cursor === null) {
+          return {
+            packages: [
+              summary(10, '2026-11-28T00:00:00.123400Z', '原页尾 #10'),
+            ],
+            next_cursor: 'cursor-10',
+          }
+        }
+        if (polling && cursor === null) {
+          return {
+            packages: [
+              summary(12, '2026-11-28T00:00:00.123800Z', '新页 #12'),
+              summary(9, '2026-11-28T00:00:00.123456Z', '新页 #9'),
+            ],
+            next_cursor: 'fresh-9',
+          }
+        }
+        if (polling && cursor === 'fresh-9') {
+          return {
+            packages: [
+              summary(10, '2026-11-28T00:00:00.123400Z', '更新页尾 #10'),
+            ],
+            next_cursor: null,
+          }
+        }
+        throw new Error(`Unexpected cursor: ${cursor}`)
+      }
+    )
+    vi.mocked(fetchReleasePackage).mockImplementation(
+      async (_workspaceId, id) => {
+        const building = id === 10 && !polling
+        return makeReleasePackage({
+          id,
+          package_id: id,
+          name:
+            id === 10
+              ? polling
+                ? '更新页尾 #10'
+                : '原页尾 #10'
+              : `新页 #${id}`,
+          status: building ? 'building' : 'ready',
+          package_status: building ? 'building' : 'ready',
+          ...(building
+            ? { package_manifest_hash: null, shareable: false }
+            : {}),
+        })
+      }
+    )
+    render(
+      <TestQueryProvider>
+        <PackageHistoryDialog open onClose={vi.fn()} workspaceId="ws1" />
+      </TestQueryProvider>
+    )
+
+    fireEvent.click(await screen.findByText('原页尾 #10'))
+    expect(
+      await screen.findByRole('dialog', { name: '发布包 #10' })
+    ).toBeInTheDocument()
+    polling = true
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+
+    expect(
+      screen.getByRole('dialog', { name: '发布包 #10' })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: '更新页尾 #10' })
+    ).toBeInTheDocument()
+    expect(fetchWorkspacePackages).toHaveBeenCalledWith('ws1', {
+      cursor: 'fresh-9',
+    })
+  })
 })

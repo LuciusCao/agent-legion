@@ -1,23 +1,28 @@
 import type { WorkspacePackagesQuery } from '../../types/packageTypes'
 import type { PackageHistoryEntry } from './PackageHistoryList'
 import type { PackageHistoryPage } from './packageHistoryPages'
+import {
+  comparePackageHistoryPositions,
+  parsePackageHistoryPosition,
+  type PackageHistoryPosition,
+} from './packageHistoryTimestamp'
 
-type PackageSummary = PackageHistoryEntry['summary']
 type FetchPage = (
   options?: WorkspacePackagesQuery
 ) => Promise<PackageHistoryPage>
 
 function coversBoundary(
   page: PackageHistoryPage,
-  boundary: PackageSummary | null
+  boundary: PackageHistoryPosition | null
 ) {
   if (!boundary) return true
   const oldest = page.entries[page.entries.length - 1]?.summary
   if (!oldest) return false
-  const timestampDelta =
-    Date.parse(oldest.created_at) - Date.parse(boundary.created_at)
   return (
-    timestampDelta < 0 || (timestampDelta === 0 && oldest.id <= boundary.id)
+    comparePackageHistoryPositions(
+      parsePackageHistoryPosition(oldest),
+      boundary
+    ) <= 0
   )
 }
 
@@ -26,8 +31,11 @@ export async function fetchPackageHistoryPages(
   previousEntries: PackageHistoryEntry[] | null,
   fetchPage: FetchPage
 ): Promise<PackageHistoryPage[]> {
-  const boundary = previousEntries
+  const boundarySummary = previousEntries
     ? (previousEntries[previousEntries.length - 1]?.summary ?? null)
+    : null
+  const boundary = boundarySummary
+    ? parsePackageHistoryPosition(boundarySummary)
     : null
   const pages: PackageHistoryPage[] = []
   const seenCursors = new Set<string>()
