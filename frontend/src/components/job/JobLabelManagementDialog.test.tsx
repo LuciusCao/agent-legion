@@ -1,0 +1,355 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { JobLabelManagementDialog } from './JobLabelManagementDialog'
+import { makeJob } from '../../testing/fixtures'
+import { TestQueryProvider } from '../../testing/testQueryClient'
+import { useJobStore } from '../../stores/jobStore'
+import { initialJobDataState } from '../../stores/job/initialState'
+import type { JobLabelColor, JobLabelRecord } from '../../api/jobLabels'
+
+const apiMocks = vi.hoisted(() => ({
+  fetchJobLabels: vi.fn(),
+  createJobLabel: vi.fn(),
+  updateJobLabel: vi.fn(),
+  deleteJobLabel: vi.fn(),
+  fetchJobFacets: vi.fn(),
+}))
+
+vi.mock('../../api/jobLabels', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/jobLabels')>()
+  return {
+    ...actual,
+    fetchJobLabels: apiMocks.fetchJobLabels,
+    createJobLabel: apiMocks.createJobLabel,
+    updateJobLabel: apiMocks.updateJobLabel,
+    deleteJobLabel: apiMocks.deleteJobLabel,
+  }
+})
+vi.mock('../../api/jobFacets', () => ({
+  fetchJobFacets: apiMocks.fetchJobFacets,
+}))
+
+const baseLabels: JobLabelRecord[] = [
+  {
+    id: 'l1',
+    workspace_id: 'ws1',
+    name: '本周发布',
+    color: 'blue',
+    job_count: 2,
+    created_at: '',
+    updated_at: '',
+  },
+  {
+    id: 'l2',
+    workspace_id: 'ws1',
+    name: '已审核',
+    color: 'green',
+    job_count: 1,
+    created_at: '',
+    updated_at: '',
+  },
+  {
+    id: 'l3',
+    workspace_id: 'ws1',
+    name: '课后复习',
+    color: 'teal',
+    job_count: 2,
+    created_at: '',
+    updated_at: '',
+  },
+]
+let labels: JobLabelRecord[]
+let job = makeJob()
+
+function renderDialog(canEdit = true) {
+  const onClose = vi.fn()
+  const utils = render(
+    <TestQueryProvider>
+      <JobLabelManagementDialog
+        open
+        workspaceId="ws1"
+        canEdit={canEdit}
+        onClose={onClose}
+      />
+    </TestQueryProvider>
+  )
+  return {
+    ...utils,
+    onClose,
+    rerenderAccess(nextCanEdit: boolean) {
+      utils.rerender(
+        <TestQueryProvider>
+          <JobLabelManagementDialog
+            open
+            workspaceId="ws1"
+            canEdit={nextCanEdit}
+            onClose={onClose}
+          />
+        </TestQueryProvider>
+      )
+    },
+  }
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  labels = baseLabels.map((label) => ({ ...label }))
+  apiMocks.fetchJobLabels.mockImplementation(() =>
+    Promise.resolve({
+      labels,
+      palette: [
+        'blue',
+        'orange',
+        'green',
+        'purple',
+        'red',
+        'teal',
+        'pink',
+        'brown',
+      ],
+    })
+  )
+  apiMocks.fetchJobFacets.mockResolvedValue({
+    workspace_id: 'ws1',
+    total: 1,
+    status_counts: {},
+    version_counts: {},
+    node_counts: {},
+  })
+  apiMocks.createJobLabel.mockImplementation(
+    (_ws, request: { name: string; color: JobLabelColor }) => {
+      const record = {
+        id: 'new-id',
+        workspace_id: 'ws1',
+        name: request.name,
+        color: request.color,
+        job_count: 0,
+        created_at: '',
+        updated_at: '',
+      }
+      labels = [...labels, record]
+      return Promise.resolve(record)
+    }
+  )
+  apiMocks.updateJobLabel.mockImplementation(
+    (_ws, id: string, request: { name?: string; color?: JobLabelColor }) => {
+      const previous = labels.find((label) => label.id === id)!
+      const record = {
+        ...previous,
+        name: request.name ?? previous.name,
+        color: request.color ?? previous.color,
+      }
+      labels = labels.map((label) => (label.id === id ? record : label))
+      return Promise.resolve(record)
+    }
+  )
+  apiMocks.deleteJobLabel.mockImplementation((_ws, id: string) => {
+    const removed = labels.find((label) => label.id === id)!
+    labels = labels.filter((label) => label.id !== id)
+    return Promise.resolve({ id, removed_job_count: removed.job_count })
+  })
+  job = makeJob({
+    id: 'j1',
+    title: '勾股定理',
+    labels: ['本周发布', '已审核'],
+    label_details: [
+      { id: 'l1', name: '本周发布', color: 'blue' },
+      { id: 'l2', name: '已审核', color: 'green' },
+    ],
+  })
+  useJobStore.setState({
+    ...initialJobDataState,
+    selectedIds: new Set(),
+    filterConfig: { ...initialJobDataState.filterConfig },
+  })
+  useJobStore.getState().setJobsSnapshot('ws1', 4, [job])
+})
+
+describe('JobLabelManagementDialog real API integration', () => {
+  it('edits name/color and synchronizes catalog, loaded jobs and the active filter', async () => {
+    useJobStore.getState().setJobsSnapshot('ws1', 4, [
+      {
+        ...job,
+        labels: [...(job.labels ?? []), '课后复习'],
+        label_details: [
+          ...(job.label_details ?? []),
+          { id: 'l3', name: '课后复习', color: 'teal' },
+        ],
+      },
+    ])
+    useJobStore.getState().setFilterConfig({ labelId: 'l3', label: '课后复习' })
+    const user = userEvent.setup()
+    renderDialog()
+    await user.click(
+      await screen.findByRole('button', {
+        name: '编辑标签 课后复习，2 个关联任务',
+      })
+    )
+    const input = screen.getByRole('textbox', { name: '标签名称' })
+    await user.clear(input)
+    await user.type(input, '已审核·复习')
+    await user.click(screen.getByRole('radio', { name: /紫色/ }))
+    await user.click(screen.getByRole('button', { name: '保存修改' }))
+
+    await screen.findByText('已更新“已审核·复习”，2 个关联任务已同步。')
+    expect(apiMocks.updateJobLabel).toHaveBeenCalledWith('ws1', 'l3', {
+      name: '已审核·复习',
+      color: 'purple',
+    })
+    expect(labels.find((label) => label.id === 'l3')).toMatchObject({
+      name: '已审核·复习',
+      color: 'purple',
+    })
+    expect(useJobStore.getState().filterConfig).toMatchObject({
+      labelId: 'l3',
+      label: '已审核·复习',
+    })
+    expect(useJobStore.getState().jobsById.j1.label_details).toContainEqual({
+      id: 'l3',
+      name: '已审核·复习',
+      color: 'purple',
+    })
+    expect(apiMocks.fetchJobFacets).toHaveBeenCalled()
+  })
+
+  it('blocks a trimmed duplicate rename without modifying the original association', async () => {
+    const user = userEvent.setup()
+    renderDialog()
+    await user.click(
+      await screen.findByRole('button', {
+        name: '编辑标签 课后复习，2 个关联任务',
+      })
+    )
+    const input = screen.getByRole('textbox', { name: '标签名称' })
+    await user.clear(input)
+    await user.type(input, '  已审核  ')
+
+    expect(screen.getByRole('button', { name: '保存修改' })).toBeDisabled()
+    expect(screen.getByText(/当前标签及其关联尚未修改/)).toBeInTheDocument()
+    expect(apiMocks.updateJobLabel).not.toHaveBeenCalled()
+    expect(labels.find((label) => label.id === 'l3')).toMatchObject({
+      name: '课后复习',
+      color: 'teal',
+    })
+  })
+
+  it('deletes the catalog definition and associations while preserving every job', async () => {
+    useJobStore.getState().setFilterConfig({ labelId: 'l1', label: '本周发布' })
+    const user = userEvent.setup()
+    renderDialog()
+    await user.click(
+      await screen.findByRole('button', {
+        name: '删除标签 本周发布 并移除全部 2 个关联',
+      })
+    )
+
+    expect(
+      screen.getByRole('dialog', { name: '删除标签并移除全部关联？' })
+    ).toHaveTextContent('删除标签不会删除任务')
+    expect(screen.getByRole('button', { name: '取消' })).toHaveFocus()
+    await user.click(
+      screen.getByRole('button', { name: '删除标签并移除 2 个关联' })
+    )
+
+    await screen.findByText('已删除“本周发布”并移除 2 个关联；全部任务均保留。')
+    expect(apiMocks.deleteJobLabel).toHaveBeenCalledWith('ws1', 'l1')
+    expect(useJobStore.getState().jobIds).toEqual(['j1'])
+    expect(useJobStore.getState().jobsById.j1.label_details).toEqual([
+      { id: 'l2', name: '已审核', color: 'green' },
+    ])
+    expect(useJobStore.getState().filterConfig.label).toBeNull()
+    expect(labels.some((label) => label.id === 'l1')).toBe(false)
+  })
+
+  it('cancel leaves the catalog and jobs unchanged and restores focus to the delete entry', async () => {
+    const user = userEvent.setup()
+    renderDialog()
+    const entry = await screen.findByRole('button', {
+      name: '删除标签 本周发布 并移除全部 2 个关联',
+    })
+    await user.click(entry)
+    await user.click(screen.getByRole('button', { name: '取消' }))
+
+    expect(apiMocks.deleteJobLabel).not.toHaveBeenCalled()
+    expect(labels).toHaveLength(3)
+    expect(useJobStore.getState().jobsById.j1).toEqual(job)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: '编辑标签 本周发布，2 个关联任务' })
+      ).toHaveFocus()
+    )
+  })
+
+  it('creates an independent zero-association label with all eight named colors available', async () => {
+    const user = userEvent.setup()
+    renderDialog()
+    await user.click(await screen.findByRole('button', { name: '新建标签' }))
+    expect(screen.getAllByRole('radio')).toHaveLength(8)
+    await user.type(
+      screen.getByRole('textbox', { name: '标签名称' }),
+      '\u{1F4CC} 移动验收'
+    )
+    await user.click(screen.getByRole('radio', { name: /粉色/ }))
+    await user.click(screen.getByRole('button', { name: '创建标签' }))
+
+    await screen.findByText('已创建“\u{1F4CC} 移动验收”，当前关联 0 个任务。')
+    expect(apiMocks.createJobLabel).toHaveBeenCalledWith('ws1', {
+      name: '\u{1F4CC} 移动验收',
+      color: 'pink',
+    })
+    expect(labels.find((label) => label.id === 'new-id')).toMatchObject({
+      job_count: 0,
+      color: 'pink',
+    })
+  })
+
+  it('maps a duplicate response and blocks double submit while busy', async () => {
+    let rejectUpdate!: (reason: unknown) => void
+    apiMocks.updateJobLabel.mockReturnValue(
+      new Promise((_resolve, reject) => {
+        rejectUpdate = reject
+      })
+    )
+    const user = userEvent.setup()
+    const { onClose } = renderDialog()
+    await user.click(
+      await screen.findByRole('button', {
+        name: '编辑标签 课后复习，2 个关联任务',
+      })
+    )
+    const save = screen.getByRole('button', { name: '保存修改' })
+
+    await user.dblClick(save)
+    expect(apiMocks.updateJobLabel).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('textbox', { name: '标签名称' })).toBeDisabled()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(onClose).not.toHaveBeenCalled()
+
+    await act(async () => {
+      rejectUpdate(Object.assign(new Error('conflict'), { status: 409 }))
+    })
+    expect(await screen.findByText(/已存在精确同名标签/)).toBeInTheDocument()
+  })
+
+  it('disables every write control after access revocation', async () => {
+    const { rerenderAccess } = renderDialog()
+    await screen.findByRole('button', { name: '新建标签' })
+    rerenderAccess(false)
+
+    expect(
+      screen.getByText('当前为只读权限或编辑权限已被撤销，无法修改标签。')
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '新建标签' })).toBeDisabled()
+    expect(
+      screen.getByRole('button', { name: '编辑标签 课后复习，2 个关联任务' })
+    ).toBeDisabled()
+    expect(
+      screen.getByRole('button', {
+        name: '删除标签 本周发布 并移除全部 2 个关联',
+      })
+    ).toBeDisabled()
+    expect(apiMocks.updateJobLabel).not.toHaveBeenCalled()
+    expect(apiMocks.deleteJobLabel).not.toHaveBeenCalled()
+  })
+})

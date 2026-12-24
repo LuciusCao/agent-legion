@@ -81,7 +81,7 @@ export default function WorkspaceMainPage() {
     (workspaceStats?.job_stats?.queued ?? 0) +
     (workspaceStats?.job_stats?.pending ?? 0)
   const totalJobs = useJobStore((state) => state.totalJobs) ?? jobIds.length
-  const filtersActive = anyFilterActive(filterConfig)
+  const filtersActive = anyFilterActive(filterConfig) || !!filterConfig.label
   const selection = useWorkspaceSelection()
 
   const workflowNodesByKey = useMemo(() => {

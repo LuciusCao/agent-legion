@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { JOB_STATUS_LABELS } from '../../labels'
 import type { JobSummary, JobNodeSummary } from '../../types/jobTypes'
 import { JobListItemDescription } from './JobListItemDescription'
+import { JobLabelChips } from './JobLabelChip'
 import { JobListItemDiagnosis } from './JobListItemDiagnosis'
 import { JobNodeStepper } from './JobNodeStepper'
 import styles from './JobListItem.module.css'
@@ -149,7 +150,10 @@ export const JobListItem = memo(function JobListItem({
               : job.title
             : '未命名'}
         </div>
-        <JobListItemDescription job={job} />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <JobListItemDescription job={job} />
+          <JobLabelChips job={job} workspaceId={workspaceId} />
+        </div>
       </div>
       <div className={styles.statusEnd}>
         <div className={styles.statusEndRow}>

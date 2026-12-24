@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { useParams } from 'react-router-dom'
 import {
   makeSelectNodeOptions,
   selectWorkflowVersionOptions,
@@ -13,6 +14,8 @@ import { JobStatusFilter } from './JobStatusFilter'
 import { JobPausedFilter } from './JobPausedFilter'
 import { JobNodeFilter } from './JobNodeFilter'
 import { JobSearchFilter } from './JobSearchFilter'
+import { JobLabelFilter } from './JobLabelChip'
+import { JobLabelManagementAction } from './JobLabelManagementDialog'
 import { useJobFilterActiveFilters } from '../useJobFilterActiveFilters'
 import styles from './JobFilterBar.module.css'
 
@@ -29,6 +32,7 @@ export function JobFilterBar({
   workflowDefinition,
   onChange,
 }: JobFilterBarProps) {
+  const { workspaceId } = useParams<{ workspaceId: string }>()
   const selectNodeOptions = useMemo(
     () => makeSelectNodeOptions(workflowDefinition),
     [workflowDefinition]
@@ -36,11 +40,15 @@ export function JobFilterBar({
   const nodeOptions = useJobStore(selectNodeOptions)
   const versionOptions = useJobStore(selectWorkflowVersionOptions)
 
-  const activeFilters = useJobFilterActiveFilters(
-    filterConfig,
-    nodeOptions,
-    onChange
-  )
+  const activeFilters = [
+    ...useJobFilterActiveFilters(filterConfig, nodeOptions, onChange),
+  ]
+  if (filterConfig.label) {
+    activeFilters.push({
+      label: `标签: ${filterConfig.label}`,
+      onDelete: () => onChange({ labelId: null, label: null }),
+    })
+  }
 
   return (
     <div className={styles.panel}>
@@ -75,10 +83,20 @@ export function JobFilterBar({
           onChange={(paused) => onChange({ paused })}
         />
 
+        <JobLabelFilter
+          workspaceId={workspaceId}
+          valueId={filterConfig.labelId}
+          value={filterConfig.label}
+          className={styles.control}
+          onChange={(labelId, label) => onChange({ labelId, label })}
+        />
+
         <JobSearchFilter
           value={filterConfig.search}
           onChange={(search) => onChange({ search })}
         />
+
+        <JobLabelManagementAction workspaceId={workspaceId} />
       </div>
 
       <JobFilterBarChips filters={activeFilters} />

@@ -4,6 +4,7 @@ import { createElement, type ReactNode } from 'react'
 import { renderHook, waitFor, act } from '@testing-library/react'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { useWorkspaceEvents } from './useWorkspaceEvents'
+import { handleWorkspaceEvent } from './workspaceEventHandlers'
 import { createJobSummary, useJobStore } from '../stores/jobStore'
 import { EventSourceMock } from '../testing/eventSourceMock'
 import { createTestQueryClient } from '../testing/testQueryClient'
@@ -616,5 +617,63 @@ describe('useWorkspaceEvents', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: queryKeys.agentWorkers(),
     })
+  })
+})
+
+describe('job label catalog events', () => {
+  it('invalidates the catalog and schedules facets even when no job is associated', () => {
+    const client = createTestQueryClient()
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    const scheduleJobRefresh = vi.fn()
+    const loadSnapshot = vi.fn()
+    const refreshStats = vi.fn()
+
+    handleWorkspaceEvent(
+      client,
+      new MessageEvent('message', {
+        data: JSON.stringify({
+          type: 'job_label_catalog_changed',
+          workspace_id: 'ws1',
+          revision: 9,
+        }),
+      }),
+      'ws1',
+      false,
+      scheduleJobRefresh,
+      loadSnapshot,
+      refreshStats
+    )
+
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: queryKeys.jobLabels('ws1'),
+    })
+    expect(scheduleJobRefresh).toHaveBeenCalledTimes(1)
+    expect(loadSnapshot).not.toHaveBeenCalled()
+    expect(useJobStore.getState().revision).not.toBe(9)
+  })
+
+  it('ignores a catalog event from another workspace', () => {
+    const client = createTestQueryClient()
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    const scheduleJobRefresh = vi.fn()
+
+    handleWorkspaceEvent(
+      client,
+      new MessageEvent('message', {
+        data: JSON.stringify({
+          type: 'job_label_catalog_changed',
+          workspace_id: 'ws2',
+          revision: 10,
+        }),
+      }),
+      'ws1',
+      false,
+      scheduleJobRefresh,
+      vi.fn(),
+      vi.fn()
+    )
+
+    expect(invalidate).not.toHaveBeenCalled()
+    expect(scheduleJobRefresh).not.toHaveBeenCalled()
   })
 })

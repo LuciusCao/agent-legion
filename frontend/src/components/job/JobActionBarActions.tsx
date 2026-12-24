@@ -10,6 +10,7 @@ import { JobBatchApprovalButton } from './JobApprovalActionButton'
 import { JobBatchApprovalDialog } from './JobBatchApprovalDialog'
 import { JobActionBarMoreMenu } from './JobActionBarMoreMenu'
 import { JobActionBarSingleActions } from './JobActionBarSingleActions'
+import { JobLabelAction } from './JobLabelDialog'
 import {
   allMatchingActionDisabled,
   canApproveJob,
@@ -99,6 +100,14 @@ export function JobActionBarActions(props: JobActionBarActionsProps) {
         >
           重跑
         </Button>
+        {isBatch && (
+          <JobLabelAction
+            jobs={jobs}
+            workspaceId={workspaceId}
+            loading={loading}
+            allMatching={allMatching}
+          />
+        )}
         {isBatch ? (
           <JobActionBarMoreMenu
             jobs={jobs}

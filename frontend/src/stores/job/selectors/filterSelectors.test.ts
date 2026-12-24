@@ -97,3 +97,69 @@ describe('filterSelectors', () => {
     expect(second).toBe(first)
   })
 })
+
+describe('job label filters', () => {
+  const config = {
+    status: null,
+    search: '',
+    workflowVersion: null,
+    activeNodeKey: null,
+    paused: null,
+    labelId: 'l1',
+    label: '待复核',
+  }
+  const managed = createJobSummary({
+    id: 'managed',
+    label_details: [{ id: 'l1', name: '待复核', color: 'orange' }],
+    labels: ['待复核'],
+  })
+  const sameNameOtherId = createJobSummary({
+    id: 'other',
+    label_details: [{ id: 'l2', name: '待复核', color: 'pink' }],
+    labels: ['待复核'],
+  })
+
+  it('uses stable label_id locally while the request keeps single text-name semantics', async () => {
+    const { passesFilters } = await import('../filterLogic/passesFilters')
+    const { toJobListFilterParams } = await import('../listFilterParams')
+
+    expect(passesFilters(managed, config)).toBe(true)
+    expect(passesFilters(sameNameOtherId, config)).toBe(false)
+    expect(toJobListFilterParams(config)).toMatchObject({ label: '待复核' })
+    expect(toJobListFilterParams(config)).not.toHaveProperty('labelId')
+    expect(toJobListFilterParams(config)).not.toHaveProperty('label_id')
+    expect(
+      toJobListFilterParams({ ...config, labelId: null, label: null })
+    ).not.toHaveProperty('label')
+  })
+
+  it('matches legacy原文 by exact name and mirrors backend payload matching', async () => {
+    const { passesFilters } = await import('../filterLogic/passesFilters')
+    const { matchesFilterPayload } =
+      await import('../filterLogic/matchesFilterPayload')
+    const legacy = createJobSummary({
+      id: 'legacy',
+      label_details: [{ id: '', name: '旧原文', color: 'blue' }],
+      labels: ['旧原文'],
+    })
+
+    expect(
+      passesFilters(legacy, { ...config, labelId: null, label: '旧原文' })
+    ).toBe(true)
+    expect(
+      passesFilters(legacy, { ...config, labelId: null, label: '旧' })
+    ).toBe(false)
+    expect(
+      matchesFilterPayload(managed, {
+        label: '待复核',
+        workflow_version_none: false,
+      })
+    ).toBe(true)
+    expect(
+      matchesFilterPayload(managed, {
+        label: '待',
+        workflow_version_none: false,
+      })
+    ).toBe(false)
+  })
+})

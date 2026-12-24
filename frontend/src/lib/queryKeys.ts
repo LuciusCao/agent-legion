@@ -9,6 +9,7 @@ export const queryKeys = {
   opsMetrics: (params: OpsMetricsParams) => ['opsMetrics', params] as const,
   workspaces: () => ['workspaces'] as const,
   workspaceStats: (id: string) => ['workspaceStats', id] as const,
+  jobLabels: (workspaceId: string) => ['jobLabels', workspaceId] as const,
   jobDetail: (jobId: string) => ['jobDetail', jobId] as const,
   // version 反映产出该 artifact 的节点状态；版本变 → 新 key → 自动重取，
   // 替代旧的 refreshKey props 管道。

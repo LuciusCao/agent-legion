@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { useJobStore } from '../stores/jobStore'
 import type { JobSummary } from '../types'
 import { mergeWorkspaceEventStats } from './workspaceEventRefresh'
+import { queryKeys } from '../lib/queryKeys'
 
 export { loadWorkspaceJobsSnapshot } from './loadWorkspaceJobsSnapshot'
 
@@ -46,6 +47,13 @@ export function handleWorkspaceEvent(
           patch.jobs,
           patch.deleted_job_ids || []
         )
+      scheduleJobRefresh()
+      return
+    }
+    if (payload.type === 'job_label_catalog_changed') {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.jobLabels(workspaceId),
+      })
       scheduleJobRefresh()
       return
     }

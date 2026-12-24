@@ -85,3 +85,19 @@ export {
 export { batchPauseJobs, batchResumeJobs } from './jobBatchPauseApi'
 export { previewBatchRerunJobs } from './jobRerunPreviewApi'
 export { clearJobsPackedStatus } from './jobClearPackedApi'
+export {
+  batchAddJobLabel,
+  createJobLabel,
+  deleteJobLabel,
+  fetchJobLabels,
+  removeJobLabelAssociation,
+  updateJobLabel,
+} from './jobLabels'
+export type {
+  BatchAddJobLabelRequest,
+  BatchAddJobLabelResponse,
+  JobLabelCatalogResponse,
+  JobLabelColor,
+  JobLabelDetail,
+  JobLabelRecord,
+} from './jobLabels'

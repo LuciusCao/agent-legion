@@ -30,6 +30,11 @@ export function matchesFilterPayload(
     return false
   }
   if (payload.search && !matchesSearch(job, payload.search)) return false
+  if (payload.label) {
+    const details =
+      job.label_details ?? (job.labels ?? []).map((name) => ({ id: '', name }))
+    if (!details.some((detail) => detail.name === payload.label)) return false
+  }
   if (payload.packed != null && (job.packed ?? 0) !== payload.packed) {
     return false
   }

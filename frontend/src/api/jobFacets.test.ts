@@ -49,3 +49,20 @@ describe('job facets api', () => {
     )
   })
 })
+
+describe('job label facets filter', () => {
+  it('keeps the selected name when refreshing label counts and colors', async () => {
+    const fetchMock = mockFetchJson({ label_counts: {}, label_colors: {} })
+    global.fetch = fetchMock
+
+    await fetchJobFacets('ws1', {
+      label: '待复核',
+      workflow_version_none: false,
+    })
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/workspaces/ws1/jobs/facets?label=${encodeURIComponent('待复核')}`,
+      expect.anything()
+    )
+  })
+})

@@ -8,6 +8,7 @@ import {
 } from '../../stores/jobStore'
 import type { WorkflowDefinitionRecord } from '../../types'
 import type { JobSummary } from '../../types/jobTypes'
+import { TestQueryProvider } from '../../testing/testQueryClient'
 
 const workflowDefinition: WorkflowDefinitionRecord = {
   key: 'question_content',
@@ -60,24 +61,26 @@ function renderBar(
     optionAccumulator: createOptionAccumulator(nextJobs),
   })
   const utils = render(
-    <JobFilterBar
-      filterConfig={{
-        status: null,
-        search: '',
-        workflowVersion: null,
-        activeNodeKey: null,
-        paused: null,
-        ...(filterConfig as object | undefined),
-      }}
-      counts={{
-        status: { all: 2, pending: 0, running: 1, completed: 1, failed: 0 },
-        workflowVersion: { all: 2, '3': 2 },
-        activeNodeKey: { all: 2, extract: 1, review: 1 },
-      }}
-      workflowDefinition={workflowDefinition}
-      onChange={onChange}
-      {...props}
-    />
+    <TestQueryProvider>
+      <JobFilterBar
+        filterConfig={{
+          status: null,
+          search: '',
+          workflowVersion: null,
+          activeNodeKey: null,
+          paused: null,
+          ...(filterConfig as object | undefined),
+        }}
+        counts={{
+          status: { all: 2, pending: 0, running: 1, completed: 1, failed: 0 },
+          workflowVersion: { all: 2, '3': 2 },
+          activeNodeKey: { all: 2, extract: 1, review: 1 },
+        }}
+        workflowDefinition={workflowDefinition}
+        onChange={onChange}
+        {...props}
+      />
+    </TestQueryProvider>
   )
   return { ...utils, onChange }
 }
