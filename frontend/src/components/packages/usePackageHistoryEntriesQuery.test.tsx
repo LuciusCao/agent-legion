@@ -188,4 +188,252 @@ describe('usePackageHistoryEntriesQuery', () => {
     expect(result.current.entries[0].summary.id).toBe(8)
     expect(result.current.entries[0].summary.name).toBe('新结果')
   })
+
+  it('follows fresh cursors through multiple inserted pages and continues paging', async () => {
+    const summary = (id: number) =>
+      makePackageSummary({ id, kind: 'immutable', name: `包 ${id}` })
+    const summaries = (from: number, to: number) =>
+      Array.from({ length: from - to + 1 }, (_, index) => summary(from - index))
+    let refreshing = false
+    vi.mocked(fetchWorkspacePackages).mockImplementation(
+      async (_workspaceId, options) => {
+        const cursor = options?.cursor ?? null
+        if (!refreshing) {
+          if (cursor === null) {
+            return { packages: summaries(20, 11), next_cursor: 'cursor-11' }
+          }
+          if (cursor === 'cursor-11') {
+            return { packages: [summary(10)], next_cursor: 'cursor-10' }
+          }
+        } else {
+          if (cursor === null) {
+            return { packages: summaries(32, 23), next_cursor: 'fresh-23' }
+          }
+          if (cursor === 'fresh-23') {
+            return { packages: summaries(22, 13), next_cursor: 'fresh-13' }
+          }
+          if (cursor === 'fresh-13') {
+            return {
+              packages: [summary(13), ...summaries(12, 10)],
+              next_cursor: 'fresh-10',
+            }
+          }
+          if (cursor === 'fresh-10') {
+            return { packages: [summary(9)], next_cursor: null }
+          }
+          if (cursor === 'cursor-11') {
+            return { packages: [summary(10)], next_cursor: 'cursor-10' }
+          }
+        }
+        throw new Error(`Unexpected cursor: ${cursor}`)
+      }
+    )
+    const { result } = renderHook(() => usePackageHistoryEntriesQuery('ws1'))
+    await act(async () => await result.current.load(true))
+    await act(async () => await result.current.search.loadMore())
+
+    refreshing = true
+    await act(async () => await result.current.load())
+
+    expect(result.current.entries.map((entry) => entry.summary.id)).toEqual(
+      summaries(32, 10).map((entry) => entry.id)
+    )
+    expect(result.current.search.nextCursor).toBe('fresh-10')
+    await act(async () => await result.current.search.loadMore())
+    expect(result.current.entries.map((entry) => entry.summary.id)).toEqual(
+      summaries(32, 9).map((entry) => entry.id)
+    )
+    expect(
+      vi
+        .mocked(fetchWorkspacePackages)
+        .mock.calls.map(([, options]) =>
+          options && 'cursor' in options ? (options.cursor ?? null) : null
+        )
+    ).toEqual([null, 'cursor-11', null, 'fresh-23', 'fresh-13', 'fresh-10'])
+  })
+
+  it('does not let an older multi-page reload replace newer entries', async () => {
+    const summary = (id: number) =>
+      makePackageSummary({ id, kind: 'immutable', name: `包 ${id}` })
+    const summaries = (from: number, to: number) =>
+      Array.from({ length: from - to + 1 }, (_, index) => summary(from - index))
+    let resolveOld:
+      | ((value: {
+          packages: ReturnType<typeof summary>[]
+          next_cursor: string
+        }) => void)
+      | undefined
+    let reloading = false
+    let deferOld = true
+    vi.mocked(fetchWorkspacePackages).mockImplementation(
+      async (_workspaceId, options) => {
+        const cursor = options?.cursor ?? null
+        if (!reloading) {
+          if (cursor === null) {
+            return { packages: summaries(20, 11), next_cursor: 'cursor-11' }
+          }
+          if (cursor === 'cursor-11') {
+            return { packages: [summary(10)], next_cursor: 'cursor-10' }
+          }
+        } else {
+          if (cursor === null && deferOld) {
+            deferOld = false
+            return new Promise((resolve) => {
+              resolveOld = resolve
+            })
+          }
+          if (cursor === null) {
+            return { packages: summaries(21, 12), next_cursor: 'fresh-12' }
+          }
+          if (cursor === 'fresh-12') {
+            return {
+              packages: [summary(11), summary(10)],
+              next_cursor: 'fresh-10',
+            }
+          }
+          if (cursor === 'old-refresh-13') {
+            return {
+              packages: summaries(12, 10),
+              next_cursor: 'old-refresh-10',
+            }
+          }
+          if (cursor === 'cursor-11') {
+            return { packages: [summary(10)], next_cursor: 'cursor-10' }
+          }
+        }
+        throw new Error(`Unexpected cursor: ${cursor}`)
+      }
+    )
+    const { result } = renderHook(() => usePackageHistoryEntriesQuery('ws1'))
+    await act(async () => await result.current.load(true))
+    await act(async () => await result.current.search.loadMore())
+
+    reloading = true
+    let oldLoad: Promise<unknown> | undefined
+    act(() => {
+      oldLoad = result.current.load(true)
+    })
+    await act(async () => await result.current.load(true))
+    expect(result.current.entries.map((entry) => entry.summary.id)).toEqual(
+      summaries(21, 10).map((entry) => entry.id)
+    )
+
+    await act(async () => {
+      resolveOld?.({
+        packages: summaries(22, 13),
+        next_cursor: 'old-refresh-13',
+      })
+      await oldLoad
+    })
+
+    await expect(oldLoad).resolves.toBeNull()
+    expect(result.current.entries.map((entry) => entry.summary.id)).toEqual(
+      summaries(21, 10).map((entry) => entry.id)
+    )
+    expect(fetchWorkspacePackages).toHaveBeenCalledWith('ws1', {
+      cursor: 'old-refresh-13',
+    })
+  })
+
+  it('crosses a deleted oldest boundary without retaining stale entries', async () => {
+    const summary = (id: number) =>
+      makePackageSummary({ id, kind: 'immutable', name: `包 ${id}` })
+    const summaries = (from: number, to: number) =>
+      Array.from({ length: from - to + 1 }, (_, index) => summary(from - index))
+    let refreshing = false
+    vi.mocked(fetchWorkspacePackages).mockImplementation(
+      async (_workspaceId, options) => {
+        const cursor = options?.cursor ?? null
+        if (!refreshing) {
+          if (cursor === null) {
+            return { packages: summaries(20, 11), next_cursor: 'cursor-11' }
+          }
+          if (cursor === 'cursor-11') {
+            return { packages: [summary(10)], next_cursor: 'cursor-10' }
+          }
+        } else {
+          if (cursor === null) {
+            return { packages: summaries(21, 12), next_cursor: 'fresh-12' }
+          }
+          if (cursor === 'fresh-12') {
+            return {
+              packages: [summary(11), summary(9)],
+              next_cursor: 'fresh-9',
+            }
+          }
+          if (cursor === 'cursor-11') {
+            return { packages: [summary(10)], next_cursor: 'cursor-10' }
+          }
+        }
+        throw new Error(`Unexpected cursor: ${cursor}`)
+      }
+    )
+    const { result } = renderHook(() => usePackageHistoryEntriesQuery('ws1'))
+    await act(async () => await result.current.load(true))
+    await act(async () => await result.current.search.loadMore())
+
+    refreshing = true
+    await act(async () => await result.current.load())
+
+    expect(result.current.entries.map((entry) => entry.summary.id)).toEqual([
+      ...summaries(21, 12).map((entry) => entry.id),
+      11,
+      9,
+    ])
+    expect(
+      result.current.entries.some((entry) => entry.summary.id === 10)
+    ).toBe(false)
+    expect(result.current.search.nextCursor).toBe('fresh-9')
+    expect(fetchWorkspacePackages).toHaveBeenCalledTimes(4)
+  })
+
+  it('stops a repeated cursor without replacing the current entries', async () => {
+    const summary = (id: number) =>
+      makePackageSummary({ id, kind: 'immutable', name: `包 ${id}` })
+    const summaries = (from: number, to: number) =>
+      Array.from({ length: from - to + 1 }, (_, index) => summary(from - index))
+    let refreshing = false
+    vi.mocked(fetchWorkspacePackages).mockImplementation(
+      async (_workspaceId, options) => {
+        const cursor = options?.cursor ?? null
+        if (!refreshing) {
+          if (cursor === null) {
+            return { packages: summaries(20, 11), next_cursor: 'cursor-11' }
+          }
+          if (cursor === 'cursor-11') {
+            return { packages: [summary(10)], next_cursor: 'cursor-10' }
+          }
+        } else {
+          if (cursor === null) {
+            return { packages: summaries(21, 12), next_cursor: 'repeat' }
+          }
+          if (cursor === 'repeat') {
+            return { packages: [summary(11)], next_cursor: 'repeat' }
+          }
+          if (cursor === 'cursor-11') {
+            return { packages: [summary(10)], next_cursor: 'cursor-10' }
+          }
+        }
+        throw new Error(`Unexpected cursor: ${cursor}`)
+      }
+    )
+    const { result } = renderHook(() => usePackageHistoryEntriesQuery('ws1'))
+    await act(async () => await result.current.load(true))
+    await act(async () => await result.current.search.loadMore())
+
+    refreshing = true
+    let reloaded: unknown
+    await act(async () => {
+      reloaded = await result.current.load()
+    })
+
+    expect(reloaded).toBeNull()
+    expect(result.current.loadError).toEqual(
+      expect.objectContaining({ message: expect.stringMatching(/cursor/) })
+    )
+    expect(result.current.entries.map((entry) => entry.summary.id)).toEqual(
+      summaries(20, 10).map((entry) => entry.id)
+    )
+    expect(fetchWorkspacePackages).toHaveBeenCalledTimes(4)
+  })
 })

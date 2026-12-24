@@ -11,6 +11,7 @@ import {
   fetchPackageHistoryPage,
   mergePackageHistoryPages,
 } from './packageHistoryPages'
+import { fetchPackageHistoryPages } from './packageHistoryReload'
 
 export function usePackageHistoryEntriesQuery(workspaceId: string) {
   const [entries, setEntries] = useState<PackageHistoryEntry[]>([])
@@ -26,7 +27,6 @@ export function usePackageHistoryEntriesQuery(workspaceId: string) {
   const entriesRef = useRef<PackageHistoryEntry[]>([])
   const cursorRef = useRef<string | null>(null)
   const queryInputRef = useRef(queryInput)
-  const pageCursorsRef = useRef<Array<string | null>>([null])
   const loadedQueryRef = useRef('')
   useLayoutEffect(() => {
     entriesRef.current = entries
@@ -66,29 +66,16 @@ export function usePackageHistoryEntriesQuery(workspaceId: string) {
       setLoadMoreError(null)
       setLoadError(null)
       try {
-        const cursors =
-          loadedQueryRef.current === requestedQuery
-            ? pageCursorsRef.current
-            : [null]
-        const pages = []
-        for (const cursor of cursors) {
-          const options = {
-            ...(requestedQuery ? { q: requestedQuery, limit: 20 } : {}),
-            ...(cursor ? { cursor } : {}),
-          }
-          pages.push(
-            await fetchPage(
-              Object.keys(options).length > 0 ? options : undefined
-            )
-          )
-        }
-        const { entries: nextEntries, cursors: nextCursors } =
-          mergePackageHistoryPages(pages)
+        const pages = await fetchPackageHistoryPages(
+          requestedQuery,
+          loadedQueryRef.current === requestedQuery ? entriesRef.current : null,
+          fetchPage
+        )
+        const nextEntries = mergePackageHistoryPages(pages)
         if (request !== requestId.current) {
           return queryOverride === undefined ? null : nextEntries
         }
         loadedQueryRef.current = requestedQuery
-        pageCursorsRef.current = nextCursors
         setEntries(nextEntries)
         setNextCursor(pages[pages.length - 1].nextCursor)
         return nextEntries
@@ -119,11 +106,6 @@ export function usePackageHistoryEntriesQuery(workspaceId: string) {
       })
       if (request !== requestId.current) return
       loadedQueryRef.current = query
-      if (
-        pageCursorsRef.current[pageCursorsRef.current.length - 1] !== cursor
-      ) {
-        pageCursorsRef.current.push(cursor)
-      }
       setEntries((current) => {
         const ids = new Set(current.map((entry) => entry.summary.id))
         return [

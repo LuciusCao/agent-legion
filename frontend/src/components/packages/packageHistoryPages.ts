@@ -40,16 +40,11 @@ export async function fetchPackageHistoryPage(
 
 export function mergePackageHistoryPages(pages: PackageHistoryPage[]) {
   const ids = new Set<number>()
-  const entries = pages
+  return pages
     .flatMap((page) => page.entries)
     .filter((entry) => {
       if (ids.has(entry.summary.id)) return false
       ids.add(entry.summary.id)
       return true
     })
-  const cursors: Array<string | null> = [null]
-  for (let index = 0; index < pages.length - 1; index += 1) {
-    cursors.push(pages[index].nextCursor)
-  }
-  return { entries, cursors }
 }

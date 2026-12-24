@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import {
   confirmPackageShareRevokeOperation,
@@ -77,6 +77,14 @@ beforeEach(() => {
     ],
   })
 })
+
+afterEach(() => vi.useRealTimers())
+
+async function flushRevokeTimers() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0)
+  })
+}
 
 function renderRevoke(name = '当前名称 \u{1F600}') {
   const onRevoked = vi.fn()
@@ -183,6 +191,7 @@ describe('RevokePackageShareDialog', () => {
   })
 
   it('does not create a new operation when prepare 409 refreshes the target', async () => {
+    vi.useFakeTimers()
     vi.mocked(createPackageShareRevokeOperation)
       .mockRejectedValueOnce(
         Object.assign(new Error('generation changed'), { status: 409 })
@@ -191,9 +200,8 @@ describe('RevokePackageShareDialog', () => {
         operation: operation({ expected_generation: 5 }),
       })
     const { onTargetsChanged, view } = renderRevoke()
-    expect(
-      await screen.findByText(/目标代次或操作状态已变化/)
-    ).toBeInTheDocument()
+    await flushRevokeTimers()
+    expect(screen.getByText(/目标代次或操作状态已变化/)).toBeInTheDocument()
     onTargetsChanged.mockImplementation(() => {
       view.rerender(
         <RevokePackageShareDialog
@@ -207,32 +215,30 @@ describe('RevokePackageShareDialog', () => {
         />
       )
     })
-    onTargetsChanged()
-    await act(async () => await Promise.resolve())
+    act(() => onTargetsChanged())
+    await flushRevokeTimers()
 
     expect(createPackageShareRevokeOperation).toHaveBeenCalledOnce()
     expect(screen.getByText(/目标代次或操作状态已变化/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '重新准备' }))
-    await waitFor(() =>
-      expect(createPackageShareRevokeOperation).toHaveBeenCalledTimes(2)
-    )
+    await flushRevokeTimers()
+    expect(createPackageShareRevokeOperation).toHaveBeenCalledTimes(2)
     expect(
       vi.mocked(createPackageShareRevokeOperation).mock.calls[1][3]
     ).toMatchObject({ expectedGeneration: 5 })
   })
 
   it('does not create a new operation when confirm 409 refreshes the target', async () => {
+    vi.useFakeTimers()
     vi.mocked(confirmPackageShareRevokeOperation).mockRejectedValue(
       Object.assign(new Error('generation changed'), { status: 409 })
     )
     const { onTargetsChanged, view } = renderRevoke()
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: '撤回分享' })).toBeEnabled()
-    )
+    await flushRevokeTimers()
+    expect(screen.getByRole('button', { name: '撤回分享' })).toBeEnabled()
     fireEvent.click(screen.getByRole('button', { name: '撤回分享' }))
-    expect(
-      await screen.findByText(/目标代次或操作状态已变化/)
-    ).toBeInTheDocument()
+    await flushRevokeTimers()
+    expect(screen.getByText(/目标代次或操作状态已变化/)).toBeInTheDocument()
     onTargetsChanged.mockImplementation(() => {
       view.rerender(
         <RevokePackageShareDialog
@@ -246,15 +252,14 @@ describe('RevokePackageShareDialog', () => {
         />
       )
     })
-    onTargetsChanged()
-    await act(async () => await Promise.resolve())
+    act(() => onTargetsChanged())
+    await flushRevokeTimers()
 
     expect(createPackageShareRevokeOperation).toHaveBeenCalledOnce()
     expect(screen.getByText(/目标代次或操作状态已变化/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '重新准备' }))
-    await waitFor(() =>
-      expect(createPackageShareRevokeOperation).toHaveBeenCalledTimes(2)
-    )
+    await flushRevokeTimers()
+    expect(createPackageShareRevokeOperation).toHaveBeenCalledTimes(2)
     expect(
       vi.mocked(createPackageShareRevokeOperation).mock.calls[1][3]
     ).toMatchObject({ expectedGeneration: 5 })

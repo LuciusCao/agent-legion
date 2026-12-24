@@ -44,59 +44,67 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('package history keyset polling', () => {
-  it('refreshes every loaded page and preserves selected detail during building polls', async () => {
+  it('keeps the full-page tail selected and continues with fresh cursors after insertion', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    vi.mocked(fetchWorkspacePackages)
-      .mockResolvedValueOnce({
-        packages: [
-          makePackageSummary({ id: 9, kind: 'immutable', name: '构建中' }),
-        ],
-        next_cursor: 'page-2',
-      })
-      .mockResolvedValueOnce({
-        packages: [
-          makePackageSummary({ id: 8, kind: 'immutable', name: '旧包' }),
-        ],
-        next_cursor: null,
-      })
-      .mockResolvedValueOnce({
-        packages: [
-          makePackageSummary({ id: 10, kind: 'immutable', name: '新构建' }),
-          makePackageSummary({ id: 9, kind: 'immutable', name: '构建中' }),
-        ],
-        next_cursor: 'page-2',
-      })
-      .mockResolvedValueOnce({
-        packages: [
-          makePackageSummary({ id: 9, kind: 'immutable', name: '构建中' }),
-          makePackageSummary({
-            id: 8,
-            kind: 'immutable',
-            name: '更新后的旧包',
-          }),
-        ],
-        next_cursor: null,
-      })
+    const summary = (id: number) =>
+      makePackageSummary({ id, kind: 'immutable', name: `包 #${id}` })
+    const summaries = (from: number, to: number) =>
+      Array.from({ length: from - to + 1 }, (_, index) => summary(from - index))
     let polling = false
+    vi.mocked(fetchWorkspacePackages).mockImplementation(
+      async (_workspaceId, options) => {
+        const cursor = options?.cursor ?? null
+        if (!polling) {
+          if (cursor === null) {
+            return { packages: summaries(20, 11), next_cursor: 'cursor-11' }
+          }
+          if (cursor === 'cursor-11') {
+            return { packages: [summary(10)], next_cursor: 'cursor-10' }
+          }
+        } else {
+          if (cursor === null) {
+            return {
+              packages: summaries(21, 12),
+              next_cursor: 'fresh-cursor-12',
+            }
+          }
+          if (cursor === 'fresh-cursor-12') {
+            return {
+              packages: [summary(12), summary(11), summary(10)],
+              next_cursor: 'fresh-cursor-10',
+            }
+          }
+          if (cursor === 'cursor-11') {
+            return { packages: [summary(10)], next_cursor: 'cursor-10' }
+          }
+          if (cursor === 'fresh-cursor-10') {
+            return { packages: [summary(9)], next_cursor: null }
+          }
+        }
+        throw new Error(`Unexpected cursor: ${cursor}`)
+      }
+    )
     vi.mocked(fetchReleasePackage).mockImplementation(
-      async (_workspaceId, id) =>
-        id === 8
-          ? makeReleasePackage({
-              id: 8,
-              package_id: 8,
-              name: polling ? '更新后的旧包' : '旧包',
-              status: 'ready',
-              package_status: 'ready',
-            })
-          : makeReleasePackage({
-              id,
-              package_id: id,
-              name: id === 10 ? '新构建' : '构建中',
-              status: 'building',
-              package_status: 'building',
-              package_manifest_hash: null,
-              shareable: false,
-            })
+      async (_workspaceId, id) => {
+        const building = id === 20 && !polling
+        const name = polling
+          ? id === 21
+            ? '新包 #21'
+            : id === 11
+              ? '更新页尾 #11'
+              : `包 #${id}`
+          : `包 #${id}`
+        return makeReleasePackage({
+          id,
+          package_id: id,
+          name,
+          status: building ? 'building' : 'ready',
+          package_status: building ? 'building' : 'ready',
+          ...(building
+            ? { package_manifest_hash: null, shareable: false }
+            : {}),
+        })
+      }
     )
     render(
       <TestQueryProvider>
@@ -105,9 +113,10 @@ describe('package history keyset polling', () => {
     )
 
     fireEvent.click(await screen.findByRole('button', { name: '加载更多' }))
-    fireEvent.click(await screen.findByRole('button', { name: /旧包/ }))
+    await screen.findByText('包 #10')
+    fireEvent.click(screen.getByText('包 #11'))
     expect(
-      await screen.findByRole('dialog', { name: '发布包 #8' })
+      await screen.findByRole('dialog', { name: '发布包 #11' })
     ).toBeInTheDocument()
 
     polling = true
@@ -116,25 +125,22 @@ describe('package history keyset polling', () => {
     })
 
     expect(
-      screen.getByRole('dialog', { name: '发布包 #8' })
+      screen.getByRole('dialog', { name: '发布包 #11' })
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('heading', { name: '更新后的旧包' })
+      screen.getByRole('heading', { name: '更新页尾 #11' })
     ).toBeInTheDocument()
-    expect(
-      screen.queryByRole('dialog', { name: '包历史' })
-    ).not.toBeInTheDocument()
     expect(fetchWorkspacePackages).toHaveBeenCalledWith('ws1', {
-      cursor: 'page-2',
+      cursor: 'fresh-cursor-12',
     })
 
     fireEvent.click(screen.getByRole('button', { name: '返回包历史' }))
-    expect(
-      await screen.findByRole('button', { name: /新构建/ })
-    ).toBeInTheDocument()
-    expect(screen.getAllByRole('button', { name: /构建中/ })).toHaveLength(1)
-    expect(
-      screen.getByRole('button', { name: /更新后的旧包/ })
-    ).toBeInTheDocument()
+    await screen.findByText('新包 #21')
+    expect(screen.getAllByText('包 #12')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '加载更多' }))
+    await screen.findByText('包 #9')
+    expect(fetchWorkspacePackages).toHaveBeenCalledWith('ws1', {
+      cursor: 'fresh-cursor-10',
+    })
   })
 })

@@ -140,7 +140,7 @@ test('M159 真实生产 UI 验收：编号、创建、重命名、Share 与撤�
   await expect(details.getByText('来源 Job 快照')).toBeVisible()
   await capture(page, '1683-package-identity', '05-long-detail-1440')
 
-  const renamed = `验收改名 ${suffix} \u{1F600}`
+  const renamed = `验收改名 ${suffix} \u{1F600} 教师课堂演示、学生分步练习与多语言字幕的完整不可变归档，包含关键步骤、常见错误与课堂总结`
   await details.getByRole('button', { name: '重命名', exact: true }).click()
   await page.getByLabel(`发布包 #${packageId} 显示名`).fill(renamed)
   await page.getByRole('button', { name: '保存名称' }).click()
@@ -212,6 +212,22 @@ test('M159 真实生产 UI 验收：编号、创建、重命名、Share 与撤�
   await capture(page, '1664-package-lifecycle', '05-revoke-confirm-390')
   await revokeDialog.getByRole('button', { name: '关闭' }).click()
   await expect(details).toHaveCSS('width', '390px')
+  const mobileDetailName = details.getByRole('heading', {
+    name: renamed,
+    exact: true,
+  })
+  await mobileDetailName.scrollIntoViewIfNeeded()
+  await expect(mobileDetailName).toBeVisible()
+  expect(
+    await mobileDetailName.evaluate(
+      (element) => element.scrollWidth <= element.clientWidth + 1
+    )
+  ).toBe(true)
+  expect(
+    await mobileDetailName.evaluate(
+      (element) => element.getBoundingClientRect().height
+    )
+  ).toBeGreaterThan(40)
   await capture(page, '1683-package-identity', '08-renamed-detail-390')
   await details.getByRole('button', { name: '返回包历史' }).click()
   await expect(history).toHaveCSS('width', '390px')
@@ -302,17 +318,17 @@ test('M159 真实生产 UI 验收：编号、创建、重命名、Share 与撤�
   mkdirSync(`${OUTPUT}/1683-package-identity`, { recursive: true })
   writeFileSync(
     `${OUTPUT}/1664-package-lifecycle/NOTES.md`,
-    `# #1664 包生命周期真实 UI 验收\n\n状态：已验证。真实 backend/frontend/PostgreSQL、对象存储与生产 MUI；Playwright Chromium，1440×900 与 390×844，deviceScaleFactor=2。\n\n- 01–02：真实 Share 目标选择与接收回执，显示当前包名、#source_package_id、Share ID 与 generation。\n- 03：源包详情共享目标状态。\n- 04：桌面 600px 双栏撤回确认；05：390px 全屏单列、44px 确认操作。\n- 06：390px 目标行撤回入口真实 44×44px，且中心点未被遮挡。\n- 07：真实 confirm 后目标变为已撤回，历史语义保留。\n- 08：viewer 可读取但没有重命名/撤回写入口。\n- R2 真实 confirm 409 只回读最新 generation，不自动新建 operation；只有显式点击重新准备才创建第二次操作，由 smoke-release-packages.spec.ts 和 Vitest 覆盖。\n- 撤权 403/404、TTL、同键恢复与重复提交由 smoke-release-packages.spec.ts 和 Vitest 覆盖。\n- 本目录截图均来自运行中的真实生产 UI，不是 HTML 原型或 mock 组件截图。\n`,
+    `# #1664 包生命周期真实 UI 验收\n\n状态：已验证。真实 backend/frontend/PostgreSQL、对象存储与生产 MUI；Playwright Chromium，1440×900 与 390×844，deviceScaleFactor=2。\n\n- 01–02：真实 Share 目标选择与接收回执，显示当前包名、#source_package_id、Share ID 与 generation。\n- 03：源包详情共享目标状态。\n- 04：桌面 600px 双栏撤回确认；05：390px 全屏单列、44px 确认操作。\n- 06：390px 目标行撤回入口真实 44×44px，且中心点未被遮挡。\n- 07：真实 confirm 后目标变为已撤回，历史语义保留。\n- 08：viewer 可读取但没有重命名/撤回写入口。\n- R2 真实 confirm 409 只回读最新 generation，不自动新建 operation；只有显式点击重新准备才创建第二次操作，由 smoke-release-packages.spec.ts 和 Vitest 覆盖。\n- R3 两条 409 回归用 fake timers 显式推进 effect/timer；恢复 prepare 依赖的 mutation 均被抓到。\n- 撤权 403/404、TTL、同键恢复与重复提交由 smoke-release-packages.spec.ts 和 Vitest 覆盖。\n- 本目录截图均来自运行中的真实生产 UI，不是 HTML 原型或 mock 组件截图。\n`,
     { flag: 'wx' }
   )
   writeFileSync(
     `${OUTPUT}/1683-package-identity/NOTES.md`,
-    `# #1683 包编号与名称真实 UI 验收\n\n状态：已验证。真实 API 创建→#ID 精确检索→重命名→旧名不再命中→新名回读；同步/202 回执共用同一 PackageCreationReceipt。\n\n- 01–02：可选名称创建，桌面与 390px。\n- 03：创建回执与列表稳定编号、独立复制按钮。\n- 04：#ID 精确检索。\n- 05：长 Unicode 名称详情自然换行。\n- 06：rename 后 summary/detail 一致，#ID 不变。\n- 07：旧名无匹配。\n- 08–09：390px 长名称详情与列表。\n- R2 直接 retry 的 202 仅以 operation.package_id 确认新包；缺失时保持未确认，不从 retry_of/lineage 猜测。\n- R2 building 轮询保留全部已加载 keyset 页和 selected 详情，处理新包插入、去重与 rename 回读。\n- 复制失败/连续复制、控制字符、120 code points、keyset、attempt key 和 retry_of 误用由 Vitest 覆盖。\n- 本目录截图均来自运行中的真实生产 UI，不是 HTML 原型或 mock 组件截图。\n`,
+    `# #1683 包编号与名称真实 UI 验收\n\n状态：已验证。真实 API 创建→#ID 精确检索→重命名→旧名不再命中→新名回读；同步/202 回执共用同一 PackageCreationReceipt。\n\n- 01–02：可选名称创建，桌面与 390px。\n- 03：创建回执与列表稳定编号、独立复制按钮。\n- 04：#ID 精确检索。\n- 05：长 Unicode 名称详情自然换行。\n- 06：rename 后 summary/detail 一致，#ID 不变。\n- 07：旧名无匹配。\n- 08：390px 详情实际展示长名称、emoji 与自然换行；09：390px 列表。\n- R2 直接 retry 的 202 仅以 operation.package_id 确认新包；缺失时保持未确认，不从 retry_of/lineage 猜测。\n- R2 building 轮询保留全部已加载 keyset 页和 selected 详情，处理新包插入、去重与 rename 回读。\n- R3 按本轮新 cursor 连续回读到覆盖旧最早已加载边界，保留满页旧页尾与 selected；覆盖多页插入、旧响应、去重、重复 cursor 和继续分页。\n- 复制失败/连续复制、控制字符、120 code points、keyset、attempt key 和 retry_of 误用由 Vitest 覆盖。\n- 本目录截图均来自运行中的真实生产 UI，不是 HTML 原型或 mock 组件截图。\n`,
     { flag: 'wx' }
   )
   writeFileSync(
     `${OUTPUT}/README.md`,
-    `# M159 R2 UI 验收包\n\n- 1664-package-lifecycle：Share 目标状态/generation、600px/390px 撤回、真实 44px 撤回入口与 viewer——已验证。\n- 1683-package-identity：编号复制/检索、创建回执、重命名与长 Unicode——已验证。\n- R2 修复：409 只回读且显式重新准备、202 真实 package_id、keyset 全页轮询与 selected 保留。\n\n真实生产 UI + 真实 API；Chromium，deviceScaleFactor=2。验收目录：/tmp/agent-legion-m159-ui-acceptance-20261224-r2；未覆盖 R1 既有产物。\n`,
+    `# M159 R3 UI 验收包\n\n- 1664-package-lifecycle：Share 目标状态/generation、600px/390px 撤回、真实 44px 撤回入口与 viewer——已验证。\n- 1683-package-identity：编号复制/检索、创建回执、重命名与长 Unicode——已验证。\n- R3 修复：完整 keyset 覆盖、确定性 409 timer 反例，以及实际展示长名称/emoji/换行的 390px 详情证据。\n\n真实生产 UI + 真实 API；Chromium，deviceScaleFactor=2。验收目录：/tmp/agent-legion-m159-ui-acceptance-20261224-r3；未覆盖 R1/R2 既有产物。\n`,
     { flag: 'wx' }
   )
 })
