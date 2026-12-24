@@ -7,6 +7,7 @@ import { TestQueryProvider } from '../../testing/testQueryClient'
 import { useJobStore } from '../../stores/jobStore'
 import { initialJobDataState } from '../../stores/job/initialState'
 import type { JobLabelColor, JobLabelRecord } from '../../api/jobLabels'
+import { refreshJobFacets } from '../../hooks/workspaceFacetsRefresh'
 
 const apiMocks = vi.hoisted(() => ({
   fetchJobLabels: vi.fn(),
@@ -451,5 +452,47 @@ describe('JobLabelManagementDialog mutation ordering', () => {
       expect(useJobStore.getState().filterConfig.label).toBe('服务端最新')
     })
     expect(apiMocks.fetchJobsSnapshot).toHaveBeenCalled()
+  })
+
+  it('does not let an older createLabel facet refresh overwrite newer counts', async () => {
+    const facets = (name: string) => ({
+      workspace_id: 'ws1',
+      total: 1,
+      status_counts: {},
+      version_counts: {},
+      node_counts: {},
+      label_counts: { [name]: 1 },
+    })
+    let resolveOld!: (value: ReturnType<typeof facets>) => void
+    let resolveNew!: (value: ReturnType<typeof facets>) => void
+    apiMocks.fetchJobFacets
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveOld = resolve
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveNew = resolve
+          })
+      )
+    const user = userEvent.setup()
+    renderDialog()
+    await user.click(screen.getByRole('button', { name: '新建标签' }))
+    await user.type(screen.getByRole('textbox', { name: '标签名称' }), '零关联')
+    await user.click(screen.getByRole('button', { name: '创建标签' }))
+    await waitFor(() =>
+      expect(apiMocks.fetchJobFacets).toHaveBeenCalledTimes(1)
+    )
+
+    const newerRefresh = refreshJobFacets('ws1', false, () => false)
+    resolveNew(facets('新计数'))
+    await newerRefresh
+    resolveOld(facets('旧计数'))
+    await screen.findByText('已创建“零关联”，当前关联 0 个任务。')
+
+    expect(useJobStore.getState().facets?.label_counts).toEqual({ 新计数: 1 })
   })
 })

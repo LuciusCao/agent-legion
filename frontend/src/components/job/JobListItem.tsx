@@ -1,8 +1,9 @@
 import { memo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useMediaQuery } from '@mui/material'
+import { Box, useMediaQuery } from '@mui/material'
 import { JOB_STATUS_LABELS } from '../../labels'
-import type { JobSummary, JobNodeSummary } from '../../types/jobTypes'
+import type { JobSummary } from '../../types/jobTypes'
+import { currentNodeSummary, progressText } from './JobListItemSummary'
 import { JobListItemDescription } from './JobListItemDescription'
 import { JobLabelChips } from './JobLabelChip'
 import { JobListItemDiagnosis } from './JobListItemDiagnosis'
@@ -32,65 +33,6 @@ function statusClass(status: string): string {
 
 function activeLabelClass(nodeStatus: string): string {
   return nodeStatus === 'running' ? styles.running : ''
-}
-
-function progressText(job: JobSummary): string {
-  const completed = job.completed_nodes ?? 0
-  const total = job.total_nodes ?? 0
-  if (total <= 0) return '—'
-  return `${completed}/${total}`
-}
-
-function currentNodeSummary(job: JobSummary): JobNodeSummary | undefined {
-  const summaries = job.node_summaries ?? []
-
-  if (summaries.length === 0 && (job.total_nodes ?? 0) > 0) {
-    return {
-      node_key: 'pending-start',
-      label: '待调度',
-      status: 'pending',
-      error_message: '',
-    }
-  }
-
-  if (job.active_node_key) {
-    const found = summaries.find((n) => n.node_key === job.active_node_key)
-    if (found) return found
-  }
-
-  const running = summaries.find((n) => n.status === 'running')
-  if (running) return running
-
-  // 缺省回退链与 server _job_summary 的 active_node_key 解析同序（#1277）：
-  // failed 在 awaiting_approval 之前（与 scheduler 的 job 级状态推导一致，
-  // 并行分支「一门一败」时指向失败节点）；awaiting_approval/ready 同属
-  // 「执行面当前所在」——停在审批门或就绪待跑时当前节点是门/就绪节点
-  // 本身，不能落到下游首个 pending。
-  const failed = summaries.find((n) => n.status === 'failed')
-  if (failed) return failed
-  const awaitingApproval = summaries.find(
-    (n) => n.status === 'awaiting_approval'
-  )
-  if (awaitingApproval) return awaitingApproval
-  const ready = summaries.find((n) => n.status === 'ready')
-  if (ready) return ready
-
-  if (job.status === 'failed') {
-    return (
-      summaries.find((n) => n.status === 'stale') ??
-      summaries[summaries.length - 1]
-    )
-  }
-  if (job.status === 'completed') {
-    const completed = summaries.filter((n) => n.status === 'completed')
-    return completed[completed.length - 1] ?? summaries[summaries.length - 1]
-  }
-
-  return (
-    summaries.find((n) => n.status === 'pending') ??
-    summaries.find((n) => n.status === 'stale') ??
-    summaries[0]
-  )
 }
 
 // Memoized: the job list re-renders on every SSE patch batch (jobsById is
@@ -132,6 +74,10 @@ export const JobListItem = memo(function JobListItem({
         }
       }}
       title={`${job.title || job.source_id} · ${progressText(job)}`}
+      style={{
+        paddingBlock: compactLabels ? 1 : undefined,
+        columnGap: compactLabels ? 4 : undefined,
+      }}
     >
       {selectMode && (
         <input
@@ -160,7 +106,10 @@ export const JobListItem = memo(function JobListItem({
         </div>
       </div>
       <div className={styles.statusEnd}>
-        <div className={styles.statusEndRow}>
+        <div
+          className={styles.statusEndRow}
+          style={{ gap: compactLabels ? 4 : undefined }}
+        >
           <JobListItemDiagnosis job={job} workspaceId={workspaceId} />
           {currentSummary && !compactLabels && (
             <span
@@ -170,13 +119,19 @@ export const JobListItem = memo(function JobListItem({
               {currentSummary.label}
             </span>
           )}
-          <div style={{ width: compactLabels ? 96 : undefined, flexShrink: 0 }}>
+          <Box
+            sx={{
+              width: compactLabels ? 60 : undefined,
+              flexShrink: 0,
+              '& > *': { minWidth: compactLabels ? 0 : undefined },
+            }}
+          >
             <JobNodeStepper
               nodeSummaries={job.node_summaries ?? []}
               activeNodeKey={currentSummary?.node_key}
               totalNodes={job.total_nodes ?? 0}
             />
-          </div>
+          </Box>
           {job.packed ? <span className={styles.packed}>已打包</span> : null}
           {job.execution_control?.paused && job.status !== 'paused' ? (
             <span

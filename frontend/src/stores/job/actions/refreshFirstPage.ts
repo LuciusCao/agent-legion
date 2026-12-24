@@ -5,6 +5,10 @@ import type { JobState, JobStoreSet } from '../state'
 import { failJobFetch, resetJobListForFilterChange } from './fetch'
 import { applyJobPatchBatchUpdate } from './patchActions'
 import { setJobsSnapshotUpdate } from './snapshotActions'
+import {
+  beginJobFacetsGeneration,
+  isJobFacetsGenerationCurrent,
+} from '../facetGeneration'
 
 export const PAGE_SIZE = 500
 
@@ -49,6 +53,7 @@ export function createRefreshFirstPage(
   return async function refreshFirstPage(workspaceId: string) {
     if (get().jobsWorkspaceId !== workspaceId) return
     const generation = ++refreshGeneration
+    const facetsGeneration = beginJobFacetsGeneration()
     // Cancel any in-flight page append; the list is about to be replaced.
     cancelLoadMore()
     const isCurrent = () =>
@@ -147,8 +152,15 @@ export function createRefreshFirstPage(
         return { ...acc, snapshotInFlight: false, pendingPatchBuffer: [] }
       })
       if (!applied) continue
+      const facetRevision = get().revision
       const facets = await fetchJobFacets(workspaceId, params).catch(() => null)
-      if (!facets || !isCurrent() || get().filterConfig !== filterConfig) {
+      if (
+        !facets ||
+        !isCurrent() ||
+        !isJobFacetsGenerationCurrent(facetsGeneration) ||
+        get().filterConfig !== filterConfig ||
+        get().revision !== facetRevision
+      ) {
         return
       }
       set({ facets })

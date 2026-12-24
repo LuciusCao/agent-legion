@@ -18,11 +18,10 @@ import {
   type JobLabelPatchRequest,
   type JobLabelRecord,
 } from '../api/jobLabels'
-import { fetchJobFacets } from '../api/jobFacets'
 import { loadWorkspaceJobsSnapshot } from './loadWorkspaceJobsSnapshot'
+import { refreshJobFacets as refreshWorkspaceJobFacets } from './workspaceFacetsRefresh'
 import { queryKeys } from '../lib/queryKeys'
 import { useJobStore } from '../stores/jobStore'
-import { toJobListFilterParams } from '../stores/job/listFilterParams'
 
 export function reconcileJobLabelFilter(
   workspaceId: string,
@@ -62,17 +61,7 @@ async function withPermissionRefresh<T>(
 }
 
 async function refreshFacets(workspaceId: string): Promise<void> {
-  const state = useJobStore.getState()
-  if (state.jobsWorkspaceId !== workspaceId) return
-  try {
-    const facets = await fetchJobFacets(
-      workspaceId,
-      toJobListFilterParams(state.filterConfig)
-    )
-    useJobStore.getState().setFacets(workspaceId, facets)
-  } catch {
-    return
-  }
+  return refreshWorkspaceJobFacets(workspaceId, false, () => false)
 }
 
 async function refreshCatalog(

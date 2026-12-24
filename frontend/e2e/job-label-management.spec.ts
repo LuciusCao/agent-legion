@@ -9,6 +9,13 @@ import {
   resumeWorkspace,
   waitForJobStatus,
 } from './runExpansionHelpers'
+import {
+  chipLabelMetrics,
+  effectiveHitRect,
+  expectChipDotGeometry,
+  expectInlineDotSpacing,
+  expectSelectTextNoOverlap,
+} from './job-label-geometry'
 
 const CSRF_HEADERS = { 'x-agent-legion-request': '1' }
 const WORKSPACE_ID = 'e2e_job_label_management'
@@ -96,47 +103,6 @@ async function addNewLabel(
   return dialog
 }
 
-async function expectSelectTextNoOverlap(page: Page, text: string) {
-  const labelBox = await page.locator('#job-label-filter-label').boundingBox()
-  const textBox = await page
-    .locator('.MuiSelect-select[aria-labelledby="job-label-filter-label"]')
-    .evaluate((root, expected) => {
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-      let node = walker.nextNode()
-      while (node) {
-        if (node.textContent?.includes(expected)) {
-          const range = document.createRange()
-          range.selectNode(node)
-          const rect = range.getBoundingClientRect()
-          return {
-            x: rect.x,
-            y: rect.y,
-            width: rect.width,
-            height: rect.height,
-          }
-        }
-        node = walker.nextNode()
-      }
-      return null
-    }, text)
-  expect(labelBox).not.toBeNull()
-  expect(textBox).not.toBeNull()
-  const overlaps =
-    labelBox!.x < textBox!.x + textBox!.width &&
-    labelBox!.x + labelBox!.width > textBox!.x &&
-    labelBox!.y < textBox!.y + textBox!.height &&
-    labelBox!.y + labelBox!.height > textBox!.y
-  expect.soft(overlaps, JSON.stringify({ labelBox, textBox })).toBe(false)
-}
-
-function chipLabelMetrics(locator: ReturnType<Page['locator']>) {
-  return locator.evaluate((element) => ({
-    clientWidth: element.clientWidth,
-    scrollWidth: element.scrollWidth,
-    right: element.getBoundingClientRect().right,
-  }))
-}
-
 test('默认Select和390px chip几何可见性回归', async ({ page, browser }) => {
   test.setTimeout(90_000)
   const workspaceId = 'e2e_job_label_layout'
@@ -200,9 +166,15 @@ test('默认Select和390px chip几何可见性回归', async ({ page, browser })
   await expectSelectTextNoOverlap(page, '全部标签')
   await select.click()
   await expectSelectTextNoOverlap(page, '全部标签')
+  await expectInlineDotSpacing(
+    page.getByRole('option', { name: new RegExp(`${shortLabel} \\(\\d+\\)`) })
+  )
   await page.keyboard.press('Escape')
   await chooseLabelFilter(page, shortLabel)
   await expectSelectTextNoOverlap(page, shortLabel)
+  await expectInlineDotSpacing(
+    page.locator('.MuiSelect-select[aria-labelledby="job-label-filter-label"]')
+  )
 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.getByRole('combobox', { name: '标签', exact: true }).click()
@@ -211,6 +183,7 @@ test('默认Select和390px chip几何可见性回归', async ({ page, browser })
   const shortChip = page
     .locator(`[data-job="${firstJob}"]`)
     .getByLabel(`${shortLabel}，橙色`)
+  await expectChipDotGeometry(shortChip)
   const shortText = shortChip.locator('.MuiChip-label')
   const shortMetrics = await chipLabelMetrics(shortText)
   expect
@@ -222,6 +195,7 @@ test('默认Select和390px chip几何可见性回归', async ({ page, browser })
   const longChip = page
     .locator(`[data-job="${secondJob}"]`)
     .getByLabel(`${LONG_LABEL}，红色`)
+  await expectChipDotGeometry(longChip)
   const longMetrics = await chipLabelMetrics(longChip.locator('.MuiChip-label'))
   expect.soft(longMetrics.clientWidth >= 48).toBe(true)
   const statusBadgeBox = await page
@@ -239,12 +213,20 @@ test('默认Select和390px chip几何可见性回归', async ({ page, browser })
     .locator(`[data-job="${firstJob}"]`)
     .getByRole('button', { name: /移除标签/ })
   for (const target of [addButton, removeButton]) {
-    const size = await target.evaluate((element) => {
-      const style = getComputedStyle(element, '::before')
-      return { width: style.width, height: style.height }
-    })
-    expect.soft(size).toEqual({ width: '44px', height: '44px' })
+    const box = await target.boundingBox()
+    expect.soft(box?.width).toBeGreaterThanOrEqual(44)
+    expect.soft(box?.height).toBeGreaterThanOrEqual(44)
   }
+  const addHit = await effectiveHitRect(addButton)
+  const removeHit = await effectiveHitRect(removeButton)
+  for (const hit of [addHit, removeHit]) {
+    expect.soft(hit.width, JSON.stringify(hit)).toBeGreaterThanOrEqual(44)
+    expect.soft(hit.height, JSON.stringify(hit)).toBeGreaterThanOrEqual(44)
+  }
+  expect(
+    addHit.left >= removeHit.right,
+    JSON.stringify({ addHit, removeHit })
+  ).toBe(true)
   const completedBadge = statusBadgeBox
   expect.soft(completedBadge).not.toBeNull()
   expect
@@ -258,6 +240,13 @@ test('默认Select和390px chip几何可见性回归', async ({ page, browser })
       () => document.documentElement.scrollWidth <= window.innerWidth + 1
     )
   ).toBe(true)
+  const virtualRowTops = await page
+    .locator('[role="listitem"]:has(> [data-job])')
+    .evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().top))
+  expect(virtualRowTops).toHaveLength(2)
+  expect(
+    Math.abs(virtualRowTops[1] - virtualRowTops[0] - 76)
+  ).toBeLessThanOrEqual(1)
   await capture(page, '12-mobile-editor-chips-390')
 
   await addButton.click()
@@ -278,6 +267,43 @@ test('默认Select和390px chip几何可见性回归', async ({ page, browser })
     expect.soft(box?.height).toBeGreaterThanOrEqual(44)
   }
   await management.getByRole('button', { name: '完成', exact: true }).click()
+
+  const removeBox = await removeButton.boundingBox()
+  expect(removeBox).not.toBeNull()
+  const [removed] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === 'DELETE' &&
+        response.url().includes(`/jobs/${firstJob}/labels/`)
+    ),
+    page.mouse.click(
+      removeBox!.x + removeBox!.width - 1,
+      removeBox!.y + removeBox!.height / 2
+    ),
+  ])
+  expect(removed.ok()).toBeTruthy()
+  await expect(shortChip).toHaveCount(0)
+  await addButton.click()
+  const readdDialog = page.getByRole('dialog', {
+    name: '添加标签',
+    exact: true,
+  })
+  await expect(readdDialog).toBeVisible()
+  const [readded] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        response.url().includes('/jobs/batch-add-label')
+    ),
+    readdDialog
+      .getByRole('button', { name: `向所选任务添加标签 ${shortLabel}` })
+      .click(),
+  ])
+  expect(readded.ok()).toBeTruthy()
+  await expect(readdDialog.getByRole('alert')).toContainText('新增 1 项')
+  await readdDialog.getByRole('button', { name: '完成', exact: true }).click()
+  await expect(shortChip).toBeVisible()
+  await expectChipDotGeometry(shortChip)
 
   const username = 'e2e-label-layout-viewer'
   const password = 'e2e-label-layout-password-1'
@@ -315,6 +341,7 @@ test('默认Select和390px chip几何可见性回归', async ({ page, browser })
   const viewerChip = viewerPage
     .locator(`[data-job="${firstJob}"]`)
     .getByLabel(`${shortLabel}，橙色`)
+  await expectChipDotGeometry(viewerChip)
   const viewerMetrics = await chipLabelMetrics(
     viewerChip.locator('.MuiChip-label')
   )
@@ -381,11 +408,21 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
   await capture(page, '01-desktop-jobs')
 
   const addDialog = await addNewLabel(page, jobIds[0], '待复核', '橙色')
+  await expectInlineDotSpacing(
+    addDialog.getByText('待复核', { exact: true }).locator('..')
+  )
+  for (const colorOption of await addDialog
+    .locator('.MuiFormControlLabel-root')
+    .all()) {
+    await expectInlineDotSpacing(colorOption)
+  }
   await capture(page, '02-desktop-add-label')
   await addDialog.getByRole('button', { name: '完成', exact: true }).click()
-  await expect(
-    page.locator(`[data-job="${jobIds[0]}"]`).getByLabel('待复核，橙色')
-  ).toBeVisible()
+  const desktopChip = page
+    .locator(`[data-job="${jobIds[0]}"]`)
+    .getByLabel('待复核，橙色')
+  await expect(desktopChip).toBeVisible()
+  await expectChipDotGeometry(desktopChip)
 
   await page.getByRole('button', { name: '多选', exact: true }).click()
   for (const jobId of jobIds.slice(0, 2)) {
@@ -417,6 +454,9 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
   await expect(
     management.getByText('已创建“本周发布”，当前关联 0 个任务。')
   ).toBeVisible()
+  for (const chip of await management.locator('.MuiChip-root').all()) {
+    await expectChipDotGeometry(chip)
+  }
   await capture(page, '03-desktop-manage-labels')
   await management.getByRole('button', { name: '完成', exact: true }).click()
 
@@ -464,6 +504,7 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
   await management
     .getByRole('textbox', { name: '标签名称' })
     .fill('已审核·复习')
+  await expectChipDotGeometry(management.locator('.MuiChip-root'))
   await management.getByRole('radio', { name: /紫色/ }).click()
   await management
     .getByRole('button', { name: '保存修改', exact: true })
@@ -588,9 +629,11 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
   await expect(
     management.getByRole('button', { name: '取消', exact: true })
   ).toBeFocused()
+  await expectChipDotGeometry(management.locator('.MuiChip-root'))
   await capture(page, '07-desktop-workspace-delete-confirm')
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(page.locator('.MuiDialog-paperFullScreen')).toBeVisible()
+  await expectChipDotGeometry(management.locator('.MuiChip-root'))
   await capture(page, '08-mobile-workspace-delete-390')
   expect(
     await page.evaluate(
@@ -612,6 +655,9 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
   await page.setViewportSize({ width: 390, height: 844 })
   const mobileAdd = await addNewLabel(page, jobIds[2], LONG_LABEL, '红色', true)
   await expect(page.locator('.MuiDialog-paperFullScreen')).toBeVisible()
+  await expectInlineDotSpacing(
+    mobileAdd.getByText(LONG_LABEL, { exact: true }).locator('..')
+  )
   await capture(page, '09-mobile-long-label-add-390')
   await mobileAdd.getByRole('button', { name: '完成', exact: true }).click()
   management = await openManagement(page)
@@ -621,6 +667,7 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
   await expect(
     management.getByRole('textbox', { name: '标签名称' })
   ).toHaveValue(LONG_LABEL)
+  await expectChipDotGeometry(management.locator('.MuiChip-root'))
   await capture(page, '10-mobile-long-label-edit-390')
   expect(
     await page.evaluate(
@@ -678,6 +725,7 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
   const viewerChip = editorPage
     .locator(`[data-job="${jobIds[1]}"]`)
     .getByLabel('SSE同步\u{1F4CC}，青色')
+  await expectChipDotGeometry(viewerChip)
   const viewerMetrics = await chipLabelMetrics(
     viewerChip.locator('.MuiChip-label')
   )
@@ -687,7 +735,7 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
 
   const output = process.env.UI_ACCEPTANCE_DIR
   if (output) {
-    const notes = `# #1676 真实生产标签管理验收\n\n状态：已验证（真实后端、真实 MUI、Chromium、桌面 1440×900 与移动 390×844）。\n\n- 01：真实 Job 列表与中文标签入口。\n- 02：新建标签、固定 8 色与创建并添加。\n- 03：600px 管理目录与 0 关联新建标签。\n- 04：单标签精确筛选；另经 API 验证 limit=1 + cursor 分页。\n- 05：名称/颜色编辑同步当前筛选与全部关联。\n- 06：第二个浏览器经 SSE 收到重命名、0 关联目录变化及断线重连目录恢复。\n- 07/08：Workspace 删除确认明确保留 Job，桌面与 390px 全屏。\n- 09/10：长 Unicode 添加和编辑的移动全屏布局，无横向溢出；真实 Space 键盘选色。\n- 11：viewer 可筛选，添加、管理、chip 移除入口均隐藏。\n- 12：editor 短标签完整、长标签合理省略，节点状态不遮挡；添加/移除均为 44px 命中区。\n\n既有范围外现象：viewer 页面顶部仍显示“工作流定义加载失败：Admin role required”；标签筛选与只读标签行为已验证，该工作流定义权限问题已单独上报。\n\n补充断言：批量新增/已有计数、单 Job 移除保留目录、精确同名 409、编辑后筛选名称映射、删除后筛选清理、撤权后当前页写控件禁用及真实 403；延迟 add-delete、rename-rename、remove-readd 均由服务端快照收敛；20 连发目录事件去抖且 facets 最终刷新。\n`
+    const notes = `# #1676 真实生产标签管理验收\n\n状态：已验证（真实后端、真实 MUI、Chromium、桌面 1440×900 与移动 390×844）。\n\n- 01：真实 Job 列表与中文标签入口。\n- 02：新建标签、固定 8 色与创建并添加。\n- 03：600px 管理目录与 0 关联新建标签。\n- 04：单标签精确筛选；另经 API 验证 limit=1 + cursor 分页。\n- 05：名称/颜色编辑同步当前筛选与全部关联。\n- 06：第二个浏览器经 SSE 收到重命名、0 关联目录变化及断线重连目录恢复。\n- 07/08：Workspace 删除确认明确保留 Job，桌面与 390px 全屏。\n- 09/10：长 Unicode 添加和编辑的移动全屏布局，无横向溢出；真实 Space 键盘选色。\n- 11：viewer 可筛选，添加、管理、chip 移除入口均隐藏。\n- 12：editor 短标签完整、长标签合理省略，节点状态不遮挡；添加/移除均为真实 44×44 控件，elementFromPoint 验证有效区域不重叠，移除右边缘真实 DELETE 后重新添加成功；76px 虚拟行间距稳定。\n\n本轮 Chip 结构修复：共享圆点保留 MuiChip-icon class 与 flex-shrink:0，所有 compact/fullName、有无删除按钮、长短名/emoji、viewer/editor 变体均验证圆点位于内容盒内，与左边框和文字保持至少 4px 正向间距；Select 选项/选中值、添加目录和颜色选择也验证非 Chip 圆点间距。\n\n既有范围外现象：viewer 页面顶部仍显示“工作流定义加载失败：Admin role required”；标签筛选与只读标签行为已验证，该工作流定义权限问题已单独上报。\n\n补充断言：批量新增/已有计数、单 Job 移除保留目录、精确同名 409、编辑后筛选名称映射、删除后筛选清理、撤权后当前页写控件禁用及真实 403；延迟 add-delete、rename-rename、remove-readd 均由服务端快照收敛；20 连发目录事件去抖且 facets 最终刷新；本地 pending 队列 overflow 同时恢复 Job 快照和活跃目录中的 0 关联新建/重命名/删除；快照、SSE、createLabel 与 refreshFirstPage 的 facets 均由统一 generation 与 workspace/filter/revision 防护，逆序响应不能覆盖新计数。\n`
     mkdirSync(`${output}/1676-job-label-management`, { recursive: true })
     writeFileSync(`${output}/1676-job-label-management/NOTES.md`, notes)
     writeFileSync(

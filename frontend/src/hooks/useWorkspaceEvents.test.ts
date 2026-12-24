@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { MockInstance } from 'vitest'
 import { createElement, type ReactNode } from 'react'
 import { renderHook, waitFor, act } from '@testing-library/react'
-import { QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { useWorkspaceEvents } from './useWorkspaceEvents'
 import { handleWorkspaceEvent } from './workspaceEventHandlers'
 import { createJobSummary, useJobStore } from '../stores/jobStore'
@@ -10,6 +10,7 @@ import { EventSourceMock } from '../testing/eventSourceMock'
 import { createTestQueryClient } from '../testing/testQueryClient'
 import { queryKeys } from '../lib/queryKeys'
 import * as api from '../api'
+import type { JobLabelCatalogResponse } from '../api/jobLabels'
 
 vi.mock('../api')
 
@@ -443,14 +444,11 @@ describe('useWorkspaceEvents', () => {
     })
   })
 
-  it('resyncs instead of dropping events when the pending queue overflows', async () => {
+  it('resyncs jobs and the active label catalog when the pending queue overflows', async () => {
     let snapshotCalls = 0
     mockFetchJobsSnapshot.mockImplementation(() => {
       snapshotCalls += 1
-      if (snapshotCalls === 1) {
-        // First snapshot load hangs so events keep queuing behind it.
-        return new Promise(() => {})
-      }
+      if (snapshotCalls === 1) return new Promise(() => {})
       return Promise.resolve({
         workspace_id: 'ws1',
         revision: 5,
@@ -459,25 +457,81 @@ describe('useWorkspaceEvents', () => {
         next_cursor: null,
       })
     })
-
+    let serverCatalog: JobLabelCatalogResponse = {
+      labels: [
+        {
+          id: 'l1',
+          workspace_id: 'ws1',
+          name: '待重命名',
+          color: 'blue',
+          job_count: 0,
+          created_at: '',
+          updated_at: '',
+        },
+        {
+          id: 'l3',
+          workspace_id: 'ws1',
+          name: '待删除',
+          color: 'red',
+          job_count: 0,
+          created_at: '',
+          updated_at: '',
+        },
+      ],
+      palette: ['blue', 'red'],
+    }
     renderEvents('ws1')
+    const catalogQuery = renderHook(
+      () =>
+        useQuery({
+          queryKey: queryKeys.jobLabels('ws1'),
+          queryFn: () => Promise.resolve(serverCatalog),
+        }),
+      { wrapper }
+    )
+    await waitFor(() => {
+      expect(catalogQuery.result.current.data).toEqual(serverCatalog)
+    })
     const source = EventSourceMock.instances[0]
-
     await act(async () => {
       source.onopen?.()
     })
     await waitFor(() => {
       expect(mockFetchJobsSnapshot).toHaveBeenCalledTimes(1)
     })
+    serverCatalog = {
+      labels: [
+        {
+          id: 'l1',
+          workspace_id: 'ws1',
+          name: '已重命名',
+          color: 'teal',
+          job_count: 0,
+          created_at: '',
+          updated_at: '',
+        },
+        {
+          id: 'l2',
+          workspace_id: 'ws1',
+          name: '零关联新建',
+          color: 'green',
+          job_count: 0,
+          created_at: '',
+          updated_at: '',
+        },
+      ],
+      palette: ['teal', 'green'],
+    }
 
     await act(async () => {
       for (let i = 0; i < 1001; i += 1) {
         source.onmessage?.(
           new MessageEvent('message', {
             data: JSON.stringify({
-              type: 'job_updated',
+              type: i % 2 === 0 ? 'job_updated' : 'job_label_catalog_changed',
               workspace_id: 'ws1',
               job_id: `job${i}`,
+              revision: i + 1,
             }),
           })
         )
@@ -486,7 +540,11 @@ describe('useWorkspaceEvents', () => {
 
     await waitFor(() => {
       expect(mockFetchJobsSnapshot).toHaveBeenCalledTimes(2)
+      expect(catalogQuery.result.current.data).toEqual(serverCatalog)
     })
+    expect(
+      catalogQuery.result.current.data?.labels.map((label) => label.name)
+    ).toEqual(['已重命名', '零关联新建'])
   })
 
   it('resyncs snapshot when backend requests resync', async () => {

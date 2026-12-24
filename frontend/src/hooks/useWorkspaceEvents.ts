@@ -6,6 +6,7 @@ import { createRealtimeChannel } from '../lib/realtime'
 import { invalidateAgentWorkers } from '../lib/agentWorkersInvalidation'
 import { handleWorkspaceEvent } from './workspaceEventHandlers'
 import {
+  invalidateNodeRuns,
   refreshJobLabelCatalog,
   refreshWorkspaceEvents,
 } from './workspaceEventRefresh'
@@ -14,16 +15,6 @@ import {
   createLoadSnapshot,
   enqueuePendingEvent,
 } from './workspaceSnapshotLoader'
-
-/** #410（codex 四轮 P2 on #427）：node 更新事件（job_patch_batch /
- * job_updated）→ 失效 nodeRuns 前缀。检查器在节点运行前已挂载时查询缓存
- * 空记录，没有任何运行完成路径失效该 key——节点完成运行时「实际执行」
- * 仍为空，只能等窗口聚焦或重挂载。与 stats/facets 同一防抖层合并
- * （invalidateQueries 只对有活跃观察者的查询触发 refetch，无观察者时不
- * 发请求）。 */
-function invalidateNodeRuns(queryClient: ReturnType<typeof useQueryClient>) {
-  void queryClient.invalidateQueries({ queryKey: ['nodeRuns'] })
-}
 
 export function useWorkspaceEvents(
   workspaceId: string | undefined,
@@ -112,6 +103,7 @@ export function useWorkspaceEvents(
           if (!enqueuePendingEvent(pendingEventsRef, event, maxPendingEvents)) {
             // Queue overflowed: resync from a fresh snapshot instead of losing patch revisions.
             pendingEventsRef.current = []
+            void refreshJobLabelCatalog(queryClient, workspaceId)
             void loadSnapshot()
           }
         } else {

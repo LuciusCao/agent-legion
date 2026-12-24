@@ -16,6 +16,10 @@ export function mergeWorkspaceEventStats(
   )
 }
 
+export function invalidateNodeRuns(queryClient: QueryClient) {
+  void queryClient.invalidateQueries({ queryKey: ['nodeRuns'] })
+}
+
 export async function refreshJobLabelCatalog(
   queryClient: QueryClient,
   workspaceId: string

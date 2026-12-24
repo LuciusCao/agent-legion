@@ -20,6 +20,25 @@ const sampleFacets = {
   node_counts: {},
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((resolver) => {
+    resolve = resolver
+  })
+  return { promise, resolve }
+}
+
+function snapshot(revision: number) {
+  return {
+    workspace_id: 'ws1',
+    revision,
+    stats: {},
+    total: 1,
+    jobs: [createJobSummary({ id: 'j1', workspace_id: 'ws1' })],
+    next_cursor: null,
+  }
+}
+
 function resetListState() {
   useJobStore.setState({
     jobs: [],
@@ -103,5 +122,57 @@ describe('loadWorkspaceJobsSnapshot', () => {
       []
     )
     expect(useJobStore.getState().jobsById.j1.status).toBe('running')
+  })
+
+  it('does not fetch facets for a snapshot superseded before it resolves', async () => {
+    const oldSnapshot = deferred<ReturnType<typeof snapshot>>()
+    const newSnapshot = deferred<ReturnType<typeof snapshot>>()
+    mockFetchJobsSnapshot
+      .mockReturnValueOnce(oldSnapshot.promise)
+      .mockReturnValueOnce(newSnapshot.promise)
+    mockFetchJobFacets.mockResolvedValue({
+      ...sampleFacets,
+      label_counts: { 新名称: 1 },
+    })
+    const client = createTestQueryClient()
+    const oldLoad = loadWorkspaceJobsSnapshot(client, 'ws1', () => false)
+    const newLoad = loadWorkspaceJobsSnapshot(client, 'ws1', () => false)
+
+    newSnapshot.resolve(snapshot(3))
+    await newLoad
+    oldSnapshot.resolve(snapshot(2))
+    await oldLoad
+
+    expect(useJobStore.getState().revision).toBe(3)
+    expect(mockFetchJobFacets).toHaveBeenCalledTimes(1)
+    expect(useJobStore.getState().facets?.label_counts).toEqual({ 新名称: 1 })
+  })
+
+  it('keeps the newest facets when snapshot facet responses resolve out of order', async () => {
+    const oldFacets = deferred<
+      typeof sampleFacets & { label_counts: Record<string, number> }
+    >()
+    const newFacets = deferred<
+      typeof sampleFacets & { label_counts: Record<string, number> }
+    >()
+    mockFetchJobsSnapshot
+      .mockResolvedValueOnce(snapshot(2))
+      .mockResolvedValueOnce(snapshot(3))
+    mockFetchJobFacets
+      .mockReturnValueOnce(oldFacets.promise)
+      .mockReturnValueOnce(newFacets.promise)
+    const client = createTestQueryClient()
+    const oldLoad = loadWorkspaceJobsSnapshot(client, 'ws1', () => false)
+    await vi.waitFor(() => expect(mockFetchJobFacets).toHaveBeenCalledTimes(1))
+    const newLoad = loadWorkspaceJobsSnapshot(client, 'ws1', () => false)
+    await vi.waitFor(() => expect(mockFetchJobFacets).toHaveBeenCalledTimes(2))
+
+    newFacets.resolve({ ...sampleFacets, label_counts: { 新名称: 1 } })
+    await newLoad
+    oldFacets.resolve({ ...sampleFacets, label_counts: { 旧名称: 1 } })
+    await oldLoad
+
+    expect(useJobStore.getState().revision).toBe(3)
+    expect(useJobStore.getState().facets?.label_counts).toEqual({ 新名称: 1 })
   })
 })

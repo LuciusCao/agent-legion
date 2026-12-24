@@ -39,12 +39,20 @@ import {
   jobLabelPaletteEntry,
 } from './jobLabelPalette'
 
-export function JobLabelColorDot({ color }: { color: string }) {
+export function JobLabelColorDot({
+  color,
+  className,
+}: {
+  color: string
+  className?: string
+}) {
   return (
     <Box
       component="span"
       aria-hidden
+      className={['job-label-color-dot', className].filter(Boolean).join(' ')}
       sx={{
+        display: 'inline-block',
         width: 10,
         height: 10,
         borderRadius: '50%',

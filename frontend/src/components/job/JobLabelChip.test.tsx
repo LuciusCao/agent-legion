@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { JobLabelChips, JobLabelFilter } from './JobLabelChip'
+import { JobLabelChip, JobLabelChips } from './JobLabelChip'
+import { JobLabelFilter } from './JobLabelFilter'
 import { makeJob } from '../../testing/fixtures'
 import { TestQueryProvider } from '../../testing/testQueryClient'
 import { useJobStore } from '../../stores/jobStore'
@@ -143,6 +144,19 @@ beforeEach(() => {
   })
   useJobStore.getState().setJobsSnapshot('ws1', 2, [job])
   useUiStore.setState({ showToast: vi.fn() })
+})
+
+describe('JobLabelChip', () => {
+  it('keeps the MUI icon contract on the shared color dot', () => {
+    const { container } = render(
+      <JobLabelChip label={{ id: 'l1', name: '待复核', color: 'orange' }} />
+    )
+
+    const dot = container.querySelector('.MuiChip-icon')
+    expect(dot).toHaveClass('job-label-color-dot')
+    expect(dot).toHaveStyle({ flexShrink: '0' })
+    expect(dot?.nextElementSibling).toHaveClass('MuiChip-label')
+  })
 })
 
 describe('JobLabelChips', () => {
