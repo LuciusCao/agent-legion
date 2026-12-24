@@ -5983,6 +5983,8 @@ export interface components {
       output?: {
         [key: string]: unknown
       }
+      /** Package Id */
+      package_id?: number | null
       /** Processed Count */
       processed_count: number
       /** Reason Counts */
@@ -6093,6 +6095,8 @@ export interface components {
       output?: {
         [key: string]: unknown
       }
+      /** Package Id */
+      package_id?: number | null
       /** Processed Count */
       processed_count: number
       /** Reason Counts */
@@ -11665,6 +11669,8 @@ export interface components {
       idempotency_key?: string | null
       /** Job Ids */
       job_ids?: string[] | null
+      /** Name */
+      name?: string | null
     }
     /** WorkspacePackageResponse */
     WorkspacePackageResponse: {
@@ -11728,9 +11734,13 @@ export interface components {
       locked?: boolean | null
       /** Name */
       name?: string | null
+      /** Updated At */
+      updated_at?: string | null
     }
     /** WorkspacePackagesResponse */
     WorkspacePackagesResponse: {
+      /** Next Cursor */
+      next_cursor?: string | null
       /** Packages */
       packages: components['schemas']['WorkspacePackageItemResponse'][]
     }
@@ -18509,7 +18519,11 @@ export interface operations {
   }
   list_workspace_packages_api_workspaces__workspace_id__packages_get: {
     parameters: {
-      query?: never
+      query?: {
+        q?: string | null
+        limit?: number
+        cursor?: string | null
+      }
       header?: never
       path: {
         workspace_id: string

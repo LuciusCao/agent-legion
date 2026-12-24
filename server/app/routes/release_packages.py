@@ -162,6 +162,7 @@ def create_release_packages_router(
                 expected_manifest_hash=request.expected_release_manifest_hash,
                 idempotency_key=request.idempotency_key,
                 created_by=f"user:{user['id']}",
+                name=request.name,
             )
         except EmptyJobSelectionError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None

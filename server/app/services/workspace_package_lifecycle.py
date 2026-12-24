@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from server.app.jobs import JobQueries
+from server.app.services import package_identity
 from server.app.services.workspace_package_artifacts import resolve_immutable_download
 from server.app.services.workspace_package_contracts import (
     WorkspacePackageLifecycleError,
@@ -12,12 +13,10 @@ from server.app.services.workspace_package_contracts import (
 from server.app.settings import Settings
 from server.app.storage_paths import resolve_data_path
 
+WorkspacePackageNotFoundError = package_identity.WorkspacePackageNotFoundError
+
 
 class WorkspacePackageLockedError(WorkspacePackageLifecycleError):
-    pass
-
-
-class WorkspacePackageNotFoundError(WorkspacePackageLifecycleError):
     pass
 
 
@@ -49,15 +48,16 @@ class WorkspacePackageLifecycleMixin:
         ):
             raise WorkspacePackageNotFoundError("Package file missing")
 
+    def update_workspace_package(
+        self, workspace_id: str, package_id: int, **kwargs: Any
+    ) -> dict[str, Any]:
+        return package_identity.update_package_identity(self, workspace_id, package_id, **kwargs)
+
     def rename_workspace_package(self, workspace_id: str, package_id: int, name: str) -> None:
-        package, package_path = self._resolve_workspace_package_path(workspace_id, package_id)
-        self._require_legacy_file(package, package_path)
-        self.job_db.update_workspace_package_name(workspace_id, package_id, name)
+        self.update_workspace_package(workspace_id, package_id, name=name)
 
     def lock_workspace_package(self, workspace_id: str, package_id: int, locked: bool) -> None:
-        package, package_path = self._resolve_workspace_package_path(workspace_id, package_id)
-        self._require_legacy_file(package, package_path)
-        self.job_db.update_workspace_package_locked(workspace_id, package_id, 1 if locked else 0)
+        self.update_workspace_package(workspace_id, package_id, locked=locked)
 
     def delete_workspace_package(self, workspace_id: str, package_id: int) -> None:
         with self.builder.package_lock(workspace_id, package_id):

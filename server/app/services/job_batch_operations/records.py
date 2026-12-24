@@ -15,10 +15,13 @@ def operation_record(
     """Public operation handle; target_spec (frozen ids) stays internal."""
     target_spec = json.loads(str(row["target_spec_json"] or "{}"))
     stream = target_spec.get("stream")
+    params = target_spec.get("params") or {}
+    package_id = params.get("package_id") if isinstance(params, dict) else None
     return {
         "id": str(row["id"]),
         "workspace_id": str(row["workspace_id"]),
         "kind": str(row["kind"]),
+        "package_id": package_id,
         "status": str(row["status"]),
         "items_total": int(row["items_total"]),
         "selection_complete": stream is None or stream["next_cursor"] is None,

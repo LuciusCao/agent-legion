@@ -1,8 +1,10 @@
 from pydantic import BaseModel
 
+from server.app.routes.package_contracts import PackageName
+
 
 class WorkspacePackageUpdate(BaseModel):
-    name: str | None = None
+    name: PackageName | None = None
     locked: bool | None = None
 
 
@@ -20,6 +22,7 @@ class WorkspacePackageItemResponse(BaseModel):
 
 class WorkspacePackagesResponse(BaseModel):
     packages: list[WorkspacePackageItemResponse]
+    next_cursor: str | None = None
 
 
 class WorkspacePackageDeleteResponse(BaseModel):
@@ -30,3 +33,4 @@ class WorkspacePackageUpdateResponse(BaseModel):
     id: int
     name: str | None = None
     locked: bool | None = None
+    updated_at: str | None = None

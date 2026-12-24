@@ -238,6 +238,7 @@ class WorkspacePackageItemQueriesMixin(ConnectionQueriesMixin):
         source_jobs: list[dict[str, Any]],
         source_artifact_rows: list[dict[str, Any]],
         retry_of_package_id: int | None = None,
+        name: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
         """Insert one complete frozen selection, or return the idempotent winner."""
         with self.connect() as conn:
@@ -271,7 +272,7 @@ class WorkspacePackageItemQueriesMixin(ConnectionQueriesMixin):
                 """,
                 (
                     workspace_id,
-                    f"批次 ({len(jobs)}个任务)",
+                    f"批次 ({len(jobs)}个任务)" if name is None else name,
                     len(jobs),
                     idempotency_key,
                     request_hash,

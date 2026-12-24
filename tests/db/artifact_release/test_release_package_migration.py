@@ -104,6 +104,14 @@ def test_fresh_v109_schema_and_legacy_rows_have_no_synthetic_content(job_db) -> 
 def test_sql_identity_guards_raw_hash_single_assignment_and_cascade(job_db) -> None:
     package, package_job, item = _intent(job_db)
     package_id = int(package["id"])
+    with job_db.write() as conn:
+        renamed = conn.execute(
+            "update workspace_packages set name='可变显示名', updated_at=current_timestamp"
+            " where id=%s returning name, package_manifest_hash",
+            (package_id,),
+        ).fetchone()
+    assert renamed["name"] == "可变显示名"
+    assert renamed["package_manifest_hash"] == package["package_manifest_hash"]
     with (
         pytest.raises(psycopg.DatabaseError, match="release package identity is immutable"),
         job_db.write() as conn,

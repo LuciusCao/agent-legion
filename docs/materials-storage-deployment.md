@@ -69,6 +69,8 @@ schema v122 的 target revoke 只关闭目标后续新 job 的授权，不改 `p
 receipt、已产生 job/lineage 或任何对象字节；本阶段不实现 target/source delete 或物理 GC，
 因此无需为撤权调整 bucket 生命周期规则。
 
+发布包的当前 `name` 只是 workspace 内可改、可检索的显示元数据；Share 与 run 继续以不可变 package ID、package manifest hash、target generation 和冻结 pins 为身份。rename 不改变 ZIP/Share manifest 字节、对象 key、下载文件名、receipt、run digest 或 lineage，因此无需为重命名重写对象、调整缓存或 bucket 生命周期。
+
 ## 1. 组件与配置面
 
 | 项 | 值 | 说明 |

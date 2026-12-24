@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, cast
 
 from server.app.jobs import JobQueries
+from server.app.services.package_identity import package_history_page
 from server.app.services.release_package_build import (
     ReleasePackageBuildService,
     job_result,
@@ -36,6 +37,9 @@ class JobPackageService(WorkspacePackageClearPackedMixin, WorkspacePackageLifecy
     def list_workspace_packages(self, workspace_id: str, limit: int = 10) -> list[dict[str, Any]]:
         return self.records.list(workspace_id, limit)
 
+    def list_workspace_package_page(self, workspace_id: str, **kwargs: Any) -> dict[str, Any]:
+        return package_history_page(self.records, workspace_id, **kwargs)
+
     @staticmethod
     def _package_result(package: dict[str, Any]) -> JobPackageResult:
         results = [job_result(job) for job in package.pop("_jobs")]
@@ -59,9 +63,6 @@ class JobPackageService(WorkspacePackageClearPackedMixin, WorkspacePackageLifecy
         package["_jobs"] = self.job_db.list_release_package_jobs(int(package["id"]))
         return self._package_result(package)
 
-    def _built_result(self, workspace_id: str, package_id: int) -> JobPackageResult:
-        return self._result_for_package(self.builder.build(workspace_id, package_id))
-
     def package(
         self, workspace_id: str, job_ids: list[str] | None = None, **kwargs: Any
     ) -> JobPackageResult:
@@ -74,20 +75,19 @@ class JobPackageService(WorkspacePackageClearPackedMixin, WorkspacePackageLifecy
             expected_manifest_hash=kwargs.get("expected_manifest_hash"),
             idempotency_key=kwargs.get("idempotency_key"),
             created_by=str(kwargs.get("created_by") or "user:legacy"),
+            name=kwargs.get("name"),
         )
-        return self._built_result(workspace_id, int(accepted["package"]["id"]))
+        built = self.builder.build(workspace_id, int(accepted["package"]["id"]))
+        return self._result_for_package(built)
 
     def _dispatch_result(
         self, workspace_id: str, accepted: dict[str, Any], created_by: str
     ) -> dict[str, Any]:
         dispatched = self.dispatcher.dispatch(workspace_id, accepted, created_by)
+        package = dispatched["package"]
         return {
             "operation": dispatched["operation"],
-            "result": (
-                self._result_for_package(dispatched["package"])
-                if dispatched["package"] is not None
-                else None
-            ),
+            "result": self._result_for_package(package) if package is not None else None,
         }
 
     def package_dispatch(
@@ -101,6 +101,7 @@ class JobPackageService(WorkspacePackageClearPackedMixin, WorkspacePackageLifecy
         expected_manifest_hash: str | None = None,
         idempotency_key: str | None,
         created_by: str,
+        name: str | None = None,
     ) -> dict[str, Any]:
         accepted = self.intake.accept(
             workspace_id,
@@ -111,6 +112,7 @@ class JobPackageService(WorkspacePackageClearPackedMixin, WorkspacePackageLifecy
             expected_manifest_hash=expected_manifest_hash,
             idempotency_key=idempotency_key,
             created_by=created_by,
+            name=name,
         )
         return self._dispatch_result(workspace_id, accepted, created_by)
 
