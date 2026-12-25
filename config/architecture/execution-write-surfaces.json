@@ -260,6 +260,12 @@
       ],
       "note": "_artifact_promotion 的补偿原语叶子模块（体积预算拆分）：恢复 copy（rollback→authority）只经 promote 的失败臂调用，沿用同一套删除前提纪律"
     },
+    "server/app/agent_broker/remote_artifact_storage.py": {
+      "via": [
+        "promote_to_authority_guarded"
+      ],
+      "note": "Worker result 的 per-call 存储代理：CopyObject 只委托给既有 promote primitive；无独立字节写面"
+    },
     "server/app/services/verified_object_copy.py": {
       "via": [
         "copy_objects_verified"

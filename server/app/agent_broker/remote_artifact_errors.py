@@ -4,7 +4,8 @@ The unavailable whitelist mirrors the Worker presigned-PUT policy: connection
 failures, connection/read/write timeouts and HTTP 502/503/504. HTTP 500,
 408/425/429, auth/argument errors, integrity failures and local filesystem
 errors stay on the existing failed-result path. Classification uses exception
-types and structured S3 response fields, never rendered error strings.
+types and structured S3 response fields, never rendered error strings, and is
+invoked only by ``remote_artifact_storage`` around actual storage operations.
 """
 
 from __future__ import annotations

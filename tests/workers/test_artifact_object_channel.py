@@ -10,6 +10,7 @@ tests/services/test_agent_artifact_inject.py 互为两端。
 
 from __future__ import annotations
 
+import errno
 import gzip
 import hashlib
 import json
@@ -23,6 +24,7 @@ import requests
 
 from shared.code_contract import RESULT_METADATA_MEMBER
 from worker.artifact import upload as artifact_upload
+from worker.artifact import upload_local
 from worker.artifact.upload import (
     DirectUploadError,
     DirectUploadUnavailable,
@@ -467,6 +469,82 @@ def test_queue_rejected_large_output_skips_embed_fallback_precheck(
     assert report["status"] == "failed"
     assert "HTTP 403" in report["error_message"]
     assert "archive ceiling" not in report["error_message"]
+
+
+def _inject_local_fault(monkeypatch: pytest.MonkeyPatch, stage: str, error: OSError) -> None:
+    def fail(*args: Any, **kwargs: Any) -> Any:
+        raise error
+
+    if stage == "hash":
+        monkeypatch.setattr(upload_local, "sha256_file", fail)
+        return
+    if stage == "prepare":
+        monkeypatch.setattr(upload_local, "prepare_upload", fail)
+        return
+    if stage == "open":
+        monkeypatch.setattr(upload_local, "open_payload", fail)
+        return
+
+    class FailingReadStream:
+        def __enter__(self) -> FailingReadStream:
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+        def read(self, *args: Any) -> bytes:
+            raise error
+
+    monkeypatch.setattr(upload_local, "open_payload", lambda *args: FailingReadStream())
+
+
+@pytest.mark.parametrize("stage", ["hash", "prepare", "open", "read"])
+@pytest.mark.parametrize(
+    "error",
+    [
+        PermissionError(errno.EACCES, "sensitive-local-path"),
+        OSError(errno.ENOSPC, "sensitive-local-path"),
+    ],
+    ids=["eacces", "enospc"],
+)
+def test_queue_local_file_failures_are_terminal_rejected_without_cas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str, error: OSError
+) -> None:
+    work_root = tmp_path / "work"
+    _execution_dir(work_root)
+    _inject_local_fault(monkeypatch, stage, error)
+    _fake_put(monkeypatch, [200])
+    client = QueueFakeClient()
+    queue = _queue(client)
+
+    queue.submit(_task(work_root, artifact_uploads={"output.json": dict(SPEC)}))
+    queue.shutdown()
+
+    assert client.uploads == {}
+    assert len(client.reports) == 1
+    report = client.reports[0]
+    assert report["status"] == "failed"
+    assert type(error).__name__ in report["error_message"]
+    assert "sensitive-local-path" not in report["error_message"]
+    assert report["output_artifacts"] == {}
+    assert not (work_root / "exec-1").exists()
+
+
+def test_upload_direct_does_not_reclassify_remote_oserror_as_local(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "output.json"
+    path.write_bytes(PAYLOAD)
+    remote_error = OSError("socket read failed")
+
+    def _put(url: str, stream: BinaryIO, size_bytes: int) -> int:
+        raise remote_error
+
+    monkeypatch.setattr(artifact_upload, "_put_stream", _put)
+    with pytest.raises(OSError) as excinfo:
+        upload_artifact_direct(path, SPEC)
+    assert excinfo.value is remote_error
+    assert not isinstance(excinfo.value, DirectUploadError)
 
 
 def test_prepare_code_result_skips_outputs_on_direct_channel(tmp_path: Path) -> None:

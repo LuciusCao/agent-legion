@@ -189,7 +189,9 @@ Worker prepare 复用同一内容寻址缓存和 ETag 通道，物化后才替�
   直接读对象存储持久化记录。
 
 Worker/Host 存储错误按异常类型与结构化 HTTP 状态分类（`worker/artifact/upload_errors.py`、
-`server/app/agent_broker/remote_artifact_errors.py`），不从错误字符串猜测：
+`server/app/agent_broker/remote_artifact_errors.py`），不从错误字符串猜测。Host 分类只运行在
+`remote_artifact_storage` 的 HEAD/GET/流式读取/CopyObject 调用内，DB commit、promote 编排、lease、
+manifest 与本地文件异常不经过该分类器：
 
 | 边界与故障 | 既有短重试后分类 | 当前交付语义 |
 | --- | --- | --- |
@@ -198,6 +200,8 @@ Worker/Host 存储错误按异常类型与结构化 HTTP 状态分类（`worker/
 | Worker PUT：401/403/404/412/413/416、其他确定性 4xx、畸形 spec | 立即 `DirectUploadError` | 不换轨、不无限重试，诚实判败且零 CAS 上传 |
 | Host HEAD/GET/copy：连接失败、连接/读写超时、502/503/504 | `RemoteArtifactUnavailable` | `/result` 返回 503；不执行 lease finish / `mark_done`，Worker 以既有续租重报交付同一 execution |
 | Host：401/403/404/412/413/416、500/408/425/429、spec/hash/size/name 错误 | 非 unavailable | 保持既有失败结果；不写部分清单、不把存储拒绝转成可重试 503 |
+| Worker 本地 hash/stat/payload open/read：EACCES/ENOSPC 等 `OSError` | 脱敏 `DirectUploadError` | 恰好一次 failed report、零 CAS、pending 终态清理；socket/远端异常不经过本地分类 |
+| Host DB commit/ack、promote 编排与本地文件异常 | 保留原异常类别，非 remote unavailable | 不进入 remote 503；commit 已提交的重试收敛到一个有效清单，rollback 无部分有效清单 |
 
 本地 ENOSPC/EACCES 不属于对象存储不可用。健康 remote 输出仍只登记对象存储清单，不登记输出 CAS
 ref；legacy 无 `artifact_uploads` 与混合 ref 形态继续走原通道。

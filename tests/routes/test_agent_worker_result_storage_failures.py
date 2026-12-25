@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from botocore.exceptions import ClientError, EndpointConnectionError, ReadTimeou
 from fastapi.testclient import TestClient
 
 from server.app.db.transaction import write_transaction
+from server.app.executors import _artifact_promotion as promotion
 from tests.fakes.storage import FakeObjectStorage
 from tests.helpers.agent_worker_api import (
     claim as _claim,
@@ -248,3 +250,74 @@ def test_head_403_remains_a_failed_verdict_not_a_retryable_503(tmp_path: Path) -
         assert "403" in run["error_message"], (claimed, run)
         assert storage.failures == 1
         assert staging_key in storage.objects
+
+
+def _exercise_db_ack_fault(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    committed: bool,
+    error: Exception,
+) -> None:
+    app = _make_app(tmp_path)
+    _seed_request(app.state.job_db, job_id="job-1", limit=2)
+    _declare_output(app, "out.json")
+    storage = FakeObjectStorage()
+    app.state.job_artifact_objects.storage = storage
+    real_write_transaction = promotion.write_transaction
+
+    @contextmanager
+    def lose_db_ack(*args: Any, **kwargs: Any):
+        with real_write_transaction(*args, **kwargs) as conn:
+            yield conn
+            if not committed:
+                raise error
+        if committed:
+            raise error
+
+    monkeypatch.setattr(promotion, "write_transaction", lose_db_ack)
+    with TestClient(app) as client:
+        token = _register(client)["worker_token"]
+        claimed = _claim(client, token)
+        staging_key = f"jobs-staging/test-workspace/job-1/{claimed['execution_id']}/out.json"
+        storage.objects[staging_key] = _PAYLOAD
+        ref = {
+            "storage_key": staging_key,
+            "size_bytes": len(_PAYLOAD),
+            "content_hash": hashlib.sha256(_PAYLOAD).hexdigest(),
+        }
+        (app.state.settings.jobs_dir / "job-1").mkdir(parents=True, exist_ok=True)
+
+        response = _report(client, token, claimed, ref, "out.json")
+        row = app.state.job_artifact_objects.lookup("job-1", "out.json")
+        assert (response.status_code, row is not None) == (204, committed)
+
+        retry = _report(client, token, claimed, ref, "out.json")
+        assert retry.status_code == 409, retry.text
+        with app.state.job_db._connect_read() as conn:
+            manifest = conn.execute(
+                "select count(*) as count from job_artifacts where job_id='job-1' and name='out.json'"
+            ).fetchone()
+            run = conn.execute(
+                "select status, error_message from node_runs where job_id='job-1'"
+            ).fetchone()
+        assert int(manifest["count"]) == (1 if committed else 0)
+        assert run["status"] == "failed"
+        assert "db ack lost" in run["error_message"]
+        if not committed:
+            assert not (app.state.settings.jobs_dir / "job-1" / "out.json").exists()
+
+
+@pytest.mark.parametrize("committed", [True, False], ids=["commit-then-ack-loss", "rollback"])
+@pytest.mark.parametrize(
+    "error",
+    [ConnectionError("db ack lost"), TimeoutError("db ack lost")],
+    ids=["connection-error", "timeout-error"],
+)
+def test_db_commit_outcomes_never_enter_remote_storage_503(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    committed: bool,
+    error: Exception,
+) -> None:
+    _exercise_db_ack_fault(tmp_path, monkeypatch, committed=committed, error=error)

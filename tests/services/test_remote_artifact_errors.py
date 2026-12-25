@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import errno
+import hashlib
+import io
 
 import pytest
 import urllib3
@@ -15,6 +17,10 @@ from botocore.exceptions import (
 )
 
 from server.app.agent_broker.remote_artifact_errors import classify_remote_artifact_error
+from server.app.agent_broker.remote_artifact_storage import remote_result_store
+from server.app.agent_broker.remote_artifact_support import verify_remote_digest
+from server.app.services.job_artifact_objects import JobArtifactObjectStore
+from tests.fakes.storage import FakeObjectStorage
 
 pytestmark = pytest.mark.no_db
 
@@ -79,3 +85,25 @@ def test_validation_and_local_filesystem_failures_are_not_storage_outages(
     error: Exception,
 ) -> None:
     assert classify_remote_artifact_error(error) is None
+
+
+def test_remote_storage_proxy_preserves_legacy_call_signatures() -> None:
+    payload = b"legacy-positional-storage"
+
+    class LegacyCallShapeStorage(FakeObjectStorage):
+        def open_stream(self, storage_key: str) -> io.BytesIO:
+            return io.BytesIO(self.objects[storage_key])
+
+        def copy_object(self, source_key: str, destination_key: str) -> None:
+            self.objects[destination_key] = self.objects[source_key]
+
+    storage = LegacyCallShapeStorage(objects={"staging": payload})
+    object_store = remote_result_store(JobArtifactObjectStore(None, storage))  # type: ignore[arg-type]
+    ref = {"storage_key": "staging", "size_bytes": len(payload), "content_hash": ""}
+
+    digest = verify_remote_digest(object_store, "out.json", ref, None, spot_check_percent=100)
+    assert object_store.storage is not None
+    object_store.storage.copy_object("staging", "authority")
+
+    assert digest == hashlib.sha256(payload).hexdigest()
+    assert storage.objects["authority"] == payload

@@ -374,7 +374,12 @@ mixed-fleet compatibility and upgrade order.
   lease finish and `mark_done`; the Worker keeps the result and uses its
   existing heartbeat/backoff report loop while the lease remains owned.
   Hash/size/name/spec failures and non-whitelist statuses keep the existing
-  failed-result behavior. The full matrix lives in
+  failed-result behavior. Host classification runs only inside actual
+  HEAD/GET/stream/CopyObject calls; DB commit/ack and promote/local failures
+  never enter the remote 503 path. Worker hash/stat/payload-open/read EACCES
+  and ENOSPC produce one sanitized failed report with zero CAS and terminal
+  pending cleanup, while socket/remote errors stay outside that local boundary.
+  The full matrix lives in
   [materials-and-runs.md §4.4](architecture/materials-and-runs.md#44-job-产物exec-artifact-store-001--exec-artifact-worker-001).
 - **Result metadata v2 (#843, Host side and Worker side since v0.7.19).**
   When a report carries `X-Agent-Result-Format: 2`, the metadata JSON

@@ -29,8 +29,6 @@ import requests
 
 from worker._retry import StopSignal, run_with_retry
 from worker.artifact.download import describe_transfer_error
-from worker.artifact.gzip import open_payload, prepare_upload
-from worker.artifact.inputs import sha256_file
 from worker.artifact.upload_errors import (
     NETWORK_UNAVAILABLE_ERRORS,
     DirectUploadError,
@@ -38,6 +36,7 @@ from worker.artifact.upload_errors import (
     is_unavailable_status,
     should_retry_status,
 )
+from worker.artifact.upload_local import open_local_payload, prepare_local_upload
 
 _PUT_TIMEOUT_SECONDS = 120
 _RETRY_BASE_SECONDS = 1.0
@@ -88,14 +87,13 @@ def upload_artifact_direct(
         raise DirectUploadError(f"artifact upload spec is incomplete for {path.name!r}")
     if stop is not None and stop.is_set():
         return None
-    content_hash = sha256_file(path)
-    payload, size_bytes = prepare_upload(path, storage_key)
+    content_hash, payload, size_bytes = prepare_local_upload(path, storage_key)
 
     def attempt() -> bool:
         if stop is not None and stop.is_set():
             return False
         try:
-            with open_payload(path, payload) as stream:
+            with open_local_payload(path, payload) as stream:
                 status = _put_stream(url, stream, size_bytes)
         except _TRANSIENT_ERRORS as exc:
             # str(exc) 含完整签名 URL；只保留类型名，防止经 error_message 落库泄漏。
