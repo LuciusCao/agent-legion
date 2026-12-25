@@ -11,6 +11,13 @@ import {
 } from '../../api/releasePackages'
 import type { PackageHistoryEntry } from './PackageHistoryList'
 import {
+  createPackageDetailRefresher,
+  findSelectedPackageEntry,
+  makePackageShareEntries,
+  resolvePackageSnapshot,
+  type PackageRefreshError,
+} from './packageDetailRefresh'
+import {
   releasePackageActionId,
   type PackageOpenOrigin,
   type ReleasePackageLifecycleAction,
@@ -93,17 +100,23 @@ export function usePackageSelectedDetail({
   open,
   workspaceId,
   selectedId,
+  setSelectedId,
   entries,
+  reload,
 }: {
   open: boolean
   workspaceId: string
   selectedId: number | null
+  setSelectedId: (id: number | null) => void
   entries: PackageHistoryEntry[]
+  reload: () => Promise<unknown>
 }) {
   const [selectedDetail, setSelectedDetail] = useState<ReleasePackage | null>(
     null
   )
-  const [refreshError, setRefreshError] = useState<unknown>(null)
+  const [refreshError, setRefreshError] = useState<PackageRefreshError | null>(
+    null
+  )
   const mutationGeneration = useRef(0)
   const latestPollRequest = useRef(0)
   const openOriginRef = useRef<PackageOpenOrigin>('list')
@@ -113,14 +126,11 @@ export function usePackageSelectedDetail({
   useLayoutEffect(() => {
     openRef.current = open
     selectedIdRef.current = selectedId
-    selectedDetailRef.current = selectedDetail
-  }, [open, selectedDetail, selectedId])
+  }, [open, selectedId])
 
   const visibleDetail =
     selectedDetail?.id === selectedId ? selectedDetail : null
-  const selectedEntry = entries.find(
-    ({ detail }) => detail?.id === selectedId && detail.kind === 'immutable'
-  )
+  const selectedEntry = findSelectedPackageEntry(entries, selectedId)
 
   const recordOpenOrigin = useCallback((origin: PackageOpenOrigin) => {
     openOriginRef.current = origin
@@ -132,24 +142,36 @@ export function usePackageSelectedDetail({
     setRefreshError(null)
   }, [])
 
-  const updateSelectedDetail = useCallback((id: number, patch: DetailPatch) => {
-    const current = selectedDetailRef.current
-    if (current?.id !== id || selectedIdRef.current !== id) return
-    const updated = { ...current, ...patch }
-    mutationGeneration.current += 1
-    selectedDetailRef.current = updated
-    setSelectedDetail(updated)
-    setRefreshError(null)
-  }, [])
+  const getRefresher = useCallback(
+    () =>
+      createPackageDetailRefresher({
+        openRef,
+        selectedDetailRef,
+        selectedIdRef,
+        latestPollRequest,
+        mutationGeneration,
+        workspaceId,
+        reload,
+        setExactDetail,
+        setSelectedDetail,
+        setRefreshError,
+        onMissing: () => {
+          setSelectedId(null)
+          document.getElementById('package-history-title')?.focus()
+        },
+      }),
+    [reload, setExactDetail, setSelectedId, workspaceId]
+  )
 
   const resolvePackage = useCallback(
-    async (id: number): Promise<ReleasePackage> => {
-      const exact = selectedDetailRef.current
-      if (exact?.id === id && selectedIdRef.current === id) return exact
-      const loaded = entries.find((entry) => entry.detail?.id === id)?.detail
-      if (loaded) return loaded
-      return fetchReleasePackage(workspaceId, id)
-    },
+    (id: number) =>
+      resolvePackageSnapshot(
+        selectedDetailRef,
+        selectedIdRef,
+        entries,
+        workspaceId,
+        id
+      ),
     [entries, workspaceId]
   )
 
@@ -175,31 +197,21 @@ export function usePackageSelectedDetail({
         setSelectedDetail(detail)
         setRefreshError(null)
       } catch (error) {
-        if (
-          request === latestPollRequest.current &&
-          generation === mutationGeneration.current &&
-          openRef.current &&
-          selectedIdRef.current === id
-        ) {
-          setRefreshError(error)
-        }
+        getRefresher().handleRefreshError(id, error, request, generation)
       }
     }, 2000)
     return () => window.clearInterval(timer)
-  }, [open, visibleDetail, workspaceId])
+  }, [getRefresher, open, visibleDetail, workspaceId])
 
   return {
     selectedPackage: visibleDetail ?? selectedEntry?.detail ?? null,
     selectedEntryError: visibleDetail ? null : selectedEntry?.error,
-    shareEntries: visibleDetail
-      ? [
-          { summary: visibleDetail, detail: visibleDetail, error: null },
-          ...entries.filter((entry) => entry.summary.id !== visibleDetail.id),
-        ]
-      : entries,
+    shareEntries: makePackageShareEntries(visibleDetail, entries),
     navigation: { refreshError, setExactDetail, recordOpenOrigin },
     lifecycle: { openOriginRef, resolvePackage },
-    updateSelectedDetail,
+    updateSelectedDetail: (id: number, patch: DetailPatch) =>
+      getRefresher().updateSelectedDetail(id, patch),
     resolvePackage,
+    refreshSelectedPackage: () => getRefresher().refreshSelectedPackage(),
   }
 }

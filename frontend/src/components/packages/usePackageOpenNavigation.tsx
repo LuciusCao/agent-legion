@@ -6,6 +6,7 @@ import {
 } from '../../api/releasePackages'
 import { toErrorMessage } from '../../lib/queryError'
 import type { PackageHistoryEntry } from './PackageHistoryList'
+import type { PackageRefreshError } from './packageDetailRefresh'
 import type { PackageOpenOrigin } from './releasePackageLifecycle'
 
 type NavigationError = { id: number; error: unknown }
@@ -37,7 +38,7 @@ export function usePackageOpenNavigation({
   activeQuery: string
   loadingMore: boolean
   clearNotice: () => void
-  refreshError: unknown
+  refreshError: PackageRefreshError | null
   setExactDetail: (detail: ReleasePackage | null) => void
   recordOpenOrigin: (origin: PackageOpenOrigin) => void
 }) {
@@ -145,9 +146,16 @@ export function usePackageOpenNavigation({
         </Alert>
       )}
       {refreshError !== null && (
-        <Alert severity="warning">
-          本次包详情刷新失败，当前显示上次有效快照：
-          {toErrorMessage(refreshError)}
+        <Alert
+          severity={
+            (refreshError.error as { status?: unknown }).status === 404
+              ? 'error'
+              : 'warning'
+          }
+        >
+          {(refreshError.error as { status?: unknown }).status === 404
+            ? `发布包 #${refreshError.id} 已删除或当前不可见，已返回包历史。`
+            : `发布包 #${refreshError.id} 本次包详情刷新失败，当前显示上次有效快照：${toErrorMessage(refreshError.error)}`}
         </Alert>
       )}
     </>

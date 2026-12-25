@@ -13,7 +13,7 @@ import { useWorkspaceAccess } from '../features/sharedResources/useWorkspaceAcce
 import { ReleasePackageDetails } from './packages/ReleasePackageDetails'
 import { PackageHistoryList } from './packages/PackageHistoryList'
 import { PackageShareDialogHost } from './packages/PackageShareDialogHost'
-import { isReleasePackageTerminal } from './packages/releasePackageState'
+import { hasPendingReleasePackage } from './packages/packageDetailRefresh'
 import { useReleasePackageLifecycle } from './packages/useReleasePackageLifecycle'
 import { PackageHistoryFeedback } from './packages/PackageHistoryFeedback'
 import { DeleteReleasePackageDialog } from './packages/DeleteReleasePackageDialog'
@@ -42,7 +42,9 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
     open,
     workspaceId,
     selectedId,
+    setSelectedId,
     entries,
+    reload: load,
   })
   const {
     pending,
@@ -92,11 +94,7 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
     return () => window.clearTimeout(timer)
   }, [load, open])
 
-  const hasPendingPackage = entries.some(
-    (entry) =>
-      entry.detail?.kind === 'immutable' &&
-      !isReleasePackageTerminal(entry.detail)
-  )
+  const hasPendingPackage = hasPendingReleasePackage(entries)
   useEffect(() => {
     if (!open || !hasPendingPackage || pending) return
     const timer = window.setInterval(() => void load(), 2000)
@@ -124,7 +122,7 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
             entries={entries}
             refreshing={refreshing}
             loadError={loadError}
-            onLoad={() => void load()}
+            onLoad={detail.refreshSelectedPackage}
             isViewer={access.isViewer}
             showCreation={!selected}
             onOpenPackage={openPackage}
@@ -175,7 +173,7 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
                   workspaceId={workspaceId}
                   search={search}
                   onRename={renamePackage}
-                  onRetry={() => void load()}
+                  onRetry={detail.refreshSelectedPackage}
                   onOpen={openPackage}
                   pending={pending}
                   onReleaseAction={(pkg, action) => void runAction(action, pkg)}
@@ -207,7 +205,7 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
         </DialogContent>
         <DialogActions>
           <Button
-            onClick={() => void load()}
+            onClick={detail.refreshSelectedPackage}
             disabled={refreshing || pending !== null}
           >
             {refreshing ? '正在刷新…' : '刷新'}

@@ -298,6 +298,7 @@
     "frontend/src/components/packages/SharePackageDialog.tsx": 364,
     "frontend/src/components/packages/ShareTargetStatus.tsx": 117,
     "frontend/src/components/packages/packageCreationReceipt.ts": 54,
+    "frontend/src/components/packages/packageDetailRefresh.ts": 146,
     "frontend/src/components/packages/packageHistoryPages.ts": 57,
     "frontend/src/components/packages/packageHistoryReload.ts": 63,
     "frontend/src/components/packages/packageHistoryTimestamp.ts": 98,

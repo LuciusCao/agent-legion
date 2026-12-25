@@ -87,6 +87,7 @@ export function useReleasePackageLifecycle({
   const canEditRef = useRef(canEdit)
   const retryKeysRef = useRef(new Map<number, string>())
   const focusTokenRef = useRef(0)
+  const deleteCloseGeneration = useRef(0)
   useLayoutEffect(() => {
     selectedIdRef.current = selectedId
     canEditRef.current = canEdit
@@ -271,6 +272,7 @@ export function useReleasePackageLifecycle({
     if (!canRequestPackageDelete(pkg, canEditRef.current, pendingRef.current)) {
       return
     }
+    deleteCloseGeneration.current += 1
     setDeleteError('')
     setDeleteTarget(pkg)
   }, [])
@@ -278,6 +280,7 @@ export function useReleasePackageLifecycle({
   const confirmDelete = useCallback(async () => {
     const id = deleteTarget?.id
     if (id === undefined || pendingRef.current || !canEditRef.current) return
+    deleteCloseGeneration.current += 1
     start({ action: 'delete', packageId: id })
     setDeleteError('')
     try {
@@ -329,17 +332,24 @@ export function useReleasePackageLifecycle({
   ])
 
   const closeDelete = useCallback(async () => {
+    const request = ++deleteCloseGeneration.current
     const id = deleteTarget?.id
+    const selectedAtClose = selectedIdRef.current
     if (pendingRef.current || id === undefined) return
+    setDeleteTarget(null)
+    setDeleteError('')
+    const isCurrent = () =>
+      request === deleteCloseGeneration.current &&
+      selectedIdRef.current === selectedAtClose
     try {
       const pkg = await resolveImmutablePackage(resolvePackage, id)
-      setDeleteTarget(null)
+      if (!isCurrent()) return
       requestFocus('action', {
         action: pkg.locked ? 'unlock' : 'delete',
         packageId: id,
       })
-    } catch (error) {
-      setDeleteError(`发布包 #${id} 读取失败：${toErrorMessage(error)}。`)
+    } catch {
+      if (isCurrent()) requestFocus('history')
     }
   }, [deleteTarget, requestFocus, resolvePackage])
 

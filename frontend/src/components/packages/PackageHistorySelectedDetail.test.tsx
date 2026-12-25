@@ -529,6 +529,240 @@ describe('selected exact package ownership in the real history dialog', () => {
     fireEvent.click(screen.getByRole('button', { name: '返回包历史' }))
     expect(document.getElementById('release-package-list-open-7')).toHaveFocus()
   })
+
+  it('refreshes a terminal exact package after remote rename and unlock', async () => {
+    let remote = exactPackage({ name: '旧名称', locked: 1 })
+    vi.mocked(fetchReleasePackage).mockImplementation(
+      async (_workspaceId, id) =>
+        id === 8 ? remote : makeReleasePackage({ id, package_id: id })
+    )
+    renderHistory()
+    const details = await openExact()
+    remote = exactPackage({ name: '远端新名称', locked: 0 })
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+
+    expect(
+      await screen.findByRole('heading', { name: '远端新名称' })
+    ).toBeInTheDocument()
+    expect(withinDetailsButton('删除', details)).toBeEnabled()
+    expect(withinDetailsButton('锁定', details)).toBeInTheDocument()
+  })
+
+  it('keeps entry and exact-detail refresh errors independent', async () => {
+    renderHistory()
+    const details = await openExact()
+    vi.mocked(fetchWorkspacePackages).mockRejectedValue(
+      new Error('entries offline')
+    )
+    vi.mocked(fetchReleasePackage).mockImplementation(
+      async (_workspaceId, id) => {
+        if (id === 8) throw new Error('detail offline')
+        return makeReleasePackage({ id, package_id: id })
+      }
+    )
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+
+    expect(await screen.findByText(/entries offline/)).toBeInTheDocument()
+    expect(await screen.findByText(/detail offline/)).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: '精确包 #8' })
+    ).toBeInTheDocument()
+    expect(withinDetailsButton('删除', details)).toBeEnabled()
+  })
+
+  it('returns to history with a visible error and focus when exact refresh is 404', async () => {
+    renderHistory()
+    await openExact()
+    vi.mocked(fetchReleasePackage).mockRejectedValue(
+      Object.assign(new Error('removed remotely'), { status: 404 })
+    )
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+
+    expect(
+      await screen.findByRole('dialog', { name: '包历史' })
+    ).toBeInTheDocument()
+    expect(screen.getByText(/发布包 #8 已删除或当前不可见/)).toBeInTheDocument()
+    expect(document.getElementById('package-history-title')).toHaveFocus()
+  })
+
+  it('accepts only the latest manual refresh response for name and lock', async () => {
+    const older = deferred<ReleasePackage>()
+    const newer = deferred<ReleasePackage>()
+    let lookups = 0
+    vi.mocked(fetchReleasePackage).mockImplementation(
+      async (_workspaceId, id) => {
+        if (id !== 8) return makeReleasePackage({ id, package_id: id })
+        lookups += 1
+        if (lookups === 1) return exactPackage({ name: '旧刷新', locked: 0 })
+        return lookups === 2 ? older.promise : newer.promise
+      }
+    )
+    renderHistory()
+    const details = await openExact()
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+    await waitFor(() => expect(lookups).toBe(2))
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+    await waitFor(() => expect(lookups).toBe(3))
+
+    await act(async () => {
+      newer.resolve(exactPackage({ name: '新刷新', locked: 1 }))
+    })
+    expect(
+      await screen.findByRole('heading', { name: '新刷新' })
+    ).toBeInTheDocument()
+    await act(async () => {
+      older.resolve(exactPackage({ name: '旧刷新', locked: 0 }))
+    })
+
+    expect(screen.getByRole('heading', { name: '新刷新' })).toBeInTheDocument()
+    expect(withinDetailsButton('解锁', details)).toBeInTheDocument()
+  })
+
+  it.each(['lock', 'rename'] as const)(
+    'does not let a slow manual refresh overwrite a successful %s',
+    async (mutation) => {
+      const slowRefresh = deferred<ReleasePackage>()
+      let lookups = 0
+      vi.mocked(fetchReleasePackage).mockImplementation(
+        async (_workspaceId, id) => {
+          if (id !== 8) return makeReleasePackage({ id, package_id: id })
+          lookups += 1
+          return lookups === 1
+            ? exactPackage({ status: 'building', package_status: 'building' })
+            : slowRefresh.promise
+        }
+      )
+      renderHistory()
+      const details = await openExact()
+      fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+      await waitFor(() => expect(lookups).toBe(2))
+
+      if (mutation === 'lock') {
+        fireEvent.click(withinDetailsButton('锁定', details))
+        await waitFor(() =>
+          expect(withinDetailsButton('解锁', details)).toBeInTheDocument()
+        )
+      } else {
+        fireEvent.click(withinDetailsButton('重命名', details))
+        fireEvent.change(screen.getByLabelText('发布包 #8 显示名'), {
+          target: { value: '新名称' },
+        })
+        fireEvent.click(screen.getByRole('button', { name: '保存名称' }))
+        expect(
+          await screen.findByRole('heading', { name: '新名称' })
+        ).toBeInTheDocument()
+      }
+      await act(async () => {
+        slowRefresh.resolve(
+          exactPackage({ status: 'building', package_status: 'building' })
+        )
+      })
+
+      if (mutation === 'lock') {
+        expect(withinDetailsButton('解锁', details)).toBeInTheDocument()
+      } else {
+        expect(
+          screen.getByRole('heading', { name: '新名称' })
+        ).toBeInTheDocument()
+      }
+    }
+  )
+
+  it.each(['cancel', 'escape', 'backdrop'] as const)(
+    'closes deletion with %s after entries remove the target and resolve returns 404',
+    async (close) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      let removed = false
+      vi.mocked(fetchWorkspacePackages).mockImplementation(async () => ({
+        packages: removed
+          ? []
+          : [makePackageSummary({ id: 7, kind: 'immutable', name: '列表 #7' })],
+        next_cursor: null,
+      }))
+      vi.mocked(fetchReleasePackage).mockImplementation(
+        async (_workspaceId, id) => {
+          if (removed) {
+            throw Object.assign(new Error('removed'), { status: 404 })
+          }
+          return makeReleasePackage({
+            id,
+            package_id: id,
+            name: '列表 #7',
+            status: 'building',
+            package_status: 'building',
+          })
+        }
+      )
+      renderHistory()
+      fireEvent.click(await screen.findByRole('button', { name: /列表 #7/ }))
+      const details = await screen.findByRole('dialog', { name: '发布包 #7' })
+      fireEvent.click(withinDetailsButton('删除', details))
+      const confirmation = await screen.findByRole('dialog', {
+        name: '确认删除发布包',
+      })
+      removed = true
+      await act(async () => vi.advanceTimersByTime(2000))
+
+      if (close === 'cancel') {
+        fireEvent.click(screen.getByRole('button', { name: '取消' }))
+      } else if (close === 'escape') {
+        fireEvent.keyDown(confirmation, { key: 'Escape' })
+      } else {
+        const backdrops = document.querySelectorAll('.MuiBackdrop-root')
+        fireEvent.click(backdrops[backdrops.length - 1])
+      }
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', { name: '确认删除发布包' })
+        ).not.toBeInTheDocument()
+      )
+      expect(document.getElementById('package-history-title')).toHaveFocus()
+      expect(deleteWorkspacePackage).not.toHaveBeenCalled()
+    }
+  )
+
+  it('does not let a late delete-close response override a new selection', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let removed = false
+    const slowClose = deferred<ReleasePackage>()
+    vi.mocked(fetchWorkspacePackages).mockImplementation(async () => ({
+      packages: removed
+        ? []
+        : [makePackageSummary({ id: 7, kind: 'immutable', name: '列表 #7' })],
+      next_cursor: null,
+    }))
+    vi.mocked(fetchReleasePackage).mockImplementation(
+      async (_workspaceId, id) => {
+        if (id === 9)
+          return exactPackage({ id: 9, package_id: 9, name: '新选择 #9' })
+        if (removed) return slowClose.promise
+        return makeReleasePackage({
+          id,
+          package_id: id,
+          name: '列表 #7',
+          status: 'building',
+          package_status: 'building',
+        })
+      }
+    )
+    renderHistory()
+    fireEvent.click(await screen.findByRole('button', { name: /列表 #7/ }))
+    const details = await screen.findByRole('dialog', { name: '发布包 #7' })
+    fireEvent.click(withinDetailsButton('删除', details))
+    removed = true
+    await act(async () => vi.advanceTimersByTime(2000))
+
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    await openExact(9)
+    await act(async () => {
+      slowClose.reject(Object.assign(new Error('late 404'), { status: 404 }))
+    })
+
+    expect(
+      await screen.findByRole('heading', { name: '新选择 #9' })
+    ).toHaveFocus()
+    expect(deleteWorkspacePackage).not.toHaveBeenCalled()
+  })
 })
 
 function withinDetailsButton(name: string, details: HTMLElement) {
