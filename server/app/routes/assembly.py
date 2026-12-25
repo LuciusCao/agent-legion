@@ -21,6 +21,7 @@ from .instance_settings import create_instance_settings_router
 from .job_route_group import include_job_routes
 from .materials import create_materials_router
 from .metrics import create_metrics_router
+from .ops_storage import create_ops_storage_router
 from .package_shares_registration import register_package_shares
 from .packages import create_packages_router
 from .preview_panels import create_preview_panels_router
@@ -108,6 +109,7 @@ def assemble_router(deps: RouterDeps) -> APIRouter:
     if deps.ops_metrics is not None:
         secured(create_metrics_router(deps.ops_metrics))
         secured(create_runtime_profile_router(deps.ops_metrics))
+    secured(create_ops_storage_router(deps.settings))
     quality_plane = _require_all_or_none(
         (
             deps.quality_sampling,

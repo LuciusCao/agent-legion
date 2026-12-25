@@ -313,3 +313,73 @@ node_code 发布流版本化。用户提交条目时不选 connector。
 `tests/services/`（RunService、材料 dedup、text 条目批次事务、`test_artifact_direct_url_pinning.py`）、
 `tests/routes/`（条目 API、上传协议、`test_runs_client_token_api.py`）、`tests/executors/`（物化缓存
 与沙箱 allow-read）。
+
+
+## 8. 宿主存储只读指标（#1696 P1）
+
+### 8.1 边界与数据流
+
+P1 只回答「对象存储所在的真实宿主是否接近写满」，不执行回收，也不参与任务准入。
+数据流为：
+
+1. `scripts/remote/host_storage_metrics.py` 在 macOS Docker Desktop 宿主机上只读
+   `statvfs` 与 `Docker.raw` 的 `lstat`，按 `st_blocks * 512` 计算物理分配字节；
+2. agent 用封闭 JSON schema 原子写唯一一份样本，Compose 只把样本目录只读挂载进
+   Host，不挂载整个宿主 home；
+3. `StorageMetricsService` 另采 Host 容器 `statvfs` 和 SeaweedFS master
+   `GET /vol/status`，按当前 bucket 过滤卷并去除拓扑名称；
+4. admin-only `GET /api/ops/storage` 经 allowlist response model 返回汇总。
+
+该链路没有 Docker CLI、vacuum、compact、fstrim、对象删除、Worker claim 或 workspace
+调度调用。`storage_guard_state=hard` 仍然只是只读告警状态；P2 才能决定是否以及怎样
+接硬背压。
+
+### 8.2 适用环境矩阵
+
+| 部署形态 | 宿主 / Docker.raw | 容器对照值 | SeaweedFS 卷 | guard |
+|---|---|---|---|---|
+| 本地对象存储 + 已识别 Docker Desktop | 新鲜原生样本 | 有 | SeaweedFS 时有 | 水位状态机 |
+| 本地对象存储 + `HOST_STORAGE_PROFILE=off` 或非 Docker 样本 | `null` | 有 | SeaweedFS 时有 | `not_applicable` |
+| 本地对象存储 + 样本缺失或无法识别（`auto`） | `null` | 有 | SeaweedFS 时有 | `unknown`，只观察 |
+| 显式 `docker-desktop` 但样本缺失/失败 | `null` | 有 | SeaweedFS 时有 | `unavailable` |
+| 外部 SeaweedFS（显式 master URL） | `null` | `null` | 有 | `not_applicable` |
+| 其他外部 S3 / AWS S3 | `null` | `null` | `null` | `not_applicable`，`collector_up=null` |
+| 未配置 bucket | `null` | `null` | `null` | `not_applicable` |
+
+容器内 VM 余量永远不会替代宿主余量。外部 S3 即使碰巧存在本机 Docker 样本，也不会
+把该样本归因给远端对象存储。只有明确本地 endpoint 才允许宿主归因；不能识别的自定义
+网络形态安全降级为 `unknown`，需要维护者显式确认配置。
+
+### 8.3 样本健康与水位语义
+
+- agent 采样失败会写 `collector_up=false` 且所有宿主指标为 `null`；写进程消失则保留的
+  最后样本按 `sampled_at` 逐渐过期。失败样本不得携带上一轮的旧字节充当新读数。
+- `sample_age_seconds >= AGENT_LEGION_STORAGE_SAMPLE_STALE_AFTER_SECONDS` 即 stale，
+  等号也算过期；未来时间戳同样不作为新鲜样本。stale 响应可保留最后样本字节供诊断，
+  但 guard 只报 `stale`，不根据旧值进入 warning/hard。
+- warning/hard/resume 三项 env 必须同时配置且满足 `hard < warning <= resume`，全部留空
+  表示 normal 观察。`available <= hard` 为 hard，`available <= warning` 至少为 warning。
+- hard 状态有滞回：未达到 resume 前保持 hard；达到 resume（含等号）退出 hard。若
+  `resume == warning`，等号处转为 warning 而不是 normal；normal 要求 `available > warning`。
+- stale/unavailable 不抹掉内部水位滞回历史，下一份新鲜样本从之前的水位继续判定。
+- `collector_up` 是所有适用采集源健康且新鲜的合取；各源另有
+  `host_collector_up/container_collector_up/seaweedfs_collector_up`。完全没有适用源时为
+  `null`，不伪造健康或故障。
+
+### 8.4 公共输出与安全
+
+宿主完整路径、Docker 设置、master URL、S3 endpoint、bucket、凭据、签名 URL、异常文本和
+SeaweedFS 拓扑名称都不进入样本、API 或日志。卷输出仅含 `volume_id/replica/size_bytes/
+deleted_bytes/compact_revision`；副本分别报告，不把多副本物理字节求和成逻辑垃圾。
+
+master URL 只接受无 userinfo/query/fragment 的 HTTP(S) 根地址；响应读取有时间和字节
+上限，JSON 结构或任一目标卷指标非法时整份卷样本失败，不返回看似有效的部分值。API 由
+`require_admin` 鉴权，响应模型做最后一层字段 allowlist。
+
+### 8.5 Quality Impact
+
+纯单元与路由测试覆盖宿主低容器高、上述适用环境矩阵、warning/hard/resume 等号、stale
+等号、滞回恢复、样本/容器/master 读取失败、 malformed JSON、非 Docker、外部 S3、日志与
+API 脱敏、admin/member/anonymous 权限和缓存。故障注入与人工 mutation 必须证明测试能
+抓住物理块换算、stale 等号、宿主优先于容器及 allowlist 回归；只跑绿不作为高风险面
+验收。P1 不改数据库、执行写面、前端 UI 或手写 transport 类型。

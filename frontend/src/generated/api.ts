@@ -987,6 +987,23 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/ops/storage': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Ops Storage */
+    get: operations['get_ops_storage_api_ops_storage_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/skills/directories': {
     parameters: {
       query?: never
@@ -7113,6 +7130,57 @@ export interface components {
       recent_hour_runs: components['schemas']['RecentHourRunSummary']
       recent_hour_tokens: components['schemas']['RecentHourTokenSummary']
     }
+    /** OpsStorageResponse */
+    OpsStorageResponse: {
+      /** Alerts */
+      alerts: components['schemas']['StorageAlert'][]
+      /** Collector Up */
+      collector_up: boolean | null
+      /** Container Collector Up */
+      container_collector_up: boolean | null
+      /** Container Filesystem Available Bytes */
+      container_filesystem_available_bytes: number | null
+      /** Deployment */
+      deployment: string
+      /** Docker Disk Image Allocated Bytes */
+      docker_disk_image_allocated_bytes: number | null
+      /** Docker Disk Image Logical Bytes */
+      docker_disk_image_logical_bytes: number | null
+      /** Host Collector Up */
+      host_collector_up: boolean | null
+      /** Host Filesystem Available Bytes */
+      host_filesystem_available_bytes: number | null
+      /** Host Metrics Applicable */
+      host_metrics_applicable: boolean
+      /** Sample Age Seconds */
+      sample_age_seconds: number | null
+      /** Sampled At */
+      sampled_at: string | null
+      /** Seaweedfs Collector Up */
+      seaweedfs_collector_up: boolean | null
+      /** Seaweedfs Volumes */
+      seaweedfs_volumes: components['schemas']['SeaweedVolumeMetrics'][] | null
+      /** Storage Backend */
+      storage_backend: string
+      /**
+       * Storage Guard State
+       * @enum {string}
+       */
+      storage_guard_state:
+        | 'normal'
+        | 'warning'
+        | 'hard'
+        | 'stale'
+        | 'unavailable'
+        | 'unknown'
+        | 'not_applicable'
+      /** Storage Hard Available Bytes */
+      storage_hard_available_bytes: number | null
+      /** Storage Resume Available Bytes */
+      storage_resume_available_bytes: number | null
+      /** Storage Warning Available Bytes */
+      storage_warning_available_bytes: number | null
+    }
     /** PackageShareBundleRecord */
     PackageShareBundleRecord: {
       /** File Count */
@@ -8637,6 +8705,19 @@ export interface components {
       /** Tools */
       tools?: components['schemas']['RuntimeToolEntry'][]
     }
+    /** SeaweedVolumeMetrics */
+    SeaweedVolumeMetrics: {
+      /** Compact Revision */
+      compact_revision: number
+      /** Deleted Bytes */
+      deleted_bytes: number
+      /** Replica */
+      replica: number
+      /** Size Bytes */
+      size_bytes: number
+      /** Volume Id */
+      volume_id: number
+    }
     /**
      * SharedMaterialFile
      * @description One readable shared file — same shape as the skill detail read.
@@ -9174,6 +9255,16 @@ export interface components {
       content: string
       /** Path */
       path: string
+    }
+    /** StorageAlert */
+    StorageAlert: {
+      /** Kind */
+      kind: string
+      /**
+       * Severity
+       * @enum {string}
+       */
+      severity: 'info' | 'warning' | 'critical'
     }
     /**
      * StorageConnectionView
@@ -13793,6 +13884,26 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  get_ops_storage_api_ops_storage_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['OpsStorageResponse']
         }
       }
     }

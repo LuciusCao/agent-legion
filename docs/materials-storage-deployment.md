@@ -546,3 +546,59 @@ volume，幂等可重跑；删完 PutObject 即恢复。从未被写入过的空
 collection 卷；bucket 已删但卷残留时重跑同一命令会列出残留并给出手动回收
 命令，`report-orphan-s3-buckets.py`
 列出待收尾的孤儿派生 bucket）。
+
+
+## 7. 宿主水位只读观测（#1696 P1）
+
+容器内 `df` 看到的是 Docker Desktop VM 的内部余量，不能证明宿主文件系统仍有空间。
+P1 提供 admin-only `GET /api/ops/storage`，同时返回宿主可用字节、容器对照值、
+`Docker.raw` 物理分配字节（`st_blocks * 512`）、SeaweedFS 卷
+`Size/DeletedByteCount/CompactRevision`、采集健康和只读水位告警。字段语义与适用环境
+矩阵见 [architecture/materials-and-runs.md](architecture/materials-and-runs.md)。
+
+### 7.1 启动原生宿主采集器
+
+在**运行 Docker Desktop 的 macOS 宿主机**上，从仓库根启动：
+
+```bash
+UV_CACHE_DIR=.uv-cache uv run python scripts/remote/host_storage_metrics.py \
+  --output data/host-metrics/sample.json
+```
+
+命令默认每 30 秒采样并原子替换脱敏 JSON；`--once` 用于单次检查。它只执行 `statvfs`
+和文件 `lstat`，不调用 Docker CLI，不执行 vacuum/compact/fstrim，也不改 Docker 设置。
+自定义过 Docker Desktop 虚拟磁盘位置时，在 agent 环境用
+`AGENT_LEGION_DOCKER_DESKTOP_DISK_IMAGE` 指向实际 `Docker.raw`；也可用同名 CLI 参数。
+该路径不会写入样本、API 或日志。生产常驻可交给现有进程管理器包装同一命令，无需新增
+Web UI。
+
+- Docker Compose Host 已把 `../data/host-metrics`（相对 `deploy/`）只读挂载到样本输入
+  目录，可用 `AGENT_LEGION_HOST_METRICS_DIR` 改绑另一个**仅含该样本**的目录。
+- 原生 Host 默认读取 `AGENT_LEGION_DATA_DIR/host-metrics/sample.json`；默认数据目录与
+  上述 agent 输出一致，自定义数据目录时同步调整 `--output` 或
+  `AGENT_LEGION_HOST_STORAGE_SAMPLE_FILE`。
+- `AGENT_LEGION_HOST_STORAGE_PROFILE=auto` 按样本识别 Docker Desktop。明确部署为
+  Docker Desktop 时设为 `docker-desktop`，样本缺失即报 `unavailable`；明确非 Docker
+  Desktop 时设为 `off`。外部 S3 自动不归因本机宿主指标。
+- 本地 SeaweedFS 默认从本地 `:8333` endpoint 推导 master `:9333`。外部 SeaweedFS 仅在
+  显式配置 `AGENT_LEGION_SEAWEEDFS_MASTER_URL` 后采卷；URL 不得携带凭据、query、路径或
+  签名参数。RustFS/其他外部 S3 不伪造 SeaweedFS 卷指标。
+
+### 7.2 配置只读告警水位
+
+以下 env 仅在 Host 侧读取，单位为字节；三项必须同时配置，且满足
+`hard < warning <= resume`：
+
+- `AGENT_LEGION_STORAGE_WARNING_AVAILABLE_BYTES`
+- `AGENT_LEGION_STORAGE_HARD_AVAILABLE_BYTES`
+- `AGENT_LEGION_STORAGE_RESUME_AVAILABLE_BYTES`
+
+全部留空时 `storage_guard_state=normal`，只观察不告警。`available <= warning` 触发
+warning，`available <= hard` 触发 hard；hard 达到 resume（含等号）后退出，避免在水位
+附近抖动。`AGENT_LEGION_STORAGE_SAMPLE_STALE_AFTER_SECONDS` 默认 120，样本年龄达到该值
+（含等号）即报 stale，不根据旧字节判新水位。告警变化写 Host 日志，外部告警系统可轮询
+只读 API 的 `alerts`；日志和响应均不含完整宿主路径、凭据或签名 URL。
+
+**P1 的 hard 不会暂停 Worker claim、Host code pool、在途任务或上传。** 硬背压属于后续
+P2。看到宿主低容器高时先检查原生 agent 和样本新鲜度，再按维护者批准的维护流程处理；
+本功能本身不会自动回收卷或虚拟磁盘。
