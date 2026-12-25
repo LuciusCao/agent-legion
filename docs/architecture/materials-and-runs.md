@@ -195,7 +195,7 @@ manifest 与本地文件异常不经过该分类器：
 
 | 边界与故障 | 既有短重试后分类 | 当前交付语义 |
 | --- | --- | --- |
-| Worker PUT：连接失败、连接/读写超时、502/503/504 | `DirectUploadUnavailable` | 保留既有 legacy CAS（`/api/artifacts`，deprecated）换轨及体积预检 |
+| Worker PUT：连接失败、连接/读写超时（含 requests `ChunkedEncodingError` 响应体截断）、502/503/504 | `DirectUploadUnavailable` | 保留既有 legacy CAS（`/api/artifacts`，deprecated）换轨及体积预检 |
 | Worker PUT：500/408/425/429 | 非白名单 `DirectUploadError` | 只跑有界短重试，耗尽后诚实判败，零 CAS 上传 |
 | Worker PUT：401/403/404/412/413/416、其他确定性 4xx、畸形 spec | 立即 `DirectUploadError` | 不换轨、不无限重试，诚实判败且零 CAS 上传 |
 | Host HEAD/GET/copy：连接失败、连接/读写超时（含 botocore `ResponseStreamingError`）、502/503/504 | `RemoteArtifactUnavailable` | `/result` 返回 503；不执行 lease finish / `mark_done`，Worker 以既有续租重报交付同一 execution |

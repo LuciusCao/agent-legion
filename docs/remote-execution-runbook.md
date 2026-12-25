@@ -366,7 +366,8 @@ mixed-fleet compatibility and upgrade order.
   (supervisor restart → re-registration) and redelivers after
   re-registration if the lease still belongs to it.
 - **Direct-artifact storage failures (#1695).** Presigned PUT connection
-  failures/timeouts and 502/503/504 retain the existing bounded-retry then
+  failures/timeouts, including requests `ChunkedEncodingError` for truncated
+  response bodies, and 502/503/504 retain the existing bounded-retry then
   legacy-CAS fallback. HTTP 500/408/425/429 receive bounded retries only;
   401/403/404/412/413/416, other deterministic 4xx and malformed specs fail
   fast without a CAS write. During Host HEAD/GET/copy, the same

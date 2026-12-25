@@ -16,6 +16,9 @@ import hashlib
 import json
 import tarfile
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -42,6 +45,44 @@ SPEC = {
     "storage_key": "jobs-staging/ws-1/job-1/exec-1/output.json",
     "url": "https://s3.test/put/x?sig=1",
 }
+
+
+@contextmanager
+def _short_body_server(failures_before_success: int | None) -> Iterator[tuple[dict[str, Any], str]]:
+    state: dict[str, Any] = {"attempts": 0, "received": []}
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_PUT(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            state["received"].append(self.rfile.read(length))
+            state["attempts"] += 1
+            if failures_before_success is None or state["attempts"] <= failures_before_success:
+                self.send_response(503)
+                self.send_header("Content-Length", "100")
+                self.end_headers()
+                self.wfile.write(b"x")
+                self.wfile.flush()
+                self.close_connection = True
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield state, f"http://127.0.0.1:{server.server_address[1]}/artifact"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 
 def _fake_put(monkeypatch: pytest.MonkeyPatch, statuses: list[int]) -> list[bytes]:
@@ -252,6 +293,54 @@ def test_upload_artifact_direct_network_unavailable_matrix(
     with pytest.raises(DirectUploadUnavailable):
         upload_artifact_direct(path, SPEC)
     assert attempts == 3
+
+
+def test_upload_direct_chunked_encoding_error_retries_real_http(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "output.json"
+    path.write_bytes(PAYLOAD)
+    monkeypatch.setattr(artifact_upload, "_RETRY_BASE_SECONDS", 0.001)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+
+    with _short_body_server(1) as (state, url):
+        ref = upload_artifact_direct(path, {**SPEC, "url": url})
+
+    assert state["attempts"] == 2
+    assert state["received"] == [PAYLOAD, PAYLOAD]
+    assert ref is not None
+    assert ref["storage_key"] == SPEC["storage_key"]
+    assert ref["content_hash"] == HASH
+
+
+def test_queue_chunked_encoding_error_exhaustion_falls_back_to_cas_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work_root = tmp_path / "work"
+    _execution_dir(work_root)
+    monkeypatch.setattr(artifact_upload, "_RETRY_BASE_SECONDS", 0.001)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    client = QueueFakeClient()
+    queue = _queue(client)
+
+    with _short_body_server(None) as (state, url):
+        queue.submit(
+            _task(
+                work_root,
+                artifact_uploads={"output.json": {**SPEC, "url": url}},
+            )
+        )
+        queue.shutdown()
+
+    assert state["attempts"] == 3
+    assert state["received"] == [PAYLOAD, PAYLOAD, PAYLOAD]
+    assert len(client.uploads) == 1
+    assert len(client.reports) == 1
+    report = client.reports[0]
+    assert report["status"] == "completed"
+    assert report["output_artifacts"] == {"output.json": f"sha256:{HASH}"}
+    assert "output.json" in _archive_members(client, tmp_path)
+    assert not (work_root / "exec-1").exists()
 
 
 class QueueFakeClient:
