@@ -1,17 +1,17 @@
 """S3 ``jobs/`` 与 ``jobs-staging/`` 前缀的孤儿对象扫描与回收（#340）。
 
-job 删除路径（``job_deletion`` → ``job_artifacts.delete_objects``）只按
-``job_artifacts.storage_key`` 行驱动删除，失败不重试；``promote_all`` 在
+job 删除路径（``job_deletion`` → ``job_artifact_objects.delete_objects``）按
+删除前快照与 fresh 引用根驱动清理，失败不重试；``promote_all`` 在
 行写入失败时会留下已拷贝的 authority 对象；Worker 直传 staging 后结果
 报告丢失则 staging 对象永久滞留。这些对象对应用不可见，只能按前缀列举
 对照回收：
 
-- ``jobs/{ws}/{job_id}/{name}``：key 不在 ``job_artifacts.storage_key``
-  集合中且 LastModified 超过宽限窗 → 孤儿；
-- ``jobs-staging/{ws}/{job_id}/{exec_id}/{name}``：超宽限窗即回收候选
-  （Worker 直传的 staging 源只在 finish 提交后由完成方删除——失败/冲
-  突/闸拒/进程崩溃的残留走本工具或 bucket lifecycle；docs/materials-
-  storage-deployment.md 规划的 1 天短保留）。``/.rollback/`` 段的
+- ``jobs/{ws}/{job_id}/{name}``：key 不在全部注册引用根中且 LastModified
+  超过宽限窗 → 孤儿；
+- ``jobs-staging/{ws}/{job_id}/{exec_id}/{name}``：非活跃 request/lease 且
+  超宽限窗才是回收候选（Worker 直传的 staging 源只在 finish 提交后由完成方
+  删除——失败/冲突/闸拒/进程崩溃的残留走本工具；bucket lifecycle 不得替代
+  活跃根与 rollback 豁免）。``/.rollback/`` 段的
   promote 回滚备份例外豁免（仅 jobs/ 与 jobs-staging/ 前缀的 key，
   #1285——材料文件名可含合法 .rollback 段，材料根前缀 key 不适用；
   #1295——撞名前缀下的材料形态 key 同样不适用，豁免判定叠加材料形态
@@ -23,10 +23,9 @@ job 删除路径（``job_deletion`` → ``job_artifacts.delete_objects``）只�
 设计约束：
 - 判定核心（``scan_orphans``）只依赖注入的列举器与 key 存在性函数，
   单测不碰 boto3 / DB；
-- ``job_artifacts.storage_key`` 无索引：按 key 反查会退化为每页一次
-  全表扫描，故存在性判定单遍全量载入构建内存 set（运维 CLI 场景的
-  有意取舍）；
-- 删除分批（每批 ``DELETE_BATCH`` 个），幂等可重跑。
+- 永久/临时引用根统一注册在 ``queries.object_reference_roots``，扫描按页
+  定向反查，不再物化全量根集合；
+- 删除分批（每批 ``DELETE_BATCH`` 个），每批强制新鲜反查，幂等可重跑。
 
 材料根前缀（及撞名前缀里的材料形态 key）的扫描与删除门禁在
 ``s3_material_gc``（#1314）；本模块的 ``apply_gc`` 不删材料形态 key。
@@ -35,7 +34,7 @@ job 删除路径（``job_deletion`` → ``job_artifacts.delete_objects``）只�
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -95,7 +94,7 @@ class OrphanReport:
 
 # 注入面：列举器产出按 key 升序的对象流（S3 ListObjectsV2 本身有序）。
 Lister = Callable[[str], Iterator[ObjectEntry]]
-# 注入面：DB 侧批量 key 存在性判定（返回入参中存在于 job_artifacts 的子集）。
+# 注入面：DB 侧批量 key 存在性判定（返回入参中存在于任一注册根的子集）。
 KeyExistence = Callable[[list[str]], set[str]]
 
 
@@ -156,7 +155,7 @@ def scan_orphans(
 def orphans_in_page(
     entries: list[ObjectEntry], key_exists: KeyExistence, cutoff: datetime
 ) -> list[ObjectEntry]:
-    """DB 无行且超宽限窗：窗内的未知 key 保留（上传在途/行未写场景）。
+    """DB 无注册根且超宽限窗：窗内的未知 key 保留（上传在途/行未写场景）。
 
     页内判定的共享实现：jobs/ 前缀的 authority 页与材料根前缀页
     （scripts/gc-s3-jobs.py 的 scan_material_root_orphans，#1287）同一
@@ -173,8 +172,8 @@ def _staging_orphans_in(
     cutoff: datetime,
     material_cutoff: datetime,
 ) -> list[ObjectEntry]:
-    """超宽限窗且 DB 无行：staging 的 DB 对照救的是撞名 workspace 的
-    materials（正常 staging 对象本就无行，宽限窗是它们的唯一防线）。
+    """超宽限窗且 DB 无根：staging 对照同时救活跃 request/lease 与撞名
+    workspace 的 materials；宽限窗保护已终态但仍在收尾的对象。
     材料形态 key 按 ``material_cutoff``（材料宽限窗截止点，与材料根前缀
     扫描同一 ``--grace-hours`` 窗口）判定，真正的 staging 对象按
     ``cutoff``（staging 宽限窗截止点）判定（#1322，#1318 codex r1 P2）：
@@ -201,11 +200,14 @@ def _staging_orphans_in(
 
 
 def make_db_key_existence(queries: JobQueries) -> KeyExistence:
-    """DB 侧存在性判定：首次调用时单遍全量载入对象存储 key 集合
-    （job_artifacts ∪ materials，BOUNDARY-DATA-001：service 层不落 SQL
-    字面量）。两列都无索引，按 key 反查会退化为每页一次全表扫描；
-    单遍顺序扫描 + 内存 set 是运维 CLI 的有意取舍。"""
+    """Probe only each candidate page through the registered roots.
 
+    Old injected facades without the targeted interface keep their legacy
+    full-snapshot behavior; production ``JobQueries`` always takes the bounded arm.
+    """
+    targeted = getattr(queries, "scan_object_storage_keys", None)
+    if targeted is not None:
+        return lambda keys: set(targeted(keys))
     all_keys: set[str] | None = None
 
     def exists(keys: list[str]) -> set[str]:
@@ -220,24 +222,6 @@ def make_db_key_existence(queries: JobQueries) -> KeyExistence:
 # 注入面：删除客户端只暴露 boto3 delete_objects 批删接口的形状。
 class BatchDeleter(Protocol):
     def delete_objects(self, Bucket: str, Delete: dict[str, Any]) -> dict[str, Any]: ...
-
-
-def delete_entries(
-    client: BatchDeleter,
-    bucket: str,
-    entries: Iterable[ObjectEntry],
-) -> int:
-    """分批删除；返回成功删除的对象数（boto3 delete_objects 批接口）。"""
-    deleted = 0
-    batch: list[ObjectEntry] = []
-    for entry in entries:
-        batch.append(entry)
-        if len(batch) >= DELETE_BATCH:
-            deleted += _delete_batch(client, bucket, batch)
-            batch = []
-    if batch:
-        deleted += _delete_batch(client, bucket, batch)
-    return deleted
 
 
 def _delete_batch(client: BatchDeleter, bucket: str, batch: list[ObjectEntry]) -> int:
@@ -257,10 +241,11 @@ def _delete_batch(client: BatchDeleter, bucket: str, batch: list[ObjectEntry]) -
 
 @dataclass
 class ApplyResult:
-    """``apply_gc`` 的结果：删除数 + 被 revalidate 救下的对象数。"""
+    """``apply_gc`` 的结果：删除数、反查救下数与缺少反查扣下数。"""
 
     deleted: int
     skipped_revalidated: int = 0
+    withheld: int = 0
 
 
 def apply_gc(
@@ -272,9 +257,8 @@ def apply_gc(
     """执行 dry-run 报告的删除；返回删除数与被反查救下的对象数。
     幂等：重跑只删剩余孤儿。
 
-    TOCTOU 防护（#344 评审 P1）：``revalidate`` 提供时，每个删除批
-    （authority 与 staging 都校验——staging 校验救的是撞名 workspace 的
-    materials，P1 修复的一部分）在删除前用**新鲜** DB 反查过滤——扫描与
+    TOCTOU 防护（#344 评审 P1）：每个删除批（authority 与 staging 都校验）
+    必须在删除前用**新鲜** DB 反查过滤；缺少 ``revalidate`` 时全部扣下——扫描与
     删除之间并发 promote 可能重建同名 key 并建行，按扫描阶段缓存的孤儿
     判定删会把新权威对象删掉，DB 清单从此指向缺失内容。被过滤掉的 key
     计入 ``skipped_revalidated``，CLI 会如实报告，运维才能区分「删完了」
@@ -302,17 +286,16 @@ def apply_gc(
         if _jobs_lane_deletable(e.key) and _authority_key_deletable(e.key)
     ]
     staging_orphans = [e for e in report.staging_orphans if _jobs_lane_deletable(e.key)]
-    if revalidate is not None:
-        for entries in (authority_orphans, staging_orphans):
-            for batch in _batches(entries):
-                known = revalidate([e.key for e in batch])
-                still_orphans = [e for e in batch if e.key not in known]
-                skipped += len(batch) - len(still_orphans)
-                if still_orphans:
-                    deleted += _delete_batch(client, bucket, still_orphans)
-    else:
-        for entries in (authority_orphans, staging_orphans):
-            deleted += delete_entries(client, bucket, entries)
+    eligible_count = len(authority_orphans) + len(staging_orphans)
+    if revalidate is None:
+        return ApplyResult(deleted=0, withheld=eligible_count)
+    for entries in (authority_orphans, staging_orphans):
+        for batch in _batches(entries):
+            known = revalidate([e.key for e in batch])
+            still_orphans = [e for e in batch if e.key not in known]
+            skipped += len(batch) - len(still_orphans)
+            if still_orphans:
+                deleted += _delete_batch(client, bucket, still_orphans)
     return ApplyResult(deleted=deleted, skipped_revalidated=skipped)
 
 

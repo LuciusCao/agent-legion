@@ -2,6 +2,7 @@
 
 from server.app.db.migration_entry import SchemaMigration
 from server.app.db.migrations import job_label_catalog, job_labels, package_share_lifecycle
+from server.app.db.migrations import object_reference_roots as orr
 from server.app.db.migrations import studio_agent_action_request_keys as ak
 from server.app.db.migrations import studio_agent_authoring_action_kinds as aa
 from server.app.db.migrations import studio_agent_node_code_acceptance_cascade as nc
@@ -43,5 +44,7 @@ AUTHORING_MIGRATIONS: list[SchemaMigration] = [
     SchemaMigration(122, "package_share_lifecycle", package_share_lifecycle.migrate_package_share_lifecycle),
     # v123 (#1676): stable workspace label identities with exact legacy text mirrors.
     SchemaMigration(123, "job_label_catalog", job_label_catalog.migrate_job_label_catalog),
+    # v124 (#1696): indexed candidate probes for permanent and temporary object-reference roots.
+    SchemaMigration(124, "object_reference_roots", orr.migrate_object_reference_roots),
 ]
 # fmt: on

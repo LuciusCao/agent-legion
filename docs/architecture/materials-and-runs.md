@@ -230,9 +230,9 @@ jobs/{workspace_id}/{job_id}/.v/{version}/{name}[.gz]  # #853 起每次写入
 
 | 残余 | 结局 | 兜底 |
 | --- | --- | --- |
-| 并发**首次**登记同一 `(job, node, name)` | 先提交者的版本 key 成孤儿；已签发 URL 只返回其自己的字节 | GC / lifecycle |
-| 被取代对象删除失败 / 锁被在途 promote 持有 | 旧 key 残留，只承载旧字节 | GC / lifecycle |
-| 闸拒 / 中途失败的 promote | 新版本 key 孤儿（无行、未签发） | GC / lifecycle |
+| 并发**首次**登记同一 `(job, node, name)` | 先提交者的版本 key 成孤儿；已签发 URL 只返回其自己的字节 | 注册根 DB 感知 GC |
+| 被取代对象删除失败 / 锁被在途 promote 持有 | 旧 key 残留，只承载旧字节 | 注册根 DB 感知 GC |
+| 闸拒 / 中途失败的 promote | 新版本 key 孤儿（无行、未签发） | 注册根 DB 感知 GC |
 | 被取代对象删除前的进行中读取 | 连接中断或 404 | 调用方重取清单（[workspace-api-tokens.md「读取产物」](../workspace-api-tokens.md#读取产物清单直连下载与全链路示例)） |
 
 ### 4.6 存量悬挂清单的恢复计划与受控 apply（#1019）
@@ -289,8 +289,63 @@ rollback / guarded object cleanup，没有新增裸 DELETE 或独立对象回传
 ### 4.7 材料 TTL
 
 实例设置 `materials_ttl_days`（默认 0 关闭）→ complete 写 `materials.expires_at` → sweeper 到期
-翻 `expired`、引用计数为 0 且过 grace 才物理删除；bucket lifecycle 为孤儿兜底（运维细节见
+翻 `expired`、job/bundle 引用为 0、无活跃派生源且过 grace 才物理删除；先提交删行，再在事务外删对象，
+对象删除失败留下孤儿供 DB 感知 GC 回收（运维细节见
 [materials-storage-deployment.md](../materials-storage-deployment.md)）。
+
+### 4.8 注册式对象引用根与删除安全（#1696，schema v124）
+
+`server/app/jobs/queries/object_reference_roots.py` 的 `OBJECT_REFERENCE_ROOTS` 是扫描、直接删除前
+fresh revalidate 与逐根 mutation 共用的唯一注册表。本阶段不做统一引用表迁移；新增根必须同批登记
+状态矩阵、索引/EXPLAIN 和删除族测试。`ObjectReferenceRoots` 只接收候选批，service 不另写 SQL。
+
+| 根 | 生命周期与精确状态 | 释放时机 |
+| --- | --- | --- |
+| `job_artifacts.storage_key` | 永久，清单行存在期间 | 清单行退役/级联删除 |
+| `materials.storage_key` | 永久，`uploading/ready/failed/expired` 行均计入 | owner 删除/TTL 删行；删除探针只排除本行 id |
+| `release_package_items.storage_key` | 永久，包自有 raw snapshot | 包行删除后的 owner cleanup |
+| `shared_resource_files.storage_key` | 永久，资源自有对象 | 现行 v1 不做物理版本删除 |
+| release `source_storage_key` | 临时：package=`queued/building` 且 item=`pending` | snapshot ready，或 package/item failed/cancelled；package ready 后不再读源 |
+| shared `source_storage_key` | 临时：version=`copying` | ready/failed；已发布版本只读自有对象 |
+| package-share `source_storage_key` | 临时：share=`copying` 且 item generation 是当前 share generation | ready/failed 或代次退役；历史 generation 不留根 |
+| 远端 staging | 临时：request=`queued/claimed/reporting`，精确匹配 workspace/job/execution_id | done/cancelled |
+| 本地 staging | 临时：lease=`active`，精确匹配 workspace/job/lease_id；过期但尚未 sweeper 翻转仍保守保留 | released/expired |
+
+删除族统一收口如下。派生源只造成延迟删除，不阻断 Job/包业务删除；反查失败一律扣下物理删除。
+
+| 删除面 | 现行判定 |
+| --- | --- |
+| rerun/supersede | `artifact-authority` 锁内先查本 Job live manifest，再查全部注册根；派生源仍存在则跳过该 key |
+| Job 删除 | jobs/清单级联提交后，fresh roots 过滤对象清理；pending release 源延迟到临时根释放后回收 |
+| 材料 delete | 行锁事务内排除 owner 自身 material id 后查根；copying shared 源抛 `MaterialInUseError`，ready/failed 后恢复删除 |
+| 材料 TTL | 同一事务、同一探针；copying 源跳过本轮，临时根释放后下轮恢复既有删行→删对象顺序 |
+| release package 删除/构建失败清理 | 只 fresh 复核临时派生根，owner 的永久 target 不阻断自身清理；copying Share 的 snapshot 延迟，失败 compensation 保持原协议 |
+| S3 扫描/apply | 每 1000 个候选定向查根；apply 每批强制 fresh revalidate，缺失反查整批扣下，文法/年龄/rollback 门禁仍在删除动作复核 |
+
+最终反查到物理删除之间由引用创建协议封口，而不是假设“再查一次”足够：release intake 已在有序
+job-mutation 锁内冻结源；Shared Resource intent 在同一事务对源 material/bundle 成员取 `FOR KEY SHARE`
+并逐项复核冻结快照，删除先提交则 intent 失败，intent 先提交则删除看到 copying 根；Package Share claim
+对 ready 源包取 `FOR SHARE`，包删除先提交则 claim 失败，claim 先提交则包对象清理看到 copying 根。
+staging execution/lease id 单次使用，不会在无根后复用旧 key。
+
+正常 staging finish、rollback 正常结局与失败构建 compensation 仍清理由自己拥有的目标，不经过全局保护
+一刀切。`/.rollback/` 恢复备份永不进 GC 删除批；legacy 固定 authority key、旧文法材料只报告不删除。
+
+DB 侧不再物化全量根集合，单次 probe 的输入、输出行与 staging id 集合均为 O(候选批大小)。v124 为
+job/material/shared target、shared/package-share source 建普通 key 索引，为 pending release source 建部分
+索引；request/lease 走主键，`EXPLAIN` 对每个适配器的真实 1000-key 批量 SQL 验证无全表顺序扫描。手动 CLI 的
+dry-run 报告不是常驻 sweeper，也不作为跨轮删除授权；自动保留期 sweeper 属于 #1692，不在本阶段。
+
+#### Quality Impact
+
+- `tests/db/object_reference_roots/test_state_matrix.py`：全部状态、精确 staging 身份、owner 排除和逐根移除
+  mutation；每个被移除的根恰好失去自己的引用。
+- `tests/services/test_object_reference_{delete_surfaces,races}.py`：全部直接删除族、根释放后恢复、owner
+  cleanup，以及源行锁两侧的真实 PostgreSQL 阻塞/重读竞态。
+- `tests/db/object_reference_roots/test_{object_reference_root_migration,explain}.py` 与 `tests/db/test_schema_upgrade_parity.py`：
+  fresh/v123→v124 catalog parity、迁移幂等和逐根 1000-key `EXPLAIN`。
+- `tests/services/test_s3_jobs_gc.py`：扫描后新增根由 fresh revalidate 救下，缺少 revalidate 零删除，
+  rollback/legacy/材料门禁不可由手工报告绕过。高风险清理由 fresh reviewer 独立对抗复验。
 
 ## 5. Connector
 

@@ -48,6 +48,7 @@ from server.app.executors._artifact_promotion import (
 from server.app.executors._artifact_supersede import collect_superseded_tx
 from server.app.executors._lease_write_gate import lease_artifact_write_current
 from server.app.jobs.queries.artifact_manifest_lock import lock_artifact_manifest_jobs
+from server.app.jobs.queries.object_reference_roots import ObjectReferenceRoots
 from server.app.services.job_artifact_gzip import GZIP_SUFFIX, content_stream
 from server.app.services.job_artifact_rows import upsert_artifact_row_tx
 from server.app.storage import ObjectStorage
@@ -408,21 +409,38 @@ class JobArtifactObjectStore:
         """Best-effort object deletion for manifest rows snapshot before a
         job deletion (the rows themselves cascade away with the job row, so
         object cleanup happens after commit — mirroring the local trash /
-        artifact-blob GC ordering; bucket lifecycle is the orphan backstop).
+        artifact-blob GC ordering). Fresh registered roots defer derived sources;
+        a failed probe withholds the whole removal walk. Orphan GC is the backstop.
         """
         if self.storage is None:
             return
+        keys = [str(row["storage_key"]) for row in rows]
+        try:
+            referenced = ObjectReferenceRoots(self._dsn).existing(keys)
+        except Exception:
+            # #204 broad-except audit: post-commit cleanup cannot turn a committed
+            # job/rerun mutation into an API failure. A failed root probe has no
+            # safe deletion authorization, so every object is left for a later GC;
+            # the traceback preserves the DB failure for diagnosis.
+            logger.warning(
+                "artifact reference revalidation failed; removal deferred", exc_info=True
+            )
+            return
         for row in rows:
+            key = str(row["storage_key"])
+            if key in referenced:
+                logger.info("artifact object removal deferred to a live reference for %s", key)
+                continue
             try:
-                self.storage.delete_object(str(row["storage_key"]))
+                self.storage.delete_object(key)
             except Exception:
                 # #204 broad-except audit: per-object best-effort after the
                 # job row already committed — the outcome space spans the boto3
                 # data plane (ClientError/BotoCoreError), transport resets
                 # (OSError), and the test-injected fakes' exception types; no
                 # narrow business family can enumerate the storage layer. A
-                # failed delete leaves an orphan the bucket lifecycle rule
-                # reaps (deployment doc), which is strictly better than
+                # failed delete leaves an orphan for the registered-root GC,
+                # which is strictly better than
                 # failing an already-committed deletion. The traceback is
                 # logged so the residue is diagnosable.
                 logger.warning(

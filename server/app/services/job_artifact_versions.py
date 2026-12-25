@@ -10,7 +10,7 @@ artifact_version_key``）：同名产物再次登记不再覆盖既有对象，�
 模块经共享的 ``artifact-authority`` 锁复核删除，让旧 URL 随之 404、对象
 存储不随重登记膨胀、吊销 SOP「删除 job 即删除其对象」与 #853 之前同强度。
 删除是 best-effort：失败只留孤儿（旧 URL 仍只能返回旧字节），由
-``scripts/gc-s3-jobs.py`` 与 bucket lifecycle 兜底。
+``scripts/gc-s3-jobs.py`` 的注册根 fresh revalidate 兜底。
 """
 
 from __future__ import annotations
@@ -59,6 +59,6 @@ def discard_superseded_objects(object_store: Any, keys: list[str], job_id: str) 
         # object inside delete_objects_guarded) must not fail the upload/
         # promote that succeeded. The residue is an unreferenced object that
         # still holds the OLD bytes (a pinned URL never sees new bytes); the
-        # S3 jobs GC and bucket lifecycle reap it. logger.exception keeps the
+        # The registered-root S3 jobs GC reaps it. logger.exception keeps the
         # traceback with the job id.
         logger.exception("superseded artifact object cleanup failed for job %s", job_id)

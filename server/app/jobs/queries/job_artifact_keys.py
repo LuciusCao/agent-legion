@@ -44,30 +44,27 @@ class JobArtifactKeyQueriesMixin(ArtifactReconcileQueriesMixin):
             return {str(row["storage_key"]) for row in rows}
 
     def all_object_storage_keys(self) -> set[str]:
-        """Return the union of ``storage_key`` across ``job_artifacts`` and
-        ``materials``.
+        """Legacy permanent-root snapshot for old callers and test doubles.
 
-        GC 判定的完整引用集合（系统性评审 P1，#344）：materials 的 key
-        形如 ``{workspace_id}/{content_hash}/{filename}``，workspace id
-        允许叫 ``jobs`` / ``jobs-staging``（无保留名约束）——那样的材料
-        key 会落进 GC 的两个前缀，只对照 job_artifacts 会把它们全部
-        误判为孤儿删掉。运维 CLI 专用，运行时路径不得使用。
+        This cannot represent temporary/staging roots and is unbounded; current
+        scan and deletion paths use ``scan_object_storage_keys`` instead.
         """
         with self._connect_read() as conn:
             return load_all_object_storage_keys(conn)
 
-    def existing_object_storage_keys(self, storage_keys: list[str]) -> set[str]:
-        """Return the subset of ``storage_keys`` currently present in
-        ``job_artifacts`` or ``materials``——GC 删除前的新鲜反查（无索引
-        列上每批一次顺序扫描，apply 路径的正确性代价，扫描/判定路径
-        不用它）。
+    def scan_object_storage_keys(self, storage_keys: list[str]) -> set[str]:
+        """Bounded candidate-only probe shared by every registered scan root."""
+        return self.existing_object_storage_keys(storage_keys)
 
-        TOCTOU 防护（#344 评审 P1）：扫描与删除之间并发 promote 可能
-        重建同名 key 并建行；删除批按本反查过滤掉「此刻已有行」的 key，
-        避免误删新权威对象。对照 materials 是 P1 修复的一部分：workspace
-        名撞上前缀的材料 key 也必须被删除前的反查救下。
+    def existing_object_storage_keys(
+        self, storage_keys: list[str], *, ignored_material_ids: tuple[str, ...] = ()
+    ) -> set[str]:
+        """Fresh candidate-batch revalidation across permanent and temporary roots.
+
+        ``ignored_material_ids`` lets an owner delete ignore only its own material
+        row; copying shared-resource sources and every other root remain active.
         """
         if not storage_keys:
             return set()
         with self._connect_read() as conn:
-            return load_existing_object_storage_keys(conn, storage_keys)
+            return load_existing_object_storage_keys(conn, storage_keys, ignored_material_ids)

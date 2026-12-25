@@ -279,10 +279,12 @@ EOF
 ### 3.3 启动后检查
 
 - 后端启动时在 PostgreSQL advisory 迁移锁下自动执行 schema 迁移；当前版本
-  以 `server/app/db/schema.py` 的 `SCHEMA_VERSION` 为准（目前 v123）——该数字由
+  以 `server/app/db/schema.py` 的 `SCHEMA_VERSION` 为准（目前 v124）——该数字由
   `scripts/architecture/docs_consistency.py` 与代码对账，迁移链在
   `server/app/db/migration_chain.py`（及其 `migration_chain_recent.py` /
-  `migration_chain_latest.py`）。v123 新增 `job_label_catalog`，并为 `job_labels`
+  `migration_chain_latest.py`）。v124 为注册式对象引用根补充 job/material/shared target
+  与 release/shared/package-share source 的定向反查索引；request/lease staging 根走主键。
+  v123 新增 `job_label_catalog`，并为 `job_labels`
   增加可空 `label_id`、`(job_id, label_id)` 唯一约束与 `(label_id, job_id)` 索引；
   按 workspace 与精确名称回填稳定身份，保留原关联、名称、Job 与时间戳，不改旧筛选文本镜像。
   v122 新增 `package_share_targets` 与 `package_share_lifecycle_operations`，
@@ -321,38 +323,40 @@ EOF
   `materials.expires_at`（改设置即时生效，无需重启）；TTL sweeper
   （`sweeper_enabled` 单副本后台线程）把到期行翻成 `expired`——新引用
   在 run 创建与 dispatch 物化处都被拒（解析链只接受 `ready`），已在
-  引用中的 job 不强行失效；`expired` 超过短暂 grace（10 分钟）且
-  引用计数为 0 时物理删除（先删 S3 对象再删行，对象删除失败留到下轮
-  重试）。孤儿对象兜底分前缀治理（`#340`）：产物在 `jobs/` 前缀
+  引用中的 job 不强行失效；`expired` 超过短暂 grace（10 分钟）、job/bundle
+  引用为 0 且无活跃派生源时，先提交删行、再在事务外删对象；对象删除失败留下
+  孤儿，由 DB 感知 GC 回收。孤儿对象兜底分前缀治理（`#340`）：产物在 `jobs/` 前缀
   下，Worker 直传的暂存对象在 `jobs-staging/` 前缀下（Host 核验后服务端
   copy 提升到 `jobs/` 权威 key；暂存源只在 finish 提交后由完成方删除，
-  失败/冲突残留由 GC/lifecycle 兜底），三条前缀
-  分开配规则——材料侧按你们对上传内容的数据分级策略设保留期（务必
-  显著长于 `materials_ttl_days`，让 DB 侧先完成引用检查），`jobs/`
-  前缀按产物保留策略另设，`jobs-staging/` 配短保留（如 1 天，孤儿
-  暂存对象只是失败残留）。材料 key 在 bucket 根
+  失败/冲突残留由 DB 感知 GC 兜底）。材料 key 在 bucket 根
   （`{workspace_id}/{hash|material_id}/v2g{上传代次}/m_{material_id}/{filename}`，
   代次段自 #1267 起（旧形态 `g{代次}`）、v2g 版本标记 + m_ 标记唯一段
   自 #1279 起、存量行可缺），与两个 jobs 前缀平级。注意 promote 回滚备份（key 含 `/.rollback/`
   段）也在该前缀下：promote 恢复最终失败时被刻意保留的备份是幸存清单
   行所指向旧字节的最后恢复源（`s3_jobs_gc` 对它们豁免回收，codex #774
   P1 族；豁免仅适用于 `jobs/` 与 `jobs-staging/` 前缀的 key——材料文件
-  名允许含合法 `.rollback` 段，材料根前缀 key 不继承该豁免，#1285）——bucket lifecycle 规则只能按前缀过滤、无法按子串豁免，配
-  `jobs-staging/` 短保留即接受「恢复处置死线 = 保留天数」。手工清理可用
+  名允许含合法 `.rollback` 段，材料根前缀 key 不继承该豁免，#1285）。
+  **不得用只按年龄的 bucket lifecycle 代替 DB 引用判定**：lifecycle 不能豁免
+  active staging 或 `/.rollback/`，对象存储侧独立删除也无法被 DB 根拦截。启用 DB
+  感知 GC 前，先审计并移除/替换会碰 `jobs/`、`jobs-staging/`、rollback 或材料根的
+  盲规则；严格零误删目标下不要配置 `jobs-staging/` 短保留。手工清理可用
   console（rustfs `:9001`；seaweedfs 为 master UI `:9333`）。
   - `jobs/` 与 `jobs-staging/` 的孤儿对象（行已删但删除失败/未执行、
     promote 中途失败的结果报告丢失残留）与材料根前缀的孤儿对象（已上传
     后重试留下的上一代 `g{代次}` key、行已删但对象删除失败的残留，
     #1269）由 `scripts/gc-s3-jobs.py` 治理：按前缀列举（材料为根前缀
-    排除两个 jobs 前缀）对照 `job_artifacts` ∪ `materials` 清单行，
-    宽限窗（默认 24h，`--grace-hours`/`--staging-grace-hours`
-    可调）外的无行对象与过期暂存对象判定为孤儿；默认 dry-run，加
-    `--apply` 执行删除，幂等可重跑。**材料删除批（#1314）**：材料根前缀
+    排除两个 jobs 前缀），以 `OBJECT_REFERENCE_ROOTS` 逐批定向反查永久根
+    （job/material 清单与包/Shared Resource 自有 target）、临时派生源
+    （queued/building package 的 pending item、copying Shared Resource、
+    copying 当前代次 Package Share）与活跃 request/lease staging。宽限窗
+    （默认 24h，`--grace-hours`/`--staging-grace-hours` 可调）外且无根的对象
+    才判定为孤儿；默认 dry-run，加 `--apply` 执行删除，每批删除前必须 fresh
+    revalidate，缺少反查整批扣下，幂等可重跑。**材料删除批（#1314）**：材料根前缀
     孤儿只有同时过三道门才删除——①单次使用 key 文法（`v2g{代次}` +
     `m_{material_id}`，#1279，`s3_jobs_gc.material_key_single_use`）；
     ②对象年龄过 `max(--grace-hours, 1h)`（1h 为材料年龄下限
     `MATERIAL_MIN_GRACE_HOURS`，`--grace-hours 0` 也压不穿，删除前按当时
-    时钟再复核）；③删除前逐批新鲜反查 materials ∪ job_artifacts 无行。
+    时钟再复核）；③删除前逐批新鲜反查全部注册根无引用。
     承重墙是写端「行先于对象」协议：presign/重试/repair 在行锁内派生 key
     并提交后才签 URL；inline 文本与 demo seed 经
     `material_object_publish` 先落无 hash 的 uploading intent 行、再 PUT、
@@ -372,8 +376,13 @@ EOF
     `(v2)g{代次}`；真 job 产物同位置是恒含下划线的 job id，零误伤）把这类
     key 分流进材料孤儿集合，同走上述材料删除门禁（#1282 r4 P1）。
     job authority key 侧（#1309 判定，排除出 #1279 协议面）：#853 起产物
-    每次写落 per-attempt uuid4 版本 key，不可复用已构造性成立；#853 前
-    legacy 固定 key 的 revalidate→delete 亚秒窗残留由 #1309 独立跟踪。
+    每次写落 per-attempt uuid4 版本 key，不可复用已构造性成立；legacy 固定
+    authority key 与含 `/.rollback/` 的恢复备份只报告不删除。rerun/supersede、
+    Job 删除、材料 delete/TTL 与 GC 共用同一 fresh roots；包删除/构建失败清理只复核
+    临时派生根，owner target 不阻断自身清理。派生源允许延迟删除以保正确性，临时根
+    释放后恢复回收。合法 owner 的 staging finish、rollback
+    正常结局和失败构建 compensation 不被全局根保护一刀切。完整状态矩阵与锁协议见
+    [architecture/materials-and-runs.md §4.8](architecture/materials-and-runs.md#48-注册式对象引用根与删除安全1696schema-v124)。
   - ETag 失配的恢复面（#1279）：消费侧 If-Match 检出 412 后，行级修复走
     `uv run python scripts/request_material_reupload.py <workspace_id>
     <material_id>`——把 ready 行翻回 uploading（代次 +1、轮换 v2g key、

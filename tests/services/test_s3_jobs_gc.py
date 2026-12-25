@@ -138,20 +138,25 @@ def test_key_page_boundary_batching(monkeypatch) -> None:
     assert "jobs/ws-1/job-6/a.json" not in known
 
 
-def test_make_db_key_existence_loads_once() -> None:
-    """全量载入只发生一次：首次调用触发 all_artifact_storage_keys，
-    后续判定复用内存 set（无索引列上不能每批反查一次全表）。"""
-    calls: list[int] = []
+def test_make_db_key_existence_uses_targeted_batches_without_full_root_load() -> None:
+    """每页只传输候选 key；生产 facade 不再为扫描物化全量根集合。"""
+    calls: list[list[str]] = []
 
     class _Queries:
+        def scan_object_storage_keys(self, keys: list[str]) -> set[str]:
+            calls.append(list(keys))
+            return {key for key in keys if key.endswith(("job-1/a.json", "job-3/a.json"))}
+
         def all_object_storage_keys(self) -> set[str]:
-            calls.append(1)
-            return {"jobs/ws-1/job-1/a.json", "jobs/ws-1/job-3/a.json"}
+            raise AssertionError("full root materialization is forbidden on the scan path")
 
     exists = s3_jobs_gc.make_db_key_existence(_Queries())  # type: ignore[arg-type]
     first = exists(["jobs/ws-1/job-1/a.json", "jobs/ws-1/job-2/a.json"])
     second = exists(["jobs/ws-1/job-3/a.json", "jobs/ws-1/job-4/a.json"])
-    assert calls == [1]
+    assert calls == [
+        ["jobs/ws-1/job-1/a.json", "jobs/ws-1/job-2/a.json"],
+        ["jobs/ws-1/job-3/a.json", "jobs/ws-1/job-4/a.json"],
+    ]
     assert first == {"jobs/ws-1/job-1/a.json"}
     assert second == {"jobs/ws-1/job-3/a.json"}
 
@@ -190,7 +195,7 @@ def test_apply_gc_never_deletes_rollback_backup_keys() -> None:
         ],
     )
 
-    result = s3_jobs_gc.apply_gc(deleter, "bkt", report)  # 无 revalidate 的最坏路径
+    result = s3_jobs_gc.apply_gc(deleter, "bkt", report, revalidate=lambda keys: set())
 
     assert sorted(deleter.deleted) == [
         "jobs-staging/ws-1/job-1/e1/plain.json",
@@ -224,7 +229,7 @@ def test_apply_gc_rollback_exemption_does_not_cover_material_root_keys() -> None
         authority=["jobs/ws-1/job-1/.rollback/x.json", root_key, material_key],
     )
 
-    result = s3_jobs_gc.apply_gc(deleter, "bkt", report)  # 无 revalidate 的最坏路径
+    result = s3_jobs_gc.apply_gc(deleter, "bkt", report, revalidate=lambda keys: set())
 
     assert deleter.deleted == [root_key]
     assert result.deleted == 1
@@ -379,7 +384,7 @@ def test_apply_gc_rollback_exemption_does_not_cover_material_shaped_keys() -> No
         ],
     )
 
-    result = s3_jobs_gc.apply_gc(deleter, "bkt", report)  # 无 revalidate 的最坏路径
+    result = s3_jobs_gc.apply_gc(deleter, "bkt", report, revalidate=lambda keys: set())
 
     assert deleter.deleted == ["jobs-staging/ws-1/job-1/e1/plain.json"]
     assert result.deleted == 1
@@ -442,8 +447,8 @@ def test_apply_legacy_authority_key_is_report_only() -> None:
     assert revalidated == [[versioned]]
 
 
-def test_apply_without_revalidate_deletes_all_eligible() -> None:
-    """未提供 revalidate 时删除全部合格候选；legacy 门禁仍不可绕过。"""
+def test_apply_without_revalidate_withholds_every_candidate() -> None:
+    """删除授权必须来自 fresh revalidate；手工报告与旧调用方都不能降级直删。"""
     deleter = _RecordingDeleter()
     versioned = f"jobs/ws-1/job-1/.v/{'d' * 32}/a.json"
     report = _report_with(
@@ -453,9 +458,10 @@ def test_apply_without_revalidate_deletes_all_eligible() -> None:
 
     result = s3_jobs_gc.apply_gc(deleter, "bkt", report)
 
-    assert result.deleted == 2
+    assert result.deleted == 0
     assert result.skipped_revalidated == 0
-    assert sorted(deleter.deleted) == ["jobs-staging/x/y.json", versioned]
+    assert result.withheld == 2
+    assert deleter.deleted == []
 
 
 def test_materials_of_workspace_named_jobs_is_not_orphan() -> None:

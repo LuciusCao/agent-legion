@@ -14,6 +14,10 @@ from typing import Any, BinaryIO
 from botocore.exceptions import BotoCoreError, ClientError
 
 from server.app.db.rowmap import iso_optional
+from server.app.jobs.queries.object_reference_roots import (
+    OBJECT_REFERENCE_ROOTS,
+    ObjectReferenceRoots,
+)
 from server.app.services.job_artifact_gzip import is_gzip_key
 from server.app.services.release_package_intake import _open_local_artifact
 
@@ -258,7 +262,23 @@ class ReleasePackageObjectService:
                 logger.warning("release package snapshot cleanup failed for %s", key, exc_info=True)
 
     def delete_package_objects(self, keys: list[str]) -> None:
-        self._delete_quietly(keys)
+        """Remove owner targets unless a temporary derived copy still reads them."""
+        connect_source = getattr(self.object_store, "database_dsn", None)
+        if connect_source is None:
+            self._delete_quietly(keys)
+            return
+        try:
+            temporary_roots = tuple(
+                root for root in OBJECT_REFERENCE_ROOTS if root.lifetime == "temporary"
+            )
+            referenced = ObjectReferenceRoots(connect_source, roots=temporary_roots).existing(keys)
+        except Exception:
+            # #204 broad-except audit: package rows are already deleted when this
+            # post-commit cleanup runs. DB/probe failures must not fail that business
+            # deletion; withholding every key leaves recoverable orphans for later GC.
+            logger.warning("package reference revalidation failed; removal deferred", exc_info=True)
+            return
+        self._delete_quietly([key for key in keys if key not in referenced])
 
     def write_zip(
         self,
