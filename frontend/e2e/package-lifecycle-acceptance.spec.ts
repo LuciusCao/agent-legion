@@ -53,6 +53,48 @@ async function createReadyJob(page: Page, externalId: string) {
   return jobId
 }
 
+async function createPackageViaUi(page: Page, jobId: string, name: string) {
+  const multiSelect = page.getByRole('button', { name: '多选' })
+  const exitMultiSelect = page.getByRole('button', {
+    name: '退出',
+    exact: true,
+  })
+  if (!(await exitMultiSelect.count())) await multiSelect.click()
+  const clearSelection = page.getByRole('button', {
+    name: '取消选择',
+    exact: true,
+  })
+  if ((await clearSelection.count()) && (await clearSelection.isEnabled())) {
+    await clearSelection.click()
+  }
+  await page.locator(`[data-job="${jobId}"]`).getByRole('checkbox').check()
+  await page.getByRole('button', { name: '更多', exact: true }).click()
+  await page.getByRole('menuitem', { name: '打包', exact: true }).click()
+  const createDialog = page.getByRole('dialog', { name: '批量打包' })
+  await createDialog.getByLabel('批次名（可选）').fill(name)
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (candidate) =>
+        candidate.url().includes(`/api/workspaces/${SOURCE}/jobs/package`) &&
+        candidate.request().method() === 'POST'
+    ),
+    createDialog.getByRole('button', { name: '创建发布包' }).click(),
+  ])
+  expect(response.ok()).toBeTruthy()
+  const result = (await response.json()) as PackageResponse | AcceptedResponse
+  const packageId =
+    'operation' in result ? result.operation.package_id : result.package_id
+  expect(packageId).toBeTruthy()
+  await expect(page.getByRole('dialog', { name: '包历史' })).toBeVisible()
+  return packageId
+}
+
+async function closePackageHistory(page: Page) {
+  const history = page.getByRole('dialog', { name: '包历史' })
+  await history.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(history).toHaveCount(0)
+}
+
 async function capture(page: Page, issue: string, filename: string) {
   const directory = `${OUTPUT}/${issue}`
   mkdirSync(directory, { recursive: true })
@@ -329,6 +371,181 @@ test('M159 真实生产 UI 验收：编号、创建、重命名、Share 与撤�
   writeFileSync(
     `${OUTPUT}/README.md`,
     `# M159 R3 UI 验收包\n\n- 1664-package-lifecycle：Share 目标状态/generation、600px/390px 撤回、真实 44px 撤回入口与 viewer——已验证。\n- 1683-package-identity：编号复制/检索、创建回执、重命名与长 Unicode——已验证。\n- R3 修复：完整 keyset 覆盖、确定性 409 timer 反例，以及实际展示长名称/emoji/换行的 390px 详情证据。\n\n真实生产 UI + 真实 API；Chromium，deviceScaleFactor=2。验收目录：/tmp/agent-legion-m159-ui-acceptance-20261224-r3；未覆盖 R1/R2 既有产物。\n`,
+    { flag: 'wx' }
+  )
+})
+
+test('M159 R5 回执按 ID 精确导航：慢回执、后选详情与连续创建', async ({
+  page,
+}, testInfo) => {
+  const suffix = `${testInfo.project.name}-${testInfo.retry}`.replace(
+    /[^a-z0-9_-]/gi,
+    '_'
+  )
+  await ensureAdminSession(page)
+  const oldJob = await createReadyJob(page, `UI-RECEIPT-old-${suffix}`)
+  const firstNewJob = await createReadyJob(page, `UI-RECEIPT-first-${suffix}`)
+  const secondNewJob = await createReadyJob(page, `UI-RECEIPT-second-${suffix}`)
+  const manifestResponse = await page.request.get(
+    `/api/workspaces/${SOURCE}/release-manifest`
+  )
+  expect(manifestResponse.ok()).toBeTruthy()
+  const manifest = (await manifestResponse.json()) as Manifest
+  const manifestUpdate = await page.request.put(
+    `/api/workspaces/${SOURCE}/release-manifest`,
+    {
+      headers: CSRF,
+      data: {
+        expected_revision: manifest.revision,
+        artifact_names: ['intake_result.json'],
+      },
+    }
+  )
+  expect(manifestUpdate.ok()).toBeTruthy()
+  const oldName = `旧检索主题 ${suffix}`
+  const firstNewName = `不匹配的新包 A ${suffix} \u{1F600} 含教师课堂演示与分步练习的完整归档`
+  const secondNewName = `不匹配的新包 B ${suffix}`
+
+  await page.goto(`/workspaces/${SOURCE}`)
+  const oldPackageId = await createPackageViaUi(page, oldJob, oldName)
+  const history = page.getByRole('dialog', { name: '包历史' })
+  const search = history.getByLabel('按发布包编号或批次名检索')
+  await search.fill(oldName)
+  await expect(
+    history.getByRole('button', { name: new RegExp(oldName) })
+  ).toBeVisible()
+  await closePackageHistory(page)
+
+  const firstPackageId = await createPackageViaUi(
+    page,
+    firstNewJob,
+    firstNewName
+  )
+  await expect(search).toHaveValue(oldName)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(history).toHaveCSS('width', '390px')
+  await capture(
+    page,
+    '1683-receipt-navigation',
+    '00-incompatible-search-receipt-390'
+  )
+  await expect(
+    history.locator(`#release-package-list-open-${oldPackageId}`)
+  ).toBeVisible()
+
+  const detailPath = `/api/workspaces/${SOURCE}/packages/${firstPackageId}`
+  let releaseReceipt!: () => void
+  let markReceiptStarted!: () => void
+  const receiptStarted = new Promise<void>((resolve) => {
+    markReceiptStarted = resolve
+  })
+  const receiptReleased = new Promise<void>((resolve) => {
+    releaseReceipt = resolve
+  })
+  let delayNextDetail = true
+  await page.route(`**${detailPath}`, async (route) => {
+    if (route.request().method() !== 'GET' || !delayNextDetail) {
+      await route.continue()
+      return
+    }
+    delayNextDetail = false
+    markReceiptStarted()
+    await receiptReleased
+    await route.continue()
+  })
+  await history
+    .getByRole('button', { name: `查看发布包 #${firstPackageId}` })
+    .click()
+  await receiptStarted
+  await expect(
+    history.getByText(`正在按编号读取发布包 #${firstPackageId}…`)
+  ).toBeVisible()
+  await capture(page, '1683-receipt-navigation', '01-slow-receipt-pending-390')
+
+  await history.locator(`#release-package-list-open-${oldPackageId}`).click()
+  const oldDetails = page.getByRole('dialog', {
+    name: `发布包 #${oldPackageId}`,
+  })
+  const oldHeading = oldDetails.getByRole('heading', {
+    name: oldName,
+    exact: true,
+  })
+  await expect(oldHeading).toBeVisible()
+  await expect(oldHeading).toBeFocused()
+  await capture(page, '1683-receipt-navigation', '02-loaded-selection-390')
+  const receiptResponsePromise = page.waitForResponse(
+    (response) =>
+      response.url().includes(detailPath) &&
+      response.request().method() === 'GET'
+  )
+  releaseReceipt()
+  const receiptResponse = await receiptResponsePromise
+  expect(receiptResponse.ok()).toBeTruthy()
+  await receiptResponse.finished()
+  await expect(oldHeading).toBeVisible()
+  await expect(oldHeading).toBeFocused()
+  await expect(
+    page.getByRole('dialog', { name: `发布包 #${firstPackageId}` })
+  ).toHaveCount(0)
+  await capture(
+    page,
+    '1683-receipt-navigation',
+    '03-loaded-selection-after-slow-receipt-390'
+  )
+  await oldDetails.getByRole('button', { name: '返回包历史' }).click()
+  await expect(search).toHaveValue(oldName)
+  await expect(
+    history.locator(`#release-package-list-open-${oldPackageId}`)
+  ).toBeVisible()
+  await capture(page, '1683-receipt-navigation', '04-search-list-preserved-390')
+
+  await history
+    .getByRole('button', { name: `查看发布包 #${firstPackageId}` })
+    .click()
+  const firstDetails = page.getByRole('dialog', {
+    name: `发布包 #${firstPackageId}`,
+  })
+  const firstHeading = firstDetails.getByRole('heading', {
+    name: firstNewName,
+    exact: true,
+  })
+  await firstHeading.scrollIntoViewIfNeeded()
+  await expect(firstHeading).toBeVisible()
+  await expect(firstHeading).toBeFocused()
+  await capture(page, '1683-receipt-navigation', '05-exact-receipt-detail-390')
+  await firstDetails.getByRole('button', { name: '返回包历史' }).click()
+  await closePackageHistory(page)
+
+  const secondPackageId = await createPackageViaUi(
+    page,
+    secondNewJob,
+    secondNewName
+  )
+  await expect(search).toHaveValue(oldName)
+  await history
+    .getByRole('button', { name: `查看发布包 #${secondPackageId}` })
+    .click()
+  const secondDetails = page.getByRole('dialog', {
+    name: `发布包 #${secondPackageId}`,
+  })
+  await expect(
+    secondDetails.getByRole('heading', { name: secondNewName, exact: true })
+  ).toBeVisible()
+  await capture(
+    page,
+    '1683-receipt-navigation',
+    '06-consecutive-receipt-detail-390'
+  )
+
+  mkdirSync(`${OUTPUT}/1683-receipt-navigation`, { recursive: true })
+  writeFileSync(
+    `${OUTPUT}/1683-receipt-navigation/NOTES.md`,
+    `# #1683 R5 回执精确导航真实 UI 验收\n\n状态：已验证。真实 backend/frontend/PostgreSQL、对象存储与生产 MUI；Playwright Chromium，390×844，deviceScaleFactor=2。\n\n- 00：历史保留不匹配的旧检索，新建回执仍提供查看入口。\n- 01：回执详情的真实 GET 被路由延迟，页面显示独立读取状态，旧检索不变。\n- 02：慢回执期间直接打开已加载旧包，详情切换到最后一次用户意图并聚焦标题。\n- 03：放行并等待真实 GET 响应完成后，旧包详情与标题焦点仍保持，慢回执不得覆盖。\n- 04：返回列表后旧检索和旧包条目均保留，回执不改写 entries/search/cursor。\n- 05：正常点击同一回执仍按 #ID 独立读取并展示对应长名称/emoji 详情。\n- 06：关闭重开后连续创建第二个包，第二个回执也导航到自身 ID，旧检索继续保持，无陈旧详情。\n- 旧响应、筛选/keyset 分页、关闭中的请求、加载失败和不存在 ID 由 PackageHistoryIdentity.test.tsx 覆盖；仅序号加全局 reload 的真实 mutation 已复现检索与列表被替换、后选详情消失。\n- 本目录截图来自真实生产 UI，不是 HTML 原型或 mock 组件截图。\n`,
+    { flag: 'wx' }
+  )
+  writeFileSync(
+    `${OUTPUT}/README.md`,
+    `# M159 R5 回执精确导航验收\n\n- 1683-receipt-navigation：旧检索不匹配、慢回执与后选已加载详情交错、独立精确读取、关闭重开与连续创建——已验证。\n\n真实生产 UI + 真实 API；Chromium，390×844，deviceScaleFactor=2。验收目录：/tmp/agent-legion-m159-ui-acceptance-20261225-r5；未覆盖 R1/R2/R3/R4 既有产物。\n`,
     { flag: 'wx' }
   )
 })

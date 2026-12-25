@@ -7,6 +7,7 @@ export function usePackageRename({
   workspaceId,
   setEntries,
   reload,
+  onUpdated,
 }: {
   workspaceId: string
   setEntries: Dispatch<SetStateAction<PackageHistoryEntry[]>>
@@ -14,6 +15,7 @@ export function usePackageRename({
     force?: boolean,
     queryOverride?: string
   ) => Promise<PackageHistoryEntry[] | null>
+  onUpdated?: (id: number, name: string) => void
 }) {
   const requests = useRef(new Map<number, number>())
 
@@ -40,7 +42,8 @@ export function usePackageRename({
         )
       )
       await reload(true)
+      onUpdated?.(pkg.id, currentName)
     },
-    [reload, setEntries, workspaceId]
+    [onUpdated, reload, setEntries, workspaceId]
   )
 }

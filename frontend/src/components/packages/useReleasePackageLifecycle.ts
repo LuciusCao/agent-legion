@@ -46,6 +46,7 @@ function focusElement(id: string) {
 export function useReleasePackageLifecycle({
   workspaceId,
   canEdit,
+  onPackagePatched,
   entries,
   setEntries,
   selectedId,
@@ -54,6 +55,7 @@ export function useReleasePackageLifecycle({
 }: {
   workspaceId: string
   canEdit: boolean
+  onPackagePatched?: (id: number, patch: { locked?: number }) => void
   entries: PackageHistoryEntry[]
   setEntries: Dispatch<SetStateAction<PackageHistoryEntry[]>>
   selectedId: number | null
@@ -97,6 +99,8 @@ export function useReleasePackageLifecycle({
     []
   )
 
+  const clearNotice = useCallback(() => setNotice(null), [])
+
   const start = useCallback((action: ReleasePackagePendingAction) => {
     pendingRef.current = action
     setPending(action)
@@ -123,8 +127,9 @@ export function useReleasePackageLifecycle({
               : entry.detail,
         }))
       )
+      onPackagePatched?.(id, { locked: locked ? 1 : 0 })
     },
-    [setEntries]
+    [onPackagePatched, setEntries]
   )
 
   const actionError = useCallback(
@@ -326,17 +331,6 @@ export function useReleasePackageLifecycle({
     }
   }, [requestFocus])
 
-  const openPackage = useCallback(
-    (id: number) => {
-      if (pendingRef.current) return
-      selectedIdRef.current = id
-      setSelectedId(id)
-      setNotice(null)
-      requestFocus('detail')
-    },
-    [requestFocus, setSelectedId]
-  )
-
   const backToList = useCallback(() => {
     const previousId = selectedIdRef.current
     selectedIdRef.current = null
@@ -390,7 +384,7 @@ export function useReleasePackageLifecycle({
     requestDelete,
     confirmDelete,
     closeDelete,
-    openPackage,
+    clearNotice,
     backToList,
   }
 }

@@ -19,6 +19,7 @@ import { PackageHistoryFeedback } from './packages/PackageHistoryFeedback'
 import { DeleteReleasePackageDialog } from './packages/DeleteReleasePackageDialog'
 import { usePackageHistoryEntries } from './packages/usePackageHistoryEntries'
 import { usePackageRename } from './packages/usePackageRename'
+import { usePackageOpenNavigation } from './packages/usePackageOpenNavigation'
 import { PackageHistoryTitle } from './packages/PackageHistoryTitle'
 import styles from './PackageHistoryDialog.module.css'
 import releaseStyles from './packages/ReleasePackages.module.css'
@@ -46,11 +47,12 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
     requestDelete,
     confirmDelete,
     closeDelete,
-    openPackage,
+    clearNotice,
     backToList,
   } = useReleasePackageLifecycle({
     workspaceId,
     canEdit: access.canEdit,
+    onPackagePatched: (id, patch) => updateSelectedDetail(id, patch),
     entries,
     setEntries,
     selectedId,
@@ -62,6 +64,24 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
     workspaceId,
     setEntries,
     reload: load,
+    onUpdated: (id, name) => updateSelectedDetail(id, { name }),
+  })
+  const {
+    selectedDetail,
+    navigationFeedback,
+    shareEntries,
+    openPackage,
+    updateSelectedDetail,
+  } = usePackageOpenNavigation({
+    open,
+    workspaceId,
+    entries,
+    selectedId,
+    setSelectedId,
+    pending: pending !== null,
+    activeQuery: search.activeQuery,
+    loadingMore: search.loadingMore,
+    clearNotice,
   })
 
   useEffect(() => {
@@ -82,10 +102,9 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
   }, [hasPendingPackage, load, open, pending])
 
   const selectedEntry = entries.find(
-    (entry) =>
-      entry.detail?.id === selectedId && entry.detail.kind === 'immutable'
+    ({ detail }) => detail?.id === selectedId && detail.kind === 'immutable'
   )
-  const selected = selectedEntry?.detail
+  const selected = selectedEntry?.detail ?? selectedDetail
 
   return (
     <>
@@ -114,6 +133,7 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
             notice={notice}
             runAction={runAction}
           />
+          {navigationFeedback}
           {selected ? (
             <>
               <Button onClick={backToList} sx={{ mb: 2 }}>
@@ -210,7 +230,7 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
       <PackageShareDialogHost
         workspaceId={workspaceId}
         packageId={sharePackageId}
-        entries={entries}
+        entries={shareEntries}
         onClose={() => setSharePackageId(null)}
       />
     </>
