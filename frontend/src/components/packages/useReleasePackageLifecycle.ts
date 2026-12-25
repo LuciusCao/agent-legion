@@ -57,6 +57,8 @@ export function useReleasePackageLifecycle({
   onPackagePatched,
   resolvePackage,
   openOriginRef,
+  open,
+  openRef,
   setEntries,
   selectedId,
   setSelectedId,
@@ -67,6 +69,8 @@ export function useReleasePackageLifecycle({
   onPackagePatched?: (id: number, patch: { locked?: number }) => void
   resolvePackage: (id: number) => Promise<ReleasePackage>
   openOriginRef: { current: PackageOpenOrigin }
+  open: boolean
+  openRef: { current: boolean }
   setEntries: Dispatch<SetStateAction<PackageHistoryEntry[]>>
   selectedId: number | null
   setSelectedId: (id: number | null) => void
@@ -89,9 +93,10 @@ export function useReleasePackageLifecycle({
   const focusTokenRef = useRef(0)
   const deleteCloseGeneration = useRef(0)
   useLayoutEffect(() => {
+    if (!open) deleteCloseGeneration.current += 1
     selectedIdRef.current = selectedId
     canEditRef.current = canEdit
-  }, [canEdit, selectedId])
+  }, [canEdit, open, selectedId])
 
   const requestFocus = useCallback(
     (
@@ -343,15 +348,15 @@ export function useReleasePackageLifecycle({
       selectedIdRef.current === selectedAtClose
     try {
       const pkg = await resolveImmutablePackage(resolvePackage, id)
-      if (!isCurrent()) return
+      if (!isCurrent() || !openRef.current) return
       requestFocus('action', {
         action: pkg.locked ? 'unlock' : 'delete',
         packageId: id,
       })
     } catch {
-      if (isCurrent()) requestFocus('history')
+      if (isCurrent() && openRef.current) requestFocus('history')
     }
-  }, [deleteTarget, requestFocus, resolvePackage])
+  }, [deleteTarget, openRef, requestFocus, resolvePackage])
 
   const backToList = useCallback(() => {
     const previousId = selectedIdRef.current

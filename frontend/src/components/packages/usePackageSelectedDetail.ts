@@ -208,7 +208,7 @@ export function usePackageSelectedDetail({
     selectedEntryError: visibleDetail ? null : selectedEntry?.error,
     shareEntries: makePackageShareEntries(visibleDetail, entries),
     navigation: { refreshError, setExactDetail, recordOpenOrigin },
-    lifecycle: { openOriginRef, resolvePackage },
+    lifecycle: { openOriginRef, open, openRef, resolvePackage },
     updateSelectedDetail: (id: number, patch: DetailPatch) =>
       getRefresher().updateSelectedDetail(id, patch),
     resolvePackage,

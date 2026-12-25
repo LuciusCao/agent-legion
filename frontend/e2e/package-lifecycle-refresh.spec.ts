@@ -9,6 +9,7 @@ const OUTPUT = process.env.UI_ACCEPTANCE_DIR ?? ''
 type RunCreateResponse = components['schemas']['RunCreateResponse']
 type JobDetailResponse = components['schemas']['JobDetailResponse']
 type PackageResponse = components['schemas']['WorkspacePackageResponse']
+type PackagesResponse = components['schemas']['WorkspacePackagesResponse']
 type AcceptedResponse =
   components['schemas']['JobBatchOperationAcceptedResponse']
 type Manifest = components['schemas']['WorkspaceReleaseManifestRecord']
@@ -295,6 +296,170 @@ test('M159 R8 终态精确刷新与删除关闭 404', async ({ page }, testInfo)
   writeFileSync(
     `${OUTPUT}/README.md`,
     `# M159 R8 终态精确刷新与关闭 404 验收\n\n- 01：远端 rename/unlock 后显式刷新，名称与删除权限正确更新。\n- 02：终态手动 A/B 刷新只提交 latest-poll，旧名称与旧 locked:0 不得回滚。\n- 03：真实 DELETE 后取消关闭，模态退出并恢复历史标题焦点。\n\n真实生产 UI + 真实 API；Chromium，390×844，deviceScaleFactor=2。验收目录：${OUTPUT}；未覆盖 R7 及更早产物。\n`,
+    { flag: 'wx' }
+  )
+})
+
+async function exerciseParentReopen(
+  page: Page,
+  outcome: 'success' | '404',
+  suffix: string
+) {
+  const jobId = await createReadyJob(page, `UI-R9-${outcome}-${suffix}`)
+  await page.goto(`/workspaces/${SOURCE}`)
+  const packageId = await createPackageViaUi(
+    page,
+    jobId,
+    `R9 ${outcome} ${suffix}`
+  )
+  const history = page.getByRole('dialog', { name: '包历史' })
+  const listOpen = history.locator(`#release-package-list-open-${packageId}`)
+  await expect(listOpen).toBeVisible()
+  const sourcePath = `/api/workspaces/${SOURCE}/packages/${packageId}`
+  const listPath = `/api/workspaces/${SOURCE}/packages`
+  const sourceBody = (await (
+    await page.request.get(sourcePath)
+  ).json()) as PackageResponse
+  const building = {
+    ...sourceBody,
+    status: 'building',
+    package_status: 'building',
+  }
+  const closeStarted = deferred()
+  const releaseClose = deferred()
+  let phase: 'building' | 'removed' | 'close' | 'restore' = 'building'
+  await page.route(`**${sourcePath}`, async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.continue()
+      return
+    }
+    if (phase === 'close') {
+      closeStarted.resolve()
+      await releaseClose.promise
+      if (outcome === '404') {
+        await route.fulfill({
+          status: 404,
+          json: { detail: 'R9 late delete-close 404' },
+        })
+        return
+      }
+    }
+    await route.fulfill({ json: building })
+  })
+  await page.route(`**${listPath}`, async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.continue()
+      return
+    }
+    await route.fulfill({
+      json: {
+        packages: phase === 'removed' ? [] : [sourceBody],
+        next_cursor: null,
+      },
+    })
+  })
+  const buildingResponse = waitResponse(page, sourcePath, 'GET')
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await (await buildingResponse).finished()
+  await expect(
+    page.getByRole('button', { name: '刷新', exact: true })
+  ).toBeEnabled()
+  await listOpen.click()
+  const details = page.getByRole('dialog', { name: `发布包 #${packageId}` })
+  await details.getByRole('button', { name: '删除', exact: true }).click()
+  const confirmation = page.getByRole('dialog', { name: '确认删除发布包' })
+  await expect(confirmation).toBeVisible()
+
+  const removedResponse = page.waitForResponse(async (response) => {
+    if (
+      new URL(response.url()).pathname !== listPath ||
+      response.request().method() !== 'GET'
+    ) {
+      return false
+    }
+    const body = (await response.json()) as PackagesResponse
+    return body.packages.length === 0
+  })
+  phase = 'removed'
+  await (await removedResponse).finished()
+  await expect(page.locator('#package-history-title-text')).toHaveText('包历史')
+  await expect(confirmation).toBeVisible()
+  phase = 'close'
+  await confirmation.getByRole('button', { name: '取消', exact: true }).click()
+  await closeStarted.promise
+  await expect(confirmation).toHaveCount(0)
+  await history.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(history).toHaveCount(0)
+
+  phase = 'restore'
+  await page.getByRole('button', { name: '更多操作' }).click()
+  await page.getByRole('menuitem', { name: '包历史' }).click()
+  const restored = page.getByRole('dialog', { name: `发布包 #${packageId}` })
+  await expect(restored).toBeVisible()
+  const rename = restored.getByRole('button', { name: '重命名', exact: true })
+  await rename.focus()
+  await expect(rename).toBeFocused()
+  const lateResponse = waitResponse(page, sourcePath, 'GET')
+  releaseClose.resolve()
+  await (await lateResponse).finished()
+  await page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+  )
+  await expect(rename).toBeFocused()
+  await expect(page.locator('#package-history-title')).not.toBeFocused()
+  await capture(
+    page,
+    outcome === 'success'
+      ? '01-parent-reopen-late-success-390'
+      : '02-parent-reopen-late-404-390'
+  )
+  await restored.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(restored).toHaveCount(0)
+  await page.unroute(`**${sourcePath}`)
+  await page.unroute(`**${listPath}`)
+}
+
+test('M159 R9 父重开后的晚到删除关闭响应', async ({ page }, testInfo) => {
+  if (existsSync(OUTPUT) && readdirSync(OUTPUT).length > 0) {
+    throw new Error(
+      `Refusing to reuse non-empty acceptance directory ${OUTPUT}`
+    )
+  }
+  const suffix = `${testInfo.project.name}-${testInfo.retry}`.replace(
+    /[^a-z0-9_-]/gi,
+    '_'
+  )
+  await ensureAdminSession(page)
+  const manifestResponse = await page.request.get(
+    `/api/workspaces/${SOURCE}/release-manifest`
+  )
+  expect(manifestResponse.ok()).toBeTruthy()
+  const manifest = (await manifestResponse.json()) as Manifest
+  const manifestUpdate = await page.request.put(
+    `/api/workspaces/${SOURCE}/release-manifest`,
+    {
+      headers: CSRF,
+      data: {
+        expected_revision: manifest.revision,
+        artifact_names: ['intake_result.json'],
+      },
+    }
+  )
+  expect(manifestUpdate.ok()).toBeTruthy()
+
+  for (const outcome of ['success', '404'] as const) {
+    await exerciseParentReopen(page, outcome, suffix)
+  }
+
+  mkdirSync(`${OUTPUT}/1664-selected-detail`, { recursive: true })
+  writeFileSync(
+    `${OUTPUT}/1664-selected-detail/NOTES.md`,
+    `# #1664 R9 父重开后的晚到删除关闭响应\n\n状态：已验证。真实 backend/frontend/PostgreSQL、对象存储与生产 MUI；Playwright Chromium，390×844，deviceScaleFactor=2。\n\n- 01：building 详情打开删除确认，entries 轮询移除后取消，close resolve 保持 pending；父包历史关闭再重开，同 ID 详情恢复并聚焦重命名，再放行旧成功响应，焦点仍在重命名。\n- 02：同一会话边界放行旧 404，焦点仍在重命名，package-history-title 未获得焦点。\n- building、entries 移除/恢复与晚到成功/404 使用明确标注的 JSON 网络夹具；真实 UI 创建包、父关闭/重开、取消和焦点交互均经生产 MUI 完成。\n- R8 及更早产物未覆盖；本验收只针对 delete-close 的父会话焦点所有权。\n`,
+    { flag: 'wx' }
+  )
+  writeFileSync(
+    `${OUTPUT}/README.md`,
+    `# M159 R9 父重开后的晚到删除关闭响应验收\n\n- 01：晚到成功不得把新会话焦点从重命名移到删除。\n- 02：晚到 404 不得把新会话焦点从重命名移到包历史标题。\n\n真实生产 UI + 真实 API；Chromium，390×844，deviceScaleFactor=2。验收目录：${OUTPUT}；未覆盖 R8 及更早产物。\n`,
     { flag: 'wx' }
   )
 })
