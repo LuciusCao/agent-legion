@@ -6,6 +6,8 @@ failures, connection/read/write timeouts and HTTP 502/503/504. HTTP 500,
 errors stay on the existing failed-result path. Classification uses exception
 types and structured S3 response fields, never rendered error strings, and is
 invoked only by ``remote_artifact_storage`` around actual storage operations.
+``ResponseStreamingError`` is included specifically for botocore StreamingBody
+read failures; broader HTTPClientError and ClientError families stay rejected.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from botocore.exceptions import (
     ClientError,
     ConnectionClosedError,
     ReadTimeoutError,
+    ResponseStreamingError,
 )
 from botocore.exceptions import ConnectionError as BotoConnectionError
 
@@ -30,6 +33,7 @@ _UNAVAILABLE_ERROR_CODES = {
 _CONNECTION_FAILURES = (
     BotoConnectionError,
     ReadTimeoutError,
+    ResponseStreamingError,
     ConnectionClosedError,
     urllib3.exceptions.TimeoutError,
     urllib3.exceptions.ProtocolError,

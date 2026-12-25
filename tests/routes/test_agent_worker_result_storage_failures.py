@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import io
 import json
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
+import urllib3
 from botocore.exceptions import ClientError, EndpointConnectionError, ReadTimeoutError
+from botocore.response import StreamingBody
 from fastapi.testclient import TestClient
 
 from server.app.db.transaction import write_transaction
@@ -45,8 +48,13 @@ def _http_error(status: int) -> ClientError:
     )
 
 
+class _ProtocolErrorStream(io.BytesIO):
+    def read(self, amt: int | None = None) -> bytes:
+        raise urllib3.exceptions.ProtocolError("injected mid-stream reset")
+
+
 class _OneShotFaultStorage(FakeObjectStorage):
-    def __init__(self, operation: str, error: Exception) -> None:
+    def __init__(self, operation: str, error: Exception | None) -> None:
         super().__init__()
         self.operation = operation
         self.error = error
@@ -56,6 +64,7 @@ class _OneShotFaultStorage(FakeObjectStorage):
     def _maybe_fail(self, operation: str, key: str) -> None:
         if operation == self.operation and key == self.staging_key and self.failures == 0:
             self.failures += 1
+            assert self.error is not None
             raise self.error
 
     def head_object(self, storage_key: str):  # noqa: ANN202
@@ -63,6 +72,10 @@ class _OneShotFaultStorage(FakeObjectStorage):
         return super().head_object(storage_key)
 
     def open_stream(self, storage_key: str, *, if_match: str = ""):  # noqa: ANN202
+        if self.operation == "stream" and storage_key == self.staging_key and self.failures == 0:
+            self.failures += 1
+            payload = self.objects[storage_key]
+            return StreamingBody(_ProtocolErrorStream(payload), len(payload))
         self._maybe_fail("get", storage_key)
         return super().open_stream(storage_key, if_match=if_match)
 
@@ -122,7 +135,7 @@ def _running_state(app: Any) -> tuple[str, str, str, int]:
 def _exercise_outage(
     tmp_path: Path,
     operation: str,
-    error: Exception,
+    error: Exception | None,
     *,
     name: str = "out.json",
     raw: bytes = _PAYLOAD,
@@ -179,8 +192,16 @@ def _exercise_outage(
                 "select count(*) as count from job_artifacts where job_id='job-1' and name=%s",
                 (name,),
             ).fetchone()
+            runs = conn.execute(
+                "select count(*) as count from node_runs where job_id='job-1'"
+            ).fetchone()
+            requests = conn.execute(
+                "select count(*) as count from agent_execution_requests where job_id='job-1'"
+            ).fetchone()
         assert int(cas["count"]) == 0
         assert int(manifest["count"]) == 1
+        assert int(runs["count"]) == 1
+        assert int(requests["count"]) == 1
         assert done["status"] == "completed"
         assert staging_key not in storage.objects
 
@@ -191,10 +212,11 @@ def _exercise_outage(
         ("head", _http_error(503)),
         ("get", ReadTimeoutError(endpoint_url="https://s3.test")),
         ("copy", EndpointConnectionError(endpoint_url="https://s3.test")),
+        ("stream", None),
     ],
 )
 def test_result_storage_outage_retries_same_execution_then_late_duplicate_409(
-    tmp_path: Path, operation: str, error: Exception
+    tmp_path: Path, operation: str, error: Exception | None
 ) -> None:
     _exercise_outage(tmp_path, operation, error)
 

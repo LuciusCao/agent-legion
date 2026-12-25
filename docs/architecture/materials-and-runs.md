@@ -198,7 +198,7 @@ manifest 与本地文件异常不经过该分类器：
 | Worker PUT：连接失败、连接/读写超时、502/503/504 | `DirectUploadUnavailable` | 保留既有 legacy CAS（`/api/artifacts`，deprecated）换轨及体积预检 |
 | Worker PUT：500/408/425/429 | 非白名单 `DirectUploadError` | 只跑有界短重试，耗尽后诚实判败，零 CAS 上传 |
 | Worker PUT：401/403/404/412/413/416、其他确定性 4xx、畸形 spec | 立即 `DirectUploadError` | 不换轨、不无限重试，诚实判败且零 CAS 上传 |
-| Host HEAD/GET/copy：连接失败、连接/读写超时、502/503/504 | `RemoteArtifactUnavailable` | `/result` 返回 503；不执行 lease finish / `mark_done`，Worker 以既有续租重报交付同一 execution |
+| Host HEAD/GET/copy：连接失败、连接/读写超时（含 botocore `ResponseStreamingError`）、502/503/504 | `RemoteArtifactUnavailable` | `/result` 返回 503；不执行 lease finish / `mark_done`，Worker 以既有续租重报交付同一 execution |
 | Host：401/403/404/412/413/416、500/408/425/429、spec/hash/size/name 错误 | 非 unavailable | 保持既有失败结果；不写部分清单、不把存储拒绝转成可重试 503 |
 | Worker 本地 hash/stat/payload open/read：EACCES/ENOSPC 等 `OSError` | 脱敏 `DirectUploadError` | 恰好一次 failed report、零 CAS、pending 终态清理；socket/远端异常不经过本地分类 |
 | Host DB commit/ack、promote 编排与本地文件异常 | 保留原异常类别，非 remote unavailable | 不进入 remote 503；commit 已提交的重试收敛到一个有效清单，rollback 无部分有效清单 |

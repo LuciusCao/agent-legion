@@ -375,7 +375,8 @@ mixed-fleet compatibility and upgrade order.
   existing heartbeat/backoff report loop while the lease remains owned.
   Hash/size/name/spec failures and non-whitelist statuses keep the existing
   failed-result behavior. Host classification runs only inside actual
-  HEAD/GET/stream/CopyObject calls; DB commit/ack and promote/local failures
+  HEAD/GET/stream/CopyObject calls, including botocore `ResponseStreamingError`
+  for mid-stream connection resets; DB commit/ack and promote/local failures
   never enter the remote 503 path. Worker hash/stat/payload-open/read EACCES
   and ENOSPC produce one sanitized failed report with zero CAS and terminal
   pending cleanup, while socket/remote errors stay outside that local boundary.

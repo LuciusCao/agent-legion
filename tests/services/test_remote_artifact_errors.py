@@ -14,7 +14,9 @@ from botocore.exceptions import (
     ConnectTimeoutError,
     EndpointConnectionError,
     ReadTimeoutError,
+    ResponseStreamingError,
 )
+from botocore.response import StreamingBody
 
 from server.app.agent_broker.remote_artifact_errors import classify_remote_artifact_error
 from server.app.agent_broker.remote_artifact_storage import remote_result_store
@@ -85,6 +87,20 @@ def test_validation_and_local_filesystem_failures_are_not_storage_outages(
     error: Exception,
 ) -> None:
     assert classify_remote_artifact_error(error) is None
+
+
+def test_streaming_body_protocol_error_is_unavailable() -> None:
+    class ProtocolErrorStream(io.BytesIO):
+        def read(self, amt: int | None = None) -> bytes:
+            raise urllib3.exceptions.ProtocolError("injected mid-stream reset")
+
+    stream = StreamingBody(ProtocolErrorStream(b"x"), content_length=1)
+    with pytest.raises(ResponseStreamingError) as excinfo:
+        stream.read(1)
+
+    classified = classify_remote_artifact_error(excinfo.value)
+    assert classified is not None
+    assert classified.status_code is None
 
 
 def test_remote_storage_proxy_preserves_legacy_call_signatures() -> None:
