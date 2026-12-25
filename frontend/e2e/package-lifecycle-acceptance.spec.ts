@@ -424,7 +424,7 @@ test('M159 真实生产 UI 验收：编号、创建、重命名、Share 与撤�
   )
 })
 
-test('M159 R6 精确详情状态所有权：删除、重试、轮询与退出边界', async ({
+test('M159 R7 精确详情状态所有权：最新重叠 poll 不得被旧响应回滚', async ({
   page,
 }, testInfo) => {
   const suffix = `${testInfo.project.name}-${testInfo.retry}`.replace(
@@ -719,10 +719,11 @@ test('M159 R6 精确详情状态所有权：删除、重试、轮询与退出边
 
   const sourceResponse = await page.request.get(sourcePath)
   const sourceBody = (await sourceResponse.json()) as PackageResponse
-  const lockPollStarted = deferred()
-  const releaseLockPoll = deferred()
-  const renamePollStarted = deferred()
-  const releaseRenamePoll = deferred()
+  const newerName = `R7 新 poll ${suffix} \u{1F600}`
+  const olderStarted = deferred()
+  const olderPoll = deferred()
+  const newerStarted = deferred()
+  const newerPoll = deferred()
   let sourceReads = 0
   await page.route(`**${sourcePath}`, async (route) => {
     if (route.request().method() !== 'GET') {
@@ -731,18 +732,19 @@ test('M159 R6 精确详情状态所有权：删除、重试、轮询与退出边
     }
     sourceReads += 1
     if (sourceReads === 2) {
-      lockPollStarted.resolve()
-      await releaseLockPoll.promise
+      olderStarted.resolve()
+      await olderPoll.promise
     } else if (sourceReads === 3) {
-      renamePollStarted.resolve()
-      await releaseRenamePoll.promise
+      newerStarted.resolve()
+      await newerPoll.promise
     }
     await route.fulfill({
       json: {
         ...sourceBody,
         status: 'building',
         package_status: 'building',
-        locked: sourceReads <= 2 ? 0 : 1,
+        name: sourceReads === 3 ? newerName : `R7 旧 poll ${suffix}`,
+        locked: sourceReads === 3 ? 1 : 0,
       },
     })
   })
@@ -750,51 +752,46 @@ test('M159 R6 精确详情状态所有权：删除、重试、轮询与退出边
   const buildingDetails = page.getByRole('dialog', {
     name: `发布包 #${retrySourceId}`,
   })
-  const buildingButton = (name: string) =>
-    buildingDetails.getByRole('button', { name, exact: true })
   await expect(buildingDetails.getByText('创建中').first()).toBeVisible()
-  await lockPollStarted.promise
-  await buildingButton('锁定').click()
-  await expect(buildingButton('解锁')).toBeVisible()
-  const lockResponse = waitResponse(page, sourcePath, 'GET')
-  releaseLockPoll.resolve()
-  await (await lockResponse).finished()
-  await expect(buildingButton('解锁')).toBeVisible()
-  await capture(page, '1664-selected-detail', '12-lock-beats-old-poll-390')
+  await Promise.all([olderStarted.promise, newerStarted.promise])
+  const newerResponse = waitResponse(page, sourcePath, 'GET')
+  newerPoll.resolve()
+  await (await newerResponse).finished()
+  await expect(
+    buildingDetails.getByRole('heading', { name: newerName, exact: true })
+  ).toBeVisible()
+  await expect(
+    buildingDetails.getByRole('button', { name: '解锁', exact: true })
+  ).toBeVisible()
+  await capture(page, '1664-selected-detail', '12-newer-poll-first-390')
 
-  await renamePollStarted.promise
-  const renamed = `R6 新名称 ${suffix} \u{1F600}`
-  await buildingButton('重命名').click()
-  await page.getByLabel(`发布包 #${retrySourceId} 显示名`).fill(renamed)
-  await page.getByRole('button', { name: '保存名称' }).click()
+  const olderResponse = waitResponse(page, sourcePath, 'GET')
+  olderPoll.resolve()
+  await (await olderResponse).finished()
   await expect(
-    buildingDetails.getByRole('heading', { name: renamed, exact: true })
+    buildingDetails.getByRole('heading', { name: newerName, exact: true })
   ).toBeVisible()
-  const renameResponse = waitResponse(page, sourcePath, 'GET')
-  releaseRenamePoll.resolve()
-  await (await renameResponse).finished()
   await expect(
-    buildingDetails.getByRole('heading', { name: renamed, exact: true })
+    buildingDetails.getByRole('button', { name: '解锁', exact: true })
   ).toBeVisible()
-  await expect(buildingButton('解锁')).toBeVisible()
-  await capture(page, '1664-selected-detail', '13-rename-beats-old-poll-390')
+  await capture(page, '1664-selected-detail', '13-old-poll-no-rollback-390')
   await page.unroute(`**${sourcePath}`)
 
   mkdirSync(`${OUTPUT}/1664-selected-detail`, { recursive: true })
   mkdirSync(`${OUTPUT}/1683-receipt-navigation`, { recursive: true })
   writeFileSync(
     `${OUTPUT}/1664-selected-detail/NOTES.md`,
-    `# #1664 R6 精确详情状态所有权真实 UI 验收\n\n状态：已验证。真实 backend/frontend/PostgreSQL、对象存储与生产 MUI；Playwright Chromium，390×844，deviceScaleFactor=2。\n\n- 07：entries 不含精确包时仍打开正确 ID 的删除确认；取消恢复详情删除按钮焦点，真实 DELETE 成功后回读为 404。\n- 08：pending 中返回列表后展示首次 retry 的 503 故障注入；09：反馈重试发出第二次真实 POST，并展示真实新包，列表返回焦点保留。\n- 10：关闭重开前的精确读取加载状态；放行真实 GET 后加载状态消失且旧详情不发布。\n- 11：列表锁定 pending 与慢精确响应交错后，加载状态消失，真实列表锁定成功。\n- 12：building 网络夹具下真实锁定 PATCH 成功，较早 locked:0 响应放行后仍保持解锁。\n- 13：building 网络夹具下真实 rename PATCH 成功，较早旧名称响应放行后仍保持新名称与解锁。\n- building 与旧 poll 响应是明确标注的 JSON 网络夹具；DELETE、第二次 retry POST、lock/rename PATCH 均到达真实后端。close/pending 的 GET/PATCH 只延迟，不替换真实响应。\n- 目标端删除、tombstone 与物理 GC 不在本验收范围内。\n`,
+    `# #1664 R7 精确详情状态所有权真实 UI 验收\n\n状态：已验证。真实 backend/frontend/PostgreSQL、对象存储与生产 MUI；Playwright Chromium，390×844，deviceScaleFactor=2。\n\n- 07：entries 不含精确包时仍打开正确 ID 的删除确认；取消恢复详情删除按钮焦点，真实 DELETE 成功后回读为 404。\n- 08：pending 中返回列表后展示首次 retry 的 503 故障注入；09：反馈重试发出第二次真实 POST，并展示真实新包，列表返回焦点保留。\n- 10：关闭重开前的精确读取加载状态；放行真实 GET 后加载状态消失且旧详情不发布。\n- 11：列表锁定 pending 与慢精确响应交错后，加载状态消失，真实列表锁定成功。\n- 12：慢 A 保持 pending 时慢 B 已发出，B 先返回新名称与 locked:1，画面保持新名称和解锁。\n- 13：随后 A 返回旧名称与 locked:0，B 的新名称和解锁不得被回滚；latest-poll 请求序号通过。\n- building 的 A/B 响应是明确标注的 JSON 网络夹具；DELETE、第二次 retry POST 和 lock PATCH 均到达真实后端。close/pending 的 GET/PATCH 只延迟，不替换真实响应。\n- 目标端删除、tombstone 与物理 GC 不在本验收范围内。\n`,
     { flag: 'wx' }
   )
   writeFileSync(
     `${OUTPUT}/1683-receipt-navigation/NOTES.md`,
-    `# #1683 R6 回执精确导航真实 UI 验收\n\n状态：已验证。真实 backend/frontend/PostgreSQL、对象存储与生产 MUI；Playwright Chromium，390×844，deviceScaleFactor=2。\n\n- 00：历史保留不匹配的旧检索，新建回执仍提供查看入口。\n- 01：回执详情的真实 GET 被路由延迟，页面显示独立读取状态，旧检索不变。\n- 02：慢回执期间直接打开已加载旧包，详情切换到最后一次用户意图并聚焦标题。\n- 03：放行并等待真实 GET 响应完成后，旧包详情与标题焦点仍保持，慢回执不得覆盖。\n- 04：返回列表后旧检索和旧包条目均保留，回执不改写 entries/search/cursor。\n- 05：正常点击同一回执仍按 #ID 独立读取并展示对应长名称/emoji 详情；返回时焦点回到回执 opener。\n- 06：关闭重开后连续创建第二个包，第二个回执也导航到自身 ID，旧检索继续保持，无陈旧详情。\n- 精确删除/重试、close/pending、building mutation 与返回焦点由 1664-selected-detail 和 PackageHistorySelectedDetail.test.tsx 继续验证。\n- 本目录截图来自真实生产 UI，不是 HTML 原型或 mock 组件截图。\n`,
+    `# #1683 R7 回执精确导航真实 UI 验收\n\n状态：已验证。真实 backend/frontend/PostgreSQL、对象存储与生产 MUI；Playwright Chromium，390×844，deviceScaleFactor=2。\n\n- 00：历史保留不匹配的旧检索，新建回执仍提供查看入口。\n- 01：回执详情的真实 GET 被路由延迟，页面显示独立读取状态，旧检索不变。\n- 02：慢回执期间直接打开已加载旧包，详情切换到最后一次用户意图并聚焦标题。\n- 03：放行并等待真实 GET 响应完成后，旧包详情与标题焦点仍保持，慢回执不得覆盖。\n- 04：返回列表后旧检索和旧包条目均保留，回执不改写 entries/search/cursor。\n- 05：正常点击同一回执仍按 #ID 独立读取并展示对应长名称/emoji 详情；返回时焦点回到回执 opener。\n- 06：关闭重开后连续创建第二个包，第二个回执也导航到自身 ID，旧检索继续保持，无陈旧详情。\n- 精确删除/重试、close/pending、building mutation 与返回焦点由 1664-selected-detail 和 PackageHistorySelectedDetail.test.tsx 继续验证。\n- 本目录截图来自真实生产 UI，不是 HTML 原型或 mock 组件截图。\n`,
     { flag: 'wx' }
   )
   writeFileSync(
     `${OUTPUT}/README.md`,
-    `# M159 R6 精确详情状态所有权验收\n\n- 1683-receipt-navigation：旧检索、慢回执与后选详情、独立精确读取、连续创建及回执焦点——已验证。\n- 1664-selected-detail：absent entries 删除、第二次真实 retry、close/pending 加载收尾、building lock/rename 与列表焦点——已验证。\n\n真实生产 UI + 真实 API；Chromium，390×844，deviceScaleFactor=2。验收目录：/tmp/agent-legion-m159-ui-acceptance-20261225-r6；未覆盖 R5 及更早产物。\n`,
+    `# M159 R7 最新重叠 poll 验收\n\n- 1683-receipt-navigation：旧检索、慢回执与后选详情、独立精确读取、连续创建及回执焦点——已验证。\n- 1664-selected-detail：absent entries 删除、第二次真实 retry、close/pending 加载收尾，以及 B 先成功、A 后返回旧数据也不得覆盖最新 poll——已验证。\n\n真实生产 UI + 真实 API；Chromium，390×844，deviceScaleFactor=2。验收目录：/tmp/agent-legion-m159-ui-acceptance-20261225-r7；未覆盖 R6 及更早产物。R6 的 lock/rename 与其他视觉证据继续保留。\n`,
     { flag: 'wx' }
   )
 })

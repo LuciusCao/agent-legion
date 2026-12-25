@@ -286,6 +286,110 @@ describe('selected exact package ownership in the real history dialog', () => {
     expect(screen.getByRole('heading', { name: '新名称' })).toBeInTheDocument()
   })
 
+  it('keeps the latest overlapping poll response for both name and lock', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const older = deferred<ReleasePackage>()
+    const newer = deferred<ReleasePackage>()
+    let lookups = 0
+    vi.mocked(fetchReleasePackage).mockImplementation(
+      async (_workspaceId, id) => {
+        if (id !== 8) return makeReleasePackage({ id, package_id: id })
+        lookups += 1
+        if (lookups === 1) {
+          return exactPackage({
+            status: 'building',
+            package_status: 'building',
+            name: '旧 poll',
+          })
+        }
+        return lookups === 2 ? older.promise : newer.promise
+      }
+    )
+    renderHistory()
+    const details = await openExact()
+    await act(async () => vi.advanceTimersByTime(2000))
+    await waitFor(() => expect(lookups).toBe(2))
+    await act(async () => vi.advanceTimersByTime(2000))
+    await waitFor(() => expect(lookups).toBe(3))
+
+    await act(async () => {
+      newer.resolve(
+        exactPackage({
+          status: 'building',
+          package_status: 'building',
+          name: '新 poll',
+          locked: 1,
+        })
+      )
+    })
+    expect(
+      await screen.findByRole('heading', { name: '新 poll' })
+    ).toBeInTheDocument()
+    expect(withinDetailsButton('解锁', details)).toBeInTheDocument()
+    await act(async () => {
+      older.resolve(
+        exactPackage({
+          status: 'building',
+          package_status: 'building',
+          name: '旧 poll',
+          locked: 0,
+        })
+      )
+    })
+
+    expect(screen.getByRole('heading', { name: '新 poll' })).toBeInTheDocument()
+    expect(withinDetailsButton('解锁', details)).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '旧 poll' })).toBeNull()
+  })
+
+  it('ignores an older poll error after a newer poll succeeds', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const older = deferred<ReleasePackage>()
+    const newer = deferred<ReleasePackage>()
+    let lookups = 0
+    vi.mocked(fetchReleasePackage).mockImplementation(
+      async (_workspaceId, id) => {
+        if (id !== 8) return makeReleasePackage({ id, package_id: id })
+        lookups += 1
+        if (lookups === 1) {
+          return exactPackage({
+            status: 'building',
+            package_status: 'building',
+            name: '旧 poll',
+          })
+        }
+        return lookups === 2 ? older.promise : newer.promise
+      }
+    )
+    renderHistory()
+    const details = await openExact()
+    await act(async () => vi.advanceTimersByTime(2000))
+    await waitFor(() => expect(lookups).toBe(2))
+    await act(async () => vi.advanceTimersByTime(2000))
+    await waitFor(() => expect(lookups).toBe(3))
+
+    await act(async () => {
+      newer.resolve(
+        exactPackage({
+          status: 'building',
+          package_status: 'building',
+          name: '新 poll',
+          locked: 1,
+        })
+      )
+    })
+    expect(
+      await screen.findByRole('heading', { name: '新 poll' })
+    ).toBeInTheDocument()
+    await act(async () => {
+      older.reject(new Error('stale poll failure'))
+    })
+
+    expect(screen.getByRole('heading', { name: '新 poll' })).toBeInTheDocument()
+    expect(withinDetailsButton('解锁', details)).toBeInTheDocument()
+    expect(screen.queryByText(/stale poll failure/)).toBeNull()
+  })
+
   it('keeps polling after a failed mutation and accepts a later fresh response', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const slowPoll = deferred<ReleasePackage>()

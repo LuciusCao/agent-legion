@@ -105,6 +105,7 @@ export function usePackageSelectedDetail({
   )
   const [refreshError, setRefreshError] = useState<unknown>(null)
   const mutationGeneration = useRef(0)
+  const latestPollRequest = useRef(0)
   const openOriginRef = useRef<PackageOpenOrigin>('list')
   const openRef = useRef(open)
   const selectedIdRef = useRef(selectedId)
@@ -158,10 +159,12 @@ export function usePackageSelectedDetail({
     }
     const id = visibleDetail.id
     const timer = window.setInterval(async () => {
+      const request = ++latestPollRequest.current
       const generation = mutationGeneration.current
       try {
         const detail = await fetchReleasePackage(workspaceId, id)
         if (
+          request !== latestPollRequest.current ||
           generation !== mutationGeneration.current ||
           !openRef.current ||
           selectedIdRef.current !== id
@@ -173,6 +176,7 @@ export function usePackageSelectedDetail({
         setRefreshError(null)
       } catch (error) {
         if (
+          request === latestPollRequest.current &&
           generation === mutationGeneration.current &&
           openRef.current &&
           selectedIdRef.current === id
