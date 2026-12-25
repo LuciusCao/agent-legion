@@ -184,10 +184,23 @@ Worker prepare 复用同一内容寻址缓存和 ETag 通道，物化后才替�
   惰性关闭。产物清单维持节点声明制（`outputs`）。
 - Worker 产物回传与材料下发走同一条 presigned 通道（随 claim 内存态注入，过期时间
   `max(3600, timeout_seconds + 900)`），Host HEAD 核验（体积上限 `agent_workers.max_archive_bytes`）
-  后登记；直传失败回落 legacy CAS（`/api/artifacts`，deprecated）。本地 rerun 沙箱运行前从对象
-  存储回填缺失的声明输入（`executors/artifact_restore.py`）。
+  后登记。本地 rerun 沙箱运行前从对象存储回填缺失的声明输入（`executors/artifact_restore.py`）。
 - 读路径：本地缓存命中直读、缺失回退对象存储；quality artifact_contents 刻意 manifest-first，
   直接读对象存储持久化记录。
+
+Worker/Host 存储错误按异常类型与结构化 HTTP 状态分类（`worker/artifact/upload_errors.py`、
+`server/app/agent_broker/remote_artifact_errors.py`），不从错误字符串猜测：
+
+| 边界与故障 | 既有短重试后分类 | 当前交付语义 |
+| --- | --- | --- |
+| Worker PUT：连接失败、连接/读写超时、502/503/504 | `DirectUploadUnavailable` | 保留既有 legacy CAS（`/api/artifacts`，deprecated）换轨及体积预检 |
+| Worker PUT：500/408/425/429 | 非白名单 `DirectUploadError` | 只跑有界短重试，耗尽后诚实判败，零 CAS 上传 |
+| Worker PUT：401/403/404/412/413/416、其他确定性 4xx、畸形 spec | 立即 `DirectUploadError` | 不换轨、不无限重试，诚实判败且零 CAS 上传 |
+| Host HEAD/GET/copy：连接失败、连接/读写超时、502/503/504 | `RemoteArtifactUnavailable` | `/result` 返回 503；不执行 lease finish / `mark_done`，Worker 以既有续租重报交付同一 execution |
+| Host：401/403/404/412/413/416、500/408/425/429、spec/hash/size/name 错误 | 非 unavailable | 保持既有失败结果；不写部分清单、不把存储拒绝转成可重试 503 |
+
+本地 ENOSPC/EACCES 不属于对象存储不可用。健康 remote 输出仍只登记对象存储清单，不登记输出 CAS
+ref；legacy 无 `artifact_uploads` 与混合 ref 形态继续走原通道。
 
 节点 `inputs` 按 job 级产物名消费，生产者不必是显式直接父节点。A→B→Agent 中，只要 A 声明了所需
 output，Agent 声明同名 input，B 就无需为转发而重复声明或复制 A 的产物；简洁 YAML 见

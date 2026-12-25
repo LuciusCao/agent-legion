@@ -595,11 +595,11 @@ def test_direct_fallback_after_cleanup_reuses_scanned_verdict(
     status: str,
     error: str,
 ) -> None:
-    from worker.artifact.upload import DirectUploadError
+    from worker.artifact.upload import DirectUploadUnavailable
     from worker.upload import queue as upload_queue
 
     def failing_direct(_path: Path, _spec: object, **_kwargs: object) -> str:
-        raise DirectUploadError("presigned PUT rejected")
+        raise DirectUploadUnavailable("presigned PUT unavailable")
 
     monkeypatch.setattr(upload_queue, "upload_artifact_direct", failing_direct)
     work_root = tmp_path / "work"
@@ -639,11 +639,11 @@ def test_direct_fallback_after_cleanup_reuses_scanned_verdict(
 def test_direct_fallback_preserves_recovered_evidence_directory(
     tmp_path: Path, evidence_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from worker.artifact.upload import DirectUploadError
+    from worker.artifact.upload import DirectUploadUnavailable
     from worker.upload import queue as upload_queue
 
     def failing_direct(_path: Path, _spec: object, **_kwargs: object) -> str:
-        raise DirectUploadError("presigned PUT rejected")
+        raise DirectUploadUnavailable("presigned PUT unavailable")
 
     monkeypatch.setattr(upload_queue, "upload_artifact_direct", failing_direct)
     work_root = tmp_path / "work"

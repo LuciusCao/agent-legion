@@ -46,7 +46,8 @@ from typing import TYPE_CHECKING, Any
 
 from worker._atomic import atomic_write
 from worker._retry import run_with_retry
-from worker.artifact.upload import DirectUploadError, upload_artifact_direct
+from worker.artifact.upload import upload_artifact_direct
+from worker.artifact.upload_errors import DirectUploadError, DirectUploadUnavailable
 from worker.host.transfer import HostRequestError, TransferOperations
 from worker.runtime.controls import MAX_DYNAMIC_CONCURRENCY
 from worker.upload import heartbeat as upload_heartbeat
@@ -228,7 +229,7 @@ class UploadQueue:
                 outcome = self._bulk_transfer(task)
         except Exception as exc:
             # #204 broad-except audit: bulk 车道任务的存活安全网。
-            # _bulk_transfer 的已知失败族（DirectUploadError 回落、
+            # _bulk_transfer 的已知失败族（unavailable 回落、rejected 判败、
             # HostRequestError 终态、传输重试、判死中止）都在内部处理，逃到
             # 这里的是意外路径——但车道函数跑在 LaneScheduler 的池线程里，
             # 未捕获异常会落进无人读取的 Future 而完全静默，这里既是安全
@@ -344,11 +345,10 @@ class UploadQueue:
                     return "lost"
                 try:
                     ref = self._upload_one_artifact(job_dir, name, task, direct)
-                except DirectUploadError as exc:
-                    # 直传失败（4xx / 重试耗尽 / 规格畸形）不判 run failed：清掉
-                    # 上传规格，复用本任务已扫描的 verdict/outputs 重打包（tar
-                    # 内嵌产物），重启循环走无限重试的 CAS 通道。
-                    print(f"direct upload failed for {task.execution_id}: {exc}", flush=True)
+                except DirectUploadUnavailable as exc:
+                    # 仅连接/超时/502/503/504 保留既有换轨：清掉上传规格，
+                    # 复用已扫描 verdict/outputs 重打包，走 CAS 通道。
+                    print(f"direct upload unavailable for {task.execution_id}: {exc}", flush=True)
                     if self._condemned_before_bulk(task):
                         return "lost"
                     # #755 codex P1：换轨预检（embed_precheck）——内嵌总量超
@@ -371,11 +371,11 @@ class UploadQueue:
                         return "lost"
                     direct, restart = False, True
                     break
-                except HostRequestError as exc:
+                except (DirectUploadError, HostRequestError) as exc:
                     if self._condemned_before_bulk(task):
                         return "lost"
-                    # Terminal 4xx on the artifact itself: report the run failed
-                    # instead of looping forever on a verdict that cannot change.
+                    # 确定性拒绝：直传不换轨写 CAS，legacy 也不无限重试。
+                    print(f"artifact upload rejected for {task.execution_id}: {exc}", flush=True)
                     metadata = failed_metadata(task, str(exc))
                     uploaded = {}
                     break

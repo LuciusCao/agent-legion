@@ -23,7 +23,11 @@ import requests
 
 from shared.code_contract import RESULT_METADATA_MEMBER
 from worker.artifact import upload as artifact_upload
-from worker.artifact.upload import DirectUploadError, upload_artifact_direct
+from worker.artifact.upload import (
+    DirectUploadError,
+    DirectUploadUnavailable,
+    upload_artifact_direct,
+)
 from worker.result_archive import prepare_code_result
 from worker.status import ExecutionStatusReporter
 from worker.upload.queue import UploadQueue, UploadTask
@@ -107,16 +111,47 @@ def test_upload_artifact_direct_gzip_retries_reuse_compressed_bytes(
     assert ref is not None and ref["content_hash"] == HASH
 
 
-def test_upload_artifact_direct_4xx_is_terminal(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 412, 413, 416])
+def test_upload_artifact_direct_rejected_status_is_terminal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int
 ) -> None:
     path = tmp_path / "output.json"
     path.write_bytes(PAYLOAD)
-    received = _fake_put(monkeypatch, [403, 200])
+    received = _fake_put(monkeypatch, [status, 200])
 
-    with pytest.raises(DirectUploadError, match="HTTP 403"):
+    with pytest.raises(DirectUploadError, match=f"HTTP {status}") as excinfo:
         upload_artifact_direct(path, SPEC)
+    assert not isinstance(excinfo.value, DirectUploadUnavailable)
     assert len(received) == 1  # 终态 verdict 不重试
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])
+def test_upload_artifact_direct_unavailable_after_bounded_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    path = tmp_path / "output.json"
+    path.write_bytes(PAYLOAD)
+    monkeypatch.setattr(artifact_upload, "_RETRY_BASE_SECONDS", 0.001)
+    received = _fake_put(monkeypatch, [status, status, status])
+
+    with pytest.raises(DirectUploadUnavailable, match=f"HTTP {status}"):
+        upload_artifact_direct(path, SPEC)
+    assert len(received) == 3
+
+
+@pytest.mark.parametrize("status", [500, 408, 425, 429])
+def test_upload_artifact_direct_non_whitelist_status_only_gets_short_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    path = tmp_path / "output.json"
+    path.write_bytes(PAYLOAD)
+    monkeypatch.setattr(artifact_upload, "_RETRY_BASE_SECONDS", 0.001)
+    received = _fake_put(monkeypatch, [status, status, status])
+
+    with pytest.raises(DirectUploadError, match=f"HTTP {status}") as excinfo:
+        upload_artifact_direct(path, SPEC)
+    assert not isinstance(excinfo.value, DirectUploadUnavailable)
+    assert len(received) == 3
 
 
 def test_upload_artifact_direct_retries_5xx(
@@ -180,13 +215,41 @@ def test_upload_artifact_direct_error_hides_presigned_url(
         )
 
     monkeypatch.setattr(artifact_upload, "_put_stream", _put)
-    with pytest.raises(DirectUploadError) as excinfo:
+    with pytest.raises(DirectUploadUnavailable) as excinfo:
         upload_artifact_direct(path, dict(SPEC))
     message = str(excinfo.value)
     assert "ConnectionError" in message
     assert "X-Amz-Signature" not in message
     assert "X-Amz-Credential" not in message
     assert "s3.test" not in message
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        requests.ConnectionError("connection refused"),
+        requests.ConnectTimeout("connect timed out"),
+        requests.ReadTimeout("read timed out"),
+        TimeoutError("write timed out"),
+    ],
+)
+def test_upload_artifact_direct_network_unavailable_matrix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    path = tmp_path / "output.json"
+    path.write_bytes(PAYLOAD)
+    monkeypatch.setattr(artifact_upload, "_RETRY_BASE_SECONDS", 0.001)
+    attempts = 0
+
+    def _put(url: str, stream: BinaryIO, size_bytes: int) -> int:
+        nonlocal attempts
+        attempts += 1
+        raise error
+
+    monkeypatch.setattr(artifact_upload, "_put_stream", _put)
+    with pytest.raises(DirectUploadUnavailable):
+        upload_artifact_direct(path, SPEC)
+    assert attempts == 3
 
 
 class QueueFakeClient:
@@ -299,36 +362,18 @@ def test_queue_without_upload_spec_keeps_legacy_channel(tmp_path: Path) -> None:
     assert "output.json" in members  # 旧通道 tar 内嵌产物
 
 
-def test_queue_direct_upload_failure_falls_back_to_cas(
+def test_queue_unavailable_direct_upload_falls_back_to_cas(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """直传 4xx（DirectUploadError）不判 run failed：清规格重跑 prepare，
-    tar 内嵌产物，整体走 CAS 通道上报 completed。"""
+    """白名单存储不可用保留既有换轨：清规格重跑 prepare，tar 内嵌产物。"""
     work_root = tmp_path / "work"
     _execution_dir(work_root)
-    _fake_put(monkeypatch, [403])  # 终态 verdict → DirectUploadError
+    monkeypatch.setattr(artifact_upload, "_RETRY_BASE_SECONDS", 0.001)
+    _fake_put(monkeypatch, [503, 503, 503])
     client = QueueFakeClient()
     queue = _queue(client)
 
     queue.submit(_task(work_root, artifact_uploads={"output.json": dict(SPEC)}))
-    queue.shutdown()
-
-    assert len(client.uploads) == 1  # 回落 CAS POST 通道
-    report = client.reports[0]
-    assert report["status"] == "completed"
-    assert report["output_artifacts"]["output.json"] == f"sha256:{HASH}"
-    members = _archive_members(client, tmp_path)
-    assert "output.json" in members  # 回落后 tar 内嵌产物
-
-
-def test_queue_malformed_upload_spec_falls_back_to_cas(tmp_path: Path) -> None:
-    """非 Mapping 的畸形 spec 归一为 DirectUploadError，同样回落 CAS。"""
-    work_root = tmp_path / "work"
-    _execution_dir(work_root)
-    client = QueueFakeClient()
-    queue = _queue(client)
-
-    queue.submit(_task(work_root, artifact_uploads={"output.json": "not-a-mapping"}))
     queue.shutdown()
 
     assert len(client.uploads) == 1
@@ -337,6 +382,91 @@ def test_queue_malformed_upload_spec_falls_back_to_cas(tmp_path: Path) -> None:
     assert report["output_artifacts"]["output.json"] == f"sha256:{HASH}"
     members = _archive_members(client, tmp_path)
     assert "output.json" in members
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 412, 413, 416])
+def test_queue_rejected_direct_upload_never_falls_back_to_cas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    work_root = tmp_path / "work"
+    _execution_dir(work_root)
+    _fake_put(monkeypatch, [status])
+    client = QueueFakeClient()
+    queue = _queue(client)
+
+    queue.submit(_task(work_root, artifact_uploads={"output.json": dict(SPEC)}))
+    queue.shutdown()
+
+    assert client.uploads == {}
+    assert len(client.reports) == 1
+    report = client.reports[0]
+    assert report["status"] == "failed"
+    assert f"HTTP {status}" in report["error_message"]
+    assert report["output_artifacts"] == {}
+    assert "output.json" not in _archive_members(client, tmp_path)
+
+
+@pytest.mark.parametrize("status", [500, 408, 425, 429])
+def test_queue_short_retry_exhaustion_never_falls_back_to_cas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    work_root = tmp_path / "work"
+    _execution_dir(work_root)
+    monkeypatch.setattr(artifact_upload, "_RETRY_BASE_SECONDS", 0.001)
+    received = _fake_put(monkeypatch, [status, status, status])
+    client = QueueFakeClient()
+    queue = _queue(client)
+
+    queue.submit(_task(work_root, artifact_uploads={"output.json": dict(SPEC)}))
+    queue.shutdown()
+
+    assert len(received) == 3
+    assert client.uploads == {}
+    assert client.reports[0]["status"] == "failed"
+    assert f"HTTP {status}" in client.reports[0]["error_message"]
+
+
+def test_queue_malformed_upload_spec_fails_without_cas(tmp_path: Path) -> None:
+    work_root = tmp_path / "work"
+    _execution_dir(work_root)
+    client = QueueFakeClient()
+    queue = _queue(client)
+
+    queue.submit(_task(work_root, artifact_uploads={"output.json": "not-a-mapping"}))
+    queue.shutdown()
+
+    assert client.uploads == {}
+    report = client.reports[0]
+    assert report["status"] == "failed"
+    assert "unexpected type" in report["error_message"]
+    assert report["output_artifacts"] == {}
+    assert "output.json" not in _archive_members(client, tmp_path)
+
+
+def test_queue_rejected_large_output_skips_embed_fallback_precheck(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work_root = tmp_path / "work"
+    execution_dir = _execution_dir(work_root)
+    (execution_dir / "job" / "output.json").write_bytes(b"x" * (128 * 1024))
+    _fake_put(monkeypatch, [403])
+    client = QueueFakeClient()
+    queue = _queue(client)
+
+    queue.submit(
+        _task(
+            work_root,
+            artifact_uploads={"output.json": dict(SPEC)},
+            max_archive_bytes=1024,
+        )
+    )
+    queue.shutdown()
+
+    assert client.uploads == {}
+    report = client.reports[0]
+    assert report["status"] == "failed"
+    assert "HTTP 403" in report["error_message"]
+    assert "archive ceiling" not in report["error_message"]
 
 
 def test_prepare_code_result_skips_outputs_on_direct_channel(tmp_path: Path) -> None:

@@ -31,6 +31,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from server.app.agent_broker.remote_artifact_errors import classify_remote_artifact_error
 from server.app.agent_broker.remote_artifact_promote import promote_all
 from server.app.agent_broker.remote_artifact_support import (
     DEFAULT_SPOT_CHECK_PERCENT,
@@ -192,15 +193,12 @@ def apply_remote_artifact_refs(
             return set(remote), "execution lease is no longer active"
     except Exception as exc:
         # #204 broad-except audit: deliberate whole-batch containment. The
-        # guarded block's outcome space is mixed by design — Worker-report
-        # validation failures (ValueError from verify_remote / hash checks,
-        # on untrusted input), storage-layer errors (botocore surface, not a
-        # business-exception family), AND unexpected programming errors all
-        # must convert into a failed ExecutionResult instead of propagating:
-        # this runs inside the completion handler's finish(), where an
-        # escape would kill the lease finish path. No partial state escapes
-        # (verify-everything-then-apply + promote_all's rollback), and the
-        # message embeds the exception so the failure lands on the node row
-        # for the operator.
+        # outcome space mixes Worker-report validation, storage and programming
+        # errors. Only the structured connection/timeout/502/503/504 whitelist
+        # propagates for commit_agent_result's retryable 503; every other family
+        # converts into a failed ExecutionResult as before. verify-then-apply
+        # and promote_all rollback prevent partial state on either outcome.
+        if (unavailable := classify_remote_artifact_error(exc)) is not None:
+            raise unavailable from exc
         return set(remote), f"failed to apply Worker artifact uploads: {exc}"
     return set(remote), None
