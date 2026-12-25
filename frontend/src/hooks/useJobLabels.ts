@@ -60,7 +60,7 @@ export function useJobLabels(workspaceId: string | undefined, enabled = true) {
       )
       return response
     },
-    [queryClient, workspaceId]
+    [queryClient, workspaceId, handleRefreshError]
   )
 
   const createLabel = useCallback(
@@ -80,7 +80,7 @@ export function useJobLabels(workspaceId: string | undefined, enabled = true) {
       )
       return response
     },
-    [queryClient, workspaceId]
+    [queryClient, workspaceId, handleRefreshError]
   )
 
   const updateLabel = useCallback(
@@ -101,7 +101,7 @@ export function useJobLabels(workspaceId: string | undefined, enabled = true) {
       )
       return response
     },
-    [queryClient, workspaceId]
+    [queryClient, workspaceId, handleRefreshError]
   )
 
   const deleteLabel = useCallback(
@@ -121,7 +121,7 @@ export function useJobLabels(workspaceId: string | undefined, enabled = true) {
       )
       return response
     },
-    [queryClient, workspaceId]
+    [queryClient, workspaceId, handleRefreshError]
   )
 
   const removeAssociation = useCallback(
@@ -142,7 +142,7 @@ export function useJobLabels(workspaceId: string | undefined, enabled = true) {
       )
       return response
     },
-    [queryClient, workspaceId]
+    [queryClient, workspaceId, handleRefreshError]
   )
 
   const retryRefresh = useCallback(async () => {
