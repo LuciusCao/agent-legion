@@ -250,6 +250,71 @@ describe('JobLabelManagementDialog real API integration', () => {
     expect(apiMocks.fetchJobFacets).toHaveBeenCalled()
   })
 
+  it('keeps create success visible after catalog refresh failure and retries reads only', async () => {
+    const user = userEvent.setup()
+    renderDialog()
+    await waitFor(() =>
+      expect(apiMocks.fetchJobLabels).toHaveBeenCalledTimes(1)
+    )
+    apiMocks.fetchJobLabels.mockRejectedValueOnce(new Error('catalog offline'))
+    await user.click(screen.getByRole('button', { name: '新建标签' }))
+    await user.type(screen.getByRole('textbox', { name: '标签名称' }), '零关联')
+    await user.click(screen.getByRole('button', { name: '创建标签' }))
+
+    await screen.findByText('已创建“零关联”，当前关联 0 个任务。')
+    expect(await screen.findByText(/列表刷新失败/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '重试刷新' }))
+    await waitFor(() =>
+      expect(screen.queryByText(/列表刷新失败/)).not.toBeInTheDocument()
+    )
+    expect(apiMocks.createJobLabel).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps update success visible after snapshot failure and retries reads only', async () => {
+    apiMocks.fetchJobsSnapshot.mockRejectedValueOnce(new Error('offline'))
+    const user = userEvent.setup()
+    renderDialog()
+    await user.click(
+      await screen.findByRole('button', {
+        name: '编辑标签 课后复习，2 个关联任务',
+      })
+    )
+    const input = screen.getByRole('textbox', { name: '标签名称' })
+    await user.clear(input)
+    await user.type(input, '已审核·复习')
+    await user.click(screen.getByRole('button', { name: '保存修改' }))
+
+    await screen.findByText('已更新“已审核·复习”，2 个关联任务已同步。')
+    expect(await screen.findByText(/列表刷新失败/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '重试刷新' }))
+    await waitFor(() =>
+      expect(screen.queryByText(/列表刷新失败/)).not.toBeInTheDocument()
+    )
+    expect(apiMocks.updateJobLabel).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps delete success visible after snapshot failure and retries reads only', async () => {
+    apiMocks.fetchJobsSnapshot.mockRejectedValueOnce(new Error('offline'))
+    const user = userEvent.setup()
+    renderDialog()
+    await user.click(
+      await screen.findByRole('button', {
+        name: '删除标签 本周发布 并移除全部 2 个关联',
+      })
+    )
+    await user.click(
+      screen.getByRole('button', { name: '删除标签并移除 2 个关联' })
+    )
+
+    await screen.findByText('已删除“本周发布”并移除 2 个关联；全部任务均保留。')
+    expect(await screen.findByText(/列表刷新失败/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '重试刷新' }))
+    await waitFor(() =>
+      expect(screen.queryByText(/列表刷新失败/)).not.toBeInTheDocument()
+    )
+    expect(apiMocks.deleteJobLabel).toHaveBeenCalledTimes(1)
+  })
+
   it('blocks a trimmed duplicate rename without modifying the original association', async () => {
     const user = userEvent.setup()
     renderDialog()

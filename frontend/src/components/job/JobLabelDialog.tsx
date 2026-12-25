@@ -25,7 +25,7 @@ import {
 } from '../../api/jobLabels'
 import { useWorkspaceAccess } from '../../features/sharedResources/useWorkspaceAccess'
 import { useJobLabels } from '../../hooks/useJobLabels'
-import { toErrorMessage } from '../../lib/queryError'
+import { JobLabelRefreshAlert } from '../../hooks/jobLabelMutationRefresh'
 import { useJobStore } from '../../stores/jobStore'
 import type { JobSummary } from '../../types/jobTypes'
 import batchStyles from './JobActionBarBatch.module.css'
@@ -150,14 +150,14 @@ function JobLabelDialogContent({
   onSuccess,
 }: JobLabelDialogProps) {
   const fullScreen = useMediaQuery('(max-width:760px)')
-  const { data, addToJobs } = useJobLabels(workspaceId)
+  const { data, addToJobs, retryRefresh, refreshError, onRefreshError } =
+    useJobLabels(workspaceId)
   const labels = data?.labels ?? []
   const [name, setName] = useState('')
   const [manualColor, setManualColor] = useState<JobLabelColor | null>(null)
   const color = manualColor ?? defaultJobLabelColor(labels.length)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [refreshError, setRefreshError] = useState('')
   const [result, setResult] = useState<BatchAddJobLabelResponse | null>(null)
   const busyRef = useRef(false)
   const successRef = useRef<HTMLDivElement>(null)
@@ -176,20 +176,21 @@ function JobLabelDialogContent({
     busyRef.current = true
     setBusy(true)
     setError('')
-    setRefreshError('')
+    onRefreshError(null)
     try {
-      const response = await addToJobs({
-        ...request,
-        job_ids: jobs.map((job) => job.id),
-      })
+      const response = await addToJobs(
+        {
+          ...request,
+          job_ids: jobs.map((job) => job.id),
+        },
+        onRefreshError
+      )
       setName('')
       setResult(response)
       try {
         await onSuccess?.()
       } catch (refreshFailure) {
-        setRefreshError(
-          `标签已保存，但列表刷新失败：${toErrorMessage(refreshFailure)}`
-        )
+        onRefreshError(refreshFailure)
       }
     } catch (submitFailure) {
       setError(jobLabelErrorMessage(submitFailure))
@@ -237,11 +238,11 @@ function JobLabelDialogContent({
             {result.existing_count} 项（共 {result.selected_count} 项）。
           </Alert>
         )}
-        {refreshError && (
-          <Alert severity="warning" sx={{ mt: 2 }}>
-            {refreshError}
-          </Alert>
-        )}
+        <JobLabelRefreshAlert
+          error={refreshError}
+          onRetry={retryRefresh}
+          sx={{ mt: 2 }}
+        />
 
         <Typography component="h3" variant="subtitle1" sx={{ mt: 2 }}>
           Workspace 已有标签

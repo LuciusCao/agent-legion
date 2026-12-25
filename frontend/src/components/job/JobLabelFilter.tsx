@@ -40,7 +40,7 @@ export function JobLabelFilter({
     id: label.id,
     name: label.name,
     color: label.color,
-    count: facets?.label_counts?.[label.name] ?? label.job_count,
+    count: facets ? (facets.label_counts?.[label.name] ?? 0) : label.job_count,
   }))
   const legacy = Object.entries(facets?.label_colors ?? {})
     .filter(([name]) => !catalogNames.has(name))

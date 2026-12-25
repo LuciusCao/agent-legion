@@ -934,6 +934,7 @@
     "frontend/src/features/workflowStudio/validation/workflowStudioValidationGroups.ts": 33,
     "frontend/src/global.d.ts": 14,
     "frontend/src/hooks/jobArtifactJson.ts": 18,
+    "frontend/src/hooks/jobLabelMutationRefresh.ts": 143,
     "frontend/src/hooks/loadWorkspaceJobsSnapshot.ts": 41,
     "frontend/src/hooks/packageCreation.ts": 48,
     "frontend/src/hooks/useActiveWorkflowRevisionQuery.ts": 37,

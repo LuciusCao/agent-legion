@@ -20,6 +20,7 @@ import {
 } from '../../api/jobLabels'
 import { useWorkspaceAccess } from '../../features/sharedResources/useWorkspaceAccess'
 import { useJobLabels } from '../../hooks/useJobLabels'
+import { JobLabelRefreshAlert } from '../../hooks/jobLabelMutationRefresh'
 import { JobLabelChip } from './JobLabelChip'
 import { JobLabelPalettePicker } from './JobLabelDialog'
 import {
@@ -50,8 +51,15 @@ function JobLabelManagementContent({
   onClose,
 }: JobLabelManagementDialogProps) {
   const fullScreen = useMediaQuery('(max-width:760px)')
-  const { data, createLabel, updateLabel, deleteLabel } =
-    useJobLabels(workspaceId)
+  const {
+    data,
+    createLabel,
+    updateLabel,
+    deleteLabel,
+    retryRefresh,
+    refreshError,
+    onRefreshError,
+  } = useJobLabels(workspaceId)
   const labels = data?.labels ?? []
   const [view, setView] = useState<View>('list')
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -64,10 +72,7 @@ function JobLabelManagementContent({
   const busyRef = useRef(false)
   const selected = labels.find((label) => label.id === selectedId) ?? null
   const color =
-    manualColor ??
-    (view === 'edit' && selected
-      ? selected.color
-      : defaultJobLabelColor(labels.length))
+    manualColor ?? selected?.color ?? defaultJobLabelColor(labels.length)
   const length = jobLabelLength(name)
   const duplicate = isDuplicateJobLabelName(
     labels,
@@ -106,18 +111,26 @@ function JobLabelManagementContent({
     busyRef.current = true
     setBusy(true)
     setError('')
+    onRefreshError(null)
     try {
       if (view === 'edit' && selected) {
-        const response = await updateLabel(selected.id, {
-          name: name.trim(),
-          color,
-        })
+        const response = await updateLabel(
+          selected.id,
+          {
+            name: name.trim(),
+            color,
+          },
+          onRefreshError
+        )
         showList(
           `已更新“${response.name}”，${response.job_count} 个关联任务已同步。`,
           response.id
         )
       } else if (view === 'create') {
-        const response = await createLabel({ name: name.trim(), color })
+        const response = await createLabel(
+          { name: name.trim(), color },
+          onRefreshError
+        )
         showList(`已创建“${response.name}”，当前关联 0 个任务。`, response.id)
       }
     } catch (saveFailure) {
@@ -132,8 +145,9 @@ function JobLabelManagementContent({
     busyRef.current = true
     setBusy(true)
     setError('')
+    onRefreshError(null)
     try {
-      const response = await deleteLabel(selected)
+      const response = await deleteLabel(selected, onRefreshError)
       showList(
         `已删除“${selected.name}”并移除 ${response.removed_job_count} 个关联；全部任务均保留。`
       )
@@ -181,6 +195,11 @@ function JobLabelManagementContent({
               {displayedError}
             </Alert>
           )}
+        <JobLabelRefreshAlert
+          error={refreshError}
+          onRetry={retryRefresh}
+          sx={{ mb: 2 }}
+        />
         {notice && displayedView === 'list' && (
           <Alert severity="success" sx={{ mb: 2 }}>
             {notice}

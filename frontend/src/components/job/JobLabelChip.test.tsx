@@ -213,6 +213,27 @@ describe('JobLabelChips', () => {
     )
   })
 
+  it('reports refresh failure after a successful removal without retrying the write', async () => {
+    mocks.fetchJobsSnapshot.mockRejectedValueOnce(new Error('offline'))
+    const user = userEvent.setup()
+    render(
+      <TestQueryProvider>
+        <JobLabelChips job={job} workspaceId="ws1" />
+      </TestQueryProvider>
+    )
+    await user.click(
+      screen.getByLabelText('从任务 勾股定理 移除标签 待复核；保留标签目录')
+    )
+
+    await waitFor(() =>
+      expect(useUiStore.getState().showToast).toHaveBeenCalledWith(
+        expect.stringContaining('列表刷新失败'),
+        'error'
+      )
+    )
+    expect(mocks.removeJobLabelAssociation).toHaveBeenCalledTimes(1)
+  })
+
   it('uses a meaningful compact presentation at 390px', () => {
     globalThis.matchMedia = ((query: string) => ({
       matches: query === '(max-width:760px)',
@@ -347,6 +368,66 @@ describe('JobLabelFilter', () => {
     expect(screen.getByRole('combobox', { name: '标签' })).toHaveTextContent(
       '待复核 (2)'
     )
+  })
+
+  it('falls back to the catalog count only while facets are unavailable', async () => {
+    useJobStore.setState({ facets: null })
+    const user = userEvent.setup()
+    render(
+      <TestQueryProvider>
+        <JobLabelFilter
+          workspaceId="ws1"
+          valueId={null}
+          value={null}
+          onChange={vi.fn()}
+        />
+      </TestQueryProvider>
+    )
+
+    await user.click(screen.getByRole('combobox', { name: '标签' }))
+    expect(
+      await screen.findByRole('option', { name: /待复核 \(2\)/ })
+    ).toBeInTheDocument()
+  })
+
+  it('uses zero when loaded facets omit a label after status/search/node filtering', async () => {
+    useJobStore.setState({
+      facets: {
+        workspace_id: 'ws1',
+        total: 0,
+        status_counts: {},
+        version_counts: {},
+        node_counts: {},
+        label_counts: {},
+        label_colors: {},
+      },
+    })
+    useJobStore.getState().setFilterConfig({
+      status: 'completed',
+      search: '没有匹配任务',
+      activeNodeKey: 'empty-node',
+    })
+    const onChange = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <TestQueryProvider>
+        <JobLabelFilter
+          workspaceId="ws1"
+          valueId="l1"
+          value="待复核"
+          onChange={onChange}
+        />
+      </TestQueryProvider>
+    )
+
+    expect(screen.getByRole('combobox', { name: '标签' })).toHaveTextContent(
+      '待复核 (0)'
+    )
+    await user.click(screen.getByRole('combobox', { name: '标签' }))
+    await user.click(
+      await screen.findByRole('option', { name: /本周发布 \(0\)/ })
+    )
+    expect(onChange).toHaveBeenCalledWith('l2', '本周发布')
   })
 
   it('offers legacy facet names and clears back to no label', async () => {

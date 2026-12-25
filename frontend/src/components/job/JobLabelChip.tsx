@@ -112,11 +112,21 @@ export function JobLabelChips({ job, workspaceId }: JobLabelChipsProps) {
     busyRef.current = true
     setBusyId(label.id)
     try {
-      const response = await removeAssociation(job.id, label)
-      showToast(
-        `已从当前任务移除“${label.name}”；标签目录和其他 ${response.label.job_count} 个关联均保留。`,
-        'success'
-      )
+      let refreshFailed = false
+      const response = await removeAssociation(job.id, label, () => {
+        refreshFailed = true
+      })
+      if (refreshFailed) {
+        showToast(
+          `已从当前任务移除“${label.name}”，但列表刷新失败，请重试刷新。`,
+          'error'
+        )
+      } else {
+        showToast(
+          `已从当前任务移除“${label.name}”；标签目录和其他 ${response.label.job_count} 个关联均保留。`,
+          'success'
+        )
+      }
     } catch (error) {
       showToast(jobLabelErrorMessage(error), 'error')
     } finally {

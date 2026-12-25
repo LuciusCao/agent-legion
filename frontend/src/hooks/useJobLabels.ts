@@ -1,9 +1,5 @@
-import { useCallback, useEffect } from 'react'
-import {
-  useQuery,
-  useQueryClient,
-  type QueryClient,
-} from '@tanstack/react-query'
+import { useCallback, useEffect, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   batchAddJobLabel,
   createJobLabel,
@@ -12,75 +8,31 @@ import {
   removeJobLabelAssociation,
   updateJobLabel,
   type BatchAddJobLabelRequest,
-  type JobLabelCatalogResponse,
   type JobLabelCreateRequest,
   type JobLabelDetail,
   type JobLabelPatchRequest,
   type JobLabelRecord,
 } from '../api/jobLabels'
-import { loadWorkspaceJobsSnapshot } from './loadWorkspaceJobsSnapshot'
-import { refreshJobFacets as refreshWorkspaceJobFacets } from './workspaceFacetsRefresh'
 import { queryKeys } from '../lib/queryKeys'
-import { useJobStore } from '../stores/jobStore'
+import { toErrorMessage } from '../lib/queryError'
+import {
+  refreshJobLabelAfterMutation,
+  retryJobLabelRefresh,
+  reconcileJobLabelFilter,
+  withPermissionRefresh,
+  type JobLabelRefreshErrorHandler,
+} from './jobLabelMutationRefresh'
 
-export function reconcileJobLabelFilter(
-  workspaceId: string,
-  labels: readonly JobLabelRecord[]
-): void {
-  const state = useJobStore.getState()
-  if (state.jobsWorkspaceId !== workspaceId) return
-  const { labelId, label } = state.filterConfig
-  if (!labelId) return
-  const current = labels.find((candidate) => candidate.id === labelId)
-  if (!current) {
-    state.setFilterConfig({ labelId: null, label: null })
-  } else if (current.name !== label) {
-    state.setFilterConfig({ label: current.name })
-  }
-}
-
-async function withPermissionRefresh<T>(
-  queryClient: QueryClient,
-  mutation: () => Promise<T>
-): Promise<T> {
-  try {
-    return await mutation()
-  } catch (error) {
-    if (
-      typeof error === 'object' &&
-      error !== null &&
-      'status' in error &&
-      (error as { status?: unknown }).status === 403
-    ) {
-      await queryClient
-        .invalidateQueries({ queryKey: queryKeys.workspaces() })
-        .catch(() => {})
-    }
-    throw error
-  }
-}
-
-async function refreshFacets(workspaceId: string): Promise<void> {
-  return refreshWorkspaceJobFacets(workspaceId, false, () => false)
-}
-
-async function refreshCatalog(
-  queryClient: QueryClient,
-  workspaceId: string
-): Promise<readonly JobLabelRecord[]> {
-  await queryClient.invalidateQueries({
-    queryKey: queryKeys.jobLabels(workspaceId),
-  })
-  const catalog = queryClient.getQueryData<JobLabelCatalogResponse>(
-    queryKeys.jobLabels(workspaceId)
-  )
-  const labels = catalog?.labels ?? []
-  reconcileJobLabelFilter(workspaceId, labels)
-  return labels
-}
+export { reconcileJobLabelFilter } from './jobLabelMutationRefresh'
 
 export function useJobLabels(workspaceId: string | undefined, enabled = true) {
   const queryClient = useQueryClient()
+  const [refreshError, setRefreshError] = useState('')
+  const handleRefreshError = useCallback((error: unknown) => {
+    setRefreshError(
+      error ? `标签已保存，但列表刷新失败：${toErrorMessage(error)}` : ''
+    )
+  }, [])
   const query = useQuery({
     queryKey: queryKeys.jobLabels(workspaceId ?? ''),
     queryFn: ({ signal }) => fetchJobLabels(workspaceId!, signal),
@@ -92,69 +44,117 @@ export function useJobLabels(workspaceId: string | undefined, enabled = true) {
   }, [query.data, workspaceId])
 
   const addToJobs = useCallback(
-    async (request: BatchAddJobLabelRequest) => {
+    async (
+      request: BatchAddJobLabelRequest,
+      onRefreshError?: JobLabelRefreshErrorHandler
+    ) => {
       if (!workspaceId) throw new Error('Workspace 尚未就绪。')
       const response = await withPermissionRefresh(queryClient, () =>
         batchAddJobLabel(workspaceId, request)
       )
-      await refreshCatalog(queryClient, workspaceId)
-      await loadWorkspaceJobsSnapshot(queryClient, workspaceId, () => false)
+      await refreshJobLabelAfterMutation(
+        queryClient,
+        workspaceId,
+        true,
+        onRefreshError ?? handleRefreshError
+      )
       return response
     },
     [queryClient, workspaceId]
   )
 
   const createLabel = useCallback(
-    async (request: JobLabelCreateRequest) => {
+    async (
+      request: JobLabelCreateRequest,
+      onRefreshError?: JobLabelRefreshErrorHandler
+    ) => {
       if (!workspaceId) throw new Error('Workspace 尚未就绪。')
       const response = await withPermissionRefresh(queryClient, () =>
         createJobLabel(workspaceId, request)
       )
-      await refreshCatalog(queryClient, workspaceId)
-      await refreshFacets(workspaceId)
+      await refreshJobLabelAfterMutation(
+        queryClient,
+        workspaceId,
+        false,
+        onRefreshError ?? handleRefreshError
+      )
       return response
     },
     [queryClient, workspaceId]
   )
 
   const updateLabel = useCallback(
-    async (labelId: string, request: JobLabelPatchRequest) => {
+    async (
+      labelId: string,
+      request: JobLabelPatchRequest,
+      onRefreshError?: JobLabelRefreshErrorHandler
+    ) => {
       if (!workspaceId) throw new Error('Workspace 尚未就绪。')
       const response = await withPermissionRefresh(queryClient, () =>
         updateJobLabel(workspaceId, labelId, request)
       )
-      await refreshCatalog(queryClient, workspaceId)
-      await loadWorkspaceJobsSnapshot(queryClient, workspaceId, () => false)
+      await refreshJobLabelAfterMutation(
+        queryClient,
+        workspaceId,
+        true,
+        onRefreshError ?? handleRefreshError
+      )
       return response
     },
     [queryClient, workspaceId]
   )
 
   const deleteLabel = useCallback(
-    async (label: JobLabelRecord) => {
+    async (
+      label: JobLabelRecord,
+      onRefreshError?: JobLabelRefreshErrorHandler
+    ) => {
       if (!workspaceId) throw new Error('Workspace 尚未就绪。')
       const response = await withPermissionRefresh(queryClient, () =>
         deleteJobLabel(workspaceId, label.id)
       )
-      await refreshCatalog(queryClient, workspaceId)
-      await loadWorkspaceJobsSnapshot(queryClient, workspaceId, () => false)
+      await refreshJobLabelAfterMutation(
+        queryClient,
+        workspaceId,
+        true,
+        onRefreshError ?? handleRefreshError
+      )
       return response
     },
     [queryClient, workspaceId]
   )
 
   const removeAssociation = useCallback(
-    async (jobId: string, label: JobLabelDetail) => {
+    async (
+      jobId: string,
+      label: JobLabelDetail,
+      onRefreshError?: JobLabelRefreshErrorHandler
+    ) => {
       if (!workspaceId) throw new Error('Workspace 尚未就绪。')
       const response = await withPermissionRefresh(queryClient, () =>
         removeJobLabelAssociation(workspaceId, jobId, label.id)
       )
-      await refreshCatalog(queryClient, workspaceId)
-      await loadWorkspaceJobsSnapshot(queryClient, workspaceId, () => false)
+      await refreshJobLabelAfterMutation(
+        queryClient,
+        workspaceId,
+        true,
+        onRefreshError ?? handleRefreshError
+      )
       return response
     },
     [queryClient, workspaceId]
   )
+
+  const retryRefresh = useCallback(async () => {
+    if (!workspaceId) return false
+    const refreshed = await retryJobLabelRefresh(
+      queryClient,
+      workspaceId,
+      handleRefreshError
+    )
+    if (refreshed) setRefreshError('')
+    return refreshed
+  }, [queryClient, workspaceId, handleRefreshError])
 
   return {
     data: query.data,
@@ -163,5 +163,8 @@ export function useJobLabels(workspaceId: string | undefined, enabled = true) {
     updateLabel,
     deleteLabel,
     removeAssociation,
+    retryRefresh,
+    refreshError,
+    onRefreshError: handleRefreshError,
   }
 }

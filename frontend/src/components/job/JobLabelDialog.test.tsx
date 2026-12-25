@@ -230,6 +230,24 @@ describe('JobLabelDialog real API integration', () => {
     expect(apiMocks.fetchJobFacets.mock.calls[0][1]).not.toHaveProperty('label')
   })
 
+  it('keeps the successful result visible after refresh failure and retries only reads', async () => {
+    apiMocks.fetchJobsSnapshot.mockRejectedValueOnce(new Error('offline'))
+    const user = userEvent.setup()
+    renderDialog()
+    await user.click(
+      await screen.findByRole('button', { name: '向所选任务添加标签 待复核' })
+    )
+
+    expect(await screen.findByText(/新增 2 项/)).toBeInTheDocument()
+    expect(await screen.findByText(/列表刷新失败/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '重试刷新' }))
+
+    await waitFor(() =>
+      expect(screen.queryByText(/列表刷新失败/)).not.toBeInTheDocument()
+    )
+    expect(apiMocks.batchAddJobLabel).toHaveBeenCalledTimes(1)
+  })
+
   it('derives the next default color after catalog load and preserves a manual choice', async () => {
     const user = userEvent.setup()
     renderDialog()
