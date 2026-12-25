@@ -63,7 +63,11 @@ class HostStorageSample:
             raise HostSampleError("unsupported host sample schema")
         profile = value.get("profile")
         collector_up = value.get("collector_up")
-        if profile not in {"docker_desktop", "unsupported"} or type(collector_up) is not bool:
+        if (
+            not isinstance(profile, str)
+            or profile not in {"docker_desktop", "unsupported"}
+            or type(collector_up) is not bool
+        ):
             raise HostSampleError("invalid host sample identity")
         sampled_at = _parse_timestamp(value.get("sampled_at"))
         metrics = {key: _optional_nonnegative_int(value.get(key)) for key in _METRIC_KEYS}
@@ -159,11 +163,14 @@ def _parse_timestamp(value: Any) -> datetime:
         raise HostSampleError("invalid host sample timestamp")
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
+    except (ValueError, OverflowError):
         raise HostSampleError("invalid host sample timestamp") from None
     if parsed.tzinfo is None:
         raise HostSampleError("host sample timestamp lacks timezone")
-    return parsed.astimezone(UTC)
+    try:
+        return parsed.astimezone(UTC)
+    except OverflowError:
+        raise HostSampleError("invalid host sample timestamp") from None
 
 
 def _optional_nonnegative_int(value: Any) -> int | None:

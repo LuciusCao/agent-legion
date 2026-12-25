@@ -256,6 +256,57 @@ def test_expected_docker_sample_missing_is_unavailable(tmp_path: Path) -> None:
     assert result["alerts"] == [{"kind": "host_collector_unavailable", "severity": "warning"}]
 
 
+@pytest.mark.parametrize("host_profile", ["auto", "docker-desktop"])
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"profile": []},
+        {"profile": {}},
+        {"sampled_at": "0001-01-01T00:00:00+14:00"},
+        {"sampled_at": "9999-12-31T23:59:59-12:00"},
+    ],
+)
+def test_malformed_host_sample_degrades_snapshot(
+    tmp_path: Path, host_profile: str, patch: dict[str, object]
+) -> None:
+    value = HostStorageSample("docker_desktop", True, _NOW, 100, 200, 300).to_dict()
+    value.update(patch)
+    (tmp_path / "sample.json").write_text(json.dumps(value))
+
+    result = _service(tmp_path, config=_config(tmp_path, profile=host_profile)).snapshot()
+
+    expected_state = "unknown" if host_profile == "auto" else "unavailable"
+    expected_alert = (
+        "host_deployment_unrecognized" if host_profile == "auto" else "host_collector_unavailable"
+    )
+    assert result["storage_guard_state"] == expected_state
+    assert result["host_filesystem_available_bytes"] is None
+    assert result["docker_disk_image_allocated_bytes"] is None
+    assert result["alerts"] == [
+        {"kind": expected_alert, "severity": "info" if host_profile == "auto" else "warning"}
+    ]
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        {"Volumes": False},
+        {"Volumes": []},
+        {"Volumes": {"DataCenters": []}},
+        {"Volumes": {"DataCenters": {"dc": []}}},
+        {"Volumes": {"DataCenters": {"dc": {"rack": []}}}},
+    ],
+)
+def test_malformed_seaweed_topology_degrades_snapshot(tmp_path: Path, status: dict) -> None:
+    _sample(tmp_path, available=101)
+    result = _service(tmp_path, fetch_json=lambda _: status).snapshot()
+
+    assert result["seaweedfs_collector_up"] is False
+    assert result["collector_up"] is False
+    assert result["seaweedfs_volumes"] is None
+    assert result["alerts"] == [{"kind": "seaweedfs_collector_unavailable", "severity": "warning"}]
+
+
 def test_all_reader_failures_degrade_without_sensitive_output(tmp_path: Path, caplog) -> None:
     _sample(tmp_path, up=False)
 

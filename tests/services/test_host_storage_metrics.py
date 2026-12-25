@@ -94,6 +94,22 @@ def test_sample_reader_rejects_malformed_or_partial_samples(
         read_host_sample(path)
 
 
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"profile": []},
+        {"profile": {}},
+        {"sampled_at": "0001-01-01T00:00:00+14:00"},
+        {"sampled_at": "9999-12-31T23:59:59-12:00"},
+    ],
+)
+def test_from_dict_normalizes_schema_and_timestamp_failures(patch: dict[str, object]) -> None:
+    value = HostStorageSample("docker_desktop", True, _NOW, 100, 200, 300).to_dict()
+    value.update(patch)
+    with pytest.raises(HostSampleError):
+        HostStorageSample.from_dict(value)
+
+
 def test_failed_sample_cannot_carry_last_values_as_current(tmp_path: Path) -> None:
     value = HostStorageSample("docker_desktop", False, _NOW).to_dict()
     value["host_filesystem_available_bytes"] = 100

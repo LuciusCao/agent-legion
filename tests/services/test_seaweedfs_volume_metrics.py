@@ -102,11 +102,39 @@ def test_volume_projection_keeps_replicas_but_drops_topology_and_collection() ->
     assert "collection" not in str(volumes)
 
 
-@pytest.mark.parametrize("status", [{"Volumes": {}}, {"Volumes": None}])
+@pytest.mark.parametrize(
+    "status",
+    [
+        {"Volumes": {}},
+        {"Volumes": None},
+        {"Volumes": {"DataCenters": None}},
+        {"Volumes": {"DataCenters": {"dc": None}}},
+        {"Volumes": {"DataCenters": {"dc": {"rack": None}}}},
+        {"Volumes": {"DataCenters": {"dc": {"rack": {"node": []}}}}},
+    ],
+)
 def test_empty_topology_is_a_healthy_empty_sample(status: dict) -> None:
     assert (
         collect_seaweedfs_volumes("http://seaweedfs:9333", "bucket", fetch=lambda _: status) == []
     )
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        {"Volumes": False},
+        {"Volumes": []},
+        {"Volumes": {"DataCenters": False}},
+        {"Volumes": {"DataCenters": []}},
+        {"Volumes": {"DataCenters": {"dc": False}}},
+        {"Volumes": {"DataCenters": {"dc": []}}},
+        {"Volumes": {"DataCenters": {"dc": {"rack": False}}}},
+        {"Volumes": {"DataCenters": {"dc": {"rack": []}}}},
+    ],
+)
+def test_invalid_falsy_topology_is_not_a_healthy_empty_sample(status: dict) -> None:
+    with pytest.raises(SeaweedCollectionError):
+        collect_seaweedfs_volumes("http://seaweedfs:9333", "bucket", fetch=lambda _: status)
 
 
 def test_malformed_target_volume_fails_whole_sample() -> None:

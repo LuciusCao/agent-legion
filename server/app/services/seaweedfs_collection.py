@@ -54,16 +54,18 @@ def collect_seaweedfs_volumes(
 ) -> list[dict[str, int]]:
     try:
         status = fetch(f"{_master_url(master_url)}/vol/status")
-        volumes_node = _mapping(status, "status").get("Volumes") or {}
-        data_centers = _mapping(volumes_node, "Volumes").get("DataCenters") or {}
+        volumes_node = _optional_mapping(_mapping(status, "status").get("Volumes"), "Volumes")
+        data_centers = _optional_mapping(
+            _mapping(volumes_node, "Volumes").get("DataCenters"), "DataCenters"
+        )
         volumes: list[dict[str, int]] = []
         replicas: defaultdict[int, int] = defaultdict(int)
         for racks in _mapping(data_centers, "DataCenters").values():
-            for nodes in _mapping(racks or {}, "rack").values():
-                for volume_list in _mapping(nodes or {}, "node").values():
+            for nodes in _optional_mapping(racks, "rack").values():
+                for volume_list in _optional_mapping(nodes, "node").values():
                     if not isinstance(volume_list, list) and volume_list is not None:
                         raise SeaweedCollectionError("invalid SeaweedFS volume list")
-                    for volume in volume_list or []:
+                    for volume in () if volume_list is None else volume_list:
                         item = _mapping(volume, "volume")
                         if item.get("Collection") != collection:
                             continue
@@ -122,6 +124,12 @@ def _master_url(value: str) -> str:
     if parts is None or parts[2] not in {"", "/"}:
         raise SeaweedCollectionError("invalid SeaweedFS master URL")
     return urlunsplit((parts.scheme, parts.netloc, "", "", ""))
+
+
+def _optional_mapping(value: Any, name: str) -> Mapping[str, Any]:
+    if value is None:
+        return {}
+    return _mapping(value, name)
 
 
 def _mapping(value: Any, name: str) -> Mapping[str, Any]:
