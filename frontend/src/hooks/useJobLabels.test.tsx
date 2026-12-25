@@ -193,4 +193,81 @@ describe('label mutation refresh failures', () => {
     })
     expect(apiMocks.createJobLabel).toHaveBeenCalledTimes(1)
   })
+
+  it.each(cases)(
+    '$name exposes facets failure and clears it only after a successful retry',
+    async ({ response, mock, invoke }) => {
+      mock.mockResolvedValue(response)
+      apiMocks.fetchJobFacets.mockRejectedValue(new Error('facets down'))
+      const client = createTestQueryClient()
+      const { result } = renderHook(() => useJobLabels('ws1'), {
+        wrapper: wrapper(client),
+      })
+      await waitFor(() => expect(result.current.data).toBeTruthy())
+
+      await act(async () => {
+        await expect(invoke(result.current)).resolves.toEqual(response)
+      })
+      expect(mock).toHaveBeenCalledTimes(1)
+      await waitFor(() =>
+        expect(result.current.refreshError).toContain('列表刷新失败')
+      )
+
+      await act(async () => {
+        await expect(result.current.retryRefresh()).resolves.toBe(false)
+      })
+      expect(result.current.refreshError).toContain('列表刷新失败')
+
+      apiMocks.fetchJobFacets.mockResolvedValue({
+        workspace_id: 'ws1',
+        total: 0,
+        status_counts: {},
+        version_counts: {},
+        node_counts: {},
+        label_counts: {},
+      })
+      await act(async () => {
+        await expect(result.current.retryRefresh()).resolves.toBe(true)
+      })
+      expect(result.current.refreshError).toBe('')
+      expect(mock).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it('createLabel exposes facets-only failure and clears it after recovery', async () => {
+    apiMocks.createJobLabel.mockResolvedValue(label)
+    apiMocks.fetchJobFacets.mockRejectedValue(new Error('facets down'))
+    const client = createTestQueryClient()
+    const { result } = renderHook(() => useJobLabels('ws1'), {
+      wrapper: wrapper(client),
+    })
+    await waitFor(() => expect(result.current.data).toBeTruthy())
+
+    await act(async () => {
+      await expect(
+        result.current.createLabel({ name: '待复核', color: 'orange' })
+      ).resolves.toEqual(label)
+    })
+    await waitFor(() =>
+      expect(result.current.refreshError).toContain('列表刷新失败')
+    )
+    await act(async () => {
+      await expect(result.current.retryRefresh()).resolves.toBe(false)
+    })
+    expect(result.current.refreshError).toContain('列表刷新失败')
+
+    apiMocks.fetchJobFacets.mockResolvedValue({
+      workspace_id: 'ws1',
+      total: 0,
+      status_counts: {},
+      version_counts: {},
+      node_counts: {},
+      label_counts: {},
+    })
+    await act(async () => {
+      await expect(result.current.retryRefresh()).resolves.toBe(true)
+    })
+    expect(result.current.refreshError).toBe('')
+    expect(apiMocks.createJobLabel).toHaveBeenCalledTimes(1)
+  })
 })

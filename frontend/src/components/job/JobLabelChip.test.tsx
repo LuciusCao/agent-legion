@@ -234,6 +234,27 @@ describe('JobLabelChips', () => {
     expect(mocks.removeJobLabelAssociation).toHaveBeenCalledTimes(1)
   })
 
+  it('reports facets failure after a successful removal without retrying the write', async () => {
+    mocks.fetchJobFacets.mockRejectedValueOnce(new Error('facets down'))
+    const user = userEvent.setup()
+    render(
+      <TestQueryProvider>
+        <JobLabelChips job={job} workspaceId="ws1" />
+      </TestQueryProvider>
+    )
+    await user.click(
+      screen.getByLabelText('从任务 勾股定理 移除标签 待复核；保留标签目录')
+    )
+
+    await waitFor(() =>
+      expect(useUiStore.getState().showToast).toHaveBeenCalledWith(
+        expect.stringContaining('列表刷新失败'),
+        'error'
+      )
+    )
+    expect(mocks.removeJobLabelAssociation).toHaveBeenCalledTimes(1)
+  })
+
   it('uses a meaningful compact presentation at 390px', () => {
     globalThis.matchMedia = ((query: string) => ({
       matches: query === '(max-width:760px)',

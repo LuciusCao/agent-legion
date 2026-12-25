@@ -171,8 +171,10 @@ describe('label facets across createLabel and reconnect', () => {
     await act(async () => {
       await Promise.resolve()
     })
-    oldCreateFacets.resolve(facets('旧create计数'))
-    await createPromise
+    await act(async () => {
+      oldCreateFacets.resolve(facets('旧create计数'))
+      await createPromise
+    })
     expect(useJobStore.getState().revision).toBe(2)
     expect(useJobStore.getState().facets?.label_counts).toEqual({
       新快照计数: 1,
@@ -185,8 +187,8 @@ describe('label facets across createLabel and reconnect', () => {
       await vi.advanceTimersByTimeAsync(750)
     })
     expect(mockFetchJobFacets).toHaveBeenCalledTimes(3)
-    finalFacets.resolve(facets('最终目录计数'))
     await act(async () => {
+      finalFacets.resolve(facets('最终目录计数'))
       await Promise.resolve()
     })
 

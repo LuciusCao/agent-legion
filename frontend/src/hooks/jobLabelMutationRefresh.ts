@@ -122,9 +122,15 @@ export function refreshJobLabelAfterMutation(
   return attemptRefresh(async () => {
     await refreshCatalog(queryClient, workspaceId)
     if (includeJobs) {
-      await loadWorkspaceJobsSnapshot(queryClient, workspaceId, () => false)
+      const refreshed = await loadWorkspaceJobsSnapshot(
+        queryClient,
+        workspaceId,
+        () => false
+      )
+      if (!refreshed) throw new Error('Facets refresh failed')
     } else {
-      await refreshJobFacets(workspaceId, false, () => false)
+      const refreshed = await refreshJobFacets(workspaceId, false, () => false)
+      if (!refreshed) throw new Error('Facets refresh failed')
     }
   }, onError)
 }
@@ -136,7 +142,12 @@ export function retryJobLabelRefresh(
 ): Promise<boolean> {
   return attemptRefresh(async () => {
     await refreshCatalog(queryClient, workspaceId)
-    await loadWorkspaceJobsSnapshot(queryClient, workspaceId, () => false)
-    await refreshJobFacets(workspaceId, false, () => false)
+    const snapshotOk = await loadWorkspaceJobsSnapshot(
+      queryClient,
+      workspaceId,
+      () => false
+    )
+    const facetsOk = await refreshJobFacets(workspaceId, false, () => false)
+    if (!snapshotOk || !facetsOk) throw new Error('Facets refresh failed')
   }, onError)
 }

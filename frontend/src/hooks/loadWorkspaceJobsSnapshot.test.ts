@@ -102,7 +102,7 @@ describe('loadWorkspaceJobsSnapshot', () => {
 
     await expect(
       loadWorkspaceJobsSnapshot(createTestQueryClient(), 'ws1', () => false)
-    ).resolves.toBeUndefined()
+    ).resolves.toBe(false)
 
     const state = useJobStore.getState()
     expect(state.jobIds).toEqual(['j1'])

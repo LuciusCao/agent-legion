@@ -270,6 +270,23 @@ describe('JobLabelManagementDialog real API integration', () => {
     expect(apiMocks.createJobLabel).toHaveBeenCalledTimes(1)
   })
 
+  it('shows create success and facets failure, then clears it after recovery', async () => {
+    apiMocks.fetchJobFacets.mockRejectedValueOnce(new Error('facets down'))
+    const user = userEvent.setup()
+    renderDialog()
+    await user.click(screen.getByRole('button', { name: '新建标签' }))
+    await user.type(screen.getByRole('textbox', { name: '标签名称' }), '零关联')
+    await user.click(screen.getByRole('button', { name: '创建标签' }))
+
+    await screen.findByText('已创建“零关联”，当前关联 0 个任务。')
+    expect(await screen.findByText(/列表刷新失败/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '重试刷新' }))
+    await waitFor(() =>
+      expect(screen.queryByText(/列表刷新失败/)).not.toBeInTheDocument()
+    )
+    expect(apiMocks.createJobLabel).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps update success visible after snapshot failure and retries reads only', async () => {
     apiMocks.fetchJobsSnapshot.mockRejectedValueOnce(new Error('offline'))
     const user = userEvent.setup()

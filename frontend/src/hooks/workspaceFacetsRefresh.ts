@@ -14,10 +14,10 @@ export async function refreshJobFacets(
   workspaceId: string,
   statsOnly: boolean,
   isInactive: () => boolean
-): Promise<void> {
-  if (statsOnly) return
+): Promise<boolean> {
+  if (statsOnly) return false
   const state = useJobStore.getState()
-  if (state.jobsWorkspaceId !== workspaceId) return
+  if (state.jobsWorkspaceId !== workspaceId) return false
   const filterConfig = state.filterConfig
   const revision = state.revision
   const generation = beginJobFacetsGeneration(
@@ -38,9 +38,11 @@ export async function refreshJobFacets(
       current.filterConfig !== filterConfig ||
       current.revision !== revision
     )
-      return
+      return false
     current.setFacets(workspaceId, facets)
+    return true
   } catch {
     // Keep the previous facets on failure; the next refresh retries.
+    return false
   }
 }
