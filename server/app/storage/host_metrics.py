@@ -134,7 +134,7 @@ def read_host_sample(path: Path) -> HostStorageSample:
         raise HostSampleError("host sample is too large")
     try:
         value = json.loads(payload)
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, ValueError):
         raise HostSampleError("invalid host sample JSON") from None
     if not isinstance(value, dict):
         raise HostSampleError("invalid host sample JSON")

@@ -307,6 +307,31 @@ def test_malformed_seaweed_topology_degrades_snapshot(tmp_path: Path, status: di
     assert result["alerts"] == [{"kind": "seaweedfs_collector_unavailable", "severity": "warning"}]
 
 
+@pytest.mark.parametrize("host_profile", ["auto", "docker-desktop"])
+def test_oversized_json_integer_degrades_snapshot(tmp_path: Path, host_profile: str) -> None:
+    value = HostStorageSample("docker_desktop", True, _NOW, 100, 200, 300).to_dict()
+    value["host_filesystem_available_bytes"] = "__large__"
+    (tmp_path / "sample.json").write_text(json.dumps(value).replace('"__large__"', "9" * 5000))
+
+    result = _service(tmp_path, config=_config(tmp_path, profile=host_profile)).snapshot()
+
+    expected_state = "unknown" if host_profile == "auto" else "unavailable"
+    expected_alert = (
+        "host_deployment_unrecognized" if host_profile == "auto" else "host_collector_unavailable"
+    )
+    assert result["storage_guard_state"] == expected_state
+    assert result["host_filesystem_available_bytes"] is None
+    assert result["docker_disk_image_allocated_bytes"] is None
+    assert result["docker_disk_image_logical_bytes"] is None
+    assert result["sample_age_seconds"] is None
+    assert result["alerts"] == [
+        {
+            "kind": expected_alert,
+            "severity": "info" if host_profile == "auto" else "warning",
+        }
+    ]
+
+
 def test_all_reader_failures_degrade_without_sensitive_output(tmp_path: Path, caplog) -> None:
     _sample(tmp_path, up=False)
 

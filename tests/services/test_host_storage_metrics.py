@@ -119,6 +119,26 @@ def test_failed_sample_cannot_carry_last_values_as_current(tmp_path: Path) -> No
         read_host_sample(path)
 
 
+def test_reader_rejects_oversized_json_integer(tmp_path: Path) -> None:
+    value = HostStorageSample("docker_desktop", True, _NOW, 100, 200, 300).to_dict()
+    value["host_filesystem_available_bytes"] = "__large__"
+    path = tmp_path / "sample.json"
+    path.write_text(json.dumps(value).replace('"__large__"', "9" * 5000))
+    assert path.stat().st_size < 16 * 1024
+    with pytest.raises(HostSampleError):
+        read_host_sample(path)
+
+
+def test_reader_accepts_json_integer_within_python_limit(tmp_path: Path) -> None:
+    value = HostStorageSample("docker_desktop", True, _NOW, 100, 200, 300).to_dict()
+    value["host_filesystem_available_bytes"] = "__large__"
+    path = tmp_path / "sample.json"
+    digits = "9" * 1000
+    path.write_text(json.dumps(value).replace('"__large__"', digits))
+    sample = read_host_sample(path)
+    assert sample.host_filesystem_available_bytes == int(digits)
+
+
 def test_native_agent_once_writes_public_json(tmp_path: Path, monkeypatch, capsys) -> None:
     sample = HostStorageSample("docker_desktop", True, _NOW, 100, 200, 300)
     monkeypatch.setattr(
