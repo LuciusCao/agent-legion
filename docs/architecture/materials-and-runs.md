@@ -326,7 +326,7 @@ P1 只回答「对象存储所在的真实宿主是否接近写满」，不执�
    `statvfs` 与 `Docker.raw` 的 `lstat`，按 `st_blocks * 512` 计算物理分配字节；
 2. agent 用封闭 JSON schema 原子写唯一一份样本，Compose 只把样本目录只读挂载进
    Host，不挂载整个宿主 home；
-3. `StorageMetricsService` 另采 Host 容器 `statvfs` 和 SeaweedFS master
+3. `StorageMetricsService` 仅在 Compose 声明容器运行时后采 Host 容器 `statvfs`，并读取 SeaweedFS master
    `GET /vol/status`，按当前 bucket 过滤卷并去除拓扑名称；
 4. admin-only `GET /api/ops/storage` 经 allowlist response model 返回汇总。
 
@@ -338,10 +338,10 @@ P1 只回答「对象存储所在的真实宿主是否接近写满」，不执�
 
 | 部署形态 | 宿主 / Docker.raw | 容器对照值 | SeaweedFS 卷 | guard |
 |---|---|---|---|---|
-| 本地对象存储 + 已识别 Docker Desktop | 新鲜原生样本 | 有 | SeaweedFS 时有 | 水位状态机 |
-| 本地对象存储 + `HOST_STORAGE_PROFILE=off` 或非 Docker 样本 | `null` | 有 | SeaweedFS 时有 | `not_applicable` |
-| 本地对象存储 + 样本缺失或无法识别（`auto`） | `null` | 有 | SeaweedFS 时有 | `unknown`，只观察 |
-| 显式 `docker-desktop` 但样本缺失/失败 | `null` | 有 | SeaweedFS 时有 | `unavailable` |
+| 本地对象存储 + 已识别 Docker Desktop | 新鲜原生样本 | Compose Host 有；原生 Host `null` | SeaweedFS 时有 | 水位状态机 |
+| 本地对象存储 + `HOST_STORAGE_PROFILE=off` 或非 Docker 样本 | `null` | Compose Host 有；原生 Host `null` | SeaweedFS 时有 | `not_applicable` |
+| 本地对象存储 + 样本缺失或无法识别（`auto`） | `null` | Compose Host 有；原生 Host `null` | SeaweedFS 时有 | `unknown`，只观察 |
+| 显式 `docker-desktop` 但样本缺失/失败 | `null` | Compose Host 有；原生 Host `null` | SeaweedFS 时有 | `unavailable` |
 | 外部 SeaweedFS（显式 master URL） | `null` | `null` | 有 | `not_applicable` |
 | 其他外部 S3 / AWS S3 | `null` | `null` | `null` | `not_applicable`，`collector_up=null` |
 | 未配置 bucket | `null` | `null` | `null` | `not_applicable` |

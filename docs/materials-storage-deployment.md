@@ -551,10 +551,13 @@ collection 卷；bucket 已删但卷残留时重跑同一命令会列出残留�
 ## 7. 宿主水位只读观测（#1696 P1）
 
 容器内 `df` 看到的是 Docker Desktop VM 的内部余量，不能证明宿主文件系统仍有空间。
-P1 提供 admin-only `GET /api/ops/storage`，同时返回宿主可用字节、容器对照值、
+P1 提供 admin-only `GET /api/ops/storage`，同时返回宿主可用字节、Compose Host 的容器对照值、
 `Docker.raw` 物理分配字节（`st_blocks * 512`）、SeaweedFS 卷
 `Size/DeletedByteCount/CompactRevision`、采集健康和只读水位告警。字段语义与适用环境
-矩阵见 [architecture/materials-and-runs.md](architecture/materials-and-runs.md)。
+矩阵见 [architecture/materials-and-runs.md](architecture/materials-and-runs.md)。原生 Host 直接运行
+uvicorn 时，`container_filesystem_available_bytes` 与 `container_collector_up` 均为 `null`：
+本机 `data_dir` 的读数属于宿主文件系统，不能冒充 Docker VM 对照值。只有 Compose Host
+注入 `AGENT_LEGION_HOST_RUNTIME=docker` 后才采集该对照。
 
 ### 7.1 启动原生宿主采集器
 

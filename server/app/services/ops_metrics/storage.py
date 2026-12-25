@@ -64,6 +64,9 @@ class StorageMetricsService:
             self._endpoint, self._env
         )
         self._master_url = resolve_master_url(self._endpoint, self._env) if self._bucket else None
+        self._container_metrics_applicable = (
+            self._env.get("AGENT_LEGION_HOST_RUNTIME", "").strip() == "docker"
+        )
         self._guard = StorageGuard(config)
         self._lock = threading.Lock()
         self._cached_at = 0.0
@@ -170,7 +173,7 @@ class StorageMetricsService:
         )
 
     def _read_container(self) -> tuple[bool | None, int | None]:
-        if not self._local_storage:
+        if not self._local_storage or not self._container_metrics_applicable:
             return None, None
         try:
             filesystem = self._statvfs(self._settings.data_dir)

@@ -87,6 +87,7 @@ def _service(
     environment = {
         "AGENT_LEGION_S3_BUCKET": "bucket",
         "AGENT_LEGION_S3_ENDPOINT": "http://seaweedfs:8333",
+        "AGENT_LEGION_HOST_RUNTIME": "docker",
         **(env or {}),
     }
     return StorageMetricsService(
@@ -118,6 +119,21 @@ def test_host_low_container_high_exposes_both_and_hard_alert(tmp_path: Path) -> 
             "compact_revision": 4,
         }
     ]
+
+
+@pytest.mark.parametrize("runtime", [None, "native"])
+def test_native_host_does_not_mislabel_host_filesystem_as_container(
+    tmp_path: Path, runtime: str | None
+) -> None:
+    _sample(tmp_path, available=50)
+    env = {"AGENT_LEGION_HOST_RUNTIME": runtime or ""}
+    result = _service(tmp_path, env=env).snapshot()
+
+    assert result["host_filesystem_available_bytes"] == 50
+    assert result["container_filesystem_available_bytes"] is None
+    assert result["container_collector_up"] is None
+    assert result["storage_guard_state"] == "hard"
+    assert result["collector_up"] is True
 
 
 def test_unconfigured_thresholds_observe_low_host_as_normal(tmp_path: Path) -> None:
