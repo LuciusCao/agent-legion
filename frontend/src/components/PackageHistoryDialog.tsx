@@ -20,6 +20,7 @@ import { DeleteReleasePackageDialog } from './packages/DeleteReleasePackageDialo
 import { usePackageHistoryEntries } from './packages/usePackageHistoryEntries'
 import { usePackageRename } from './packages/usePackageRename'
 import { usePackageOpenNavigation } from './packages/usePackageOpenNavigation'
+import { usePackageSelectedDetail } from './packages/usePackageSelectedDetail'
 import { PackageHistoryTitle } from './packages/PackageHistoryTitle'
 import styles from './PackageHistoryDialog.module.css'
 import releaseStyles from './packages/ReleasePackages.module.css'
@@ -37,13 +38,19 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
     usePackageHistoryEntries(workspaceId)
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [sharePackageId, setSharePackageId] = useState<number | null>(null)
-
+  const detail = usePackageSelectedDetail({
+    open,
+    workspaceId,
+    selectedId,
+    entries,
+  })
   const {
     pending,
     notice,
     deleteTarget,
     deleteError,
     runAction,
+    runResolvedAction,
     requestDelete,
     confirmDelete,
     closeDelete,
@@ -52,8 +59,8 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
   } = useReleasePackageLifecycle({
     workspaceId,
     canEdit: access.canEdit,
-    onPackagePatched: (id, patch) => updateSelectedDetail(id, patch),
-    entries,
+    onPackagePatched: (id, patch) => detail.updateSelectedDetail(id, patch),
+    ...detail.lifecycle,
     setEntries,
     selectedId,
     setSelectedId,
@@ -64,15 +71,9 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
     workspaceId,
     setEntries,
     reload: load,
-    onUpdated: (id, name) => updateSelectedDetail(id, { name }),
+    onUpdated: (id, name) => detail.updateSelectedDetail(id, { name }),
   })
-  const {
-    selectedDetail,
-    navigationFeedback,
-    shareEntries,
-    openPackage,
-    updateSelectedDetail,
-  } = usePackageOpenNavigation({
+  const { navigationFeedback, openPackage } = usePackageOpenNavigation({
     open,
     workspaceId,
     entries,
@@ -82,6 +83,7 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
     activeQuery: search.activeQuery,
     loadingMore: search.loadingMore,
     clearNotice,
+    ...detail.navigation,
   })
 
   useEffect(() => {
@@ -101,10 +103,7 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
     return () => window.clearInterval(timer)
   }, [hasPendingPackage, load, open, pending])
 
-  const selectedEntry = entries.find(
-    ({ detail }) => detail?.id === selectedId && detail.kind === 'immutable'
-  )
-  const selected = selectedEntry?.detail ?? selectedDetail
+  const selected = detail.selectedPackage
 
   return (
     <>
@@ -131,7 +130,7 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
             onOpenPackage={openPackage}
             pending={pending}
             notice={notice}
-            runAction={runAction}
+            runResolvedAction={runResolvedAction}
           />
           {navigationFeedback}
           {selected ? (
@@ -139,10 +138,10 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
               <Button onClick={backToList} sx={{ mb: 2 }}>
                 返回包历史
               </Button>
-              {selectedEntry?.error && (
+              {detail.selectedEntryError && (
                 <Alert severity="warning" sx={{ mb: 2 }}>
                   本次包详情刷新失败，当前显示上次有效快照：
-                  {toErrorMessage(selectedEntry.error)}
+                  {toErrorMessage(detail.selectedEntryError)}
                 </Alert>
               )}
               <ReleasePackageDetails
@@ -230,7 +229,7 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
       <PackageShareDialogHost
         workspaceId={workspaceId}
         packageId={sharePackageId}
-        entries={shareEntries}
+        entries={detail.shareEntries}
         onClose={() => setSharePackageId(null)}
       />
     </>

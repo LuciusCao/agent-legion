@@ -1,11 +1,11 @@
 import { Alert, Button } from '@mui/material'
-import type { ReleasePackage } from '../../api/releasePackages'
 import { toErrorMessage } from '../../lib/queryError'
 import type { PackageHistoryEntry } from './packageHistoryTypes'
 import type {
+  PackageOpenOrigin,
   ReleasePackageNotice,
   ReleasePackagePendingAction,
-  ReleasePackageRetryableAction,
+  ReleasePackageRetryablePendingAction,
 } from './releasePackageLifecycle'
 import { ReleasePackageLifecycleFeedback } from './ReleasePackageLifecycleFeedback'
 import { PackageHistoryCreationReceipt } from './PackageHistoryCreationReceipt'
@@ -22,7 +22,7 @@ export function PackageHistoryFeedback({
   onOpenPackage,
   pending,
   notice,
-  runAction,
+  runResolvedAction,
 }: {
   workspaceId: string
   entries: PackageHistoryEntry[]
@@ -31,12 +31,11 @@ export function PackageHistoryFeedback({
   onLoad: () => void
   isViewer: boolean
   showCreation: boolean
-  onOpenPackage: (id: number) => void
+  onOpenPackage: (id: number, origin?: PackageOpenOrigin) => void
   pending: ReleasePackagePendingAction | null
   notice: ReleasePackageNotice | null
-  runAction: (
-    action: ReleasePackageRetryableAction,
-    pkg: ReleasePackage
+  runResolvedAction: (
+    action: ReleasePackageRetryablePendingAction
   ) => Promise<void>
 }) {
   return (
@@ -72,12 +71,7 @@ export function PackageHistoryFeedback({
       <ReleasePackageLifecycleFeedback
         pending={pending}
         notice={notice}
-        onRetry={(action) => {
-          const pkg = entries.find(
-            (entry) => entry.detail?.id === action.packageId
-          )?.detail
-          if (pkg) void runAction(action.action, pkg)
-        }}
+        onRetry={(action) => void runResolvedAction(action)}
       />
     </>
   )

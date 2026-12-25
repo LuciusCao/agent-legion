@@ -183,6 +183,7 @@ describe('immutable package retry', () => {
     const feedbackRetry = screen.getByRole('button', { name: '重试' })
     expect(feedbackRetry).toHaveFocus()
     fireEvent.click(feedbackRetry)
+    await waitFor(() => expect(retryReleasePackage).toHaveBeenCalledTimes(2))
     expect(await screen.findByText(/失败：connection lost/)).toBeInTheDocument()
 
     const keys = vi

@@ -1,5 +1,7 @@
 import type { ReleasePackage } from '../../api/releasePackages'
 
+export type PackageOpenOrigin = 'list' | 'receipt'
+
 export type ReleasePackageLifecycleAction =
   | 'lock'
   | 'unlock'
@@ -59,7 +61,7 @@ export function isLockedDeleteError(error: unknown) {
 }
 
 export function releasePackageActionId(
-  origin: 'list' | 'detail',
+  origin: PackageOpenOrigin | 'detail',
   action: ReleasePackageLifecycleAction | 'open' | 'share' | 'rename',
   packageId: number
 ) {

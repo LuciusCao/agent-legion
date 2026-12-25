@@ -1,10 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { Alert } from '@mui/material'
 import {
   fetchReleasePackage,
@@ -12,10 +6,9 @@ import {
 } from '../../api/releasePackages'
 import { toErrorMessage } from '../../lib/queryError'
 import type { PackageHistoryEntry } from './PackageHistoryList'
-import { isReleasePackageTerminal } from './releasePackageState'
+import type { PackageOpenOrigin } from './releasePackageLifecycle'
 
 type NavigationError = { id: number; error: unknown }
-type DetailPatch = Partial<Pick<ReleasePackage, 'locked' | 'name'>>
 
 function focusDetail() {
   document.getElementById('release-package-detail-heading')?.focus()
@@ -31,6 +24,9 @@ export function usePackageOpenNavigation({
   activeQuery,
   loadingMore,
   clearNotice,
+  refreshError,
+  setExactDetail,
+  recordOpenOrigin,
 }: {
   open: boolean
   workspaceId: string
@@ -41,31 +37,34 @@ export function usePackageOpenNavigation({
   activeQuery: string
   loadingMore: boolean
   clearNotice: () => void
+  refreshError: unknown
+  setExactDetail: (detail: ReleasePackage | null) => void
+  recordOpenOrigin: (origin: PackageOpenOrigin) => void
 }) {
-  const [selectedDetail, setSelectedDetail] = useState<ReleasePackage | null>(
-    null
-  )
   const [loadingId, setLoadingId] = useState<number | null>(null)
   const [navigationError, setNavigationError] =
     useState<NavigationError | null>(null)
-  const [refreshError, setRefreshError] = useState<unknown>(null)
   const openRequestRef = useRef(0)
   const openRef = useRef(open)
   const pendingRef = useRef(pending)
   useLayoutEffect(() => {
     openRef.current = open
     pendingRef.current = pending
-    if (!open) openRequestRef.current += 1
+    if (!open || pending) {
+      const request = ++openRequestRef.current
+      window.setTimeout(() => {
+        if (request === openRequestRef.current) setLoadingId(null)
+      }, 0)
+    }
   }, [open, pending])
 
   const cancelNavigation = useCallback(() => {
     openRequestRef.current += 1
     setSelectedId(null)
-    setSelectedDetail(null)
+    setExactDetail(null)
     setLoadingId(null)
     setNavigationError(null)
-    setRefreshError(null)
-  }, [setSelectedId])
+  }, [setExactDetail, setSelectedId])
   const activeQueryRef = useRef(activeQuery)
   useLayoutEffect(() => {
     const queryChanged = activeQueryRef.current !== activeQuery
@@ -76,30 +75,28 @@ export function usePackageOpenNavigation({
     return () => window.clearTimeout(timer)
   }, [activeQuery, cancelNavigation, loadingId, loadingMore])
 
-  const visibleDetail =
-    selectedDetail?.id === selectedId ? selectedDetail : null
   useLayoutEffect(() => {
     if (open && selectedId !== null) focusDetail()
   }, [open, selectedId])
 
   const openPackage = useCallback(
-    async (id: number) => {
+    async (id: number, origin: PackageOpenOrigin = 'list') => {
       if (pendingRef.current) return
+      recordOpenOrigin(origin)
       const request = ++openRequestRef.current
       clearNotice()
       setNavigationError(null)
-      setRefreshError(null)
       setLoadingId(null)
       const loaded = entries.find(
         (entry) => entry.detail?.kind === 'immutable' && entry.detail.id === id
       )?.detail
       if (loaded) {
-        setSelectedDetail(null)
+        setExactDetail(null)
         setSelectedId(id)
         return
       }
       setSelectedId(null)
-      setSelectedDetail(null)
+      setExactDetail(null)
       setLoadingId(id)
       try {
         const detail = await fetchReleasePackage(workspaceId, id)
@@ -111,8 +108,7 @@ export function usePackageOpenNavigation({
           return
         }
         setSelectedId(id)
-        setSelectedDetail(detail)
-        setLoadingId(null)
+        setExactDetail(detail)
       } catch (error) {
         if (
           request !== openRequestRef.current ||
@@ -121,47 +117,20 @@ export function usePackageOpenNavigation({
         ) {
           return
         }
-        setLoadingId(null)
         setNavigationError({ id, error })
+      } finally {
+        if (request === openRequestRef.current) setLoadingId(null)
       }
     },
-    [clearNotice, entries, setSelectedId, workspaceId]
+    [
+      clearNotice,
+      entries,
+      recordOpenOrigin,
+      setExactDetail,
+      setSelectedId,
+      workspaceId,
+    ]
   )
-
-  useEffect(() => {
-    if (!open || !visibleDetail || isReleasePackageTerminal(visibleDetail)) {
-      return
-    }
-    const request = openRequestRef.current
-    const id = visibleDetail.id
-    const timer = window.setInterval(async () => {
-      try {
-        const detail = await fetchReleasePackage(workspaceId, id)
-        if (request === openRequestRef.current && openRef.current) {
-          setSelectedDetail(detail)
-          setRefreshError(null)
-        }
-      } catch (error) {
-        if (request === openRequestRef.current && openRef.current) {
-          setRefreshError(error)
-        }
-      }
-    }, 2000)
-    return () => window.clearInterval(timer)
-  }, [open, visibleDetail, workspaceId])
-
-  const updateSelectedDetail = useCallback((id: number, patch: DetailPatch) => {
-    setSelectedDetail((current) =>
-      current?.id === id ? { ...current, ...patch } : current
-    )
-  }, [])
-
-  const shareEntries = visibleDetail
-    ? [
-        { summary: visibleDetail, detail: visibleDetail, error: null },
-        ...entries.filter((entry) => entry.summary.id !== visibleDetail.id),
-      ]
-    : entries
 
   const navigationFeedback = (
     <>
@@ -184,11 +153,5 @@ export function usePackageOpenNavigation({
     </>
   )
 
-  return {
-    selectedDetail: visibleDetail,
-    navigationFeedback,
-    shareEntries,
-    openPackage,
-    updateSelectedDetail,
-  }
+  return { navigationFeedback, openPackage }
 }

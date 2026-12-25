@@ -279,7 +279,7 @@ describe('immutable package deletion', () => {
     fireEvent.click(confirm)
     fireEvent.click(confirm)
 
-    expect(deleteWorkspacePackage).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(deleteWorkspacePackage).toHaveBeenCalledTimes(1))
     expect(screen.getByRole('button', { name: '取消' })).toBeDisabled()
     expect(
       screen.getByRole('heading', { name: '确认删除发布包' })

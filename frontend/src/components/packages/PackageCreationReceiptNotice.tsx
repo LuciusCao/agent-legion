@@ -2,6 +2,10 @@ import { Alert, Button } from '@mui/material'
 import type { usePackageCreationReceipt } from './packageCreationReceipt'
 import { clearPackageCreationReceipt } from './packageCreationReceipt'
 import { PackageIdCopyButton } from './PackageIdCopyButton'
+import {
+  releasePackageActionId,
+  type PackageOpenOrigin,
+} from './releasePackageLifecycle'
 import styles from './PackageIdentity.module.css'
 
 export function PackageCreationReceiptNotice({
@@ -9,7 +13,7 @@ export function PackageCreationReceiptNotice({
   onOpenPackage,
 }: {
   receipt: NonNullable<ReturnType<typeof usePackageCreationReceipt>>
-  onOpenPackage: (id: number) => void
+  onOpenPackage: (id: number, origin?: PackageOpenOrigin) => void
 }) {
   return (
     <Alert
@@ -44,8 +48,9 @@ export function PackageCreationReceiptNotice({
         <div className={styles.receiptActions}>
           {receipt.packageId !== null && (
             <Button
+              id={releasePackageActionId('receipt', 'open', receipt.packageId)}
               size="small"
-              onClick={() => onOpenPackage(receipt.packageId!)}
+              onClick={() => onOpenPackage(receipt.packageId!, 'receipt')}
             >
               查看发布包 #{receipt.packageId}
             </Button>

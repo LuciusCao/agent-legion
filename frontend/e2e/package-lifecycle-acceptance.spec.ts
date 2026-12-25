@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import type { components } from '../src/generated/api'
 import { ensureAdminSession } from './helpers'
@@ -28,7 +28,11 @@ test.afterEach(async ({ page }) => {
   })
 })
 
-async function createReadyJob(page: Page, externalId: string) {
+async function createReadyJob(
+  page: Page,
+  externalId: string,
+  waitForCompletion = true
+) {
   const response = await page.request.post(`/api/workspaces/${SOURCE}/runs`, {
     headers: CSRF,
     data: {
@@ -44,6 +48,7 @@ async function createReadyJob(page: Page, externalId: string) {
   expect(response.ok()).toBeTruthy()
   const run = (await response.json()) as RunCreateResponse
   const jobId = run.job_ids[0]
+  if (!waitForCompletion) return jobId
   await expect(async () => {
     const detail = (await (
       await page.request.get(`/api/jobs/${jobId}`)
@@ -53,7 +58,11 @@ async function createReadyJob(page: Page, externalId: string) {
   return jobId
 }
 
-async function createPackageViaUi(page: Page, jobId: string, name: string) {
+async function createPackageViaUi(
+  page: Page,
+  jobIds: string | string[],
+  name: string
+) {
   const multiSelect = page.getByRole('button', { name: '多选' })
   const exitMultiSelect = page.getByRole('button', {
     name: '退出',
@@ -67,7 +76,9 @@ async function createPackageViaUi(page: Page, jobId: string, name: string) {
   if ((await clearSelection.count()) && (await clearSelection.isEnabled())) {
     await clearSelection.click()
   }
-  await page.locator(`[data-job="${jobId}"]`).getByRole('checkbox').check()
+  for (const jobId of Array.isArray(jobIds) ? jobIds : [jobIds]) {
+    await page.locator(`[data-job="${jobId}"]`).getByRole('checkbox').check()
+  }
   await page.getByRole('button', { name: '更多', exact: true }).click()
   await page.getByRole('menuitem', { name: '打包', exact: true }).click()
   const createDialog = page.getByRole('dialog', { name: '批量打包' })
@@ -101,6 +112,44 @@ async function capture(page: Page, issue: string, filename: string) {
   const path = `${directory}/${filename}.png`
   if (existsSync(path)) throw new Error(`Refusing to overwrite ${path}`)
   await page.screenshot({ path, animations: 'disabled', fullPage: false })
+}
+
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>((resolvePromise) => {
+    resolve = resolvePromise
+  })
+  return { promise, resolve }
+}
+
+async function delayNextRequest(page: Page, pattern: string, method: string) {
+  const started = deferred()
+  const release = deferred()
+  let delayed = false
+  await page.route(pattern, async (route) => {
+    if (route.request().method() !== method || delayed) {
+      await route.continue()
+      return
+    }
+    delayed = true
+    started.resolve()
+    await release.promise
+    await route.continue()
+  })
+  return { started: started.promise, release: release.resolve }
+}
+
+async function openPackageReceipt(history: Locator, packageId: number) {
+  await history
+    .getByRole('button', { name: `查看发布包 #${packageId}` })
+    .click()
+}
+
+function waitResponse(page: Page, path: string, method: string) {
+  return page.waitForResponse(
+    (response) =>
+      response.url().includes(path) && response.request().method() === method
+  )
 }
 
 test('M159 真实生产 UI 验收：编号、创建、重命名、Share 与撤回', async ({
@@ -375,7 +424,7 @@ test('M159 真实生产 UI 验收：编号、创建、重命名、Share 与撤�
   )
 })
 
-test('M159 R5 回执按 ID 精确导航：慢回执、后选详情与连续创建', async ({
+test('M159 R6 精确详情状态所有权：删除、重试、轮询与退出边界', async ({
   page,
 }, testInfo) => {
   const suffix = `${testInfo.project.name}-${testInfo.retry}`.replace(
@@ -453,9 +502,7 @@ test('M159 R5 回执按 ID 精确导航：慢回执、后选详情与连续创�
     await receiptReleased
     await route.continue()
   })
-  await history
-    .getByRole('button', { name: `查看发布包 #${firstPackageId}` })
-    .click()
+  await openPackageReceipt(history, firstPackageId)
   await receiptStarted
   await expect(
     history.getByText(`正在按编号读取发布包 #${firstPackageId}…`)
@@ -473,11 +520,7 @@ test('M159 R5 回执按 ID 精确导航：慢回执、后选详情与连续创�
   await expect(oldHeading).toBeVisible()
   await expect(oldHeading).toBeFocused()
   await capture(page, '1683-receipt-navigation', '02-loaded-selection-390')
-  const receiptResponsePromise = page.waitForResponse(
-    (response) =>
-      response.url().includes(detailPath) &&
-      response.request().method() === 'GET'
-  )
+  const receiptResponsePromise = waitResponse(page, detailPath, 'GET')
   releaseReceipt()
   const receiptResponse = await receiptResponsePromise
   expect(receiptResponse.ok()).toBeTruthy()
@@ -499,9 +542,7 @@ test('M159 R5 回执按 ID 精确导航：慢回执、后选详情与连续创�
   ).toBeVisible()
   await capture(page, '1683-receipt-navigation', '04-search-list-preserved-390')
 
-  await history
-    .getByRole('button', { name: `查看发布包 #${firstPackageId}` })
-    .click()
+  await openPackageReceipt(history, firstPackageId)
   const firstDetails = page.getByRole('dialog', {
     name: `发布包 #${firstPackageId}`,
   })
@@ -514,6 +555,9 @@ test('M159 R5 回执按 ID 精确导航：慢回执、后选详情与连续创�
   await expect(firstHeading).toBeFocused()
   await capture(page, '1683-receipt-navigation', '05-exact-receipt-detail-390')
   await firstDetails.getByRole('button', { name: '返回包历史' }).click()
+  await expect(
+    history.getByRole('button', { name: `查看发布包 #${firstPackageId}` })
+  ).toBeFocused()
   await closePackageHistory(page)
 
   const secondPackageId = await createPackageViaUi(
@@ -522,9 +566,7 @@ test('M159 R5 回执按 ID 精确导航：慢回执、后选详情与连续创�
     secondNewName
   )
   await expect(search).toHaveValue(oldName)
-  await history
-    .getByRole('button', { name: `查看发布包 #${secondPackageId}` })
-    .click()
+  await openPackageReceipt(history, secondPackageId)
   const secondDetails = page.getByRole('dialog', {
     name: `发布包 #${secondPackageId}`,
   })
@@ -537,15 +579,222 @@ test('M159 R5 回执按 ID 精确导航：慢回执、后选详情与连续创�
     '06-consecutive-receipt-detail-390'
   )
 
+  const deleteDetails = secondDetails
+  const deletePath = `/api/workspaces/${SOURCE}/packages/${secondPackageId}`
+  const detailDelete = deleteDetails.getByRole('button', {
+    name: '删除',
+    exact: true,
+  })
+  await detailDelete.click()
+  const confirmation = page.getByRole('dialog', {
+    name: '确认删除发布包',
+  })
+  expect(await confirmation.textContent()).toContain(
+    `不可变发布包 #${secondPackageId}`
+  )
+  await capture(page, '1664-selected-detail', '07-exact-delete-confirm-390')
+  await confirmation.getByRole('button', { name: '取消' }).click()
+  await expect(detailDelete).toBeFocused()
+  await detailDelete.click()
+  const deleteResponsePromise = waitResponse(page, deletePath, 'DELETE')
+  await confirmation.getByRole('button', { name: '删除', exact: true }).click()
+  expect((await deleteResponsePromise).ok()).toBeTruthy()
+  await expect(history.getByText(/已删除/)).toBeVisible()
+  expect((await page.request.get(deletePath)).status()).toBe(404)
+  await closePackageHistory(page)
+
+  const readyJob = await createReadyJob(page, `UI-R6-retry-ready-${suffix}`)
+  await page.request.post(`/api/worker/pause?workspace_id=${SOURCE}`, {
+    headers: CSRF,
+  })
+  const queuedJob = await createReadyJob(
+    page,
+    `UI-R6-retry-queued-${suffix}`,
+    false
+  )
+  const retrySourceId = await createPackageViaUi(
+    page,
+    [readyJob, queuedJob],
+    `R6 重试源 ${suffix}`
+  )
+  await page.request.post(`/api/worker/resume?workspace_id=${SOURCE}`, {
+    headers: CSRF,
+  })
+  await openPackageReceipt(history, retrySourceId)
+  const sourceDetails = page.getByRole('dialog', {
+    name: `发布包 #${retrySourceId}`,
+  })
+  const retryPath = `/api/workspaces/${SOURCE}/packages/${retrySourceId}/retry`
+  const releaseFirstFailure = deferred()
+  let failFirstRetry = true
+  await page.route(`**${retryPath}`, async (route) => {
+    if (!failFirstRetry) {
+      await route.continue()
+      return
+    }
+    failFirstRetry = false
+    await releaseFirstFailure.promise
+    await route.fulfill({
+      status: 503,
+      json: { detail: 'R6 transient retry failure' },
+    })
+  })
+  await sourceDetails.getByRole('button', { name: '重试失败 Jobs' }).click()
+  await sourceDetails.getByRole('button', { name: '返回包历史' }).click()
+  releaseFirstFailure.resolve()
+  await expect(history.getByText(/R6 transient retry failure/)).toBeVisible()
+  await capture(page, '1664-selected-detail', '08-exact-retry-error-390')
+  const secondResponse = waitResponse(page, retryPath, 'POST')
+  await history.locator('#release-package-action-retry').click()
+  const secondRetryResponse = await secondResponse
+  expect(secondRetryResponse.ok()).toBeTruthy()
+  const retryResult = (await secondRetryResponse.json()) as
+    | PackageResponse
+    | AcceptedResponse
+  const retryPackageId =
+    'operation' in retryResult
+      ? retryResult.operation.package_id
+      : retryResult.package_id
+  expect(retryPackageId).toBeTruthy()
+  await page.unroute(`**${retryPath}`)
+  const retryListOpen = history.locator(
+    `#release-package-list-open-${retryPackageId}`
+  )
+  await expect(retryListOpen).toBeVisible()
+  await retryListOpen.click()
+  const retryDetails = page.getByRole('dialog', {
+    name: `发布包 #${retryPackageId}`,
+  })
+  await expect(retryDetails.getByText('来源 Job 快照')).toBeVisible()
+  await capture(page, '1664-selected-detail', '09-second-retry-real-api-390')
+  await retryDetails.getByRole('button', { name: '返回包历史' }).click()
+  await expect(retryListOpen).toBeFocused()
+
+  const sourcePath = `/api/workspaces/${SOURCE}/packages/${retrySourceId}`
+  await search.fill(oldName)
+  await expect(
+    history.locator(`#release-package-list-open-${oldPackageId}`)
+  ).toBeVisible()
+  await expect(
+    history.locator(`#release-package-list-open-${retrySourceId}`)
+  ).toHaveCount(0)
+  const closeLoading = await delayNextRequest(page, `**${sourcePath}`, 'GET')
+  await openPackageReceipt(history, retrySourceId)
+  await closeLoading.started
+  await expect(
+    history.getByText(`正在按编号读取发布包 #${retrySourceId}…`)
+  ).toBeVisible()
+  await capture(page, '1664-selected-detail', '10-close-loading-390')
+  await closePackageHistory(page)
+  await page.getByRole('button', { name: '更多操作' }).click()
+  await page.getByRole('menuitem', { name: '包历史' }).click()
+  const closedResponsePromise = waitResponse(page, sourcePath, 'GET')
+  closeLoading.release()
+  await (await closedResponsePromise).finished()
+  await expect(
+    history.getByText(`正在按编号读取发布包 #${retrySourceId}…`)
+  ).toHaveCount(0)
+
+  const pendingOpen = await delayNextRequest(page, `**${sourcePath}`, 'GET')
+  await openPackageReceipt(history, retrySourceId)
+  await pendingOpen.started
+  const pendingLock = await delayNextRequest(
+    page,
+    `**/api/workspaces/${SOURCE}/packages/${oldPackageId}`,
+    'PATCH'
+  )
+  await history.locator(`#release-package-list-lock-${oldPackageId}`).click()
+  await pendingLock.started
+  const pendingResponsePromise = waitResponse(page, sourcePath, 'GET')
+  pendingOpen.release()
+  await (await pendingResponsePromise).finished()
+  pendingLock.release()
+  await expect(
+    history.locator(`#release-package-list-unlock-${oldPackageId}`)
+  ).toBeVisible()
+  await expect(
+    history.getByText(`正在按编号读取发布包 #${retrySourceId}…`)
+  ).toHaveCount(0)
+  await capture(page, '1664-selected-detail', '11-pending-loading-cleared-390')
+
+  const sourceResponse = await page.request.get(sourcePath)
+  const sourceBody = (await sourceResponse.json()) as PackageResponse
+  const lockPollStarted = deferred()
+  const releaseLockPoll = deferred()
+  const renamePollStarted = deferred()
+  const releaseRenamePoll = deferred()
+  let sourceReads = 0
+  await page.route(`**${sourcePath}`, async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.continue()
+      return
+    }
+    sourceReads += 1
+    if (sourceReads === 2) {
+      lockPollStarted.resolve()
+      await releaseLockPoll.promise
+    } else if (sourceReads === 3) {
+      renamePollStarted.resolve()
+      await releaseRenamePoll.promise
+    }
+    await route.fulfill({
+      json: {
+        ...sourceBody,
+        status: 'building',
+        package_status: 'building',
+        locked: sourceReads <= 2 ? 0 : 1,
+      },
+    })
+  })
+  await openPackageReceipt(history, retrySourceId)
+  const buildingDetails = page.getByRole('dialog', {
+    name: `发布包 #${retrySourceId}`,
+  })
+  const buildingButton = (name: string) =>
+    buildingDetails.getByRole('button', { name, exact: true })
+  await expect(buildingDetails.getByText('创建中').first()).toBeVisible()
+  await lockPollStarted.promise
+  await buildingButton('锁定').click()
+  await expect(buildingButton('解锁')).toBeVisible()
+  const lockResponse = waitResponse(page, sourcePath, 'GET')
+  releaseLockPoll.resolve()
+  await (await lockResponse).finished()
+  await expect(buildingButton('解锁')).toBeVisible()
+  await capture(page, '1664-selected-detail', '12-lock-beats-old-poll-390')
+
+  await renamePollStarted.promise
+  const renamed = `R6 新名称 ${suffix} \u{1F600}`
+  await buildingButton('重命名').click()
+  await page.getByLabel(`发布包 #${retrySourceId} 显示名`).fill(renamed)
+  await page.getByRole('button', { name: '保存名称' }).click()
+  await expect(
+    buildingDetails.getByRole('heading', { name: renamed, exact: true })
+  ).toBeVisible()
+  const renameResponse = waitResponse(page, sourcePath, 'GET')
+  releaseRenamePoll.resolve()
+  await (await renameResponse).finished()
+  await expect(
+    buildingDetails.getByRole('heading', { name: renamed, exact: true })
+  ).toBeVisible()
+  await expect(buildingButton('解锁')).toBeVisible()
+  await capture(page, '1664-selected-detail', '13-rename-beats-old-poll-390')
+  await page.unroute(`**${sourcePath}`)
+
+  mkdirSync(`${OUTPUT}/1664-selected-detail`, { recursive: true })
   mkdirSync(`${OUTPUT}/1683-receipt-navigation`, { recursive: true })
   writeFileSync(
+    `${OUTPUT}/1664-selected-detail/NOTES.md`,
+    `# #1664 R6 精确详情状态所有权真实 UI 验收\n\n状态：已验证。真实 backend/frontend/PostgreSQL、对象存储与生产 MUI；Playwright Chromium，390×844，deviceScaleFactor=2。\n\n- 07：entries 不含精确包时仍打开正确 ID 的删除确认；取消恢复详情删除按钮焦点，真实 DELETE 成功后回读为 404。\n- 08：pending 中返回列表后展示首次 retry 的 503 故障注入；09：反馈重试发出第二次真实 POST，并展示真实新包，列表返回焦点保留。\n- 10：关闭重开前的精确读取加载状态；放行真实 GET 后加载状态消失且旧详情不发布。\n- 11：列表锁定 pending 与慢精确响应交错后，加载状态消失，真实列表锁定成功。\n- 12：building 网络夹具下真实锁定 PATCH 成功，较早 locked:0 响应放行后仍保持解锁。\n- 13：building 网络夹具下真实 rename PATCH 成功，较早旧名称响应放行后仍保持新名称与解锁。\n- building 与旧 poll 响应是明确标注的 JSON 网络夹具；DELETE、第二次 retry POST、lock/rename PATCH 均到达真实后端。close/pending 的 GET/PATCH 只延迟，不替换真实响应。\n- 目标端删除、tombstone 与物理 GC 不在本验收范围内。\n`,
+    { flag: 'wx' }
+  )
+  writeFileSync(
     `${OUTPUT}/1683-receipt-navigation/NOTES.md`,
-    `# #1683 R5 回执精确导航真实 UI 验收\n\n状态：已验证。真实 backend/frontend/PostgreSQL、对象存储与生产 MUI；Playwright Chromium，390×844，deviceScaleFactor=2。\n\n- 00：历史保留不匹配的旧检索，新建回执仍提供查看入口。\n- 01：回执详情的真实 GET 被路由延迟，页面显示独立读取状态，旧检索不变。\n- 02：慢回执期间直接打开已加载旧包，详情切换到最后一次用户意图并聚焦标题。\n- 03：放行并等待真实 GET 响应完成后，旧包详情与标题焦点仍保持，慢回执不得覆盖。\n- 04：返回列表后旧检索和旧包条目均保留，回执不改写 entries/search/cursor。\n- 05：正常点击同一回执仍按 #ID 独立读取并展示对应长名称/emoji 详情。\n- 06：关闭重开后连续创建第二个包，第二个回执也导航到自身 ID，旧检索继续保持，无陈旧详情。\n- 旧响应、筛选/keyset 分页、关闭中的请求、加载失败和不存在 ID 由 PackageHistoryIdentity.test.tsx 覆盖；仅序号加全局 reload 的真实 mutation 已复现检索与列表被替换、后选详情消失。\n- 本目录截图来自真实生产 UI，不是 HTML 原型或 mock 组件截图。\n`,
+    `# #1683 R6 回执精确导航真实 UI 验收\n\n状态：已验证。真实 backend/frontend/PostgreSQL、对象存储与生产 MUI；Playwright Chromium，390×844，deviceScaleFactor=2。\n\n- 00：历史保留不匹配的旧检索，新建回执仍提供查看入口。\n- 01：回执详情的真实 GET 被路由延迟，页面显示独立读取状态，旧检索不变。\n- 02：慢回执期间直接打开已加载旧包，详情切换到最后一次用户意图并聚焦标题。\n- 03：放行并等待真实 GET 响应完成后，旧包详情与标题焦点仍保持，慢回执不得覆盖。\n- 04：返回列表后旧检索和旧包条目均保留，回执不改写 entries/search/cursor。\n- 05：正常点击同一回执仍按 #ID 独立读取并展示对应长名称/emoji 详情；返回时焦点回到回执 opener。\n- 06：关闭重开后连续创建第二个包，第二个回执也导航到自身 ID，旧检索继续保持，无陈旧详情。\n- 精确删除/重试、close/pending、building mutation 与返回焦点由 1664-selected-detail 和 PackageHistorySelectedDetail.test.tsx 继续验证。\n- 本目录截图来自真实生产 UI，不是 HTML 原型或 mock 组件截图。\n`,
     { flag: 'wx' }
   )
   writeFileSync(
     `${OUTPUT}/README.md`,
-    `# M159 R5 回执精确导航验收\n\n- 1683-receipt-navigation：旧检索不匹配、慢回执与后选已加载详情交错、独立精确读取、关闭重开与连续创建——已验证。\n\n真实生产 UI + 真实 API；Chromium，390×844，deviceScaleFactor=2。验收目录：/tmp/agent-legion-m159-ui-acceptance-20261225-r5；未覆盖 R1/R2/R3/R4 既有产物。\n`,
+    `# M159 R6 精确详情状态所有权验收\n\n- 1683-receipt-navigation：旧检索、慢回执与后选详情、独立精确读取、连续创建及回执焦点——已验证。\n- 1664-selected-detail：absent entries 删除、第二次真实 retry、close/pending 加载收尾、building lock/rename 与列表焦点——已验证。\n\n真实生产 UI + 真实 API；Chromium，390×844，deviceScaleFactor=2。验收目录：/tmp/agent-legion-m159-ui-acceptance-20261225-r6；未覆盖 R5 及更早产物。\n`,
     { flag: 'wx' }
   )
 })
