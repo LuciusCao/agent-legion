@@ -14,7 +14,8 @@ key）材料孤儿只报告不删除。撞名 jobs-staging/ 前缀下的材料�
 --grace-hours（而非 --staging-grace-hours）宽限窗分流判定（#1322）——
 staging 窗更长时窗内的撞名材料孤儿不再延迟回收。承重墙是写端「行先于对象」协议（presign 先建
 行后签 URL；inline 与 demo seed 先落 uploading intent 行再 PUT）。
-DB 侧对照 job_artifacts ∪ materials（须能连上本 worktree 的 Postgres）。
+DB 侧由 OBJECT_REFERENCE_ROOTS 注册永久/临时/staging 引用根，按候选批定向反查
+（须能连上本 worktree 的 Postgres）。
 
 用法:
     uv run python scripts/gc-s3-jobs.py [--grace-hours N] [--staging-grace-hours N]
@@ -82,7 +83,7 @@ def main() -> int:
     parser.add_argument(
         "--database-url",
         default=None,
-        help="覆盖 AGENT_LEGION_DATABASE_URL（对照 job_artifacts 与 materials 用）。",
+        help="覆盖 AGENT_LEGION_DATABASE_URL（对照注册式对象引用根用）。",
     )
     args = parser.parse_args()
 
@@ -110,8 +111,8 @@ def main() -> int:
             for obj in page.get("Contents", []):
                 yield ObjectEntry(obj["Key"], obj["LastModified"], int(obj.get("Size", 0)))
 
-    # jobs 两条道与材料根前缀共用一个 key_exists（内部缓存全量 key 集合，
-    # 一遍 DB 载入）；撞名前缀里的材料形态 key 分流进材料道（#1282 r4 P1）。
+    # jobs 两条道与材料根前缀共用按页定向的 key_exists：生产 JobQueries 只把
+    # 当前候选批送往全部注册根，不缓存全量根集合；撞名材料形态 key 分流进材料道。
     report, split = collect_gc_report(
         entry_lister,
         make_db_key_existence(job_db),
@@ -138,10 +139,9 @@ def main() -> int:
             )
         return 0
 
-    # 删除前逐批新鲜反查（TOCTOU，#344 评审 P1）：不用扫描阶段的缓存
-    # key 集合——扫描与删除之间并发 promote 重建同名 key 并建行时，
-    # 缓存判定会误删新权威对象；反查同时对照 materials（撞名 workspace
-    # 的材料 key 与行刚重建的材料 key 在删除前最后一道被救下）。
+    # 删除前逐批新鲜反查全部注册根（TOCTOU）：扫描报告不是删除授权——扫描与
+    # 删除之间并发 promote、派生 intent 或活跃 staging 状态变化时，必须重读当前
+    # 永久/临时/staging 引用，缓存判定不得直接删除。
     def fresh_revalidate(keys: list[str]) -> set[str]:
         return job_db.existing_object_storage_keys(keys)
 
