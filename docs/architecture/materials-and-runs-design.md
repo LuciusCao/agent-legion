@@ -373,7 +373,7 @@ dedup 身份，不限制格式会把 `../other` 之类值原样签进 key。材�
 落在两段之后、不可伪造新代次命名空间；更早的存量行无代次段、key 不可变），每次重试（复位
 uploading）把行迁到新代次 key 并把 `upload_generation` +1（schema v97，代次在行锁内原子
 推进、key 由锁内实际新值派生）：此前签发的 PUT URL 全部指向死 key（上传能力随代次失效，
-收紧前入库的非法 key 也随之不再签发），旧对象交 GC/bucket lifecycle 回收；complete 落
+收紧前入库的非法 key 也随之不再签发），符合条件的旧对象交 DB 感知 GC 回收；complete 落
 ready/failed 前在行锁内复查 verify 身份（storage_key + size_bytes + 代次）与当前状态，
 不一致返回 409 由客户端重调 complete，并发 complete 已落 ready 时幂等不覆盖（#1267 codex
 R2–R5 P1）。`v2g` 版本标记位于写端无法注入的第 3 段（#1267 起在役写端该段恒为服务端
@@ -598,14 +598,12 @@ materials 行引用；key 由新 uuid（material_id）或行锁内单调递增�
 | Worker | 不写材料前缀（只写 `jobs-staging/`） | — |
 | 备份恢复（aws s3 cp/sync） | 运维 | 模型外：恢复纪律见 backup-restore-runbook |
 
-**GC 判定入口**：`scripts/gc-s3-jobs.py` → `s3_material_gc.collect_gc_report`（`scan_orphans`
-两个 jobs 前缀 + `scan_material_root_orphans` 根前缀，扫描期按候选批查询 `OBJECT_REFERENCE_ROOTS`；
-撞名前缀里的材料形态 key 分流进材料候选；`partition_material_orphans` 三分为进删除批 / 暂缓 /
-旧文法只报告）→ `--apply` 才执行 `s3_jobs_gc.apply_gc`（jobs 两条道，**不删任何材料形态
-key**）与 `s3_material_gc.apply_material_gc`（材料道）；dry-run 只报告。材料道三道门：
-①单次使用文法；②对象年龄过 `max(--grace-hours, MATERIAL_MIN_GRACE_HOURS=1h)`，删除动作处
-按当时时钟复核；③每批删除前新鲜反查（无反查整道不删）。门禁钉在删除函数本身，手工构造的
-列表同样受约束。
+**GC 判定入口**：`scripts/gc-s3-jobs.py` → `s3_gc_runner.run_gc`，dry-run/apply 都独立流式
+扫描两个 jobs 前缀与根前缀，按最多 1000 的候选页查询 `OBJECT_REFERENCE_ROOTS`；撞名前缀里的
+材料形态 key 分流进材料道，候选按文法与年龄分为可删 / 暂缓 / 只报告。`--apply` 不读取旧报告，
+另需精确 bucket 环境确认；两种模式共用同一分类器。材料道三道门：①单次使用文法；②对象年龄过
+`max(--grace-hours, MATERIAL_MIN_GRACE_HOURS=1h)`，删除动作处按当时时钟复核；③每批删除前
+新鲜反查（反查失败整批不删）。文法、cutoff 与 rollback 门禁在删除动作再次复核，逐键失败留下孤儿。
 其余删除入口：`MaterialsService.delete`（行锁内复核派生源、先删对象后删行）、TTL 回收（复核后
 先删行后删对象）、chokepoint 补偿（先删 intent 行后删对象）、bucket lifecycle（运维，按年龄；
 不得覆盖 DB 根与 rollback 豁免，现行部署纪律见 materials-storage-deployment.md）。
@@ -624,7 +622,7 @@ key**）与 `s3_material_gc.apply_material_gc`（材料道）；dry-run 只报�
 | presign：URL 签出后过期未用、行永不 complete | 有/无 | uploading | 保留（intent，不是孤儿） | 安全；残余同上 |
 | presign：complete 核验失败翻 failed | 有 | failed | 保留 | 安全 |
 | presign 重试 / repair 轮换后的旧代 K（旧 URL ≤1h 仍可迟到 PUT） | 有 | 无 | 删 | 安全：代次单调，行回不到旧 key |
-| Sc 后才发生的重试 / repair 轮换 | 有 | Sc 时有、Rv 时无 | 本轮不进候选，下轮删 | 安全（扫描缓存只会少删） |
+| Sc 后才发生的重试 / repair 轮换 | 有 | Sc 时有、Rv 时无 | 本轮不进候选，下轮独立重扫后删 | 安全（当前根判定只会少删） |
 | 行被删除 API / TTL 回收后的残留或幽灵 PUT（URL ≤1h） | 有 | 无 | 删；GC 后再 PUT 只是新孤儿 | 安全：id 不复用 |
 | #1312 期旧 Host（先 PUT 后建行，v2g key）窗口 < 1h | 有 | 无（暂未建） | 年龄下限暂缓 | 安全（纵深） |
 | 同上，PUT 后卡住 > 1h 才建行 | 有 | 删后才出现 ready 行 | 删 | **不安全：声明残余** |

@@ -156,16 +156,15 @@ def seed_lease_staging(
     return f"jobs-staging/{WS}/{JOB_ID}/{lease_id}/attempt/out.json"
 
 
-def seed_complete_root_set(conn: Any) -> dict[str, str]:
+def seed_complete_root_set(conn: Any, *, release_source_key: str | None = None) -> dict[str, str]:
     seed_base(conn)
     keys = {
         "job_artifacts.storage_key": "jobs/roots-ws/roots-job/.v/11111111111111111111111111111111/live.json",
         "materials.storage_key": "roots-ws/hash/v2g0/m_permanent/permanent.txt",
         "release_package_items.storage_key": "release-packages/roots-ws/1/permanent/raw",
         "shared_resource_files.storage_key": "shared-resources/permanent/version/g0/file",
-        "release_package_items.pending_source_storage_key": (
-            "jobs/roots-ws/roots-job/.v/22222222222222222222222222222222/pending.json"
-        ),
+        "release_package_items.pending_source_storage_key": release_source_key
+        or "jobs/roots-ws/roots-job/.v/22222222222222222222222222222222/pending.json",
         "shared_resource_files.copying_source_storage_key": (
             "roots-ws/hash/v2g0/m_copying/copying.txt"
         ),

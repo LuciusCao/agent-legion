@@ -1,12 +1,4 @@
-"""Contract tests for scripts/gc-s3-jobs.py.
-
-CLI 编排层的契约：dotenv 加载、未配置 S3 的干净跳过、dry-run/--apply 两档
-输出、参数透传、材料删除批（#1314）的端到端编排。判定/删除逻辑是**真实**
-的 s3_jobs_gc 与 s3_material_gc（源码拷进探针树）；单元级判定另见
-tests/services/test_s3_jobs_gc.py 与 test_s3_material_gc.py。这里用
-PYTHONPATH 探针桩替掉 boto3、storage settings、server.app.settings 与
-JobQueries（不触真 Postgres）。
-"""
+"""Subprocess contracts for the bounded, dry-run-first S3 GC CLI."""
 
 from __future__ import annotations
 
@@ -23,6 +15,8 @@ pytestmark = pytest.mark.no_db
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "gc-s3-jobs.py"
+CONFIRM_ENV = "AGENT_LEGION_S3_GC_CONFIRM"
+BUCKET = "agent-legion-dev"
 
 _DOTENV_PROBE = """
 import os
@@ -31,12 +25,11 @@ import os
 def load_dotenv(dotenv_path=None, override=False):
     with open(os.environ["STUB_LOG"], "a") as fh:
         fh.write(f"load_dotenv {dotenv_path}\\n")
+    if os.environ.get("STUB_DOTENV_CONFIRM") == "1":
+        os.environ["AGENT_LEGION_S3_GC_CONFIRM"] = "agent-legion-dev"
     return True
 """
 
-# boto3 桩：ListObjectsV2 分页器按 Prefix 过滤 STUB_OBJECTS_JSON（[[key, epoch秒,
-# size], ...]）产出；delete_objects 记入 STUB_LOG（每个 key 一行 deleted_key）
-# 并返回全成功。
 _BOTO3_PROBE = """
 import json
 import os
@@ -54,10 +47,13 @@ def _stub_objects():
 
 
 class _Paginator:
-    def paginate(self, Bucket, Prefix=None):
+    def paginate(self, Bucket, Prefix=None, PaginationConfig=None):
+        size = (PaginationConfig or {}).get("PageSize")
         with open(os.environ["STUB_LOG"], "a") as fh:
-            fh.write(f"list_objects {Bucket} prefix={Prefix}\\n")
-        yield {"Contents": [o for o in _stub_objects() if o["Key"].startswith(Prefix or "")]}
+            fh.write(f"list_objects {Bucket} prefix={Prefix} page_size={size}\\n")
+        objects = [o for o in _stub_objects() if o["Key"].startswith(Prefix or "")]
+        for offset in range(0, len(objects), size):
+            yield {"Contents": objects[offset:offset + size]}
 
 
 class _Client:
@@ -65,11 +61,19 @@ class _Client:
         return _Paginator()
 
     def delete_objects(self, Bucket, Delete):
+        errors = json.loads(os.environ.get("STUB_DELETE_ERRORS_JSON", "{}"))
         with open(os.environ["STUB_LOG"], "a") as fh:
             fh.write(f"delete_objects {Bucket} n={len(Delete['Objects'])}\\n")
             for obj in Delete["Objects"]:
-                fh.write(f"deleted_key {obj['Key']}\\n")
-        return {"Errors": []}
+                if obj["Key"] not in errors:
+                    fh.write(f"deleted_key {obj['Key']}\\n")
+        return {
+            "Errors": [
+                {"Key": obj["Key"], **errors[obj["Key"]]}
+                for obj in Delete["Objects"]
+                if obj["Key"] in errors
+            ]
+        }
 
 
 def client(*args, **kwargs):
@@ -96,8 +100,6 @@ def load_s3_settings():
     return None
 """
 
-# settings 桩：load_settings 返回带 database_url/jobs_dir 的 SimpleNamespace；
-# 真实 DB 从不被触碰。
 _SETTINGS_PROBE = """
 from types import SimpleNamespace
 
@@ -110,12 +112,10 @@ def load_settings(*args, **kwargs):
     )
 """
 
-# JobQueries 桩（构造函数不得触碰 DB）：扫描期全量 key 集合取
-# STUB_KNOWN_KEYS_JSON；删除前新鲜反查取 STUB_REVALIDATE_KNOWN_JSON（缺省 =
-# 全部「已有行」，使反查后无删除）。
 _JOBS_QUERIES_PROBE = """
 import json
 import os
+from contextlib import contextmanager
 
 
 class JobQueries:
@@ -124,7 +124,13 @@ class JobQueries:
         self.jobs_dir = jobs_dir
 
     def all_object_storage_keys(self):
-        return set(json.loads(os.environ.get("STUB_KNOWN_KEYS_JSON", "[]")))
+        raise AssertionError("full root materialization is forbidden")
+
+    def scan_object_storage_keys(self, storage_keys):
+        with open(os.environ["STUB_LOG"], "a") as fh:
+            fh.write(f"scan n={len(storage_keys)}\\n")
+        known = set(json.loads(os.environ.get("STUB_KNOWN_KEYS_JSON", "[]")))
+        return {key for key in storage_keys if key in known}
 
     def existing_object_storage_keys(self, storage_keys):
         with open(os.environ["STUB_LOG"], "a") as fh:
@@ -134,10 +140,22 @@ class JobQueries:
             return set(storage_keys)
         known = set(json.loads(raw))
         return {key for key in storage_keys if key in known}
+
+    def existing_object_storage_keys_tx(self, conn, storage_keys):
+        assert conn is self
+        return self.existing_object_storage_keys(storage_keys)
+
+    @contextmanager
+    def authority_delete_guard(self, storage_keys):
+        raw = os.environ.get("STUB_GUARD_LOCKED_JSON")
+        locked = set(storage_keys) if raw is None else set(json.loads(raw))
+        with open(os.environ["STUB_LOG"], "a") as fh:
+            fh.write(f"authority_guard n={len(storage_keys)} locked={len(locked)}\\n")
+        yield self, locked.intersection(storage_keys)
 """
 
 
-def _make_pystub(tmp_path: Path, storage_probe: str) -> Path:
+def _make_pystub(tmp_path: Path, storage_probe: str = _STORAGE_PROBE_CONFIGURED) -> Path:
     pystub = tmp_path / "pystub"
     (pystub / "botocore").mkdir(parents=True)
     (pystub / "server/app/storage").mkdir(parents=True)
@@ -154,7 +172,13 @@ def _make_pystub(tmp_path: Path, storage_probe: str) -> Path:
     (pystub / "server/app/__init__.py").write_text("")
     (pystub / "server/app/storage/__init__.py").write_text(storage_probe)
     (pystub / "server/app/services/__init__.py").write_text("")
-    for name in ("s3_job_authority_gc.py", "s3_jobs_gc.py", "s3_material_gc.py"):
+    for name in (
+        "s3_job_authority_gc.py",
+        "s3_jobs_gc.py",
+        "s3_material_gc.py",
+        "s3_gc_report.py",
+        "s3_gc_runner.py",
+    ):
         source = ROOT / "server/app/services" / name
         (pystub / "server/app/services" / name).write_text(source.read_text())
     return pystub
@@ -192,114 +216,223 @@ def _deleted(log: str) -> list[str]:
     )
 
 
-_HOUR = 3600
-_JOBS_OBJECTS = [["jobs/x/a.json", 0, 50], ["jobs-staging/x/e/b.json", 0, 30]]
-
-
 def _aged(objects: list[list], hours: float) -> str:
-    stamp = time.time() - hours * _HOUR
+    stamp = time.time() - hours * 3600
     return json.dumps([[key, stamp, size] for key, _, size in objects])
 
 
+def _version(letter: str, name: str = "a.json") -> str:
+    return f"jobs/ws/job/.v/{letter * 32}/{name}"
+
+
+def _apply_env(objects: list[list], **extra: str) -> dict[str, str]:
+    return {
+        "STUB_OBJECTS_JSON": _aged(objects, 48),
+        "STUB_REVALIDATE_KNOWN_JSON": "[]",
+        CONFIRM_ENV: BUCKET,
+        **extra,
+    }
+
+
 def test_unconfigured_store_is_a_clean_skip(tmp_path: Path) -> None:
-    """未配置 AGENT_LEGION_S3_BUCKET：提示并退出 0，不触碰 boto3。"""
     pystub = _make_pystub(tmp_path, _STORAGE_PROBE_UNCONFIGURED)
-
     result, log = _run(tmp_path, pystub)
-
     assert result.returncode == 0, result.stderr
     assert "未配置" in result.stdout
     assert "list_objects" not in log
 
 
-def test_dry_run_reports_without_deleting(tmp_path: Path) -> None:
-    """dry-run：打印孤儿计数，不调用删除；dotenv 必须显式加载 ROOT/.env
-    （回归到裸 load_dotenv() 会在 stdin/子进程场景崩溃——桩记录路径供断言）。"""
-    pystub = _make_pystub(tmp_path, _STORAGE_PROBE_CONFIGURED)
-
-    result, log = _run(tmp_path, pystub, env_extra={"STUB_OBJECTS_JSON": _aged(_JOBS_OBJECTS, 48)})
+def test_dry_run_reports_estimates_without_delete_or_revalidate(tmp_path: Path) -> None:
+    objects = [[_version("a"), 0, 50], ["jobs-staging/ws/job/exec/b.json", 0, 30]]
+    pystub = _make_pystub(tmp_path)
+    result, log = _run(tmp_path, pystub, env_extra={"STUB_OBJECTS_JSON": _aged(objects, 48)})
 
     assert result.returncode == 0, result.stderr
     assert f"load_dotenv {ROOT}/.env" in log
     assert "dry-run" in result.stdout
-    assert "jobs/ 孤儿 1 个" in result.stdout
-    assert "jobs-staging/ 孤儿 1 个" in result.stdout
-    assert "legacy 固定 authority key 与旧文法材料孤儿不删" in result.stdout
+    assert "authority/candidate: 1 objects, estimated 50 bytes" in result.stdout
+    assert "staging/candidate: 1 objects, estimated 30 bytes" in result.stdout
+    assert "not host reclaimed space" in result.stdout
     assert "delete_objects" not in log
     assert "revalidate" not in log
 
 
-def test_apply_deletes_reported_orphans(tmp_path: Path):
-    """--apply：staging 删除前新鲜反查（#344）；legacy 固定 key 只报告。"""
-    pystub = _make_pystub(tmp_path, _STORAGE_PROBE_CONFIGURED)
+@pytest.mark.parametrize("confirmation", [None, "wrong-bucket"])
+def test_apply_requires_exact_bucket_environment_confirmation_before_any_scan(
+    tmp_path: Path, confirmation: str | None
+) -> None:
+    pystub = _make_pystub(tmp_path)
+    env = {"STUB_OBJECTS_JSON": _aged([[_version("a"), 0, 50]], 48)}
+    if confirmation is not None:
+        env[CONFIRM_ENV] = confirmation
+    result, log = _run(tmp_path, pystub, "--apply", env_extra=env)
 
+    assert result.returncode == 2
+    assert CONFIRM_ENV in result.stderr
+    assert "list_objects" not in log
+    assert "delete_objects" not in log
+    assert "scan n=" not in log
+
+
+def test_dotenv_cannot_supply_persistent_apply_confirmation(tmp_path: Path) -> None:
+    pystub = _make_pystub(tmp_path)
     result, log = _run(
         tmp_path,
         pystub,
         "--apply",
         env_extra={
-            "STUB_OBJECTS_JSON": _aged(_JOBS_OBJECTS, 48),
-            "STUB_REVALIDATE_KNOWN_JSON": "[]",
+            "STUB_OBJECTS_JSON": _aged([[_version("a"), 0, 50]], 48),
+            "STUB_DOTENV_CONFIRM": "1",
         },
     )
+    assert result.returncode == 2
+    assert "list_objects" not in log
+    assert "delete_objects" not in log
+
+
+def test_apply_deletes_only_still_unreferenced_objects(tmp_path: Path) -> None:
+    objects = [[_version("a"), 0, 50], ["jobs-staging/ws/job/exec/b.json", 0, 30]]
+    pystub = _make_pystub(tmp_path)
+    result, log = _run(tmp_path, pystub, "--apply", env_extra=_apply_env(objects))
 
     assert result.returncode == 0, result.stderr
-    assert "已删除 1 个孤儿对象（其中材料 0 个）" in result.stdout
+    assert "authority/deleted: 1 objects, 50 bytes" in result.stdout
+    assert "staging/deleted: 1 objects, 30 bytes" in result.stdout
     assert "revalidate n=" in log
-    assert _deleted(log) == ["jobs-staging/x/e/b.json"]
+    assert _deleted(log) == sorted([_version("a"), "jobs-staging/ws/job/exec/b.json"])
 
 
-def test_grace_args_reach_scan(tmp_path: Path):
-    """--grace-hours/--staging-grace-hours 原样作用于各自前缀：30h 前的对象
-    在 48h 宽限窗内（jobs/ 不报），超过 6h 的 staging 宽限窗（报）。"""
-    pystub = _make_pystub(tmp_path, _STORAGE_PROBE_CONFIGURED)
+def test_authority_guard_lock_unavailable_defers_without_deleting(tmp_path: Path) -> None:
+    pystub = _make_pystub(tmp_path)
+    result, log = _run(
+        tmp_path,
+        pystub,
+        "--apply",
+        env_extra=_apply_env([[_version("a"), 0, 50]], STUB_GUARD_LOCKED_JSON="[]"),
+    )
+    assert result.returncode == 0, result.stderr
+    assert "authority/guard_deferred: 1 objects" in result.stdout
+    assert "authority_guard n=1 locked=0" in log
+    assert _deleted(log) == []
 
-    result, _ = _run(
+
+def test_grace_args_and_page_size_reach_streaming_scan(tmp_path: Path) -> None:
+    objects = [[_version("a"), 0, 50], ["jobs-staging/ws/job/exec/b.json", 0, 30]]
+    pystub = _make_pystub(tmp_path)
+    result, log = _run(
         tmp_path,
         pystub,
         "--grace-hours",
         "48",
         "--staging-grace-hours",
         "6",
-        env_extra={"STUB_OBJECTS_JSON": _aged(_JOBS_OBJECTS, 30)},
+        "--page-size",
+        "7",
+        env_extra={"STUB_OBJECTS_JSON": _aged(objects, 30)},
     )
-
     assert result.returncode == 0, result.stderr
-    assert "jobs/ 孤儿 0 个" in result.stdout
-    assert "jobs-staging/ 孤儿 1 个" in result.stdout
+    assert "authority/candidate: 0" not in result.stdout
+    assert "staging/candidate: 1 objects" in result.stdout
+    assert "page_size=7" in log
+
+
+def test_page_size_over_one_thousand_is_rejected_before_listing(tmp_path: Path) -> None:
+    pystub = _make_pystub(tmp_path)
+    result, log = _run(tmp_path, pystub, "--page-size", "1001")
+    assert result.returncode == 2
+    assert "list_objects" not in log
+
+
+def test_apply_is_an_independent_scan_not_old_report_authorization(tmp_path: Path) -> None:
+    first = _version("a")
+    second = _version("b")
+    objects = [[first, 0, 50], [second, 0, 30]]
+    pystub = _make_pystub(tmp_path)
+    report = tmp_path / "dry.jsonl"
+    dry, _ = _run(
+        tmp_path,
+        pystub,
+        "--jsonl",
+        str(report),
+        env_extra={"STUB_OBJECTS_JSON": _aged(objects, 48)},
+    )
+    assert dry.returncode == 0, dry.stderr
+    assert report.exists()
+
+    applied, log = _run(
+        tmp_path,
+        pystub,
+        "--apply",
+        env_extra=_apply_env(
+            objects,
+            STUB_KNOWN_KEYS_JSON=json.dumps([first]),
+            STUB_REVALIDATE_KNOWN_JSON=json.dumps([first]),
+        ),
+    )
+    assert applied.returncode == 0, applied.stderr
+    assert _deleted(log) == [second]
+
+
+def test_optional_jsonl_is_complete_and_atomic(tmp_path: Path) -> None:
+    pystub = _make_pystub(tmp_path)
+    report = tmp_path / "report.jsonl"
+    result, log = _run(
+        tmp_path,
+        pystub,
+        "--jsonl",
+        str(report),
+        env_extra={"STUB_OBJECTS_JSON": _aged([[_version("a"), 0, 50]], 48)},
+    )
+    assert result.returncode == 0, result.stderr
+    records = [json.loads(line) for line in report.read_text().splitlines()]
+    assert any(record.get("reason") == "candidate" for record in records)
+    assert records[-1]["type"] == "summary"
+    assert records[-1]["mode"] == "dry-run"
+    assert list(tmp_path.glob("*.tmp")) == []
+    assert "delete_objects" not in log
+
+
+def test_per_key_delete_errors_are_reported_and_exit_nonzero(tmp_path: Path) -> None:
+    failed = _version("a")
+    deleted = _version("b")
+    secret = "https://s3.invalid/?X-Amz-Signature=do-not-log"
+    objects = [[failed, 0, 50], [deleted, 0, 30]]
+    pystub = _make_pystub(tmp_path)
+    result, log = _run(
+        tmp_path,
+        pystub,
+        "--apply",
+        env_extra=_apply_env(
+            objects,
+            STUB_DELETE_ERRORS_JSON=json.dumps({failed: {"Code": "SlowDown", "Message": secret}}),
+        ),
+    )
+    assert result.returncode == 1
+    assert _deleted(log) == [deleted]
+    assert "authority/delete_error: 1 objects" in result.stdout
+    assert failed not in result.stderr
+    assert secret not in result.stderr
 
 
 _MID = "m_" + "a" * 32
 
 
-def _material_gate_objects(now: float) -> list[list]:
-    """材料删除批门禁（#1314）的端到端对象表：每行 [key, mtime, size]。"""
-    old, young = now - 48 * _HOUR, now - 0.5 * _HOUR
-    return [
-        [f"ws1/hash-old/v2g0/{_MID}/superseded.txt", old, 10],  # 单次使用、无行、超龄 → 删
-        [f"ws1/hash-race/v2g0/{_MID}/regained.txt", old, 10],  # 反查时行出现 → 救下
-        [f"ws1/hash-new/v2g0/{_MID}/inflight.txt", young, 10],  # 未满 1h 下限 → 暂缓
-        ["ws1/hash-old/g0/legacy.txt", old, 10],  # 旧文法 → 只报告
-        [f"ws1/hash-old/g0/{'a' * 32}/ambiguous.txt", old, 10],  # r1 反例形态 → 只报告
-        [f"ws1/hash-old/g0/{_MID}/ambiguous2.txt", old, 10],  # r2 反例形态 → 只报告
-        [f"ws1/hash-live/v2g0/{_MID}/live.txt", old, 10],  # 有行 → 非孤儿
-        ["jobs/ws1/j1/a.json", old, 10],  # legacy 固定 authority key → 只报告
-        ["jobs-staging/ws1/j1/e1/b.json", old, 10],  # staging 孤儿 → 删
-        [f"jobs/{'e' * 64}/v2g0/{_MID}/new.txt", old, 10],  # 撞名、单次使用 → 材料道删
-        [f"jobs-staging/{'d' * 64}/g2/dir/.rollback/file.bin", old, 10],  # 撞名旧文法 → 只报告
+def test_material_release_and_collided_lanes_keep_their_delete_gates(tmp_path: Path) -> None:
+    old = time.time() - 48 * 3600
+    young = time.time() - 0.5 * 3600
+    objects = [
+        [f"ws1/hash-old/v2g0/{_MID}/superseded.txt", old, 10],
+        [f"ws1/hash-race/v2g0/{_MID}/regained.txt", old, 10],
+        [f"ws1/hash-new/v2g0/{_MID}/inflight.txt", young, 10],
+        ["ws1/hash-old/g0/legacy.txt", old, 10],
+        ["jobs/ws1/j1/a.json", old, 10],
+        ["jobs-staging/ws1/j1/e1/b.json", old, 10],
+        [f"jobs/{'e' * 64}/v2g0/{_MID}/new.txt", old, 10],
+        ["release-packages/ws1/1/orphan/raw", old, 10],
+        ["shared-resources/r/v/g0/file", old, 10],
     ]
-
-
-@pytest.mark.parametrize("apply", [False, True])
-def test_material_orphans_delete_batch_gates_end_to_end(tmp_path: Path, apply: bool):
-    """#1314：``--grace-hours 0`` 下，单次使用文法、无行、超材料年龄下限
-    （1h）的材料孤儿（含撞名前缀里的）进删除批；未满下限的暂缓
-    （--grace-hours 0 压不穿下限）；旧文法（含 r1/r2 歧义形态）只报告；
-    删除前新鲜反查救下扫描后重新获得行的 key。dry-run 不删。"""
-    regained = f"ws1/hash-race/v2g0/{_MID}/regained.txt"
-    live = f"ws1/hash-live/v2g0/{_MID}/live.txt"
-    pystub = _make_pystub(tmp_path, _STORAGE_PROBE_CONFIGURED)
-
+    regained = "ws1/hash-race/v2g0/m_" + "a" * 32 + "/regained.txt"
+    pystub = _make_pystub(tmp_path)
     result, log = _run(
         tmp_path,
         pystub,
@@ -307,72 +440,25 @@ def test_material_orphans_delete_batch_gates_end_to_end(tmp_path: Path, apply: b
         "0",
         "--staging-grace-hours",
         "0",
-        *(["--apply"] if apply else []),
+        "--apply",
         env_extra={
-            "STUB_OBJECTS_JSON": json.dumps(_material_gate_objects(time.time())),
-            "STUB_KNOWN_KEYS_JSON": json.dumps([live]),
-            "STUB_REVALIDATE_KNOWN_JSON": json.dumps([live, regained]),
+            "STUB_OBJECTS_JSON": json.dumps(objects),
+            "STUB_REVALIDATE_KNOWN_JSON": json.dumps([regained]),
+            CONFIRM_ENV: BUCKET,
         },
     )
 
     assert result.returncode == 0, result.stderr
-    # 根前缀被列举（Prefix="" 即 bucket 根）。
-    assert "list_objects agent-legion-dev prefix=\n" in log
-    # 进删除批 3 个（superseded、regained、撞名 new.txt）；暂缓 1；旧文法 4。
-    assert "材料孤儿 3 个（30 字节）进删除批" in result.stdout
-    assert "未满材料年龄下限暂缓 1 个" in result.stdout
-    assert "旧文法材料孤儿 4 个（40 字节）只报告不删除" in result.stdout
-    if not apply:
-        assert _deleted(log) == []
-        return
     assert _deleted(log) == sorted(
         [
             f"ws1/hash-old/v2g0/{_MID}/superseded.txt",
             f"jobs/{'e' * 64}/v2g0/{_MID}/new.txt",
             "jobs-staging/ws1/j1/e1/b.json",
+            "release-packages/ws1/1/orphan/raw",
         ]
     )
-    assert "已删除 3 个孤儿对象（其中材料 2 个）" in result.stdout
-    assert "反查救下 1 个对象" in result.stdout
-
-
-@pytest.mark.parametrize("apply", [False, True])
-def test_longer_staging_window_does_not_delay_collided_material_orphans(
-    tmp_path: Path, apply: bool
-):
-    """#1322（#1318 codex r1 P2）的 CLI 端到端钉：--staging-grace-hours 168
-    大于 --grace-hours 24 时，48h 的撞名 jobs-staging/ 前缀 v2g 材料孤儿
-    进材料删除批（不再被 staging 截止点吞掉延迟回收）；同龄的真 staging
-    对象仍在窗内不报；未满材料窗（12h）的撞名材料 key 不进候选。"""
-    now = time.time()
-    old = now - 48 * _HOUR
-    v2g_key = f"jobs-staging/{'b' * 64}/v2g0/{_MID}/doc.txt"
-    objects = [
-        [v2g_key, old, 10],  # 撞名、单次使用、48h → 材料道删
-        ["jobs-staging/ws1/j1/e1/staging.bin", old, 10],  # 真 staging，窗内 → 不报
-        [f"jobs-staging/{'c' * 64}/v2g1/{_MID}/new.txt", now - 12 * _HOUR, 10],  # 窗内 → 不进候选
-    ]
-    pystub = _make_pystub(tmp_path, _STORAGE_PROBE_CONFIGURED)
-
-    result, log = _run(
-        tmp_path,
-        pystub,
-        "--grace-hours",
-        "24",
-        "--staging-grace-hours",
-        "168",
-        *(["--apply"] if apply else []),
-        env_extra={
-            "STUB_OBJECTS_JSON": json.dumps(objects),
-            "STUB_REVALIDATE_KNOWN_JSON": "[]",
-        },
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert "jobs-staging/ 孤儿 0 个" in result.stdout
-    assert "材料孤儿 1 个（10 字节）进删除批" in result.stdout
-    if not apply:
-        assert _deleted(log) == []
-        return
-    assert _deleted(log) == [v2g_key]
-    assert "已删除 1 个孤儿对象（其中材料 1 个）" in result.stdout
+    assert "material/legacy_key: 1 objects" in result.stdout
+    assert "material/material_age_floor: 1 objects" in result.stdout
+    assert "authority/legacy_key: 1 objects" in result.stdout
+    assert "shared_resource/protected_prefix: 1 objects" in result.stdout
+    assert "material/referenced: 1 objects" in result.stdout

@@ -1,32 +1,23 @@
 #!/usr/bin/env python3
-"""S3 jobs/ 与 jobs-staging/ 前缀及材料根前缀的孤儿对象 GC（#340/#1269）。dry-run 默认。
+"""Bounded, dry-run-first GC for unreachable job, staging, material and package objects.
 
-回收 job 删除路径永远看不到的对象：行已删但删除失败/未执行的 authority
-对象、promote 中途失败的拷贝、结果报告丢失的 Worker staging 残留；以及材料
-上传路径的孤儿（#1269 格子③）：「已上传后重试」留下的上一代 g{代次} key、
-行已删但对象删除失败的残留。jobs/ 与 jobs-staging/ 的判定与删除逻辑见
-server/app/services/s3_jobs_gc.py；材料根前缀（bucket 根排除两个 jobs 前缀，
-材料 key 形如 {workspace_id}/{hash|id}/v2g{代次}/m_{material_id}/{filename}）
-的扫描、删除门禁与删除批见 server/app/services/s3_material_gc.py（#1314）：
-单次使用 key 文法（#1279）的材料孤儿在对象年龄过 max(--grace-hours,
-材料下限 1h) 后进入 --apply 删除批、删除前逐批新鲜反查；旧文法（可复用
-key）材料孤儿只报告不删除。撞名 jobs-staging/ 前缀下的材料形态 key 按
---grace-hours（而非 --staging-grace-hours）宽限窗分流判定（#1322）——
-staging 窗更长时窗内的撞名材料孤儿不再延迟回收。承重墙是写端「行先于对象」协议（presign 先建
-行后签 URL；inline 与 demo seed 先落 uploading intent 行再 PUT）。
-DB 侧由 OBJECT_REFERENCE_ROOTS 注册永久/临时/staging 引用根，按候选批定向反查
-（须能连上本 worktree 的 Postgres）。
+Every invocation independently streams the bucket and probes only candidate pages through
+OBJECT_REFERENCE_ROOTS. --apply additionally requires AGENT_LEGION_S3_GC_CONFIRM in the invoking
+process environment (not loaded .env) to equal the configured bucket, revalidates every deletion
+batch under the applicable authority lock, and never consumes an earlier JSONL report.
 
-用法:
-    uv run python scripts/gc-s3-jobs.py [--grace-hours N] [--staging-grace-hours N]
-                                        [--apply] [--database-url ...]
+    uv run python scripts/gc-s3-jobs.py [--jsonl report.jsonl]
+    AGENT_LEGION_S3_GC_CONFIRM='<bucket-name>' \
+        uv run python scripts/gc-s3-jobs.py --apply
 
-退出码: 0 正常（含 0 个孤儿）；非 0 = endpoint/DB 不可达等。
+Counts and bytes describe S3 objects, not host disk space reclaimed. No bucket lifecycle,
+retention sweeper, vacuum, compaction or filesystem maintenance is performed.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -34,63 +25,51 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.append(str(ROOT))
 
+CONFIRM_ENV = "AGENT_LEGION_S3_GC_CONFIRM"
+
 
 def main() -> int:
     from dotenv import load_dotenv
 
-    # 显式传路径：无参 load_dotenv() 走调用栈探测，子进程场景不可靠。
+    apply_confirmation = os.environ.get(CONFIRM_ENV)
     load_dotenv(Path(ROOT / ".env"), override=False)
 
     import boto3
 
     from server.app.jobs.queries import JobQueries
+    from server.app.services.s3_gc_report import AtomicJsonlReport
+    from server.app.services.s3_gc_runner import run_gc
     from server.app.services.s3_jobs_gc import (
         DEFAULT_GRACE_HOURS,
         DEFAULT_STAGING_GRACE_HOURS,
         ObjectEntry,
-        apply_gc,
         make_db_key_existence,
-    )
-    from server.app.services.s3_material_gc import (
-        MATERIAL_MIN_GRACE_HOURS,
-        apply_material_gc,
-        collect_gc_report,
     )
     from server.app.settings import load_settings
     from server.app.storage import load_s3_settings
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--grace-hours",
-        type=float,
-        default=DEFAULT_GRACE_HOURS,
-        help=(
-            f"authority 与材料对象的宽限窗（小时，默认 {DEFAULT_GRACE_HOURS}；材料删除批"
-            f"另有 {MATERIAL_MIN_GRACE_HOURS}h 对象年龄下限，取大）。"
-        ),
-    )
-    parser.add_argument(
-        "--staging-grace-hours",
-        type=float,
-        default=DEFAULT_STAGING_GRACE_HOURS,
-        help=f"staging 对象的宽限窗（小时，默认 {DEFAULT_STAGING_GRACE_HOURS}）。",
-    )
-    parser.add_argument(
-        "--apply",
-        action="store_true",
-        help="执行删除（默认 dry-run 只统计）。",
-    )
-    parser.add_argument(
-        "--database-url",
-        default=None,
-        help="覆盖 AGENT_LEGION_DATABASE_URL（对照注册式对象引用根用）。",
-    )
+    parser.add_argument("--grace-hours", type=float, default=DEFAULT_GRACE_HOURS)
+    parser.add_argument("--staging-grace-hours", type=float, default=DEFAULT_STAGING_GRACE_HOURS)
+    parser.add_argument("--page-size", type=int, default=1000, help="LIST/probe page size, <=1000")
+    parser.add_argument("--delete-batch-size", type=int, default=1000, help="delete batch, <=1000")
+    parser.add_argument("--jsonl", type=Path, default=None, help="optional atomic per-key JSONL")
+    parser.add_argument("--apply", action="store_true", help="delete after fresh revalidation")
+    parser.add_argument("--database-url", default=None)
     args = parser.parse_args()
+    if not 1 <= args.page_size <= 1000:
+        parser.error("--page-size must be between 1 and 1000")
+    if not 1 <= args.delete_batch_size <= 1000:
+        parser.error("--delete-batch-size must be between 1 and 1000")
 
     settings = load_s3_settings()
     if settings is None:
         print("提示: AGENT_LEGION_S3_BUCKET 未配置，跳过 S3 孤儿对象 GC")
         return 0
+    if args.apply and apply_confirmation != settings.bucket:
+        print(f"拒绝 --apply：必须将 {CONFIRM_ENV} 显式设置为当前 bucket 名", file=sys.stderr)
+        return 2
+
     kwargs: dict[str, str] = {"region_name": settings.region}
     if settings.endpoint_url:
         kwargs["endpoint_url"] = settings.endpoint_url
@@ -99,7 +78,6 @@ def main() -> int:
             aws_access_key_id=settings.access_key, aws_secret_access_key=settings.secret_key
         )
     client = boto3.client("s3", **kwargs)
-
     app_settings = load_settings()
     job_db = JobQueries(
         args.database_url or app_settings.database_url, jobs_dir=app_settings.jobs_dir
@@ -107,58 +85,70 @@ def main() -> int:
 
     def entry_lister(prefix: str):
         paginator = client.get_paginator("list_objects_v2")
-        for page in paginator.paginate(Bucket=settings.bucket, Prefix=prefix):
+        for page in paginator.paginate(
+            Bucket=settings.bucket,
+            Prefix=prefix,
+            PaginationConfig={"PageSize": args.page_size},
+        ):
             for obj in page.get("Contents", []):
                 yield ObjectEntry(obj["Key"], obj["LastModified"], int(obj.get("Size", 0)))
 
-    # jobs 两条道与材料根前缀共用按页定向的 key_exists：生产 JobQueries 只把
-    # 当前候选批送往全部注册根，不缓存全量根集合；撞名材料形态 key 分流进材料道。
-    report, split = collect_gc_report(
-        entry_lister,
-        make_db_key_existence(job_db),
-        grace_hours=args.grace_hours,
-        staging_grace_hours=args.staging_grace_hours,
-    )
-
-    def _stat(entries: list) -> str:
-        return f"{len(entries)} 个（{sum(o.size_bytes for o in entries)} 字节）"
-
-    label = "apply" if args.apply else "dry-run"
-    au, st = report.authority_orphans, report.staging_orphans
-    print(f"{label}: jobs/ 孤儿 {_stat(au)}, jobs-staging/ 孤儿 {_stat(st)}")
-    print(
-        f"{label}: 材料孤儿 {_stat(split.deletable)}进删除批；"
-        f"未满材料年龄下限暂缓 {len(split.deferred)} 个；"
-        f"旧文法材料孤儿 {_stat(split.report_only)}只报告不删除"
-    )
-    if not args.apply:
-        if report.count or split.deletable or split.report_only:
-            print(
-                "加 --apply 执行删除（幂等可重跑；"
-                "legacy 固定 authority key 与旧文法材料孤儿不删）。"
+    try:
+        if args.jsonl is None:
+            summary = run_gc(
+                entry_lister,
+                make_db_key_existence(job_db),
+                grace_hours=args.grace_hours,
+                staging_grace_hours=args.staging_grace_hours,
+                apply=args.apply,
+                client=client,
+                bucket=settings.bucket,
+                revalidate=job_db.existing_object_storage_keys,
+                revalidate_tx=job_db.existing_object_storage_keys_tx,
+                authority_guard=job_db.authority_delete_guard,
+                page_size=args.page_size,
+                delete_batch_size=args.delete_batch_size,
             )
-        return 0
+        else:
+            with AtomicJsonlReport(args.jsonl) as reporter:
+                summary = run_gc(
+                    entry_lister,
+                    make_db_key_existence(job_db),
+                    grace_hours=args.grace_hours,
+                    staging_grace_hours=args.staging_grace_hours,
+                    apply=args.apply,
+                    client=client,
+                    bucket=settings.bucket,
+                    revalidate=job_db.existing_object_storage_keys,
+                    revalidate_tx=job_db.existing_object_storage_keys_tx,
+                    authority_guard=job_db.authority_delete_guard,
+                    page_size=args.page_size,
+                    delete_batch_size=args.delete_batch_size,
+                    reporter=reporter,
+                )
+                reporter.finish(summary)
+    except Exception as exc:
+        print(f"S3 GC 失败: {type(exc).__name__}；未检查批次保留为后续扫描候选", file=sys.stderr)
+        return 1
 
-    # 删除前逐批新鲜反查全部注册根（TOCTOU）：扫描报告不是删除授权——扫描与
-    # 删除之间并发 promote、派生 intent 或活跃 staging 状态变化时，必须重读当前
-    # 永久/临时/staging 引用，缓存判定不得直接删除。
-    def fresh_revalidate(keys: list[str]) -> set[str]:
-        return job_db.existing_object_storage_keys(keys)
+    _print_summary(summary)
+    if args.jsonl is not None:
+        print(f"JSONL: {args.jsonl}")
+    print("S3 object bytes are logical estimates, not host reclaimed space.")
+    return 1 if summary.error_count else 0
 
-    result = apply_gc(client, settings.bucket, report, revalidate=fresh_revalidate)
-    material = apply_material_gc(
-        client, settings.bucket, split.deletable, revalidate=fresh_revalidate
-    )
+
+def _print_summary(summary) -> None:
     print(
-        f"已删除 {result.deleted + material.deleted} 个孤儿对象（其中材料 {material.deleted} 个）"
+        f"{summary.mode}: scanned {summary.scanned_objects} objects ({summary.scanned_bytes} bytes)"
     )
-    if material.withheld:
-        print(f"材料删除门禁扣下 {material.withheld} 个对象（删除前复核未通过，未删除）")
-    saved = result.skipped_revalidated + material.skipped_revalidated
-    if saved:
-        print(f"反查救下 {saved} 个对象（扫描后被重新引用，未删除）")
-    print("（删除失败的对象下一轮扫描会重试）")
-    return 0
+    for phase in ("scan", "apply"):
+        for lane, reason, totals in summary.cells(phase):
+            estimate = "estimated " if phase == "scan" and reason == "candidate" else ""
+            print(
+                f"{phase} {lane}/{reason}: {totals.objects} objects, "
+                f"{estimate}{totals.size_bytes} bytes"
+            )
 
 
 if __name__ == "__main__":

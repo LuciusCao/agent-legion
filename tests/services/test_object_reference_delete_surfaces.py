@@ -13,6 +13,7 @@ from server.app.services.material_ttl import collect_expired_materials
 from server.app.services.materials import MaterialInUseError, MaterialsService
 from server.app.services.release_package_objects import ReleasePackageObjectService
 from server.app.services.rerun_artifact_cleanup import delete_rerun_artifact_objects
+from server.app.services.s3_gc_runner import run_gc
 from tests.db.object_reference_roots import roots_testlib as seed
 from tests.fakes.storage import FakeObjectStorage
 
@@ -33,13 +34,36 @@ def _entry(key: str) -> s3_jobs_gc.ObjectEntry:
 
 
 def _version_key(suffix: str) -> str:
-    return f"jobs/roots-ws/roots-job/.v/{suffix * 32}/out.json"
+    attempt = suffix if len(suffix) == 32 else suffix * 32
+    return f"jobs/roots-ws/roots-job/.v/{attempt}/out.json"
+
+
+def _apply(
+    storage: _BatchStorage,
+    entries: list[s3_jobs_gc.ObjectEntry],
+    job_db,
+    *,
+    scan_key_exists=None,
+):
+    def lister(prefix: str):
+        yield from (entry for entry in entries if entry.key.startswith(prefix))
+
+    return run_gc(
+        lister,
+        scan_key_exists or job_db.scan_object_storage_keys,
+        apply=True,
+        client=storage,
+        bucket="bucket",
+        revalidate=job_db.existing_object_storage_keys,
+        revalidate_tx=job_db.existing_object_storage_keys_tx,
+        authority_guard=job_db.authority_delete_guard,
+    )
 
 
 def test_s3_apply_fresh_revalidate_covers_derived_and_active_staging_roots(job_db) -> None:
-    protected_release = _version_key("a")
+    protected_release = _version_key("169c" * 8)
     protected_staging = f"jobs-staging/{seed.WS}/{seed.JOB_ID}/exec-active/out.json"
-    orphan = _version_key("b")
+    orphan = _version_key("169b" * 8)
     terminal_staging = f"jobs-staging/{seed.WS}/{seed.JOB_ID}/exec-done/out.json"
     with job_db.write() as conn:
         seed.seed_release_item(conn, source_key=protected_release)
@@ -50,17 +74,23 @@ def test_s3_apply_fresh_revalidate_covers_derived_and_active_staging_roots(job_d
             key: b"x" for key in (protected_release, protected_staging, orphan, terminal_staging)
         }
     )
-    report = s3_jobs_gc.OrphanReport(
-        authority_orphans=[_entry(protected_release), _entry(orphan)],
-        staging_orphans=[_entry(protected_staging), _entry(terminal_staging)],
-    )
+    entries = [
+        _entry(protected_release),
+        _entry(orphan),
+        _entry(protected_staging),
+        _entry(terminal_staging),
+    ]
 
-    result = s3_jobs_gc.apply_gc(
-        storage, "bucket", report, revalidate=job_db.existing_object_storage_keys
-    )
+    result = _apply(storage, entries, job_db, scan_key_exists=lambda keys: set())
 
-    assert result.deleted == 2
-    assert result.skipped_revalidated == 2
+    assert (
+        sum(totals.objects for _, reason, totals in result.cells("apply") if reason == "deleted")
+        == 2
+    )
+    assert (
+        sum(totals.objects for _, reason, totals in result.cells("apply") if reason == "referenced")
+        == 2
+    )
     assert set(storage.objects) == {protected_release, protected_staging}
     assert set(storage.deleted) == {orphan, terminal_staging}
 
@@ -191,24 +221,19 @@ def test_package_delete_defers_copying_share_source_but_not_owner_cleanup(job_db
 
 
 def test_s3_scan_and_apply_use_fresh_root_state_not_scan_snapshot(job_db) -> None:
-    source = _version_key("d")
+    source = _version_key("169a" * 8)
     storage = _BatchStorage(objects={source: b"source"})
     entries = [_entry(source)]
-    report = s3_jobs_gc.OrphanReport(authority_orphans=entries, staging_orphans=[])
     with job_db.write() as conn:
         package_id, item_id = seed.seed_release_item(conn, source_key=source)
 
-    result = s3_jobs_gc.apply_gc(
-        storage, "bucket", report, revalidate=job_db.existing_object_storage_keys
-    )
-    assert result.deleted == 0
-    assert result.skipped_revalidated == 1
+    result = _apply(storage, entries, job_db)
+    assert result.stat("authority", "referenced").objects == 1
+    assert source in storage.objects
 
     with job_db.write() as conn:
         conn.execute("update workspace_packages set status='cancelled' where id=%s", (package_id,))
         conn.execute("update release_package_items set status='cancelled' where id=%s", (item_id,))
-    result = s3_jobs_gc.apply_gc(
-        storage, "bucket", report, revalidate=job_db.existing_object_storage_keys
-    )
-    assert result.deleted == 1
+    result = _apply(storage, entries, job_db)
+    assert result.stat("authority", "deleted", phase="apply").objects == 1
     assert source not in storage.objects

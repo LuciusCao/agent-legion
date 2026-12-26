@@ -110,17 +110,19 @@ brick。现行语义：决策写在 `job-mutation` 锁下只做状态守卫—�
 | 层级 | 锁域 | 持有者 |
 | --- | --- | --- |
 | 1（最外） | 池级锁：`code-pool` / `agent-ws:<workspace_id>` / `agent-worker:<worker_id>` | claim 与批路径（批的 code-pool 在写事务首句集中决策，#1149）；`workspace_node_limits` 配置写（#1149，共享 code-pool，先于任何 limit 行写）；mutation 侧**永不取** |
-| 1.5 | `artifact-authority:<key>` | promote 事务首句（多 key 升序），串行化产物字节面的备份/copy/登记/恢复；mutation 侧不取，与池锁无共持 |
+| 1.5 | `artifact-authority:<key>` | promote 事务首句（多 key 升序），串行化产物字节面的备份/copy/登记/恢复；无 lease direct upload 同样在 PUT 前取并持到登记提交；S3 GC 对候选批按 key 升序 try-lock 并持到 fresh revalidate + DeleteObjects 完成，全部 fresh roots probe 复用 guard 连接（pool size 1 不嵌套取连）；mutation 侧不取，与池锁无共持 |
 | 2 | `job-mutation:<job_id>` | mutation 侧首句；所有执行态写面在池锁之后（或无池锁直接）取；job 创建（`create_job` / `create_jobs_bulk` 每个 chunk）事务首句、先于 mkdir 与任何行锁（#1083） |
-| 2.5 | `artifact-manifest:<job_id>` | 无 lease `record_remote_many` / `_register_row` 写事务首句（按 job_id 排序去重）；recovery 最终 try-lock（见 §4 第 19 条） |
+| 2.5 | `artifact-manifest:<job_id>` | 无 lease `record_remote_many` 走 manifest-first（写事务首句，按 job_id 排序去重）；direct upload 在 authority 锁内通过 `_register_row_tx` 登记前获取；recovery 最终 try-lock（见 §4 第 18 条） |
 | 3 | `implementation-publication:<workspace_id>` | upgrade guard 事务（无条件，先于 active revision 重读）；发布侧共享（见 2.9）；recovery 最终 try-lock |
 | 4 | `skill-lock`（全局单文档域） | skill 锁文档写与 upgrade 重验（见 2.9） |
 | 5（最内） | 行锁（`FOR UPDATE` 等） | 各写面自身 |
 
 无环论证：mutation 侧不取池锁也不取 artifact 锁，发布侧不碰 job 行也不取
-job-mutation 锁，跨层只有单向边（artifact-authority → job-mutation；池锁 →
-job-mutation；job-mutation → artifact-manifest → implementation-publication → skill-lock）。无 lease 登记只取
-artifact-manifest，发布只取 implementation-publication，不存在反向边；普通 rerun 不取 artifact-manifest。
+job-mutation 锁，跨层只有单向边（artifact-authority → job-mutation / artifact-manifest；池锁 →
+job-mutation；job-mutation → artifact-manifest → implementation-publication → skill-lock）。无 lease
+`record_remote_many` 只取 artifact-manifest，direct upload 按 artifact-authority → PUT →
+`_register_row_tx`（内部获取 artifact-manifest 后登记）前进，GC 只持 artifact-authority，发布只取 implementation-publication，
+不存在反向边；普通 rerun 不取 artifact-manifest。
 enqueue 不持池锁、直接取 job-mutation，环保持无环。#1149 的两个新持有者不
 破序：批 claim 的 code-pool 在写事务首句集中获取（先于全部 job-mutation），
 agent-worker 域是 per-worker 的且同 worker 的单条/批写事务都在
@@ -645,24 +647,14 @@ pre-existing 或需后续层设计；评审时按现状接受，不许扩大）�
 15. **迟到旧代次 Worker 结果的登记先于 finish 代次 CAS**（§2.8 产物字节
     写面的交互放大）：cleanup 的「键复现 = 新 attempt」启发式会把旧代次迟到登记
     误判为新产物放过，陈旧行/对象在新一代重跑完成前可被服务。
-16. **legacy 无锁直写臂与 guarded promote 恢复臂的竞态**：无 lease 的
-    upload（reconciler `reupload_missing`、approval 附件上传）直写
-    authority key、不进 `artifact-authority` 锁域——与 guarded promote
-    的闸拒/失败恢复交错时，恢复可能把旧字节盖回直写臂刚写入的对象，
-    而清单行指向直写字节（hash/size 错位潜伏：读路径 local-first，本地
-    副本与行同 hash；eviction 淘汰本地后 S3 回落才暴露）。收敛论证：
-    当前代次 finish 的合法 promote 会覆盖收敛；残留条件是「当前代次
-    上传持久失败 + reconciler 已成功」的组合。后续方向：reconciler 加
-    active-lease 复查（`_job_still_evictable` 同款）或 legacy 臂进同一
-    按 key 锁域（锁-only，不过闸）。
-17. **镜像上传先于 finish 与闸内失败转换的张力**（codex #774 P2）：D12
+16. **镜像上传先于 finish 与闸内失败转换的张力**（codex #774 P2）：D12
     镜像必须在 finish 之前上传（写闸要求 lease 仍 active，finish 提交
     后闸即关闭），而 staged_file_moves 提升失败→completed 转 failed 的
     转换发生在 finish 闸内——转换后失败的节点已留下镜像清单行与对象，
     无补偿删除。窗口窄（需镜像全成功 + 落盘失败），后果惰性：失败节点
     的产物行不被下游消费（producer 失败即阻断下游 ready），rerun/reset
     按暂存名删除清单行自愈；补偿删除会让 finish 闸耦合镜像层，不修。
-18. **hydration defer 无退避**（#775 对抗复审 P2）：清单行在而对象永久
+17. **hydration defer 无退避**（#775 对抗复审 P2）：清单行在而对象永久
     缺失/hash 不符时，job 每个 poll 周期全量重试下载（不缓存即重试是
     刻意纪律——防 parked-forever）；方向 fail-closed 正确，代价是
     warning 与 S3 GET 的固定频率噪音。后续方向：只存 next-retry 时刻的
@@ -677,7 +669,7 @@ pre-existing 或需后续层设计；评审时按现状接受，不许扩大）�
     另：`.part` 固定暂存名在 hydration 与 claim
     侧 `restore_missing_inputs` 并发恢复同名时互相截断、双方 digest 失
     败后各自重试——自愈，仅浪费一次下载，不修。
-19. **存量悬挂行恢复的计划约束 rerun（#1019，M4+M5）**：
+18. **存量悬挂行恢复的计划约束 rerun（#1019，M4+M5）**：
     dry-run 强制只读并按 latest 行分类，钉 execution_generation、定义/执行控制/完整节点状态、同名完整行集和
     实际 retire 面；对象缺失须双 HEAD 404 + 完整 LIST，hash 须在累计 stored/decoded 字节和单条目 deadline
     内重算（#1507），任何异常或超限均为 unknown。只有显式校准阈值、配置/存储健康、跨 job 正面对照、
@@ -686,8 +678,9 @@ pre-existing 或需后续层设计；评审时按现状接受，不许扩大）�
     锁内重读全部钉点和 live 面，按名 retire 后再次核对实际删除行身份；新 promote/reconciler 行、普通 rerun、
     active lease/running 或任一钉点变化都使该 job 整事务回滚，staged 文件恢复，不额外 bump generation。
     COMMIT 前的最后判定是 try 获取 `artifact-manifest:<job_id>` → `implementation-publication:<workspace>` 后
-    最终重读预期提交后投影和 active definition/live 面；无 lease `record_remote_many` / `_register_row` 在写事务
-    首句按 job_id 排序去重持 manifest 锁，发布持既有 publication 锁。锁前已提交写入由重读发现，活跃写令 try
+    最终重读预期提交后投影和 active definition/live 面；无 lease `record_remote_many` 走 manifest-first，
+    在写事务首句按 job_id 排序去重持 manifest 锁；direct upload 走 artifact-authority → PUT →
+    `_register_row_tx`，由后者在登记前按 job_id 排序去重取 manifest 锁，发布持既有 publication 锁。锁前已提交写入由重读发现，活跃写令 try
     失败，锁后写只能 COMMIT 后发生；最终判定后不再写 DB。普通 rerun/默认读取不加新锁，SERIALIZABLE 不能替代该协议。
     EXEC-GENERATION-002 没有新增写面：仍由 `mark_nodes_for_rerun_in_transaction` 统一退役、bump 和重置，
     普通 rerun 不带计划守卫。每批最多 20 job、首错停止、逐 job 独立提交并如实报告；RMW/无生产者/闭包外/

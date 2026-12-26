@@ -7,9 +7,9 @@
 - ``sweep_delete_guard``（codex #776 复审 P2-A）：本地文件 sweep 在
   job-mutation 锁内复核（claim 侧同锁，判定到删除之间 claim 不可插入）；
 - ``authority_delete_guard``（codex #776 R7 P2-A）：权威对象删除与
-  promote 共享 ``artifact-authority:<key>`` 锁（② 的 promotion 协议把
-  copy 与清单登记串行在同一把按 key 锁内）——锁不可得（在途 promote
-  已 copy 未登记）或锁内复核到存活清单行，都禁止删除。只取
+  promote/direct write 共享 ``artifact-authority:<key>`` 锁（写入协议把
+  PUT/copy 与清单登记串行在同一把按 key 锁内）——锁不可得（在途写入
+  已 PUT/copy 未登记）或锁内复核到存活清单行，都禁止删除。只取
   artifact-authority 单锁、不取 job-mutation，与 promote 的
   artifact-authority → job-mutation 偏序不成环。
 """
@@ -71,6 +71,11 @@ def _sweep_protected_names(
 
 
 class SweepGuardQueriesMixin(ConnectionQueriesMixin):
+    def authority_delete_guard(
+        self, storage_keys: list[str]
+    ) -> AbstractContextManager[tuple[DatabaseConnection, set[str]]]:
+        return authority_delete_guard_batch(self._path, storage_keys)
+
     def sweep_delete_guard(
         self,
         job_id: str,
@@ -81,20 +86,24 @@ class SweepGuardQueriesMixin(ConnectionQueriesMixin):
 
 
 @contextmanager
-def authority_delete_guard(path: ConnectSource, storage_key: str) -> Iterator[bool]:
-    """权威对象删除前的按 key 互斥（codex #776 R7 P2-A）。
-
-    与 promote 共享 ``artifact-authority:<key>`` 锁：yield False = 在途
-    promote 正持锁（其 copy 已落地、登记未提交，清单探针此刻必 miss，
-    删除会误删新字节）——调用方跳过该 key（保守方向：旧对象成孤儿由
-    bucket lifecycle 兜底）。yield True = 锁已持有，调用方在 with 块内
-    复核清单（自己的探针 seam）并完成删除；锁保证复核到删除之间没有
-    promote 插入。try-lock 不等待：提交后清理是 best-effort，不为在途
-    promote 的大字节 copy 阻塞请求线程。
-    """
+def authority_delete_guard_batch(
+    path: ConnectSource, storage_keys: list[str]
+) -> Iterator[tuple[DatabaseConnection, set[str]]]:
+    """Yield the lock-holding connection and locked keys through revalidate/delete."""
     with write_transaction(path) as conn:
-        got = conn.execute(
-            "select pg_try_advisory_xact_lock(hashtext(%s))",
-            (f"artifact-authority:{storage_key}",),
-        ).fetchone()
-        yield bool(got and got["pg_try_advisory_xact_lock"])
+        locked: set[str] = set()
+        for storage_key in sorted(set(storage_keys)):
+            got = conn.execute(
+                "select pg_try_advisory_xact_lock(hashtext(%s))",
+                (f"artifact-authority:{storage_key}",),
+            ).fetchone()
+            if got and got["pg_try_advisory_xact_lock"]:
+                locked.add(storage_key)
+        yield conn, locked
+
+
+@contextmanager
+def authority_delete_guard(path: ConnectSource, storage_key: str) -> Iterator[bool]:
+    """Compatibility wrapper for one best-effort authority deletion lock."""
+    with authority_delete_guard_batch(path, [storage_key]) as (_, locked):
+        yield storage_key in locked
