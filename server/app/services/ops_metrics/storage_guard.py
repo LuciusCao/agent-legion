@@ -19,6 +19,9 @@ class StorageGuard:
         self._config = config
         self._watermark_state = "normal"
 
+    def require_resume(self) -> None:
+        self._watermark_state = "hard"
+
     def classify(
         self,
         *,

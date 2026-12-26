@@ -32,6 +32,7 @@ _SAMPLE_KEYS = frozenset(
 )
 _METRIC_KEYS = frozenset(_SAMPLE_KEYS - {"schema_version", "profile", "collector_up", "sampled_at"})
 _BLOCKED_STATES = frozenset({"hard", "unknown", "unavailable", "stale"})
+HOST_METRICS_DIRNAME = "host-metrics"
 
 
 class _HostSampleError(ValueError):
@@ -82,7 +83,7 @@ class HostStorageConfig:
 def host_storage_config(config: Mapping[str, Any]) -> HostStorageConfig:
     work_root = Path(str(config.get("work_root", "/var/lib/agent-legion-worker")))
     return HostStorageConfig.from_env(
-        default_sample_file=work_root / "host-metrics" / "sample.json"
+        default_sample_file=work_root / HOST_METRICS_DIRNAME / "sample.json"
     )
 
 
@@ -102,6 +103,7 @@ class _Reading:
     stale: bool = False
     available_bytes: int | None = None
     unsupported: bool = False
+    docker_sample: bool = False
 
 
 class HostStorageGuard:
@@ -123,15 +125,9 @@ class HostStorageGuard:
             return False
         with self._lock:
             reading = self._read()
-            state = self._classify(reading)
-            if (
-                reading.applicable
-                and reading.recognized
-                and reading.up is True
-                and not reading.stale
-                and reading.available_bytes is not None
-            ):
+            if reading.applicable and reading.recognized and reading.docker_sample:
                 self._host_armed = True
+            state = self._classify(reading)
             blocked = self._config.thresholds_configured and state in _BLOCKED_STATES
             signature = (state, blocked)
             if signature != self._last_signature:
@@ -165,10 +161,12 @@ class HostStorageGuard:
             up=sample.collector_up,
             stale=delta_seconds < 0 or delta_seconds >= config.stale_after_seconds,
             available_bytes=sample.available_bytes,
+            docker_sample=True,
         )
 
     def _classify(self, reading: _Reading) -> str:
         if reading.unsupported and self._host_armed:
+            self._watermark_state = "hard"
             return "unavailable"
         if not reading.applicable and reading.recognized:
             self._watermark_state = "normal"

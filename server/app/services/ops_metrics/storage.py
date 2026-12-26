@@ -56,6 +56,7 @@ class StorageMetricsService:
             self._env.get("AGENT_LEGION_HOST_RUNTIME", "").strip() == "docker"
         )
         self._guard = StorageGuard(config)
+        self._host_armed = False
         self._lock = threading.Lock()
         self._cached_at = 0.0
         self._cached: dict[str, Any] | None = None
@@ -75,18 +76,27 @@ class StorageMetricsService:
     def _collect(self) -> tuple[dict[str, Any], GuardDecision]:
         now = self._now().astimezone(UTC)
         host = read_host_storage(self._config, local_storage=self._local_storage, now=now)
+        if host.applicable and host.recognized and host.docker_sample:
+            self._host_armed = True
+        identity_degraded = host.unsupported and self._host_armed
+        metrics_applicable = host.applicable or identity_degraded
+        host_up = False if identity_degraded else host.up
         container_up, container_available = self._read_container()
         seaweed_up, volumes = self._read_seaweed()
-        guard_applicable = self._local_storage and (host.applicable or not host.recognized)
+        guard_applicable = identity_degraded or (
+            self._local_storage and (host.applicable or not host.recognized)
+        )
         decision = self._guard.classify(
             available_bytes=(
                 host.sample.host_filesystem_available_bytes if host.sample is not None else None
             ),
             applicable=guard_applicable,
             recognized=host.recognized,
-            collector_up=host.up,
+            collector_up=host_up,
             stale=host.stale,
         )
+        if identity_degraded:
+            self._guard.require_resume()
         alerts = list(decision.alerts)
         if container_up is False:
             alerts.append({"kind": "container_collector_unavailable", "severity": "warning"})
@@ -94,8 +104,8 @@ class StorageMetricsService:
             alerts.append({"kind": "seaweedfs_collector_unavailable", "severity": "warning"})
 
         health: list[bool] = []
-        if host.applicable:
-            health.append(host.up is True and not host.stale)
+        if metrics_applicable:
+            health.append(host_up is True and not host.stale)
         elif self._local_storage and not host.recognized:
             health.append(False)
         if container_up is not None:
@@ -103,12 +113,12 @@ class StorageMetricsService:
         if seaweed_up is not None:
             health.append(seaweed_up)
         host_collector_up = None
-        if host.up is not None:
-            host_collector_up = host.up and not host.stale
+        if host_up is not None:
+            host_collector_up = host_up and not host.stale
         result = {
-            "deployment": self._deployment(host),
+            "deployment": self._deployment(host, identity_degraded),
             "storage_backend": self._storage_backend(),
-            "host_metrics_applicable": host.applicable,
+            "host_metrics_applicable": metrics_applicable,
             "collector_up": all(health) if health else None,
             "host_collector_up": host_collector_up,
             "container_collector_up": container_up,
@@ -156,11 +166,11 @@ class StorageMetricsService:
         except SeaweedCollectionError:
             return False, None
 
-    def _deployment(self, host: HostStorageReading) -> str:
+    def _deployment(self, host: HostStorageReading, identity_degraded: bool = False) -> str:
         if not self._bucket:
             return "unconfigured"
         if self._local_storage:
-            if host.applicable:
+            if host.applicable or identity_degraded:
                 return "docker_desktop"
             if not host.recognized:
                 return "unknown"

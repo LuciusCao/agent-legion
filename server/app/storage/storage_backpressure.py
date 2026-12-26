@@ -37,6 +37,7 @@ class HostStorageReading:
     sampled_at: str | None = None
     sample: HostStorageSample | None = None
     unsupported: bool = False
+    docker_sample: bool = False
 
 
 def read_host_storage(
@@ -67,6 +68,7 @@ def read_host_storage(
         age_seconds=age,
         sampled_at=sample.sampled_at.isoformat(),
         sample=sample,
+        docker_sample=True,
     )
 
 
@@ -105,6 +107,8 @@ class HostStorageBackpressure:
         with self._lock:
             now = self._now().astimezone(UTC)
             host = read_host_storage(self._config, local_storage=self._local_storage, now=now)
+            if host.applicable and host.recognized and host.docker_sample:
+                self._host_armed = True
             identity_degraded = host.unsupported and self._host_armed
             decision = self._guard.classify(
                 available_bytes=(
@@ -116,15 +120,8 @@ class HostStorageBackpressure:
                 collector_up=False if identity_degraded else host.up,
                 stale=host.stale,
             )
-            if (
-                host.applicable
-                and host.recognized
-                and host.up is True
-                and not host.stale
-                and host.sample is not None
-                and host.sample.host_filesystem_available_bytes is not None
-            ):
-                self._host_armed = True
+            if identity_degraded:
+                self._guard.require_resume()
             blocked = self.blocks_new_work(decision)
             signature = (decision.state, blocked)
             if signature != self._last_signature:
