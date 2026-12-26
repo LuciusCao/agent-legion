@@ -43,19 +43,15 @@ from server.app.db.schema import SCHEMA_VERSION, init_db
 from server.app.db.transaction import read_connection, write_transaction
 from tests.postgres_support import BASE_DATABASE_URL, TEST_DATABASE_URL, TEST_SCHEMA
 
-# Effects the newest migration (v124, object-reference roots) must leave behind
-# so the undo step rewinds a current-shape database to v123.
+# Effects the newest migration (v125, redundant CAS ref release) must leave behind
+# so the undo step rewinds a current-shape database to v124.
 _NEWEST_MIGRATION_TABLES: tuple[str, ...] = ()
 _NEWEST_MIGRATION_COLUMNS: tuple[tuple[str, str, str], ...] = ()
 _NEWEST_MIGRATION_INDEXES: tuple[str, ...] = (
-    "idx_job_artifacts_storage_key",
-    "idx_materials_storage_key",
-    "idx_shared_resource_files_storage_key",
-    "idx_shared_resource_files_source_storage_key",
-    "idx_release_package_items_pending_source_storage_key",
-    "idx_package_share_items_source_storage_key",
+    "idx_jobs_completed_updated_at_id",
+    "idx_job_artifacts_job_name_uploaded",
 )
-_NEWEST_MIGRATION_NAME = "object_reference_roots"
+_NEWEST_MIGRATION_NAME = "artifact_ref_release"
 _NEWEST_MIGRATION_COLUMNS_RESTORE: tuple[tuple[str, str], ...] = ()
 _NEWEST_MIGRATION_UNDO_DDL: tuple[str, ...] = ()
 

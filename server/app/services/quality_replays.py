@@ -1,8 +1,9 @@
 """Quality replays (schema v29): re-run one sampled node on frozen inputs.
 
 A replay builds an isolated copy job from the original job's frozen workflow
-snapshot: the target node's input files are copied into the copy's job
-directory, upstream nodes are marked completed, downstream nodes
+snapshot: present target inputs are copied read-only, while missing inputs are
+hydrated from the authority object directly into the copy's job directory;
+upstream nodes are marked completed, downstream nodes
 not_applicable, so only the target node is ever scheduled and the copy
 converges to ``completed`` once the target finishes. The original job's
 artifacts and state are never touched.
@@ -127,7 +128,7 @@ class QualityReplayService:
                 f"select {_REPLAY_COLUMNS} from quality_replays where id = %s", (replay_id,)
             ).fetchone()
         replay = dict(row) if row is not None else {"id": replay_id}
-        setup = QualityReplaySetup(self.job_db, self.artifact_store)
+        setup = QualityReplaySetup(self.job_db, self.artifact_store, self.object_store)
         try:
             copy_job_id = setup.build_copy_job(
                 workspace_id, item, job, definition, node, replay_id, profile

@@ -279,10 +279,11 @@ EOF
 ### 3.3 启动后检查
 
 - 后端启动时在 PostgreSQL advisory 迁移锁下自动执行 schema 迁移；当前版本
-  以 `server/app/db/schema.py` 的 `SCHEMA_VERSION` 为准（目前 v124）——该数字由
+  以 `server/app/db/schema.py` 的 `SCHEMA_VERSION` 为准（目前 v125）——该数字由
   `scripts/architecture/docs_consistency.py` 与代码对账，迁移链在
   `server/app/db/migration_chain.py`（及其 `migration_chain_recent.py` /
-  `migration_chain_latest.py`）。v124 为注册式对象引用根补充 job/material/shared target
+  `migration_chain_latest.py`）。v125 为冗余 CAS ref 释放补充 completed-job keyset
+  与 latest-name 清单索引；v124 为注册式对象引用根补充 job/material/shared target
   与 release/shared/package-share source 的定向反查索引；request/lease staging 根走主键。
   v123 新增 `job_label_catalog`，并为 `job_labels`
   增加可空 `label_id`、`(job_id, label_id)` 唯一约束与 `(label_id, job_id)` 索引；
@@ -317,6 +318,17 @@ EOF
 
 ## 4. 运维
 
+- **本地 CAS ref 生命周期（#1695）**：`sweeper_enabled` 单副本的 job artifact
+  maintenance 会增量释放已完成 job 的冗余 dispatch-input refs。普通 dispatch 仍写
+  CAS；释放要求最近 1 天窗口、600 秒 grace、无 active lease/request、同名清单
+  hash 全一致、非 RMW 且 authority HEAD 可证，并在共享锁序后的条件 DELETE 前重查 ref/key。
+  窗口外历史 refs 不批清，legacy/RMW/hash 分叉/HEAD 失败均保留；不要用手工 SQL
+  批量清 refs。schema v125 的 recent-job 索引 keyset 与 `global_settings` 持久游标
+  保证失败项也向后推进，单次 run 持续分页直到空页，hourly 调度只启动下一次 cycle，
+  不是每日 200 条上限；本轮 high-watermark 防持续写入导致不结束。释放不改 `job_artifacts` 或
+  authority 对象，blob 物理回收仍只走既有零引用 + grace orphan GC
+  （`scripts/gc_artifacts.py` 默认 dry-run）。safe nested raw/gzip 输入可从 authority
+  回源，quality replay 只向隔离 target 水合，源 job_dir 不写入。
 - **TTL**：材料过期由实例设置 `materials_ttl_days`（admin 全局设置 →
   实例设置，或 `PUT /api/admin/instance-settings`）治理，非负整数天，
   默认 `0` = 关闭。开启后：`complete` 标记 `ready` 时按当前 TTL 写

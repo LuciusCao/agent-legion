@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -10,6 +12,7 @@ import pytest
 
 from server.app.db.transaction import write_transaction
 from server.app.services.artifact_store import ArtifactStore
+from server.app.services.job_artifact_objects import JobArtifactObjectStore
 from server.app.services.job_errors import ConflictError, InvalidOperationError, NotFoundError
 from server.app.services.quality_labels import QualityLabelService
 from server.app.services.quality_replay_setup import QualityReplaySetup
@@ -17,6 +20,8 @@ from server.app.services.quality_replays import QualityReplayService
 from server.app.services.workflow_revision_format import definition_hash, serialize_definition
 from server.app.storage_paths import resolve_job_dir
 from server.app.workflows.schema import WorkflowDefinition, WorkflowIntake, WorkflowNode
+from tests.fakes.artifact_rows import seed_artifact_row
+from tests.fakes.storage import FakeObjectStorage
 from tests.helpers.legacy_agent_definitions import seed_workspace_agent_definitions
 from tests.postgres_support import TEST_DATABASE_URL
 
@@ -130,8 +135,12 @@ class _Env:
                 (run["id"], self.job_id, target_node, CAPABILITY),
             )
 
-    def service(self, artifact_store: ArtifactStore | None = None) -> QualityReplayService:
-        return QualityReplayService(self.job_db, artifact_store)
+    def service(
+        self,
+        artifact_store: ArtifactStore | None = None,
+        object_store: JobArtifactObjectStore | None = None,
+    ) -> QualityReplayService:
+        return QualityReplayService(self.job_db, artifact_store, object_store=object_store)
 
     def node_statuses(self, job_id: str) -> dict[str, str]:
         return {row["node_key"]: row["status"] for row in self.job_db.list_job_nodes(job_id)}
@@ -191,6 +200,105 @@ def test_create_replay_builds_isolated_copy_job(env) -> None:
         copy_job["workflow_definition_snapshot_json"]
         == (env.job["workflow_definition_snapshot_json"])
     )
+
+
+@pytest.mark.parametrize("gzip_form", [False, True])
+def test_replay_hydrates_frozen_nested_input_from_authority(
+    job_db, tmp_path, gzip_form: bool
+) -> None:
+    """A released CAS ref plus an evicted job_dir cache still replays exact bytes."""
+    name = "frozen/nested/question.json"
+    payload = b'{"q": "original"}'
+    base = _definition()
+    nodes = dict(base.nodes)
+    nodes["intake"] = replace(nodes["intake"], outputs=[name])
+    nodes["generate"] = replace(nodes["generate"], inputs=[name])
+    env = _Env(
+        job_db,
+        tmp_path,
+        "handler_executor",
+        definition=replace(base, nodes=nodes),
+    )
+    storage = FakeObjectStorage()
+    object_store = JobArtifactObjectStore(job_db, storage)
+    key = f"jobs/{env.workspace_id}/{env.job_id}/.v/frozen/{name}"
+    stored = gzip.compress(payload) if gzip_form else payload
+    if gzip_form:
+        key += ".gz"
+    storage.objects[key] = stored
+    seed_artifact_row(
+        object_store,
+        workspace_id=env.workspace_id,
+        job_id=env.job_id,
+        node_key="intake",
+        name=name,
+        storage_key=key,
+        size_bytes=len(stored),
+        content_hash=hashlib.sha256(payload).hexdigest(),
+    )
+    original_dir = resolve_job_dir(env.job, job_db.jobs_dir)
+    assert not (original_dir / name).exists()
+
+    replay = env.service(object_store=object_store).create_replay(env.workspace_id, "item-1")
+
+    assert replay["status"] == "pending"
+    copy_job = job_db.get_job(str(replay["replay_job_id"]))
+    assert (resolve_job_dir(copy_job, job_db.jobs_dir) / name).read_bytes() == payload
+    assert not (original_dir / name).exists()
+    assert storage.opened > 0
+
+
+def test_replay_hydrates_active_source_only_into_isolated_target(job_db, tmp_path) -> None:
+    """A running source and its active downstream lease never see hydration writes."""
+    env = _Env(job_db, tmp_path, "handler_executor")
+    payload = b'{"q": 1}'
+    original_dir = resolve_job_dir(env.job, job_db.jobs_dir)
+    (original_dir / "question.json").unlink()
+    storage = FakeObjectStorage()
+    object_store = JobArtifactObjectStore(job_db, storage)
+    key = f"jobs/{env.workspace_id}/{env.job_id}/.v/frozen/question.json"
+    storage.objects[key] = payload
+    seed_artifact_row(
+        object_store,
+        workspace_id=env.workspace_id,
+        job_id=env.job_id,
+        node_key="intake",
+        name="question.json",
+        storage_key=key,
+        size_bytes=len(payload),
+        content_hash=hashlib.sha256(payload).hexdigest(),
+    )
+    with job_db.write() as conn:
+        conn.execute("update jobs set status='running' where id=%s", (env.job_id,))
+        run = conn.execute(
+            "insert into node_runs(job_id, node_key, status) values (%s, 'assemble', 'running')"
+            " returning id",
+            (env.job_id,),
+        ).fetchone()
+        conn.execute(
+            "insert into executor_leases("
+            " id, execution_id, executor_id, workspace_id, job_id, node_key, node_run_id,"
+            " status, acquired_at, heartbeat_at, expires_at)"
+            " values ('active-source-lease', 'active-source-exec', 'code', %s, %s,"
+            " 'assemble', %s, 'active', now(), now(), now() + make_interval(hours => 1))",
+            (env.workspace_id, env.job_id, run["id"]),
+        )
+
+    replay = env.service(object_store=object_store).create_replay(env.workspace_id, "item-1")
+
+    assert replay["status"] == "pending"
+    assert not (original_dir / "question.json").exists()
+    copy_job = job_db.get_job(str(replay["replay_job_id"]))
+    copied = resolve_job_dir(copy_job, job_db.jobs_dir) / "question.json"
+    assert copied.read_bytes() == payload
+    assert hashlib.sha256(copied.read_bytes()).hexdigest() == hashlib.sha256(payload).hexdigest()
+    with job_db.read() as conn:
+        source = conn.execute("select status from jobs where id=%s", (env.job_id,)).fetchone()
+        lease = conn.execute(
+            "select status from executor_leases where id='active-source-lease'"
+        ).fetchone()
+    assert source["status"] == "running"
+    assert lease["status"] == "active"
 
 
 def test_create_replay_skips_implicit_consumers(job_db, tmp_path) -> None:

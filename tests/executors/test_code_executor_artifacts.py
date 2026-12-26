@@ -10,6 +10,7 @@ cancellation suite), matching the convention of the workers suite split.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
 import textwrap
@@ -21,6 +22,7 @@ import pytest
 from server.app.executors.artifact_restore import restore_missing_inputs
 from server.app.executors.code import CodeExecutor
 from server.app.executors.models import ExecutionContext
+from server.app.services.job_artifact_gzip import GunzipStream
 from tests.helpers.velites_sandbox import sandboxed as _sandboxed
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -93,8 +95,10 @@ class _FakeArtifactStore:
     def lookup(self, job_id: str, name: str) -> dict | None:
         return self._rows.get(name)
 
-    def open_stream(self, row: dict) -> io.BytesIO:
-        return io.BytesIO(self._objects[str(row["storage_key"])])
+    def open_stream(self, row: dict) -> GunzipStream | io.BytesIO:
+        key = str(row["storage_key"])
+        stream = io.BytesIO(self._objects[key])
+        return GunzipStream(stream) if key.endswith(".gz") else stream
 
     def upload(self, *, name: str, **_: object) -> None:
         if self._upload_error is not None:
@@ -102,15 +106,21 @@ class _FakeArtifactStore:
         self.uploaded.append(name)
 
 
-def _stored_input(data: bytes, *, content_hash: str | None = None) -> _FakeArtifactStore:
-    key = "jobs/ws-a/job-1/upstream.json"
+def _stored_input(
+    data: bytes,
+    *,
+    content_hash: str | None = None,
+    name: str = "upstream.json",
+    stored: bytes | None = None,
+) -> _FakeArtifactStore:
+    key = f"jobs/ws-a/job-1/{name}" + (".gz" if stored is not None else "")
     row = {
         "storage_key": key,
         "content_hash": (
             content_hash if content_hash is not None else hashlib.sha256(data).hexdigest()
         ),
     }
-    return _FakeArtifactStore(rows={"upstream.json": row}, objects={key: data})
+    return _FakeArtifactStore(rows={name: row}, objects={key: data if stored is None else stored})
 
 
 def test_restore_missing_inputs_rematerializes_evicted_input(tmp_path: Path) -> None:
@@ -127,14 +137,47 @@ def test_restore_missing_inputs_rematerializes_evicted_input(tmp_path: Path) -> 
 
 
 def test_restore_missing_inputs_rejects_unsafe_names(tmp_path: Path) -> None:
-    """Path-traversal names never reach lookup/open_stream."""
+    """Traversal, absolute, backslash and internal-only names never reach storage."""
     store = _stored_input(b"x")
 
     restore_missing_inputs(
-        store, job_id="job-1", job_dir=tmp_path, inputs=("../evil", "sub/dir.json")
+        store,
+        job_id="job-1",
+        job_dir=tmp_path,
+        inputs=("../evil", "/abs/evil", "sub\\evil", ".hidden/evil", "runs/evil"),
     )
 
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("gzip_form", [False, True])
+def test_restore_missing_inputs_rematerializes_safe_nested_input(
+    tmp_path: Path, gzip_form: bool
+) -> None:
+    payload = b'{"nested": [1, 2]}'
+    store = _stored_input(
+        payload,
+        name="sub/dir.json",
+        stored=gzip.compress(payload) if gzip_form else None,
+    )
+
+    restore_missing_inputs(store, job_id="job-1", job_dir=tmp_path, inputs=("sub/dir.json",))
+
+    assert (tmp_path / "sub" / "dir.json").read_bytes() == payload
+    assert not list(tmp_path.rglob("*.part"))
+
+
+def test_restore_missing_inputs_refuses_nested_symlink_escape(tmp_path: Path) -> None:
+    job_dir = tmp_path / "job"
+    outside = tmp_path / "outside"
+    job_dir.mkdir()
+    outside.mkdir()
+    (job_dir / "sub").symlink_to(outside, target_is_directory=True)
+    store = _stored_input(b"secret", name="sub/dir.json")
+
+    restore_missing_inputs(store, job_id="job-1", job_dir=job_dir, inputs=("sub/dir.json",))
+
+    assert not (outside / "dir.json").exists()
 
 
 def test_restore_missing_inputs_drops_hash_mismatch(tmp_path: Path) -> None:
