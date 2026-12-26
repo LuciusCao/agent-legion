@@ -1,15 +1,14 @@
-"""Reporting-result ownership shared by rerun mutations and lease reads.
+"""Reporting-result ownership mutations for explicit rerun.
 
-A reporting request owns the not-yet-committed result on its Worker. Active
-candidacy is discovered through request.lease_id or request.execution_id and
-matched conservatively by request-or-lease job/node, before exact ownership is
-judged. Rerun may revoke only inside its reset closure and only when request,
-lease and node_run all name the same execution and generation, including
-request.node_run_id == lease.node_run_id. Claimed work, foreign identities and
-running rows without that exact reporting owner stay busy; an expired active
-reporting row with any identity drift is busy too, never silently revocable.
-The request, lease and historical run are settled in the caller's job-mutation
-transaction; heartbeat and result writes then converge on the same verdict.
+reporting_candidates conservatively discovers active, unmatched and exactly
+owned candidates. Rerun may revoke only inside its reset closure and only when
+request, lease and node_run all name the same execution and generation,
+including request.node_run_id == lease.node_run_id. Claimed work, foreign
+identities and running rows without that exact reporting owner stay busy; an
+expired active reporting row with any identity drift is busy too, never
+silently revocable. The request, lease and historical run are settled in the
+caller's job-mutation transaction; heartbeat and result writes then converge on
+the same verdict.
 
 Identity-family matrix: artifact refresh, heartbeat, release, claimed-payload
 and mark_done apply the same request/lease execution/job/node/node_run/epoch
@@ -19,73 +18,19 @@ remains lease-authoritative; its result entry is fenced by claimed-payload.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from server.app.agent_broker.manifest_trim import MANIFEST_TRIM
+from server.app.agent_broker.reporting_candidates import (
+    ReportingLeaseState as ReportingLeaseState,
+)
+from server.app.agent_broker.reporting_candidates import read_reporting_lease_states
 from server.app.db.rowmap import utc_datetime
-
-
-@dataclass(frozen=True)
-class ReportingLeaseState:
-    job_id: str
-    node_key: str
-    request_job_id: str
-    request_node_key: str
-    execution_id: str
-    lease_id: str
-    node_run_id: int
-    execution_generation: int
-    unexpired: bool
-    reporting_active: bool
-    reporting_owned: bool
 
 
 class ReportingSpoolConflict(ValueError):
     pass
-
-
-def read_reporting_lease_states(
-    conn: Any, job_ids: list[str], now: datetime
-) -> list[ReportingLeaseState]:
-    if not job_ids:
-        return []
-    rows = conn.execute(
-        """
-        select l.job_id, l.node_key, l.execution_id, l.id as lease_id,
-               l.node_run_id, l.execution_generation,
-               r.job_id as request_job_id, r.node_key as request_node_key,
-               l.expires_at > %s as unexpired,
-               r.state='reporting' as reporting_active,
-               (r.state='reporting' and r.lease_id=l.id
-                and r.execution_id=l.execution_id and r.job_id=l.job_id
-                and r.node_key=l.node_key and r.node_run_id=l.node_run_id
-                and r.execution_generation=l.execution_generation) as reporting_owned
-        from agent_execution_requests r
-        join executor_leases l
-          on (l.id=r.lease_id or l.execution_id=r.execution_id) and l.status='active'
-        where (r.job_id = any(%s) or l.job_id = any(%s))
-        order by l.job_id, l.execution_id, l.id
-        """,
-        (utc_datetime(now), sorted(set(job_ids)), sorted(set(job_ids))),
-    ).fetchall()
-    return [
-        ReportingLeaseState(
-            job_id=str(row["job_id"]),
-            node_key=str(row["node_key"]),
-            request_job_id=str(row["request_job_id"]),
-            request_node_key=str(row["request_node_key"]),
-            execution_id=str(row["execution_id"]),
-            lease_id=str(row["lease_id"]),
-            node_run_id=int(row["node_run_id"]),
-            execution_generation=int(row["execution_generation"]),
-            unexpired=bool(row["unexpired"]),
-            reporting_active=bool(row["reporting_active"]),
-            reporting_owned=bool(row["reporting_owned"]),
-        )
-        for row in rows
-    ]
 
 
 def reject_blocked_execution(

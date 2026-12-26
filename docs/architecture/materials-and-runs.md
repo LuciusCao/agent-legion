@@ -254,8 +254,9 @@ finish 前重报仍走既有 lease/generation CAS，finish 后迟到 409 清理�
 claim；`artifact_spool_max_bytes`（默认 4 × 64 MiB = 256 MiB）与
 `artifact_spool_min_free_bytes`（默认 64 MiB，0 = 关闭低水位检查）达水位时上传继续、新 claim
 及其 declared capacity 暂停。已 claim 工作仍可能形成有界在途超冲，水位不是文件系统硬配额。
-Build C 先沿 `request.lease_id` 或 `request.execution_id` 发现 active reporting 候选，并按 request 或
-lease 两侧的 job/node 匹配重置闭包，再判定精确 owner，避免 execution/job/node 漂移被精确 join 吞掉。
+Build C 以 request-driven 与 lease-driven 的保守 union 发现候选；可靠连接是 `request.lease_id` /
+`request.execution_id`，共享非空 `node_run_id` 和仍 running 的 lease-only 历史行只保留不确定候选。
+因此连接标识同时漂移或关联失败不等于无候选；settled run 且 lease 已消失的正常完成交接除外。
 显式 rerun 在 `job-mutation` 事务内按重置闭包撤销精确 execution/lease/generation 的
 active reporting ownership（含已过 TTL 的 active 行），请求取消、lease 释放、历史 run 收尾与
 generation bump 原子提交；claimed、闭包外或身份不明的工作继续 `busy`。batch heartbeat 对 `done`

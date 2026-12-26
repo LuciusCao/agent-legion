@@ -395,10 +395,12 @@ Worker 的普通 claim/heartbeat/result 继续由新 Host 接受。已注册 Wor
 或 shutdown 才结束等待，不把已完成计算判失败或允许 Host 重跑；下一次注册的版本握手仍会 fail closed。
 spool stat 只有真实 FileNotFoundError 可以减账，PermissionError/其他 OSError 会保留旧账并触发保守背压。
 缺失/非 list `expected_outputs`、非字符串或空条目、绝对路径与 `..` 路径同样按未知字节处理：
-marker 保留、对应 execution 计入 uncertain 并暂停新 claim。rerun 的精确 owner 还要求
-`request.node_run_id=lease.node_run_id`；active 候选先沿 `request.lease_id` 或 `request.execution_id`
-发现并按 request 或 lease 两侧的 job/node 匹配闭包，避免漂移行被精确 join 吞掉。闭包内任何 active
-reporting 身份漂移（含过期）都返回 `busy` 并回滚 request/lease/run/generation。
+marker 保留、对应 execution 计入 uncertain 并暂停新 claim。rerun 以 request-driven 与
+lease-driven 的保守 union 发现候选；`request.lease_id` / `request.execution_id` 同时漂移时，
+共享非空 `node_run_id` 或仍 running 的 lease-only 历史行仍保留显式不确定候选。run settled 且
+lease 已消失的正常完成交接不误判为 unmatched。精确 owner 仍要求全身份相等，包括
+`request.node_run_id=lease.node_run_id`；闭包内任何 active reporting 身份漂移（含过期）都返回
+`busy` 并回滚 request/lease/run/generation。
 
 ### code 节点执行池（协议 v2）
 
