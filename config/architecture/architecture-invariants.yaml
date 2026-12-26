@@ -1215,7 +1215,7 @@ invariants:
         gate: quick
 
   - id: VAULT-SECRET-001
-    statement: "Workspace secret values are Fernet-encrypted at rest in workspace_secrets, never persisted as plaintext in node configs or intake batch snapshots (only `secret_ref` markers are stored), never returned by any API (secrets endpoints are write-only and the settings payload exposes only `secret_set` markers), and are resolved to plaintext in memory only at the server-side consumption points, with vault-resolved values covered by log redaction. Instance-scope secrets (external connection credentials and acquired connection tokens) follow the same rules in instance_secrets / connection_tokens. The code→Worker path extends the same boundary across machines: queued code manifests and bundles are stored secret-free (secret keys are stripped at enqueue; a plaintext secret value makes the node ineligible for Worker dispatch), the Host resolves vault refs and injects plaintext only into the claim/download response over the existing HTTPS channel, and the Worker holds secrets in memory only — passed to the child via stdin, never written to disk or logs (secret-marked keys never reach the Worker in the first place: the Host-side split_manifest_config keeps them out of the dispatch manifest, and nothing config-derived is persisted on the Worker). The runtime settings snapshot crossing the same boundary is section-whitelisted (node_safe_settings_config in server/app/config_schema.py): only the business sections the node SDK service_config actually consumes (asr) are included — vault/auth/database/agent_workers sections never enter the manifest, the sandbox stdin payload, or the database."
+    statement: "Workspace secret values are Fernet-encrypted at rest in workspace_secrets, never persisted as plaintext in node configs or intake batch snapshots (only `secret_ref` markers are stored), never returned by any API (secrets endpoints are write-only and the settings payload exposes only `secret_set` markers), and are resolved to plaintext in memory only at the server-side consumption points, with vault-resolved values covered by log redaction. Instance-scope secrets (external connection credentials and acquired connection tokens) follow the same rules in instance_secrets / connection_tokens. Schema v126 gives every workspace_secrets and instance_secrets row a random revision UUID; every set upsert atomically replaces it, delete/recreate cannot reuse it, historical rows receive independent random identities without decryption, and fingerprint readers retrieve only secret_ref+revision rather than ciphertext, timestamps or plaintext. The code→Worker path extends the same boundary across machines: queued code manifests and bundles are stored secret-free (secret keys are stripped at enqueue; a plaintext secret value makes the node ineligible for Worker dispatch), the Host resolves vault refs and injects plaintext only into the claim/download response over the existing HTTPS channel, and the Worker holds secrets in memory only — passed to the child via stdin, never written to disk or logs (secret-marked keys never reach the Worker in the first place: the Host-side split_manifest_config keeps them out of the dispatch manifest, and nothing config-derived is persisted on the Worker). The runtime settings snapshot crossing the same boundary is section-whitelisted (node_safe_settings_config in server/app/config_schema.py): only the business sections the node SDK service_config actually consumes (asr) are included — vault/auth/database/agent_workers sections never enter the manifest, the sandbox stdin payload, or the database."
     owner: security
     risk: critical
     evidence:
@@ -1224,6 +1224,9 @@ invariants:
         gate: quick
       - kind: integration
         target: tests/routes/test_workspace_secrets.py
+        gate: quick
+      - kind: integration
+        target: tests/services/test_instance_vault.py
         gate: quick
       - kind: integration
         target: tests/services/test_connections.py
@@ -1246,6 +1249,36 @@ invariants:
       - kind: integration
         target: tests/full/test_vault_secret_freeze.py
         gate: full
+
+  - id: EXEC-NODE-MEMO-001
+    statement: "Schema v126 implements only the #1697 persistence foundation. node_memo_entries is workspace-scoped and stores fingerprint version plus code/input/effective-config SHA-256 identities and source execution provenance, never secret plaintext or a secret-bearing fingerprint payload; multiple sources may coexist for one fingerprint. Creation locks and rechecks the source job generation, completed node run and current manifest rows and accepts only nonempty sets of immutable per-write .v objects with exact size/hash identity before inserting entry and refs atomically. Source job/run ids remain audit provenance without cascading the memo's lifetime. Active, unreleased node_memo_object_refs are a registered ObjectReferenceRoots permanent root shared by scans and every fresh physical-deletion revalidation; invalidation/eviction closes the entry and releases its refs in one transaction without deleting source bytes, leaving later bounded GC to reclaim them. This slice has no scheduler integration, cache-management API, UI, automatic retention sweeper or EXEC-GENERATION-002 runtime write surface."
+    owner: workspace-executor
+    risk: high
+    evidence:
+      - kind: integration
+        target: tests/db/node_memo/test_node_memo_migration.py
+        gate: quick
+      - kind: integration
+        target: tests/db/node_memo/test_node_memo_queries.py
+        gate: quick
+      - kind: integration
+        target: tests/db/node_memo/test_node_memo_schema.py
+        gate: quick
+      - kind: integration
+        target: tests/db/node_memo/test_node_memo_races.py
+        gate: quick
+      - kind: integration
+        target: tests/db/node_memo/test_node_memo_roots.py
+        gate: quick
+      - kind: integration
+        target: tests/db/object_reference_roots/test_state_matrix.py
+        gate: quick
+      - kind: integration
+        target: tests/db/object_reference_roots/test_explain.py
+        gate: quick
+      - kind: integration
+        target: tests/services/test_object_reference_delete_surfaces.py
+        gate: quick
 
   - id: SECURITY-EXTERNAL-CONNECTION-001
     statement: "External service credentials are instance-level and admin-managed: connections live in external_connections with non-sensitive config only (secret fields are diverted into the instance vault as `conn:<key>:<field>` refs), acquired tokens are cached Fernet-encrypted in connection_tokens with single-flight refresh under the parent row lock, the platform adapter registry ships only vendor-neutral built-ins (static_bearer, hmac_token — generic HMAC-signed token exchange, issue #97) while vendor-specific auth semantics live in workspace packs (workspace_libs), and connection config + tokens are injected into node runtimes in memory only at dispatch — never persisted, never in agent manifests."

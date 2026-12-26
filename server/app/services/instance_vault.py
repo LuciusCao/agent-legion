@@ -31,10 +31,10 @@ class InstanceVaultService:
         self._dsn = database_dsn
         self._settings_config = settings_config
 
-    def set(self, name: str, plaintext: str) -> None:
+    def set(self, name: str, plaintext: str) -> str:
         ciphertext = self.encrypt(name, plaintext)
         with write_transaction(self._dsn) as conn:
-            self.set_in(conn, name, ciphertext)
+            return self.set_in(conn, name, ciphertext)
 
     def encrypt(self, name: str, plaintext: str) -> str:
         """Validate and encrypt without persisting."""
@@ -48,17 +48,20 @@ class InstanceVaultService:
         return _fernet(self._settings_config).encrypt(plaintext.encode("utf-8")).decode("utf-8")
 
     @staticmethod
-    def set_in(conn: Any, name: str, ciphertext: str) -> None:
+    def set_in(conn: Any, name: str, ciphertext: str) -> str:
         # Upsert an already-encrypted entry inside the caller's transaction.
-        conn.execute(
+        row = conn.execute(
             """
             insert into instance_secrets(name, ciphertext)
             values (%s, %s)
             on conflict(name)
-            do update set ciphertext=excluded.ciphertext, updated_at=current_timestamp
+            do update set ciphertext=excluded.ciphertext, revision=excluded.revision,
+              updated_at=current_timestamp
+            returning revision
             """,
             (name, ciphertext),
-        )
+        ).fetchone()
+        return str(row["revision"])
 
     def get(self, name: str) -> str | None:
         """Return the decrypted plaintext, or None when the entry is missing.
@@ -66,10 +69,7 @@ class InstanceVaultService:
         Callers must keep the plaintext in memory only: never persist it and
         never include it in an API response.
         """
-        with read_connection(self._dsn) as conn:
-            row = conn.execute(
-                "select ciphertext from instance_secrets where name=%s", (name,)
-            ).fetchone()
+        row = self._read_row(name)
         if row is None:
             return None
         try:
@@ -82,6 +82,17 @@ class InstanceVaultService:
             raise VaultError(
                 f"instance secret {name!r} cannot be decrypted with the configured master key"
             ) from exc
+
+    def _read_row(self, name: str) -> Any:
+        with read_connection(self._dsn) as conn:
+            return conn.execute(
+                "select ciphertext, revision from instance_secrets where name=%s", (name,)
+            ).fetchone()
+
+    def get_revision(self, name: str) -> str | None:
+        """Return only the opaque ABA-resistant identity for fingerprinting."""
+        row = self._read_row(name)
+        return None if row is None else str(row["revision"])
 
     def delete(self, name: str) -> None:
         with write_transaction(self._dsn) as conn:

@@ -361,7 +361,7 @@ rollback / guarded object cleanup，没有新增裸 DELETE 或独立对象回传
 对象删除失败留下孤儿供 DB 感知 GC 回收（运维细节见
 [materials-storage-deployment.md](../materials-storage-deployment.md)）。
 
-### 4.8 注册式对象引用根与删除安全（#1696，schema v124）
+### 4.8 注册式对象引用根与删除安全（#1695/#1696/#1697，schema v124/v125/v126）
 
 `server/app/jobs/queries/object_reference_roots.py` 的 `OBJECT_REFERENCE_ROOTS` 是扫描、直接删除前
 fresh revalidate 与逐根 mutation 共用的唯一注册表。本阶段不做统一引用表迁移；新增根必须同批登记
@@ -378,6 +378,7 @@ fresh revalidate 与逐根 mutation 共用的唯一注册表。本阶段不做�
 | package-share `source_storage_key` | 临时：share=`copying` 且 item generation 是当前 share generation | ready/failed 或代次退役；历史 generation 不留根 |
 | 远端 staging | 临时：request=`queued/claimed/reporting`，精确匹配 workspace/job/execution_id | done/cancelled |
 | 本地 staging | 临时：lease=`active`，精确匹配 workspace/job/lease_id；过期但尚未 sweeper 翻转仍保守保留 | released/expired |
+| `node_memo_object_refs.active_storage_key` | 持久：entry=`active` 且 ref `released_at IS NULL`；引用源 job 的一次性 `.v` 对象 | entry 失效/淘汰时同事务释放 ref，不直接删源字节 |
 
 删除族统一收口如下。派生源只造成延迟删除，不阻断 Job/包业务删除；反查失败一律扣下物理删除。
 
@@ -394,14 +395,16 @@ fresh revalidate 与逐根 mutation 共用的唯一注册表。本阶段不做�
 job-mutation 锁内冻结源；Shared Resource intent 在同一事务对源 material/bundle 成员取 `FOR KEY SHARE`
 并逐项复核冻结快照，删除先提交则 intent 失败，intent 先提交则删除看到 copying 根；Package Share claim
 对 ready 源包取 `FOR SHARE`，包删除先提交则 claim 失败，claim 先提交则包对象清理看到 copying 根。
-staging execution/lease id 单次使用，不会在无根后复用旧 key。
+staging execution/lease id 单次使用，不会在无根后复用旧 key。memo 创建在同一事务对 source job、
+completed run 与当前清单行取 `FOR SHARE`，复核 execution generation、`.v` key、size/hash 后才写
+entry+refs；source delete/supersede 先提交则创建失败，创建先提交则清理看到 memo root。
 
 正常 staging finish、rollback 正常结局与失败构建 compensation 仍清理由自己拥有的目标，不经过全局保护
 一刀切。`/.rollback/` 恢复备份永不进 GC 删除批；legacy 固定 authority key、旧文法材料只报告不删除。
 
 DB 侧不再物化全量根集合，单次 probe 的输入、输出行与 staging id 集合均为 O(候选批大小)。v124 为
 job/material/shared target、shared/package-share source 建普通 key 索引，为 pending release source 建部分
-索引；request/lease 走主键，`EXPLAIN` 对每个适配器的真实 1000-key 批量 SQL 验证无全表顺序扫描。手动 CLI 的
+索引；request/lease 走主键；v126 为未释放 memo refs 的 `storage_key` 建部分索引，`EXPLAIN` 对每个适配器的真实 1000-key 批量 SQL 验证无全表顺序扫描。手动 CLI 的
 dry-run 报告不是常驻 sweeper，也不作为跨轮删除授权；自动保留期 sweeper 属于 #1692，不在本阶段。
 
 #### 4.8.1 有界 dry-run/apply CLI（#1696 P3）
@@ -438,7 +441,10 @@ vacuum/compact/fstrim 或执行生产维护。
 - `tests/services/test_object_reference_{delete_surfaces,races}.py`：全部直接删除族、根释放后恢复、owner
   cleanup，以及源行锁两侧的真实 PostgreSQL 阻塞/重读竞态。
 - `tests/db/object_reference_roots/test_{object_reference_root_migration,explain}.py` 与 `tests/db/test_schema_upgrade_parity.py`：
-  fresh/v123→v124 catalog parity、迁移幂等和逐根 1000-key `EXPLAIN`。
+  fresh/v123→v125→v126 catalog parity、迁移幂等和逐根 1000-key `EXPLAIN`。
+- `tests/db/node_memo/`：memo 迁移回滚、多来源/跨 workspace、schema 约束、source delete/supersede
+  竞态与根状态；`tests/services/test_object_reference_delete_surfaces.py` 证明 memo root 救下 fresh
+  revalidate，淘汰后同一 bounded GC 才删除对象。
 - `tests/services/test_s3_gc_runner.py` 与 `tests/scripts/test_gc_s3_jobs.py`：dry-run 零删除、独立 apply
   重扫、页/批/示例有界、环境确认、删除时文法/cutoff mutation、原子 JSONL、逐键错误与日志脱敏。
 - `tests/services/test_s3_gc_runner_postgres.py` 与 `test_object_reference_delete_surfaces.py`：真实 PostgreSQL

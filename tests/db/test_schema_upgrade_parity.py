@@ -43,15 +43,15 @@ from server.app.db.schema import SCHEMA_VERSION, init_db
 from server.app.db.transaction import read_connection, write_transaction
 from tests.postgres_support import BASE_DATABASE_URL, TEST_DATABASE_URL, TEST_SCHEMA
 
-# Effects the newest migration (v125, redundant CAS ref release) must leave behind
-# so the undo step rewinds a current-shape database to v124.
-_NEWEST_MIGRATION_TABLES: tuple[str, ...] = ()
-_NEWEST_MIGRATION_COLUMNS: tuple[tuple[str, str, str], ...] = ()
-_NEWEST_MIGRATION_INDEXES: tuple[str, ...] = (
-    "idx_jobs_completed_updated_at_id",
-    "idx_job_artifacts_job_name_uploaded",
+# Effects the newest migration (v126, node memo foundation) must leave behind
+# so the undo step rewinds a current-shape database to v125.
+_NEWEST_MIGRATION_TABLES: tuple[str, ...] = ("node_memo_object_refs", "node_memo_entries")
+_NEWEST_MIGRATION_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("workspace_secrets", "revision", "uuid"),
+    ("instance_secrets", "revision", "uuid"),
 )
-_NEWEST_MIGRATION_NAME = "artifact_ref_release"
+_NEWEST_MIGRATION_INDEXES: tuple[str, ...] = ()
+_NEWEST_MIGRATION_NAME = "node_memo_foundation"
 _NEWEST_MIGRATION_COLUMNS_RESTORE: tuple[tuple[str, str], ...] = ()
 _NEWEST_MIGRATION_UNDO_DDL: tuple[str, ...] = ()
 
