@@ -10,7 +10,6 @@ import os
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import urllib.request
 import uuid
@@ -20,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if __package__ in (None, ""):
     sys.path.insert(0, str(ROOT))
 
+from scripts.e2e.seaweedfs_vacuum_overlap import apply_with_compaction_writes  # noqa: E402
 from server.app.storage.host_metrics import collect_host_sample, write_host_sample  # noqa: E402
 from server.app.storage.object_writes import put_object_create_only  # noqa: E402
 
@@ -108,6 +108,11 @@ def _run(container: str, bucket: str, work: Path, disk_image: Path | None) -> di
     for index in range(0, 12):
         client.delete_object(Bucket=bucket, Key=f"payload/{index}")
         del expected[f"payload/{index}"]
+    for index in range(64):
+        key = f"bulk/{index}"
+        payload = hashlib.sha256(key.encode()).digest() * 32768
+        put_object_create_only(client, bucket=bucket, key=key, payload=payload)
+        expected[key] = payload
     volume_id = _target_volume_id(master_url, bucket)
 
     sample_path = work / "host.json"
@@ -167,28 +172,14 @@ def _run(container: str, bucket: str, work: Path, disk_image: Path | None) -> di
     assert not existing["ok"]
     temporary.unlink()
 
-    stop_writes = threading.Event()
-    write_errors: list[Exception] = []
-    written: dict[str, bytes] = {}
-
-    def writer() -> None:
-        try:
-            for index in range(20):
-                if stop_writes.is_set():
-                    return
-                key = f"concurrent/{index}"
-                payload = hashlib.sha256(key.encode()).digest() * 256
-                put_object_create_only(client, bucket=bucket, key=key, payload=payload)
-                written[key] = payload
-        except Exception as exc:
-            write_errors.append(exc)
-
-    thread = threading.Thread(target=writer, daemon=True)
-    thread.start()
-    applied = _cli([*base_args, "--apply"], environment)
-    stop_writes.set()
-    thread.join(timeout=30)
-    assert not thread.is_alive() and not write_errors
+    applied, written = apply_with_compaction_writes(
+        [*base_args, "--apply"],
+        environment,
+        root=ROOT,
+        client=client,
+        bucket=bucket,
+        compaction_file=temporary,
+    )
     assert applied["ok"], applied
     assert applied["after"]["target"]["compact_revision"] == before_revision + 1
     assert applied["host_apfs_reclaimed"] == "not_evaluated"
@@ -207,6 +198,7 @@ def _run(container: str, bucket: str, work: Path, disk_image: Path | None) -> di
         "compact_revision_after": before_revision + 1,
         "verified_objects": len(expected),
         "concurrent_objects": len(written),
+        "vacuum_write_overlap": True,
         "preflight_zero_write": True,
         "shortage_zero_vacuum": True,
         "existing_vacuum_rejected": True,

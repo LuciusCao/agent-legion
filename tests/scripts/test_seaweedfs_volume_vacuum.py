@@ -6,9 +6,10 @@ import json
 import os
 import threading
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -211,6 +212,46 @@ def test_cross_container_binding_rejects_before_master_or_file_read(
     assert FakeCanary.instances == []
 
 
+@pytest.mark.parametrize(
+    "option", ["--host-stale-seconds", "--command-timeout-seconds", "--post-revalidation-seconds"]
+)
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_nonfinite_cli_timeouts_reject_before_any_read_or_write(
+    harness: tuple[FakeMaster, FakeDocker, Path],
+    master_url: tuple[FakeMaster, str],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    option: str,
+    value: str,
+) -> None:
+    master, docker, sample = harness
+    assert cli.main([*_args(master_url[1], sample, tmp_path), f"{option}={value}"]) == 1
+    assert "timing" in json.loads(capsys.readouterr().out)["error"]
+    assert master.gets == 0
+    assert docker.file_reads == 0
+    assert FakeCanary.instances == []
+
+
+@pytest.mark.parametrize("stale_after", [float("nan"), float("inf"), float("-inf")])
+def test_nonfinite_stale_after_never_accepts_thirty_day_old_sample(
+    tmp_path: Path, stale_after: float
+) -> None:
+    sample = tmp_path / "old-host.json"
+    write_host_sample(
+        sample,
+        HostStorageSample(
+            "docker_desktop",
+            True,
+            datetime.now(UTC) - timedelta(days=30),
+            100_000,
+            2000,
+            3000,
+        ),
+    )
+    with pytest.raises(VacuumError, match="fresh host APFS"):
+        cli._fresh_host_available(sample, stale_after)
+
+
 def test_host_shortage_rejects_apply_before_lock_or_canary(
     harness: tuple[FakeMaster, FakeDocker, Path],
     master_url: tuple[FakeMaster, str],
@@ -389,6 +430,12 @@ def test_docker_adapter_builds_single_id_lock_sequence_and_parses_stat() -> None
     assert "/vol/vacuum" not in shell_input
 
 
+@pytest.mark.parametrize("timeout", [float("nan"), float("inf"), float("-inf")])
+def test_docker_adapter_rejects_nonfinite_timeout(timeout: float) -> None:
+    with pytest.raises(VacuumError, match="timeout"):
+        DockerSeaweedFS(container="one-off", timeout_seconds=timeout)
+
+
 def test_docker_endpoint_binding_requires_same_container_loopback_publication() -> None:
     calls: list[list[str]] = []
 
@@ -413,15 +460,22 @@ def test_docker_endpoint_binding_requires_same_container_loopback_publication() 
 
 
 class FakeS3:
-    def __init__(self, *, corrupt: bool = False) -> None:
+    def __init__(self, *, corrupt: bool = False, put_failure: str = "") -> None:
         self.objects: dict[str, bytes] = {}
         self.corrupt = corrupt
+        self.put_failure = put_failure
         self.calls: list[str] = []
 
     def put_object(self, **kwargs: object) -> None:
         self.calls.append("put")
         assert kwargs["IfNoneMatch"] == "*"
-        self.objects[str(kwargs["Key"])] = bytes(kwargs["Body"])
+        key = str(kwargs["Key"])
+        if self.put_failure == "precondition" and key in self.objects:
+            raise RuntimeError("PreconditionFailed")
+        if self.put_failure == "ack_unknown":
+            self.objects[key] = bytes(kwargs["Body"])
+            raise RuntimeError("ack outcome unknown")
+        self.objects[key] = bytes(kwargs["Body"])
 
     def get_object(self, **kwargs: object) -> dict:
         self.calls.append("get")
@@ -446,3 +500,26 @@ def test_s3_canary_verifies_bytes_and_always_cleans_up(corrupt: bool) -> None:
         canary("before")
     assert client.objects == {}
     assert client.calls == ["put", "get", "delete"]
+
+
+@pytest.mark.parametrize("put_failure", ["precondition", "ack_unknown"])
+def test_failed_put_never_deletes_preexisting_or_unacknowledged_object(
+    monkeypatch: pytest.MonkeyPatch, put_failure: str
+) -> None:
+    monkeypatch.setattr(cli.uuid, "uuid4", lambda: SimpleNamespace(hex="fixed"))
+    settings = type("Settings", (), {"bucket": "bucket"})()
+    canary = cli._LazyCanary(settings)
+    client = FakeS3(put_failure=put_failure)
+    canary._client = client
+    key = ".agent-legion-maintenance/seaweedfs-vacuum/before-fixed"
+    original = b"preexisting-object"
+    if put_failure == "precondition":
+        client.objects[key] = original
+
+    with pytest.raises(VacuumError, match="canary failed"):
+        canary("before")
+
+    assert key in client.objects
+    if put_failure == "precondition":
+        assert client.objects[key] == original
+    assert client.calls == ["put"]

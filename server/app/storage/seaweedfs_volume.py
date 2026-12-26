@@ -172,7 +172,9 @@ def _volume_target(node: str, item: Mapping[str, Any]) -> VolumeTarget:
     remote_storage = item.get("RemoteStorageName", "")
     if not isinstance(remote_storage, str):
         raise VacuumError("invalid SeaweedFS remote storage identity")
-    disk_type = item.get("DiskType", "") or "hdd"
+    disk_type = item.get("DiskType")
+    if disk_type is None or disk_type == "":
+        disk_type = "hdd"
     if not isinstance(disk_type, str):
         raise VacuumError("invalid SeaweedFS disk type")
     return VolumeTarget(

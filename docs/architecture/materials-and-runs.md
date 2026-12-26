@@ -572,6 +572,8 @@ required_free = actual_dat_bytes + actual_idx_bytes + inflight_growth_allowance 
 增长余量必须显式给出且非负，安全余量必须显式给出且为正；`DeletedByteCount` 只显示为垃圾估算，
 既不减少预算，也不证明可回收量。VM `/data` 与新鲜宿主 APFS 可用字节都必须大于或等于预算。任一侧
 缺失、样本失败/未来/过期、已有 vacuum 临时文件或空间不足都拒绝；宿主不足时即使 VM 读数充足也不放行。
+CLI、Docker 适配器和 core 构造器分别对全部浮点超时做 `math.isfinite` 与范围校验，NaN/Inf 在任何
+读取或副作用前失败，post-revalidation 不允许形成无界 deadline。
 
 默认模式只执行上述 docker port/master/stat/statvfs/宿主样本读取，不创建维护锁文件、不写 S3 canary、不取
 SeaweedFS lock，也不运行 vacuum。apply 在创建宿主锁文件前还先独立通过一次同样的 preflight，因而
@@ -587,7 +589,8 @@ apply 要求本次调用进程环境中的三个值分别精确匹配命令行�
 
 通过后使用宿主 `flock(LOCK_EX|LOCK_NB)` 对 `--lock-file` 全局串行，争用在 canary/shell 前失败；同一
 实例的维护者必须使用同一锁文件路径。锁内再次 preflight，执行唯一且 create-only 的随机 S3 canary
-PUT→GET 逐字节复核→DELETE，随后第三次 preflight 复核目标身份与 `CompactRevision` 未变并重新预算。
+PUT→GET 逐字节复核→DELETE；只有 PUT 明确返回成功才取得本次创建的清理所有权，PreconditionFailed
+或 ack 不明时保留对象且不调用 DELETE。随后第三次 preflight 复核目标身份与 `CompactRevision` 未变并重新预算。
 并发写造成的 `Size/DeletedByteCount` 变化不清零、不回填，而是以新实际文件字节重新计算预算。
 
 vacuum 只在同一个 `weed shell` 会话中执行 `lock` → 单 ID
@@ -606,13 +609,17 @@ P5 的 Docker.raw compact/fstrim/归还不在本工具内，首次生产维护�
 
 ### 9.4 Quality Impact
 
-- `tests/services/test_seaweedfs_volume_preflight.py` 覆盖唯一身份、重复/多位置 ID、远端分层、实际
-  dat+idx 预算、等号、双侧不足、未配置和已有临时状态；`test_seaweedfs_vacuum_apply.py` 覆盖 pre/post
-  身份与 revision、并发写、单卷失败、零退出码空操作和 post-canary 失败。
+- `tests/services/test_seaweedfs_volume_preflight.py` 覆盖唯一身份、重复/多位置 ID、远端分层、DiskType
+  falsey 畸形、实际 dat+idx 预算、VM/host 等号、双侧不足、未配置和已有临时状态；
+  `test_seaweedfs_vacuum_apply.py` 覆盖 pre/post 身份、revision +2、post 临时文件残留、非有限 core 超时、
+  并发写、单卷失败、零退出码空操作和 post-canary 失败。
 - `tests/scripts/test_seaweedfs_volume_vacuum.py` 用真实 HTTP fake master 跑默认零写 CLI、精确三项确认、
-  `.env` 非授权、外部锁争用、单 ID shell 序列与 canary 清理；故障注入须证明移除容量/revision/锁检查后
-  测试确实失败。
+  `.env` 非授权、外部锁争用、单 ID shell 序列与 canary 清理；NaN/Inf 与 30 天旧样本不能绕过，PUT
+  PreconditionFailed/ack 不明保留预置或未确认对象。故障注入须证明 revision/VM 等号/post identity/post
+  temp 等 guard 被破坏后测试确实失败。
 - `scripts/e2e/seaweedfs_volume_vacuum.py` 只在随机命名、动态回环端口、独立目录的 SeaweedFS 4.45
   容器中构造 16 MiB 上限小卷，覆盖空间不足零 vacuum、已有 `.cpd` 拒绝后恢复、真实单 ID vacuum、
-  并发写和原对象逐字节一致性，结束自动销毁；它不接受现有容器或 master，不在 CI 默认运行。
+  原对象逐字节一致性；`seaweedfs_vacuum_overlap.py` 在 `.cpd` 出现前后夹住一次真实写请求，返回后
+  `.cpd` 仍存在才记录 `vacuum_write_overlap=true`，否则验收失败。结束自动销毁；不接受现有容器或
+  master，不在 CI 默认运行。
   高风险面另需 fresh 独立对抗 review。P4 不执行生产维护，也不执行 Docker.raw compact/fstrim。

@@ -211,6 +211,73 @@ def test_zero_exit_without_compact_revision_increase_is_failure() -> None:
     assert fake.canary_calls == ["before", "after"]
 
 
+@pytest.mark.parametrize("field", ["post_revalidation_timeout_seconds", "poll_interval_seconds"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_core_rejects_nonfinite_timing_before_any_action(field: str, value: float) -> None:
+    fake = FakeVacuum()
+    with pytest.raises(VacuumError, match="timing"):
+        VolumeVacuum(
+            target_reader=fake.target_reader,
+            file_reader=fake.file_reader,
+            host_available_reader=fake.host_reader,
+            inflight_growth_allowance_bytes=100,
+            safety_reserve_bytes=1000,
+            canary=fake.canary,
+            vacuum_command=fake.shell,
+            **{field: value},
+        )
+    assert fake.canary_calls == []
+    assert fake.shell_calls == 0
+
+
+def test_revision_increase_of_two_is_failure() -> None:
+    fake = FakeVacuum()
+
+    def double_vacuum() -> ShellResult:
+        fake.shell_calls += 1
+        fake.target = replace(fake.target, compact_revision=fake.target.compact_revision + 2)
+        fake.files = VolumeFileState(900, 30, 100_100)
+        return ShellResult(0)
+
+    fake.shell = double_vacuum  # type: ignore[method-assign]
+    report = fake.operation().apply()
+    assert not report.ok
+    assert "CompactRevision did not increase exactly once" in report.errors
+    assert fake.canary_calls == ["before", "after"]
+
+
+def test_post_vacuum_identity_change_is_failure() -> None:
+    fake = FakeVacuum()
+    original_shell = fake.shell
+
+    def moved_shell() -> ShellResult:
+        result = original_shell()
+        fake.target = replace(fake.target, node="node-b:8080")
+        return result
+
+    fake.shell = moved_shell  # type: ignore[method-assign]
+    report = fake.operation().apply()
+    assert not report.ok
+    assert "post-vacuum target identity changed" in report.errors
+    assert fake.canary_calls == ["before", "after"]
+
+
+def test_post_vacuum_temporary_file_residue_is_failure() -> None:
+    fake = FakeVacuum()
+    original_shell = fake.shell
+
+    def residue_shell() -> ShellResult:
+        result = original_shell()
+        fake.files = replace(fake.files, temporary_files=(".cpc",))
+        return result
+
+    fake.shell = residue_shell  # type: ignore[method-assign]
+    report = fake.operation().apply()
+    assert not report.ok
+    assert "vacuum temporary files remain after the shell finished" in report.errors
+    assert fake.canary_calls == ["before", "after"]
+
+
 def test_target_change_after_canary_prevents_shell() -> None:
     fake = FakeVacuum()
     calls = 0

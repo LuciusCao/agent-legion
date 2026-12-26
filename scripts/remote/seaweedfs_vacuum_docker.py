@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import subprocess
 from pathlib import PurePosixPath
@@ -58,8 +59,8 @@ class DockerSeaweedFS:
         path = PurePosixPath(data_dir)
         if not path.is_absolute() or ".." in path.parts or "\n" in data_dir or "\r" in data_dir:
             raise VacuumError("invalid SeaweedFS container data directory")
-        if timeout_seconds <= 0:
-            raise VacuumError("maintenance command timeout must be positive")
+        if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+            raise VacuumError("maintenance command timeout must be finite and positive")
         self._container = container
         self._data_dir = str(path)
         self._timeout = timeout_seconds
