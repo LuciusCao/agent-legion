@@ -63,6 +63,23 @@ async function chooseLabelFilter(page: Page, name: string) {
     .click()
 }
 
+async function failNextFacets(page: Page) {
+  const pattern = '**/jobs/facets*'
+  let injected = false
+  await page.route(pattern, async (route) => {
+    if (!injected) {
+      injected = true
+      await route.abort('failed')
+      return
+    }
+    await route.continue()
+  })
+  return async () => {
+    expect(injected).toBe(true)
+    await page.unroute(pattern)
+  }
+}
+
 async function openManagement(page: Page) {
   await page.getByRole('button', { name: '管理标签', exact: true }).click()
   const dialog = page.locator('.MuiDialog-paper')
@@ -99,7 +116,10 @@ async function addNewLabel(
     dialog.getByRole('button', { name: '创建并添加', exact: true }).click(),
   ])
   expect(response.ok()).toBeTruthy()
-  await expect(dialog.getByRole('alert')).toContainText('新增 1 项')
+  const successAlert = dialog
+    .getByRole('alert')
+    .filter({ hasText: `标签“${name}”：新增 1 项` })
+  await expect(successAlert).toBeVisible()
   return dialog
 }
 
@@ -300,7 +320,10 @@ test('默认Select和390px chip几何可见性回归', async ({ page, browser })
       .click(),
   ])
   expect(readded.ok()).toBeTruthy()
-  await expect(readdDialog.getByRole('alert')).toContainText('新增 1 项')
+  const readdSuccessAlert = readdDialog
+    .getByRole('alert')
+    .filter({ hasText: `标签“${shortLabel}”：新增 1 项` })
+  await expect(readdSuccessAlert).toBeVisible()
   await readdDialog.getByRole('button', { name: '完成', exact: true }).click()
   await expect(shortChip).toBeVisible()
   await expectChipDotGeometry(shortChip)
@@ -433,12 +456,22 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
     name: '添加标签',
     exact: true,
   })
+  const confirmBatchFacetsFailure = await failNextFacets(page)
   await batchDialog
     .getByRole('button', { name: '向所选任务添加标签 待复核' })
     .click()
-  await expect(batchDialog.getByRole('alert')).toContainText(
-    '新增 1 项 · 已有 1 项'
-  )
+  const batchSuccessAlert = batchDialog.getByRole('alert').filter({
+    hasText: '标签“待复核”：新增 1 项 · 已有 1 项（共 2 项）。',
+  })
+  await expect(batchSuccessAlert).toBeVisible()
+  const refreshWarning = batchDialog.getByRole('alert').filter({
+    hasText: '标签已保存，但列表刷新失败：Facets refresh failed',
+  })
+  await expect(refreshWarning).toBeVisible()
+  await expect(
+    refreshWarning.getByRole('button', { name: '重试刷新', exact: true })
+  ).toBeVisible()
+  await confirmBatchFacetsFailure()
   await batchDialog.getByRole('button', { name: '完成', exact: true }).click()
   await page.getByRole('button', { name: '退出', exact: true }).click()
 
