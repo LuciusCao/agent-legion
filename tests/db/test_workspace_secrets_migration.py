@@ -17,7 +17,14 @@ def test_workspace_secrets_table_exists() -> None:
                 " where table_schema=current_schema() and table_name='workspace_secrets'"
             ).fetchall()
         }
-    assert columns == {"workspace_id", "name", "ciphertext", "created_at", "updated_at"}
+    assert columns == {
+        "workspace_id",
+        "name",
+        "ciphertext",
+        "revision",
+        "created_at",
+        "updated_at",
+    }
 
 
 def test_schema_v23_workspace_scope_objects_exist() -> None:

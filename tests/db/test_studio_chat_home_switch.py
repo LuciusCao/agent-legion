@@ -60,6 +60,7 @@ def test_v116_sessions_upgrade_with_home_and_startup_identity(job_db) -> None:
         123: "job_label_catalog",
         124: "object_reference_roots",
         125: "artifact_ref_release",
+        126: "node_memo_foundation",
     }
 
 
