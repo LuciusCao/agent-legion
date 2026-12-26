@@ -277,7 +277,8 @@ class AgentExecutionBroker:
                 "select lease_id, agent_id, workspace_id from agent_execution_requests"
                 " where execution_id=%s and worker_id=%s and lease_id=%s"
                 " and state in ('claimed', 'reporting')"
-                " for update",
+                + broker_result_commit.REQUEST_LEASE_IDENTITY_SQL
+                + " for update",
                 (execution_id, worker_id, lease_id),
             ).fetchone()
             if row is None:

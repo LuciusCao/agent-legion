@@ -76,6 +76,10 @@ def _seed_request(lease_id: str = "lease-1") -> None:
             " current_timestamp + interval '1 hour', 7)",
             (lease_id, run["id"]),
         )
+        conn.execute(
+            "update agent_execution_requests set node_run_id=%s where execution_id='exec-1'",
+            (run["id"],),
+        )
 
 
 def _client(

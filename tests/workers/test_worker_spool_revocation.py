@@ -195,3 +195,67 @@ def test_unreadable_restart_marker_retains_bytes_and_backpressure(tmp_path: Path
     assert queue.spool_backpressure(work_root, max_bytes=1, min_free_bytes=0)
     assert (execution_dir / PENDING_FILENAME).is_file()
     queue.shutdown()
+
+
+@pytest.mark.parametrize(
+    "outputs",
+    [
+        None,
+        {"output.json": "nested"},
+        "output.json",
+        [42],
+        ["/absolute/output.json"],
+        ["../escape.json"],
+        ["output.json", {}],
+        "missing",
+    ],
+    ids=["null", "object", "string", "non-string-entry", "absolute", "parent", "mixed", "missing"],
+)
+def test_malformed_v2_outputs_preserve_marker_and_unknown_backpressure(
+    tmp_path: Path, outputs: object
+) -> None:
+    work_root = tmp_path / "work"
+    task = _v2_task(work_root)
+    payload = task.to_json()
+    if outputs == "missing":
+        payload.pop("expected_outputs")
+    else:
+        payload["expected_outputs"] = outputs
+    marker = work_root / "exec-1" / PENDING_FILENAME
+    marker.write_text(json.dumps(payload), encoding="utf-8")
+    queue = _queue(_queue_client_with_refresh())
+
+    assert queue.restore(work_root) == 0
+
+    assert marker.is_file()
+    assert queue.spool_backpressure(work_root, max_bytes=1, min_free_bytes=0)
+    assert queue._client.reports == []
+    queue.shutdown()
+
+
+@pytest.mark.parametrize("body", ["[]", "null", '"text"'])
+def test_non_object_marker_json_is_preserved_with_backpressure(tmp_path: Path, body: str) -> None:
+    work_root = tmp_path / "work"
+    execution_dir = work_root / "exec-1"
+    execution_dir.mkdir(parents=True)
+    marker = execution_dir / PENDING_FILENAME
+    marker.write_text(body, encoding="utf-8")
+    queue = _queue(_queue_client_with_refresh())
+
+    assert queue.restore(work_root) == 0
+
+    assert marker.is_file()
+    assert queue.spool_backpressure(work_root, max_bytes=1, min_free_bytes=0)
+    queue.shutdown()
+
+
+def test_live_unsafe_output_path_preserves_unknown_backpressure(tmp_path: Path) -> None:
+    work_root = tmp_path / "work"
+    task = _v2_task(work_root)
+    task.expected_outputs = ("../escape.json",)
+    queue = _queue(_queue_client_with_refresh())
+
+    queue._spool.update(task)
+
+    assert queue.spool_backpressure(work_root, max_bytes=1, min_free_bytes=0)
+    queue.shutdown()

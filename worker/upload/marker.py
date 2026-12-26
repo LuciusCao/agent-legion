@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from worker.artifact.upload_errors import DirectUploadError
@@ -17,6 +17,7 @@ _REQUIRED_V2_KEYS = {
     "job_id",
     "workspace_id",
     "execution_generation",
+    "expected_outputs",
     "artifact_uploads",
     "artifact_spool",
 }
@@ -143,6 +144,18 @@ def to_json(task: UploadTask) -> dict[str, Any]:
     }
 
 
+def _string_list(payload: dict[str, Any], key: str, *, artifact_paths: bool = False) -> list[str]:
+    value = payload.get(key, [])
+    if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+        raise ValueError(f"upload marker {key} must be a list of strings")
+    if artifact_paths:
+        for item in value:
+            relative = PurePosixPath(item)
+            if not item or relative.is_absolute() or ".." in relative.parts:
+                raise ValueError(f"upload marker {key} contains an unsafe artifact path")
+    return value
+
+
 def from_json(payload: dict[str, Any], work_root: Path) -> UploadTask:
     from worker.upload.task import UploadTask
 
@@ -167,8 +180,8 @@ def from_json(payload: dict[str, Any], work_root: Path) -> UploadTask:
         exec_kind=str(payload.get("exec_kind") or "agent"),
         code_result=payload.get("code_result"),
         exit_code=int(payload.get("exit_code", 1)),
-        expected_outputs=tuple(str(name) for name in payload.get("expected_outputs", [])),
-        command=tuple(str(part) for part in payload.get("command", [])),
+        expected_outputs=tuple(_string_list(payload, "expected_outputs", artifact_paths=True)),
+        command=tuple(_string_list(payload, "command")),
         prebuilt_metadata=payload.get("prebuilt_metadata"),
         max_archive_bytes=int(payload.get("max_archive_bytes") or 0),
         max_archive_bytes_restored=True,

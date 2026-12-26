@@ -29,6 +29,7 @@ def refresh_artifact_uploads(
             " join jobs j on j.id=r.job_id"
             " join executor_leases l on l.id=r.lease_id and l.status='active'"
             " and l.execution_id=r.execution_id and l.job_id=r.job_id and l.node_key=r.node_key"
+            " and l.node_run_id=r.node_run_id"
             " where r.execution_id=%s and r.worker_id=%s"
             " and r.state in ('claimed', 'reporting')",
             (execution_id, worker_id),

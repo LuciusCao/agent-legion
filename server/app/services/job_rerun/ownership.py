@@ -17,6 +17,15 @@ def rerun_ownership_error(
     current_generation: int | None = None,
 ) -> JobOperationError | None:
     for state in lease_states:
+        if state.reporting_active and state.node_key in affected and not state.reporting_owned:
+            return JobOperationError(
+                job_id,
+                "rerun",
+                "skipped",
+                actual_node_key,
+                "busy",
+                "Reporting spool identity drift inside rerun spool scope",
+            )
         revocable = state.reporting_owned and state.node_key in affected
         if state.unexpired and not revocable:
             message = (
