@@ -101,6 +101,8 @@ class WorkflowNode:
     outputs: list[str] = field(default_factory=list)
     # Explicit opt-in to exact result memoization; unsupported shapes stay fail-closed.
     memoize: bool = False
+    # Separate declaration that recognizable GET/POST calls are idempotent compute.
+    memoize_external_compute: bool = False
     terminal: WorkflowTerminal | None = None
     execution: WorkflowNodeExecution = field(default_factory=WorkflowNodeExecution)
     config: dict[str, Any] = field(default_factory=dict)

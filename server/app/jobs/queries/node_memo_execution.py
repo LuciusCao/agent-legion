@@ -78,6 +78,25 @@ class NodeMemoExecutionQueriesMixin(ConnectionQueriesMixin):
         return _read_identity(conn, workspace_id, secret_names, connection_key)
 
     @staticmethod
+    def read_workspace_secret_versions_tx(
+        conn: Any, workspace_id: str, names: list[str]
+    ) -> list[Any]:
+        rows = conn.execute(
+            "select name, ciphertext, revision from workspace_secrets"
+            " where workspace_id=%s and name=any(%s)",
+            (workspace_id, names),
+        ).fetchall()
+        return list(rows)
+
+    @staticmethod
+    def read_instance_secret_versions_tx(conn: Any, names: list[str]) -> list[Any]:
+        rows = conn.execute(
+            "select name, ciphertext, revision from instance_secrets where name=any(%s)",
+            (names,),
+        ).fetchall()
+        return list(rows)
+
+    @staticmethod
     def read_node_memo_code_text_tx(
         conn: Any,
         workspace_id: str,

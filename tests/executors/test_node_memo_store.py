@@ -13,6 +13,7 @@ import pytest
 from server.app.agent_control import completion_staged
 from server.app.agent_control.completion import AgentCompletionHandler, AgentOutcome
 from server.app.executors._lease_control import lock_job_mutation_and_read_generation
+from server.app.executors._lease_finish_batch import finish_many
 from server.app.executors._lease_lifecycle import finish_lease
 from server.app.executors.leases import ExecutorLeaseRepository
 from server.app.executors.models import (
@@ -184,8 +185,14 @@ def _entries(case: MemoCase) -> list[dict]:
 
 def _counts(case: MemoCase) -> tuple[int, int]:
     with case.job_db.read() as conn:
-        entries = conn.execute("select count(*) as n from node_memo_entries").fetchone()["n"]
-        refs = conn.execute("select count(*) as n from node_memo_object_refs").fetchone()["n"]
+        entries = conn.execute(
+            "select count(*) as n from node_memo_entries where workspace_id=%s",
+            (case.workspace_id,),
+        ).fetchone()["n"]
+        refs = conn.execute(
+            "select count(*) as n from node_memo_object_refs where workspace_id=%s",
+            (case.workspace_id,),
+        ).fetchone()["n"]
     return int(entries), int(refs)
 
 
@@ -214,6 +221,9 @@ def test_success_stores_exact_fingerprint_and_gc_root_then_eviction_releases(
         code_hash=CODE_HASH,
         input_refs=case.input_refs,
         effective_config=config,
+        declared_inputs=case.node.inputs,
+        expected_outputs=case.node.outputs,
+        capability=case.node.capability,
     )
     entry = entries[0]
     assert entry["fingerprint_hash"] == expected.fingerprint_hash
@@ -460,6 +470,66 @@ def test_local_execution_runtime_freezes_actual_inputs_before_finish_store(
     assert len(_entries(case)) == 1
 
 
+def test_local_sandbox_reads_frozen_view_when_producer_writes_between_copy_and_read(
+    job_db: JobQueries, tmp_path: Path
+) -> None:
+    case = _case(job_db, tmp_path, inputs=("input.json",))
+    _authority(case, payload=b"first")
+    job = case.job_db.get_job(case.job_id)
+    assert job is not None
+    job_dir = tmp_path / "jobs" / case.workspace_id / case.job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "input.json").write_bytes(b"first")
+    copied = threading.Event()
+    read_original = threading.Event()
+
+    class RacingExecutor:
+        def execute(self, context: ExecutionContext) -> ExecutionResult:
+            copied.set()
+            assert read_original.wait(timeout=10)
+            payload = (context.job_dir / "input.json").read_bytes()
+            (context.job_dir / "out.json").write_bytes(payload)
+            return ExecutionResult(
+                status="completed", exit_code=0, produced_artifacts=context.expected_outputs
+            )
+
+    context = ExecutionContext(
+        execution_id=case.claimed.execution_id,
+        lease_id=case.claimed.lease_id,
+        node_run_id=case.claimed.node_run_id,
+        executor_id="code",
+        workspace_id=case.workspace_id,
+        job_id=case.job_id,
+        workflow_key=case.workspace_id,
+        node_key=case.node.key,
+        capability="",
+        workspace={"id": case.workspace_id},
+        job=job,
+        job_dir=job_dir,
+        log_path=tmp_path / "logs" / "node.log",
+        inputs=tuple(case.node.inputs),
+        expected_outputs=tuple(case.node.outputs),
+        node_config=case.effective_config,
+        node_code=CODE,
+    )
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        running = pool.submit(
+            ExecutionRuntime(case.repo, RacingExecutor()).run, case.claimed, context
+        )
+        assert copied.wait(timeout=10)
+        (job_dir / "input.json").write_bytes(b"second")
+        read_original.set()
+        result = running.result(timeout=20)
+
+    assert result is not None and result.status == "completed"
+    assert (job_dir / "out.json").read_bytes() == b"first"
+    assert (job_dir / "input.json").read_bytes() == b"second"
+    assert result.node_memo_input_refs == (
+        ("input.json", "sha256:" + hashlib.sha256(b"first").hexdigest()),
+    )
+    assert len(_entries(case)) == 1
+
+
 def test_worker_staged_completion_stores_after_validation_and_authority_upload(
     job_db: JobQueries, tmp_path: Path
 ) -> None:
@@ -522,3 +592,106 @@ def test_worker_staged_completion_stores_after_validation_and_authority_upload(
         ).fetchone()
     assert authority["content_hash"] == hashlib.sha256(payload).hexdigest()
     assert ref["storage_key"] == authority["storage_key"]
+
+
+def test_worker_validator_failure_never_stores_even_with_authority_ready(
+    job_db: JobQueries, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = _case(job_db, tmp_path)
+    payload = b'{"valid":false}\n'
+    _authority(case, payload=payload)
+    handler = AgentCompletionHandler(
+        case.repo,
+        _ArtifactRefs(),
+        tmp_path / "jobs",
+        tmp_path / "bundles",
+        skill_manager=object(),
+        object_store=JobArtifactObjectStore(case.job_db.dsn_identity, FakeObjectStorage()),
+    )
+    monkeypatch.setattr(
+        "server.app.agent_control.completion_staged.validate_worker_outputs",
+        lambda *args, **kwargs: "validator rejected output",
+    )
+    job = case.job_db.get_job(case.job_id)
+    assert job is not None
+    job_dir = tmp_path / "jobs" / case.workspace_id / case.job_id
+    view_dir = tmp_path / "staging"
+    view_dir.mkdir(parents=True)
+    (view_dir / "out.json").write_bytes(payload)
+    job_dir.mkdir(parents=True, exist_ok=True)
+
+    finished = completion_staged.finish_staged(
+        handler,
+        lease_id=case.claimed.lease_id,
+        worker_id="worker",
+        job_id=case.job_id,
+        node_key=case.node.key,
+        job=job,
+        manifest={
+            "kind": "code",
+            "execution_id": case.claimed.execution_id,
+            "expected_outputs": ["out.json"],
+        },
+        outcome=AgentOutcome(
+            status="completed",
+            exit_code=0,
+            output_artifacts={"out.json": "sha256:" + hashlib.sha256(payload).hexdigest()},
+        ),
+        job_dir=job_dir,
+        view_dir=view_dir,
+        expected=("out.json",),
+        staged_moves=[(job_dir / "out.json", view_dir / "out.json")],
+        cancelled=False,
+        stage_timer=None,
+    )
+
+    assert finished is True
+    assert _counts(case) == (0, 0)
+    with case.job_db.read() as conn:
+        assert conn.execute("select status from job_nodes").fetchone()["status"] == "failed"
+
+
+@pytest.mark.parametrize("failure_mode", ["node_failed", "store_error"])
+def test_finish_many_mixed_outcomes_preserve_each_items_transaction_semantics(
+    job_db: JobQueries, tmp_path: Path, failure_mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _case(job_db, tmp_path)
+    second = _case(job_db, tmp_path)
+    _authority(first)
+    _authority(second)
+    if failure_mode == "store_error":
+        original = NodeMemoQueriesMixin.create_node_memo_entry_tx
+
+        def fail_first_after_insert(conn, **kwargs):
+            entry = original(conn, **kwargs)
+            if kwargs["source_job_id"] == first.job_id:
+                raise RuntimeError("injected first memo store failure")
+            return entry
+
+        monkeypatch.setattr(
+            NodeMemoQueriesMixin, "create_node_memo_entry_tx", fail_first_after_insert
+        )
+    first_result = _result(first, "failed" if failure_mode == "node_failed" else "completed")
+    outcomes, _ = finish_many(
+        first.repo,
+        [
+            (first.claimed.lease_id, first_result, None),
+            (second.claimed.lease_id, _result(second), None),
+        ],
+    )
+
+    assert outcomes == [True, True]
+    assert _counts(first) == (0, 0)
+    assert _counts(second) == (1, 1)
+    with first.job_db.read() as conn:
+        statuses = {
+            row["job_id"]: row["status"]
+            for row in conn.execute(
+                "select job_id, status from job_nodes where job_id=any(%s)",
+                ([first.job_id, second.job_id],),
+            ).fetchall()
+        }
+    assert statuses == {
+        first.job_id: "failed" if failure_mode == "node_failed" else "completed",
+        second.job_id: "completed",
+    }

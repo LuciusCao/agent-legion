@@ -147,6 +147,7 @@
     "tests/routes/test_agent_worker_batch_claim.py",
     "tests/routes/test_agent_worker_batch_heartbeat.py",
     "tests/routes/test_agent_worker_code_executions.py",
+    "tests/routes/test_agent_worker_memo_spool.py",
     "tests/routes/test_agent_worker_reclaim_liveness.py",
     "tests/routes/test_agent_worker_registration.py",
     "tests/routes/test_agent_worker_result_gate.py",

@@ -109,7 +109,10 @@ class WorkflowWorkerState:
         # (the #115 "next node execution" contract); a secret write takes
         # effect on the next pass.
         self.node_code_cache: dict[tuple[str, str, str], tuple[int, str | None]] = {}
-        self.secret_memo: dict[tuple[str, str], str | None] = {}
+        # Memoized code claims cache the COMPLETE versioned result (execution
+        # config + audit + connection identity); other lanes keep their legacy
+        # plaintext entries under disjoint two-segment keys.
+        self.secret_memo: dict[Any, Any] = {}
         self.agent_pass = AgentPassState()
 
     def reset_pass(self) -> None:

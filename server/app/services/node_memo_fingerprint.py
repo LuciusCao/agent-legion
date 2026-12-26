@@ -3,18 +3,17 @@
 The payload never contains secret values. Secret-bearing fields and connection
 credentials are represented only by their vault reference and random revision.
 Canonical JSON sorts object keys, preserves array order, rejects non-finite
-numbers, and distinguishes nulls, booleans, integers, and floats.
+numbers, and distinguishes nulls, booleans, integers, and floats. Input/output
+declarations retain their code-visible order and join capability in the hash.
 """
 
 from __future__ import annotations
 
-import ast
 import hashlib
 import json
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from server.app.workflows.validation_view import safe_relative
@@ -48,12 +47,6 @@ class NodeMemoFingerprint:
             "effective_config_hash": self.effective_config_hash,
             "reason": reason,
         }
-
-
-@dataclass(frozen=True)
-class MemoSupport:
-    supported: bool
-    reason: str = ""
 
 
 def canonical_json(value: Any) -> str:
@@ -109,28 +102,22 @@ def declared_input_names(inputs: Iterable[str]) -> tuple[str, ...]:
     return tuple(sorted(names))
 
 
-def stage_local_input_refs(job_dir: Path, inputs: Iterable[str]) -> tuple[tuple[str, str], ...]:
-    """Freeze local input bytes once, before sandbox execution.
-
-    This is the local code pool's counterpart of ``stage_agent_inputs``: the
-    same normalized-name dedup and sha256 of uncompressed bytes. No completion
-    path re-reads these files to repair a fingerprint.
-    """
-    refs: dict[str, str] = {}
-    for raw_name in inputs:
-        name = safe_relative(str(raw_name))
-        if name is None or name in refs:
-            continue
-        digest = hashlib.sha256((job_dir / name).read_bytes()).hexdigest()
-        refs[name] = f"sha256:{digest}"
-    return tuple(sorted(refs.items()))
-
-
 def manifest_input_refs(manifest: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
     refs = manifest.get("input_artifacts") or {}
     if not isinstance(refs, Mapping):
         return ()
     return tuple(sorted((str(name), str(ref)) for name, ref in refs.items()))
+
+
+def declared_names_in_order(inputs: Iterable[str]) -> tuple[str, ...]:
+    """Normalized declarations in the exact order exposed to node code."""
+    names: list[str] = []
+    for raw_name in inputs:
+        name = safe_relative(str(raw_name))
+        if name is None:
+            raise ValueError("memo declarations contain an unsafe artifact name")
+        names.append(name)
+    return tuple(names)
 
 
 def build_fingerprint(
@@ -140,19 +127,33 @@ def build_fingerprint(
     code_hash: str,
     input_refs: Mapping[str, Any] | Iterable[tuple[str, Any]],
     effective_config: Mapping[str, Any],
+    declared_inputs: Iterable[str],
+    expected_outputs: Iterable[str],
+    capability: str,
 ) -> NodeMemoFingerprint:
     if not workspace_id or not node_key:
         raise ValueError("memo fingerprints require workspace and node identities")
     normalized_inputs = normalize_input_refs(input_refs)
-    input_hash = _json_hash(list(normalized_inputs))
+    input_declarations = declared_names_in_order(declared_inputs)
+    output_declarations = declared_names_in_order(expected_outputs)
+    input_hash = _json_hash(
+        {
+            "declared_inputs": list(input_declarations),
+            "refs": list(normalized_inputs),
+            "expected_outputs": list(output_declarations),
+        }
+    )
     effective_config_hash = _json_hash(dict(effective_config))
     validated_code_hash = _valid_hash(code_hash)
     identity = {
         "fingerprint_version": FINGERPRINT_VERSION,
         "workspace_id": workspace_id,
         "node_key": node_key,
+        "capability": capability,
         "code_hash": validated_code_hash,
         "input_hash": input_hash,
+        "input_declarations": list(input_declarations),
+        "expected_outputs": list(output_declarations),
         "effective_config_hash": effective_config_hash,
     }
     return NodeMemoFingerprint(
@@ -163,140 +164,3 @@ def build_fingerprint(
         effective_config_hash=effective_config_hash,
         fingerprint_hash=_json_hash(identity),
     )
-
-
-_NON_DETERMINISTIC_IMPORTS = frozenset(
-    {"random", "time", "datetime", "uuid", "secrets", "subprocess", "socket", "importlib"}
-)
-_NON_DETERMINISTIC_CALLS = frozenset(
-    {
-        "random",
-        "randint",
-        "randrange",
-        "randbytes",
-        "getrandbits",
-        "uuid1",
-        "uuid3",
-        "uuid4",
-        "uuid5",
-        "now",
-        "today",
-        "utcnow",
-        "time",
-        "time_ns",
-        "monotonic",
-        "monotonic_ns",
-        "perf_counter",
-        "perf_counter_ns",
-        "urandom",
-        "token_bytes",
-        "token_hex",
-        "token_urlsafe",
-        "eval",
-        "exec",
-        "compile",
-        "__import__",
-    }
-)
-_UNACCOUNTED_CONTEXT = frozenset(
-    {
-        "job",
-        "batch",
-        "batch_payload",
-        "workflow_manifest",
-        "skill_versions",
-        "root_dir",
-        "material",
-        "materials",
-        "shared_resources",
-        "report_auth_failure",
-    }
-)
-_UNACCOUNTED_RUNTIME_KEYS = frozenset(
-    {
-        "job",
-        "workspace",
-        "job_batch",
-        "skill_versions",
-        "root_dir",
-        "execution_id",
-        "materials",
-        "shared_resources",
-    }
-)
-
-
-def code_side_effect_reason(code_text: str) -> str:
-    """Conservative static gate for inputs outside the exact fingerprint.
-
-    Opt-in remains the author's declaration that external service calls have no
-    mutable business side effects. Constructs whose nondeterminism or hidden
-    context is directly recognizable are rejected instead of being cached.
-    """
-    try:
-        tree = ast.parse(code_text)
-    except (SyntaxError, ValueError):
-        return "code_unparseable"
-    for item in ast.walk(tree):
-        if isinstance(item, ast.Import):
-            if any(
-                alias.name.partition(".")[0] in _NON_DETERMINISTIC_IMPORTS for alias in item.names
-            ):
-                return "nondeterministic_import"
-        elif isinstance(item, ast.ImportFrom):
-            if (item.module or "").partition(".")[0] in _NON_DETERMINISTIC_IMPORTS:
-                return "nondeterministic_import"
-        elif isinstance(item, ast.Name) and item.id == "job" and isinstance(item.ctx, ast.Load):
-            return "job_context"
-        elif isinstance(item, ast.Attribute):
-            if item.attr in _UNACCOUNTED_CONTEXT:
-                return f"unaccounted_{item.attr}"
-            if item.attr in _NON_DETERMINISTIC_CALLS:
-                return f"nondeterministic_{item.attr}"
-        elif isinstance(item, ast.Call) and isinstance(item.func, ast.Name):
-            if item.func.id in _NON_DETERMINISTIC_CALLS:
-                return f"nondeterministic_{item.func.id}"
-        elif isinstance(item, ast.Subscript):
-            slice_node = item.slice
-            if (
-                isinstance(slice_node, ast.Constant)
-                and slice_node.value in _UNACCOUNTED_RUNTIME_KEYS
-            ):
-                return "unaccounted_runtime_context"
-    return ""
-
-
-def memo_support(
-    node: Any,
-    code_text: str,
-    *,
-    quality_replay: bool = False,
-) -> MemoSupport:
-    if not getattr(node, "memoize", False):
-        return MemoSupport(False, "not_opted_in")
-    if quality_replay:
-        return MemoSupport(False, "quality_replay")
-    if getattr(node, "node_type", "") != "code":
-        return MemoSupport(False, "not_code")
-    if getattr(node, "shard", None) is not None or getattr(node, "reduce", None) is not None:
-        return MemoSupport(False, "sharded")
-    if getattr(node, "material", False):
-        return MemoSupport(False, "material")
-    if getattr(node, "shared_resources", ()):
-        return MemoSupport(False, "shared_resources")
-    outputs = tuple(getattr(node, "outputs", ()) or ())
-    if not outputs:
-        return MemoSupport(False, "zero_outputs")
-    try:
-        inputs = set(declared_input_names(getattr(node, "inputs", ()) or ()))
-        normalized_outputs = declared_input_names(outputs)
-    except ValueError:
-        return MemoSupport(False, "unsafe_artifact_name")
-    if len(normalized_outputs) != len(outputs):
-        return MemoSupport(False, "duplicate_output")
-    if inputs.intersection(normalized_outputs):
-        return MemoSupport(False, "read_modify_write")
-    reason = code_side_effect_reason(code_text)
-    if reason:
-        return MemoSupport(False, reason)
-    return MemoSupport(True)
