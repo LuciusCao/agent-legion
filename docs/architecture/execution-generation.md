@@ -57,12 +57,19 @@ per-job advisory 锁 `pg_advisory_xact_lock(hashtext('job-mutation:' || job_id))
 （`returning execution_generation`），重置/重建的 `job_nodes` 行盖同一戳。
 
 显式 rerun 的唯一 reporting 例外由 `agent_broker/reporting_spool.py` 在同一锁事务内先处理：
-仅重置闭包内、request/lease/node_run 的 execution+generation 全部精确对应的 reporting ownership
-可撤销；request 取消、lease 释放、历史 run 转 cancelled 与后续 bump/节点重置同事务提交或回滚。
-claimed、闭包外 reporting、身份漂移或无精确 reporting owner 的 running 行继续 `busy`。过期但
-仍 active 的 reporting 也必须撤销，否则旧请求会继续占每节点唯一 active-request 槽。run-to /
+仅重置闭包内、request/lease/node_run 的 execution+generation 全部精确对应且
+`request.node_run_id == lease.node_run_id` 的 reporting ownership 可撤销；request 取消、lease 释放、
+历史 run 转 cancelled 与后续 bump/节点重置同事务提交或回滚。claimed、闭包外 reporting、身份漂移或
+无精确 reporting owner 的 running 行继续 `busy`；闭包内任一 active reporting 身份不匹配（含过期
+active）也先 `busy`，绝不靠 `reporting_owned=false` 放行。身份相符但过期的 active reporting 必须撤销，
+否则旧请求会继续占每节点唯一 active-request 槽。run-to /
 upgrade / delete 不接这条例外；pause 与 run-batch cancel 只暂停新 dispatch / feeder，不撤销
 仍有权的 reporting spool。
+
+同一身份族在 artifact refresh、single/batch heartbeat、release-slot、result `claimed_payload` 与
+`mark_done` 的 request↔lease join 上都要求 execution/job/node/node_run/generation 相等；sweeper 的
+候选与锁内重读同样只在等式成立时清理，漂移行保守跳过。`finish_lease` 仍以 lease 为完成写闸，
+其 result 入口先经 `claimed_payload` 拒绝漂移，不改变既有完成语义。
 
 | 入口 | bump 点 | 说明 |
 | --- | --- | --- |

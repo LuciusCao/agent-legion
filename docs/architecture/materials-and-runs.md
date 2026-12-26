@@ -245,6 +245,8 @@ Host 回滚出现 200 无刷新块、204、404 或 405 时，Worker 保持 persi
 续租并按有界退避重试刷新，只有 ownership loss 或 shutdown 才结束等待，不允许 marker 留下但 heartbeat
 被 prune 后由 Host 重跑计算。spool 字节账目仅允许真实 `FileNotFoundError` 减账；PermissionError 或其他
 OSError 保留旧账并进入不确定背压，启动重建同样不得放行 claim，直到后续成功 stat 证明实际大小。
+缺失/非 list `expected_outputs`、非字符串或空条目、绝对路径与 `..` 路径也不是零字节：marker 保留，
+对应 execution 计入 uncertain 并暂停新 claim。
 
 PUT 成功且 ownership 仍有效才持久化 ref，再生成最终 result 并重报；PUT 返回时发现 lost 直接终止，不写 uploaded ref。崩溃于 PUT 后、report 前只重做传输，promote 后、
 finish 前重报仍走既有 lease/generation CAS，finish 后迟到 409 清理本 attempt spool。authority finish

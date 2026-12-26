@@ -16,7 +16,9 @@ def lock_current_candidates(
         "select r.* from agent_execution_requests r"
         " where r.execution_id = any(%s) and r.state in ('claimed', 'reporting')"
         " and r.heartbeat_at<%s"
-        " and exists (select 1 from executor_leases l where l.id = r.lease_id)"
+        " and exists (select 1 from executor_leases l where l.id = r.lease_id"
+        " and l.execution_id=r.execution_id and l.job_id=r.job_id and l.node_key=r.node_key"
+        " and l.node_run_id=r.node_run_id and l.execution_generation=r.execution_generation)"
         " order by r.execution_id for update skip locked",
         ([str(row["execution_id"]) for row in candidates], cutoff),
     ).fetchall()

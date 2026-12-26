@@ -19,6 +19,7 @@ import logging
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
+from server.app.agent_broker.broker_result_commit import REQUEST_LEASE_IDENTITY_SQL
 from server.app.agent_broker.manifest_trim import MANIFEST_TRIM
 from server.app.agent_broker.worker_presence import touch_worker
 from server.app.db.retry import retry_on_database_conflict
@@ -43,7 +44,8 @@ def mark_done_many(
                 "select lease_id, agent_id, workspace_id from agent_execution_requests"
                 " where execution_id=%s and worker_id=%s and lease_id=%s"
                 " and state in ('claimed', 'reporting')"
-                " for update",
+                + REQUEST_LEASE_IDENTITY_SQL
+                + " for update",
                 (execution_id, worker_id, lease_id),
             ).fetchone()
             if row is None:
