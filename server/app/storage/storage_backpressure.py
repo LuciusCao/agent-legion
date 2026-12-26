@@ -1,8 +1,10 @@
 """Fail-closed host-sample admission for new storage-producing work (#1696 P2).
 
-Only the claim/lease entry points call this guard. Heartbeats, finishes and
-artifact transfers never do. Container filesystem readings are deliberately
-absent: a fresh native host sample is the sole capacity signal.
+Claim/lease admission and ops storage snapshots call this guard. Observation
+reads intentionally advance the same per-data_dir hysteresis so read order
+cannot diverge. Heartbeats, finishes and artifact transfers never call it.
+Container filesystem readings are deliberately absent: a fresh native host
+sample is the sole capacity signal.
 """
 
 from __future__ import annotations
@@ -82,7 +84,7 @@ class StorageBackpressureError(RuntimeError):
 
 
 class HostStorageBackpressure:
-    """One process-local, thread-safe watermark state for every Host entry."""
+    """One process-local watermark state shared by claim and ops evaluation."""
 
     def __init__(
         self,
@@ -103,12 +105,13 @@ class HostStorageBackpressure:
         self._last_signature: tuple[str, bool] | None = None
         self.retry_after_seconds = min(30, max(1, math.ceil(config.stale_after_seconds)))
 
-    def evaluate(self) -> GuardDecision:
-        if not self._config.thresholds_configured:
+    def evaluate(self, host: HostStorageReading | None = None) -> GuardDecision:
+        if host is None and not self._config.thresholds_configured:
             return GuardDecision("normal", [])
         with self._lock:
-            now = self._now().astimezone(UTC)
-            host = read_host_storage(self._config, local_storage=self._local_storage, now=now)
+            if host is None:
+                now = self._now().astimezone(UTC)
+                host = read_host_storage(self._config, local_storage=self._local_storage, now=now)
             if host.applicable and host.recognized and host.docker_sample:
                 self._host_armed = True
             identity_degraded = host.unsupported and self._host_armed
@@ -137,7 +140,9 @@ class HostStorageBackpressure:
                 elif self._last_signature is not None and self._last_signature[1]:
                     logger.info("storage_backpressure resumed new work; state=%s", decision.state)
                 self._last_signature = signature
-            return decision
+            return GuardDecision(
+                decision.state, decision.alerts, decision.resumed, identity_degraded
+            )
 
     def blocks_new_work(self, decision: GuardDecision) -> bool:
         return self._config.thresholds_configured and decision.state in _BLOCKED_STATES

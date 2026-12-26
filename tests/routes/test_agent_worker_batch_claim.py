@@ -13,6 +13,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from server.app.executors.models import ExecutionResult
@@ -382,3 +383,40 @@ def test_low_host_pauses_local_code_claims_but_not_heartbeat_or_finish(
     assert app.state.executor_leases.try_claim(other_request) is None
     _host_sample(tmp_path, 150)
     assert app.state.executor_leases.try_claim(other_request) is not None
+
+
+@pytest.mark.parametrize("first_read", ["claim", "ops"])
+def test_ops_and_claim_share_hysteresis(tmp_path: Path, monkeypatch, first_read: str) -> None:
+    _storage_env(monkeypatch)
+    monkeypatch.setattr(
+        "server.app.services.ops_metrics.storage.collect_seaweedfs_volumes",
+        lambda *args, **kwargs: [],
+    )
+    app = make_app(tmp_path)
+    seed_request(app.state.job_db, job_id="job-ops-hysteresis", limit=10)
+
+    with TestClient(app) as client:
+        token = register(client)["worker_token"]
+        if first_read == "claim":
+            _host_sample(tmp_path, 50)
+            assert _batch_claim(client, token, {"limit": 1}).status_code == 503
+            _host_sample(tmp_path, 120)
+            ops = client.get("/api/ops/storage")
+            assert ops.status_code == 200, ops.text
+            assert ops.json()["storage_guard_state"] == "hard"
+            assert _batch_claim(client, token, {"limit": 1}).status_code == 503
+        else:
+            _host_sample(tmp_path, 50)
+            ops = client.get("/api/ops/storage")
+            assert ops.status_code == 200, ops.text
+            assert ops.json()["storage_guard_state"] == "hard"
+            _host_sample(tmp_path, 120)
+            assert _batch_claim(client, token, {"limit": 1}).status_code == 503
+            assert client.get("/api/ops/storage").json()["storage_guard_state"] == "hard"
+
+        _host_sample(tmp_path, 150)
+        resumed = _batch_claim(client, token, {"limit": 1})
+        assert resumed.status_code == 200, resumed.text
+        recovered = client.get("/api/ops/storage")
+        assert recovered.status_code == 200, recovered.text
+        assert recovered.json()["storage_guard_state"] == "normal"
