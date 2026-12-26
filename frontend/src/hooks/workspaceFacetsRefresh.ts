@@ -1,5 +1,9 @@
 import { fetchJobFacets } from '../api'
 import { toJobListFilterParams, useJobStore } from '../stores/jobStore'
+import {
+  beginJobFacetsGeneration,
+  isJobFacetsGenerationCurrent,
+} from '../stores/job/facetGeneration'
 
 /**
  * Best-effort facet refresh: filter counts and options derive from server
@@ -10,18 +14,35 @@ export async function refreshJobFacets(
   workspaceId: string,
   statsOnly: boolean,
   isInactive: () => boolean
-): Promise<void> {
-  if (statsOnly) return
+): Promise<boolean> {
+  if (statsOnly) return false
   const state = useJobStore.getState()
-  if (state.jobsWorkspaceId !== workspaceId) return
+  if (state.jobsWorkspaceId !== workspaceId) return false
+  const filterConfig = state.filterConfig
+  const revision = state.revision
+  const generation = beginJobFacetsGeneration(
+    workspaceId,
+    revision,
+    filterConfig
+  )
   try {
     const facets = await fetchJobFacets(
       workspaceId,
-      toJobListFilterParams(state.filterConfig)
+      toJobListFilterParams(filterConfig)
     )
-    if (isInactive()) return
-    useJobStore.getState().setFacets(workspaceId, facets)
+    const current = useJobStore.getState()
+    if (
+      isInactive() ||
+      !isJobFacetsGenerationCurrent(generation) ||
+      current.jobsWorkspaceId !== workspaceId ||
+      current.filterConfig !== filterConfig ||
+      current.revision !== revision
+    )
+      return false
+    current.setFacets(workspaceId, facets)
+    return true
   } catch {
     // Keep the previous facets on failure; the next refresh retries.
+    return false
   }
 }

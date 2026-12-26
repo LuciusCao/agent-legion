@@ -1,10 +1,11 @@
-import { fetchJobFacets, fetchJobsSnapshot } from '../../../api'
+import { fetchJobsSnapshot } from '../../../api'
 import type { JobSummary } from '../../../types/jobTypes'
 import { toJobListFilterParams } from '../listFilterParams'
 import type { JobState, JobStoreSet } from '../state'
 import { failJobFetch, resetJobListForFilterChange } from './fetch'
 import { applyJobPatchBatchUpdate } from './patchActions'
 import { setJobsSnapshotUpdate } from './snapshotActions'
+import { loadRefreshFirstPageFacets } from './refreshFirstPageFacets'
 
 export const PAGE_SIZE = 500
 
@@ -147,11 +148,15 @@ export function createRefreshFirstPage(
         return { ...acc, snapshotInFlight: false, pendingPatchBuffer: [] }
       })
       if (!applied) continue
-      const facets = await fetchJobFacets(workspaceId, params).catch(() => null)
-      if (!facets || !isCurrent() || get().filterConfig !== filterConfig) {
-        return
-      }
-      set({ facets })
+      const facetRevision = get().revision
+      await loadRefreshFirstPageFacets({
+        workspaceId,
+        filterConfig,
+        revision: facetRevision,
+        isCurrent,
+        get,
+        setFacets: (facets) => set({ facets }),
+      })
       return
     }
     // 重拉仍被并发整页快照抢跑耗尽（极端罕见）：诚实报错（错误页有

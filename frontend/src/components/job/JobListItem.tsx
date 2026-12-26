@@ -1,8 +1,11 @@
 import { memo } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { Box, useMediaQuery } from '@mui/material'
 import { JOB_STATUS_LABELS } from '../../labels'
-import type { JobSummary, JobNodeSummary } from '../../types/jobTypes'
+import type { JobSummary } from '../../types/jobTypes'
+import { currentNodeSummary, progressText } from './JobListItemSummary'
 import { JobListItemDescription } from './JobListItemDescription'
+import { JobLabelChips } from './JobLabelChip'
 import { JobListItemDiagnosis } from './JobListItemDiagnosis'
 import { JobNodeStepper } from './JobNodeStepper'
 import styles from './JobListItem.module.css'
@@ -32,65 +35,6 @@ function activeLabelClass(nodeStatus: string): string {
   return nodeStatus === 'running' ? styles.running : ''
 }
 
-function progressText(job: JobSummary): string {
-  const completed = job.completed_nodes ?? 0
-  const total = job.total_nodes ?? 0
-  if (total <= 0) return '—'
-  return `${completed}/${total}`
-}
-
-function currentNodeSummary(job: JobSummary): JobNodeSummary | undefined {
-  const summaries = job.node_summaries ?? []
-
-  if (summaries.length === 0 && (job.total_nodes ?? 0) > 0) {
-    return {
-      node_key: 'pending-start',
-      label: '待调度',
-      status: 'pending',
-      error_message: '',
-    }
-  }
-
-  if (job.active_node_key) {
-    const found = summaries.find((n) => n.node_key === job.active_node_key)
-    if (found) return found
-  }
-
-  const running = summaries.find((n) => n.status === 'running')
-  if (running) return running
-
-  // 缺省回退链与 server _job_summary 的 active_node_key 解析同序（#1277）：
-  // failed 在 awaiting_approval 之前（与 scheduler 的 job 级状态推导一致，
-  // 并行分支「一门一败」时指向失败节点）；awaiting_approval/ready 同属
-  // 「执行面当前所在」——停在审批门或就绪待跑时当前节点是门/就绪节点
-  // 本身，不能落到下游首个 pending。
-  const failed = summaries.find((n) => n.status === 'failed')
-  if (failed) return failed
-  const awaitingApproval = summaries.find(
-    (n) => n.status === 'awaiting_approval'
-  )
-  if (awaitingApproval) return awaitingApproval
-  const ready = summaries.find((n) => n.status === 'ready')
-  if (ready) return ready
-
-  if (job.status === 'failed') {
-    return (
-      summaries.find((n) => n.status === 'stale') ??
-      summaries[summaries.length - 1]
-    )
-  }
-  if (job.status === 'completed') {
-    const completed = summaries.filter((n) => n.status === 'completed')
-    return completed[completed.length - 1] ?? summaries[summaries.length - 1]
-  }
-
-  return (
-    summaries.find((n) => n.status === 'pending') ??
-    summaries.find((n) => n.status === 'stale') ??
-    summaries[0]
-  )
-}
-
 // Memoized: the job list re-renders on every SSE patch batch (jobsById is
 // rebuilt), but only the rows whose job object actually changed should render.
 // The virtual-row parents must pass stable props (jobId + a toggle callback
@@ -103,6 +47,9 @@ export const JobListItem = memo(function JobListItem({
   workspaceId,
 }: JobListItemProps) {
   const navigate = useNavigate()
+  const compactLabels =
+    useMediaQuery('(max-width:760px)') &&
+    Boolean(job.label_details?.length || job.labels?.length)
 
   const handleRowClick = () => {
     if (workspaceId) {
@@ -127,6 +74,10 @@ export const JobListItem = memo(function JobListItem({
         }
       }}
       title={`${job.title || job.source_id} · ${progressText(job)}`}
+      style={{
+        paddingBlock: compactLabels ? 1 : undefined,
+        columnGap: compactLabels ? 4 : undefined,
+      }}
     >
       {selectMode && (
         <input
@@ -149,12 +100,18 @@ export const JobListItem = memo(function JobListItem({
               : job.title
             : '未命名'}
         </div>
-        <JobListItemDescription job={job} />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {!compactLabels && <JobListItemDescription job={job} />}
+          <JobLabelChips job={job} workspaceId={workspaceId} />
+        </div>
       </div>
       <div className={styles.statusEnd}>
-        <div className={styles.statusEndRow}>
+        <div
+          className={styles.statusEndRow}
+          style={{ gap: compactLabels ? 4 : undefined }}
+        >
           <JobListItemDiagnosis job={job} workspaceId={workspaceId} />
-          {currentSummary && (
+          {currentSummary && !compactLabels && (
             <span
               className={`${styles.activeLabel} ${activeLabelClass(currentSummary.status)}`}
               title={currentSummary.label}
@@ -162,11 +119,19 @@ export const JobListItem = memo(function JobListItem({
               {currentSummary.label}
             </span>
           )}
-          <JobNodeStepper
-            nodeSummaries={job.node_summaries ?? []}
-            activeNodeKey={currentSummary?.node_key}
-            totalNodes={job.total_nodes ?? 0}
-          />
+          <Box
+            sx={{
+              width: compactLabels ? 60 : undefined,
+              flexShrink: 0,
+              '& > *': { minWidth: compactLabels ? 0 : undefined },
+            }}
+          >
+            <JobNodeStepper
+              nodeSummaries={job.node_summaries ?? []}
+              activeNodeKey={currentSummary?.node_key}
+              totalNodes={job.total_nodes ?? 0}
+            />
+          </Box>
           {job.packed ? <span className={styles.packed}>已打包</span> : null}
           {job.execution_control?.paused && job.status !== 'paused' ? (
             <span

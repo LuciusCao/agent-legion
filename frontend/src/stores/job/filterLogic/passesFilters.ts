@@ -29,6 +29,18 @@ export function passesFilters(
   if (exclude !== 'search' && !matchesSearch(job, config.search)) {
     return false
   }
+  if (config.label) {
+    const matches = (job.label_details ?? []).some((detail) =>
+      config.labelId
+        ? detail.id === config.labelId
+        : detail.id === '' && detail.name === config.label
+    )
+    const legacyMatches =
+      !config.labelId &&
+      !job.label_details &&
+      job.labels?.includes(config.label)
+    if (!matches && !legacyMatches) return false
+  }
   if (
     config.paused !== null &&
     (job.execution_control?.paused ?? false) !== config.paused

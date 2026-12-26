@@ -12,4 +12,6 @@ export interface JobFilterConfig {
   workflowVersion: number | 'none' | null
   activeNodeKey: string | null
   paused: boolean | null
+  labelId?: string | null
+  label?: string | null
 }

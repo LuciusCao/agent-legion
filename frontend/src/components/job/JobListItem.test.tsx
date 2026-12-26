@@ -656,3 +656,45 @@ describe('JobListItem', () => {
     expect(screen.queryByRole('button', { name: '排查' })).toBeNull()
   })
 })
+
+describe('JobListItem compact labels at 390px', () => {
+  it('replaces the duplicated source summary with the label row while preserving status', () => {
+    const previous = globalThis.matchMedia
+    globalThis.matchMedia = ((query: string) => ({
+      matches: query === '(max-width:760px)',
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    })) as unknown as typeof globalThis.matchMedia
+    try {
+      render(
+        <MemoryRouter>
+          <JobListItem
+            job={{
+              ...mockJob,
+              labels: ['待复核'],
+              label_details: [{ id: 'l1', name: '待复核', color: 'orange' }],
+            }}
+            selected={false}
+            selectMode={false}
+            onToggleSelect={vi.fn()}
+            workspaceId="ws1"
+          />
+        </MemoryRouter>
+      )
+
+      expect(screen.getByLabelText('待复核，橙色')).toBeInTheDocument()
+      expect(screen.queryByText(/题目 · Q100/)).not.toBeInTheDocument()
+      expect(screen.queryByText('自然语言阅读')).not.toBeInTheDocument()
+      expect(
+        screen.getByRole('listitem', { name: '自然语言阅读: running' })
+      ).toBeInTheDocument()
+    } finally {
+      globalThis.matchMedia = previous
+    }
+  })
+})

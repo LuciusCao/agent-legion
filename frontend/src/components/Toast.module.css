@@ -1,8 +1,12 @@
 .toast {
+  box-sizing: border-box;
   position: fixed;
   bottom: 24px;
   left: 50%;
   transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  min-width: 0;
   padding: 12px 24px;
   border-radius: 8px;
   font-size: 14px;
@@ -13,7 +17,12 @@
   /* z-index 由 Toast.tsx 内联取 lib/zLayers.ts 的全局刻度（#818）。 */
   animation: toast-in 0.2s ease-out;
   pointer-events: none;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.toast :global(.MuiAlert-message) {
+  min-width: 0;
 }
 
 .success {

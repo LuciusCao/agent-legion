@@ -91,3 +91,20 @@ describe('appendFilterParams', () => {
     expect(params.has('workflow_version')).toBe(false)
   })
 })
+
+describe('job label snapshot filter', () => {
+  it('encodes one exact unicode label name for snapshot and facets', async () => {
+    const fetchMock = mockFetchJson({ jobs: [] })
+    global.fetch = fetchMock
+
+    await fetchJobsSnapshot('ws1', 50, undefined, {
+      label: '\u{1F4CC} 待复核/数学',
+      workflow_version_none: false,
+    })
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/workspaces/ws1/jobs/snapshot?limit=50&${new URLSearchParams({ label: '\u{1F4CC} 待复核/数学' }).toString()}`,
+      expect.anything()
+    )
+  })
+})

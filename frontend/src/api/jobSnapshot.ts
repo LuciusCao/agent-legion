@@ -29,4 +29,5 @@ export function appendFilterParams(
   if (nodeKey) params.set('active_node_key', nodeKey)
   if (packed != null) params.set('packed', String(packed))
   if (paused != null) params.set('paused', String(paused))
+  if (filter.label) params.set('label', filter.label)
 }
