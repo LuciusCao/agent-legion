@@ -41,11 +41,8 @@ if TYPE_CHECKING:
     from worker.upload.queue import UploadTask
 
 
-def prepare_or_failed(
-    task: UploadTask, scanned_result: tuple[dict[str, Any], list[str]] | None = None
-) -> tuple[dict[str, Any], Path, list[str]]:
-    """prepare_result + 失败降级为 failed 上报；直传回落复用同任务首次扫描的
-    verdict/outputs，清空 artifact_uploads 后仅重打包，tar 随之内嵌产物。
+def prepare_or_failed(task: UploadTask) -> tuple[dict[str, Any], Path, list[str]]:
+    """prepare_result + 失败降级为 failed 上报；恢复只重备结果，不重跑计算。
     #959：备妥的归档超 Host 下发
     上限即诚实判败（空归档 + failed），不把注定 413 的归档送进 report 车道。
 
@@ -78,7 +75,7 @@ def prepare_or_failed(
     tests/workers/test_worker_upload_archive_safety.py）。
     """
     try:
-        metadata, archive, outputs = recovery.from_scan(task, scanned_result, prepare_result)
+        metadata, archive, outputs = prepare_result(task)
         rejection = declared_ceiling_rejection(task, archive)
     except Exception as exc:
         # #204 broad-except audit: 归档准备的故意降级（prepare_result 的
@@ -126,7 +123,6 @@ def prepare_result(task: UploadTask) -> tuple[dict[str, Any], Path, list[str]]:
     job_dir = task.execution_dir / "job"
     run_dir = job_dir / "runs" / task.node_key / "worker"
     evidence_dir = recovery.recover_completed_run(task, job_dir, run_dir)
-    task.scanned_evidence_dir = evidence_dir
     events = evidence_dir / "events.jsonl"
     # Pi exits 0 even when the model call fails (e.g. provider 401); one
     # pass folds terminal event attribution into the compression rewrite.

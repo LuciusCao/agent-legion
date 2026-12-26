@@ -1,0 +1,358 @@
+"""Worker-owned bounded artifact spool recovery (#1695 Build B)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+from pathlib import Path
+from typing import Any
+
+import pytest
+import requests
+
+from tests.workers.upload_queue_testlib import QueueFakeClient, _execution_dir, _queue, _task
+from worker.artifact import upload as artifact_upload
+from worker.upload import queue as upload_queue
+from worker.upload.queue import PENDING_FILENAME, UploadTask
+
+pytestmark = pytest.mark.no_db
+
+PAYLOAD = b"spooled-artifact" * 100
+HASH = hashlib.sha256(PAYLOAD).hexdigest()
+KEY = "jobs-staging/ws-1/job-1/exec-1/output.json"
+SPEC = {"storage_key": KEY, "url": "https://s3.test/put/original?sig=secret"}
+
+
+class RefreshClient(QueueFakeClient):
+    def __init__(self, *args: Any, refresh_status: int = 200, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.refresh_status = refresh_status
+        self.refresh_calls = 0
+        self.refreshed_spec = dict(SPEC)
+        self.empty_refresh = False
+
+    def refresh_artifact_uploads(
+        self, execution_id: str, lease_id: str
+    ) -> tuple[int, dict[str, dict[str, str]]]:
+        self.refresh_calls += 1
+        self.refreshed_spec = {
+            **self.refreshed_spec,
+            "url": f"https://s3.test/put/refreshed-{self.refresh_calls}?sig=memory-only",
+        }
+        if self.empty_refresh:
+            return self.refresh_status, {}
+        return self.refresh_status, (
+            {"output.json": dict(self.refreshed_spec)} if self.refresh_status == 200 else {}
+        )
+
+
+def _direct_task(work_root: Path, **kwargs: Any) -> UploadTask:
+    return _task(
+        work_root,
+        job_id="job-1",
+        workspace_id="ws-1",
+        execution_generation=7,
+        artifact_uploads={"output.json": dict(SPEC)},
+        **kwargs,
+    )
+
+
+def _fake_put(monkeypatch: pytest.MonkeyPatch, statuses: list[int]) -> list[str]:
+    remaining = list(statuses)
+    urls: list[str] = []
+
+    def _put(url: str, stream: Any, size_bytes: int) -> int:
+        urls.append(url)
+        assert stream.read() == PAYLOAD
+        return remaining.pop(0)
+
+    monkeypatch.setattr(artifact_upload, "_put_stream", _put)
+    monkeypatch.setattr(artifact_upload, "_RETRY_BASE_SECONDS", 0.001)
+    monkeypatch.setattr(upload_queue, "_RETRY_BASE_SECONDS", 0.001)
+    return urls
+
+
+def _marker(work_root: Path) -> dict[str, Any]:
+    return json.loads((work_root / "exec-1" / PENDING_FILENAME).read_text(encoding="utf-8"))
+
+
+def test_marker_v2_persists_identity_and_spool_without_presigned_url(tmp_path: Path) -> None:
+    work_root = tmp_path / "work"
+    _execution_dir(work_root)
+    stop = threading.Event()
+    stop.set()
+    queue = _queue(RefreshClient(), stop=stop)
+    task = _direct_task(work_root)
+
+    queue.submit(task)
+    queue.shutdown()
+
+    payload = _marker(work_root)
+    assert payload["version"] == 2
+    assert payload["job_id"] == "job-1"
+    assert payload["workspace_id"] == "ws-1"
+    assert payload["execution_id"] == "exec-1"
+    assert payload["node_key"] == "node_a"
+    assert payload["lease_id"] == "lease-1"
+    assert payload["execution_generation"] == 7
+    assert payload["artifact_uploads"] == {"output.json": {"storage_key": KEY}}
+    assert payload["artifact_spool"][0] == {
+        "name": "output.json",
+        "storage_key": KEY,
+        "size_bytes": 0,
+        "sha256": "",
+        "spooled_at": payload["artifact_spool"][0]["spooled_at"],
+        "attempt": 0,
+        "uploaded": False,
+    }
+    assert payload["artifact_spool"][0]["spooled_at"]
+    assert "sig=secret" not in json.dumps(payload)
+    assert "https://s3.test/put" not in json.dumps(payload)
+
+
+def test_unavailable_records_hash_size_attempt_before_retry(tmp_path: Path) -> None:
+    work_root = tmp_path / "work"
+    execution_dir = _execution_dir(work_root)
+    (execution_dir / "job" / "output.json").write_bytes(PAYLOAD)
+    stop = threading.Event()
+    calls = 0
+
+    def _put(url: str, stream: Any, size_bytes: int) -> int:
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            stop.set()
+        return 503
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(artifact_upload, "_put_stream", _put)
+    monkeypatch.setattr(artifact_upload, "_RETRY_BASE_SECONDS", 0.001)
+    try:
+        queue = _queue(RefreshClient(), stop=stop)
+        queue.submit(_direct_task(work_root))
+        queue.shutdown()
+    finally:
+        monkeypatch.undo()
+
+    record = _marker(work_root)["artifact_spool"][0]
+    assert record["size_bytes"] == len(PAYLOAD)
+    assert record["sha256"] == HASH
+    assert record["attempt"] == 1
+    assert record["uploaded"] is False
+
+
+def test_unavailable_refreshes_same_key_and_recovers_without_cas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work_root = tmp_path / "work"
+    execution_dir = _execution_dir(work_root)
+    (execution_dir / "job" / "output.json").write_bytes(PAYLOAD)
+    urls = _fake_put(monkeypatch, [503, 503, 503, 200])
+    client = RefreshClient()
+    queue = _queue(client)
+
+    queue.submit(_direct_task(work_root))
+    queue.shutdown()
+
+    assert client.refresh_calls == 1
+    assert urls[:3] == [SPEC["url"]] * 3
+    assert urls[3].startswith("https://s3.test/put/refreshed-1")
+    assert client.uploads == {}
+    assert len(client.reports) == 1
+    assert client.reports[0]["status"] == "completed"
+    assert client.reports[0]["output_artifacts"] == {
+        "output.json": {"storage_key": KEY, "size_bytes": len(PAYLOAD), "content_hash": HASH}
+    }
+    assert not (work_root / "exec-1").exists()
+
+
+def test_v2_restart_refreshes_expired_url_and_only_redoes_transfer(tmp_path: Path) -> None:
+    work_root = tmp_path / "work"
+    execution_dir = _execution_dir(work_root)
+    (execution_dir / "job" / "output.json").write_bytes(PAYLOAD)
+    seed = _direct_task(work_root)
+    (execution_dir / PENDING_FILENAME).write_text(json.dumps(seed.to_json()), encoding="utf-8")
+    client = RefreshClient()
+    queue = _queue(client)
+    monkeypatch = pytest.MonkeyPatch()
+    urls = _fake_put(monkeypatch, [200])
+    try:
+        assert queue.restore(work_root) == 1
+        queue.shutdown()
+    finally:
+        monkeypatch.undo()
+
+    assert client.refresh_calls == 1
+    assert len(urls) == 1 and "refreshed-1" in urls[0]
+    assert client.uploads == {}
+    assert len(client.reports) == 1
+    assert client.reports[0]["output_artifacts"]["output.json"]["content_hash"] == HASH
+
+
+def test_restart_after_put_skips_duplicate_upload_and_reports_one_ref(tmp_path: Path) -> None:
+    work_root = tmp_path / "work"
+    execution_dir = _execution_dir(work_root)
+    (execution_dir / "job" / "output.json").write_bytes(PAYLOAD)
+    payload = _direct_task(work_root).to_json()
+    payload["artifact_spool"] = [
+        {
+            "name": "output.json",
+            "storage_key": KEY,
+            "size_bytes": len(PAYLOAD),
+            "sha256": HASH,
+            "spooled_at": "2026-12-26T00:00:00+00:00",
+            "attempt": 1,
+            "uploaded": True,
+        }
+    ]
+    (execution_dir / PENDING_FILENAME).write_text(json.dumps(payload), encoding="utf-8")
+    client = RefreshClient()
+    queue = _queue(client)
+    monkeypatch = pytest.MonkeyPatch()
+    urls = _fake_put(monkeypatch, [])
+    try:
+        assert queue.restore(work_root) == 1
+        queue.shutdown()
+    finally:
+        monkeypatch.undo()
+
+    assert urls == []
+    assert client.refresh_calls == 0
+    assert len(client.reports) == 1
+    assert client.reports[0]["output_artifacts"]["output.json"]["storage_key"] == KEY
+
+
+def test_finish_committed_then_409_cleans_spool_without_another_put(tmp_path: Path) -> None:
+    work_root = tmp_path / "work"
+    execution_dir = _execution_dir(work_root)
+    (execution_dir / "job" / "output.json").write_bytes(PAYLOAD)
+    payload = _direct_task(work_root).to_json()
+    payload["artifact_spool"][0].update(
+        {"size_bytes": len(PAYLOAD), "sha256": HASH, "attempt": 1, "uploaded": True}
+    )
+    (execution_dir / PENDING_FILENAME).write_text(json.dumps(payload), encoding="utf-8")
+    client = RefreshClient(report_status=409)
+    queue = _queue(client)
+    monkeypatch = pytest.MonkeyPatch()
+    urls = _fake_put(monkeypatch, [])
+    try:
+        assert queue.restore(work_root) == 1
+        queue.shutdown()
+    finally:
+        monkeypatch.undo()
+
+    assert urls == []
+    assert len(client.reports) == 1
+    assert not (execution_dir / PENDING_FILENAME).exists()
+
+
+def test_v1_marker_safely_uses_legacy_channel_without_refresh(tmp_path: Path) -> None:
+    work_root = tmp_path / "work"
+    execution_dir = _execution_dir(work_root)
+    payload = _direct_task(work_root).to_json()
+    payload["version"] = 1
+    payload.pop("artifact_uploads")
+    payload.pop("artifact_spool")
+    (execution_dir / PENDING_FILENAME).write_text(json.dumps(payload), encoding="utf-8")
+    client = RefreshClient()
+    queue = _queue(client)
+
+    assert queue.restore(work_root) == 1
+    queue.shutdown()
+
+    assert client.refresh_calls == 0
+    assert len(client.uploads) == 1
+    assert len(client.reports) == 1
+    assert client.reports[0]["output_artifacts"]["output.json"].startswith("sha256:")
+
+
+def test_refresh_key_mismatch_is_rejected_not_spooled_or_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work_root = tmp_path / "work"
+    execution_dir = _execution_dir(work_root)
+    (execution_dir / "job" / "output.json").write_bytes(PAYLOAD)
+    urls = _fake_put(monkeypatch, [])
+    seed = _direct_task(work_root)
+    (execution_dir / PENDING_FILENAME).write_text(json.dumps(seed.to_json()), encoding="utf-8")
+    client = RefreshClient()
+    client.refreshed_spec = {**SPEC, "storage_key": "jobs-staging/other/key"}
+    queue = _queue(client)
+
+    assert queue.restore(work_root) == 1
+    queue.shutdown()
+
+    assert client.refresh_calls == 1
+    assert urls == []
+    assert client.uploads == {}
+    assert len(client.reports) == 1
+    assert client.reports[0]["status"] == "failed"
+    assert "storage_key" in client.reports[0]["error_message"]
+    assert not (execution_dir / PENDING_FILENAME).exists()
+
+
+def test_refresh_transport_failure_retries_without_cas_or_recompute(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work_root = tmp_path / "work"
+    execution_dir = _execution_dir(work_root)
+    (execution_dir / "job" / "output.json").write_bytes(PAYLOAD)
+    seed = _direct_task(work_root)
+    (execution_dir / PENDING_FILENAME).write_text(json.dumps(seed.to_json()), encoding="utf-8")
+
+    class FlakyRefreshClient(RefreshClient):
+        def refresh_artifact_uploads(self, execution_id: str, lease_id: str):
+            self.refresh_calls += 1
+            if self.refresh_calls == 1:
+                raise requests.ConnectionError("host unreachable")
+            return 200, {"output.json": dict(SPEC)}
+
+    client = FlakyRefreshClient()
+    queue = _queue(client)
+    urls = _fake_put(monkeypatch, [200])
+    assert queue.restore(work_root) == 1
+    queue.shutdown()
+
+    assert client.refresh_calls == 2
+    assert len(urls) == 1
+    assert client.uploads == {}
+    assert len(client.reports) == 1
+    assert client.reports[0]["status"] == "completed"
+
+
+@pytest.mark.parametrize("status", [200, 204, 404, 405])
+def test_refresh_unsupported_host_keeps_spool_without_failed_report(
+    tmp_path: Path, status: int
+) -> None:
+    work_root = tmp_path / "work"
+    execution_dir = _execution_dir(work_root)
+    (execution_dir / "job" / "output.json").write_bytes(PAYLOAD)
+    seed = _direct_task(work_root)
+    (execution_dir / PENDING_FILENAME).write_text(json.dumps(seed.to_json()), encoding="utf-8")
+    client = RefreshClient(refresh_status=status)
+    client.empty_refresh = status == 200
+    queue = _queue(client)
+
+    assert queue.restore(work_root) == 1
+    queue.shutdown()
+
+    assert client.reports == []
+    assert client.uploads == {}
+    assert (execution_dir / PENDING_FILENAME).is_file()
+
+
+def test_lease_lost_during_refresh_discards_spool_without_report(tmp_path: Path) -> None:
+    work_root = tmp_path / "work"
+    execution_dir = _execution_dir(work_root)
+    (execution_dir / "job" / "output.json").write_bytes(PAYLOAD)
+    seed = _direct_task(work_root)
+    (execution_dir / PENDING_FILENAME).write_text(json.dumps(seed.to_json()), encoding="utf-8")
+    client = RefreshClient(refresh_status=409)
+    queue = _queue(client)
+
+    assert queue.restore(work_root) == 1
+    queue.shutdown()
+
+    assert client.reports == []
+    assert not (execution_dir / PENDING_FILENAME).exists()

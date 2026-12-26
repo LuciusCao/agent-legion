@@ -60,5 +60,7 @@ def create_agent_worker_claim_router(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return build_batch_claim_response(broker, settings, job_artifact_objects, worker, claims)
 
-    register_heartbeat_route(router, broker, authorize_worker, require_lease_id)
+    register_heartbeat_route(
+        router, broker, authorize_worker, require_lease_id, job_artifact_objects
+    )
     return router
