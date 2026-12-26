@@ -378,6 +378,11 @@ mixed-fleet compatibility and upgrade order.
   claim URL, keeps the lease alive, refreshes the same staging spec through the
   existing single heartbeat and retries with capped exponential backoff; it never
   switches these failures to CAS or reruns completed Agent/code computation.
+  Every online or restored task arms or reuses its lease at submit before a bulk
+  slot, so queued leases renew without duplicate registration or ownership-event
+  replacement; submit failure and final cleanup remain pair-matched. Spool backoff
+  uses CombinedStop: ownership loss wakes lost teardown and releases the directory
+  handoff, while shutdown keeps the aborted marker semantics.
   Marker v2 persists job/node/execution/lease/generation and per-artifact
   key/size/SHA-256/spooled_at/attempt, while presigned URLs remain memory-only.
   Every old claim/marker spec is validated before the first network refresh; a

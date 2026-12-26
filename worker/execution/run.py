@@ -95,7 +95,7 @@ def deliver_result(
         if task is not None:
             heartbeat.adopt()
             # #352：上传接管后租约由 UploadQueue 在批量 registry 里续期
-            # （deliver_bulk 恢复心跳接管；本线程不再碰该租约）。
+            # （submit 入队即接管；本线程不再碰该租约）。
             try:
                 uploads.submit(task)
             except Exception:

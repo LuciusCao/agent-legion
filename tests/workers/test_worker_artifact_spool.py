@@ -432,6 +432,111 @@ def test_refresh_transport_failure_retries_without_cas_or_recompute(
     assert client.reports[0]["status"] == "completed"
 
 
+def test_restore_arms_every_pending_lease_before_bulk_slots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work_root = tmp_path / "work"
+    expected = {("exec-1", "lease-1"), ("exec-2", "lease-2")}
+    for execution_id, lease_id in expected:
+        execution_dir = _execution_dir(work_root, execution_id)
+        (execution_dir / "job" / "output.json").write_bytes(PAYLOAD)
+        storage_key = f"jobs-staging/ws-1/job-1/{execution_id}/output.json"
+        task = _task(
+            work_root,
+            execution_id=execution_id,
+            lease_id=lease_id,
+            execution_generation=7,
+            artifact_uploads={
+                "output.json": {"storage_key": storage_key, "url": "https://s3.test/put/original"}
+            },
+        )
+        (execution_dir / PENDING_FILENAME).write_text(json.dumps(task.to_json()), encoding="utf-8")
+
+    client = RefreshClient(refresh_status=503)
+    registry = BatchHeartbeatRegistry()
+    stop = threading.Event()
+    queue = _queue(client, stop=stop, registry=registry)
+    queue.set_max_concurrency(1)
+    coordinator = threading.Thread(
+        target=batch_heartbeat_loop, args=(client, registry, stop, 0.01), daemon=True
+    )
+    reported: list[str] = []
+    renewed_at: dict[tuple[str, str], float] = {}
+    refresh_unavailable = threading.Event()
+    registrations: list[tuple[str, str]] = []
+    original_register = registry.register_upload
+    original_report = client.report
+
+    def register_upload(execution_id: str, lease_id: str, ownership_lost: threading.Event):
+        registrations.append((execution_id, lease_id))
+        return original_register(execution_id, lease_id, ownership_lost)
+
+    def refresh(execution_id: str, lease_id: str):
+        client.refresh_calls += 1
+        if client.refresh_status != 200:
+            refresh_unavailable.set()
+            return client.refresh_status, {}
+        return 200, {
+            "output.json": {
+                "storage_key": f"jobs-staging/ws-1/job-1/{execution_id}/output.json",
+                "url": f"https://s3.test/put/{execution_id}/refreshed",
+            }
+        }
+
+    def heartbeat_batch(leases: list[tuple[str, str]]) -> tuple[int, dict]:
+        for execution_id, lease_id in leases:
+            renewed_at[(execution_id, lease_id)] = client.now
+        client.batch_calls.append(list(leases))
+        client.last_heartbeat = client.now
+        return 200, {
+            "renewed": [execution_id for execution_id, _ in leases],
+            "lost": [],
+            "cancelled_execution_ids": [],
+        }
+
+    def report(execution_id: str, lease_id: str, archive: Path):
+        reported.append(execution_id)
+        return original_report(execution_id, lease_id, archive)
+
+    registry.register_upload = register_upload  # type: ignore[method-assign]
+    client.refresh_artifact_uploads = refresh  # type: ignore[method-assign]
+    client.heartbeat_batch = heartbeat_batch  # type: ignore[method-assign]
+    client.report = report  # type: ignore[method-assign]
+    urls = _fake_put(monkeypatch, [200, 200])
+    coordinator.start()
+    try:
+        assert queue.restore(work_root) == 2
+        assert refresh_unavailable.wait(5)
+        assert {(entry.execution_id, entry.lease_id) for entry in registry.snapshot()} == expected
+        assert sorted(registrations) == sorted(expected)
+        _wait_for(lambda: len(client.batch_calls) >= 1)
+        client.now += client.lease_ttl + 1
+        _wait_for(lambda: len(client.batch_calls) >= 2)
+        expired = [
+            execution_id
+            for execution_id, lease_id in expected
+            if client.now - renewed_at.get((execution_id, lease_id), -1e9) > client.lease_ttl
+        ]
+        assert expired == []
+        assert sorted(registrations) == sorted(expected)
+
+        client.refresh_status = 200
+        _wait_for(lambda: len(reported) == 2)
+    finally:
+        stop.set()
+        queue.shutdown()
+        coordinator.join(timeout=2)
+
+    assert sorted(reported) == ["exec-1", "exec-2"]
+    assert len(client.reports) == 2
+    assert len(urls) == 2
+    assert client.uploads == {}
+    assert sorted(registrations) == sorted(expected)
+    assert registry.snapshot() == []
+    for execution_id, _ in expected:
+        assert not (work_root / execution_id / PENDING_FILENAME).exists()
+
+
 @pytest.mark.parametrize("status", [200, 204, 404, 405])
 def test_refresh_unsupported_host_keeps_lease_alive_and_spool_waiting(
     tmp_path: Path, status: int

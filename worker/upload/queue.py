@@ -120,8 +120,17 @@ class UploadQueue:
         """热更新上传并发：调大立即补位，调小不抢占、在途任务自然跑完。"""
         self._scheduler.set_limit(value)
 
+    def _arm_heartbeat(self, task: UploadTask) -> None:
+        if task.heartbeat_armed:
+            return
+        task.heartbeat_registry = self._heartbeat_registry
+        task.heartbeat_thread = upload_heartbeat.start_upload_heartbeat(
+            self._client, task, self._heartbeat_interval
+        )
+        task.heartbeat_armed = True
+
     def submit(self, task: UploadTask) -> None:
-        """Persist the pending marker, then queue the delivery.
+        """Persist the pending marker and arm its lease before queueing delivery.
 
         Marker first: a crash between the two loses at most the result (the
         Host requeues after the lease expires), never reports twice."""
@@ -133,12 +142,24 @@ class UploadQueue:
             # queued_upload 可见。
             self._status.upsert_phase(task.execution_id, "queued_upload", **task.status_fields)
             task.report_timer = report_events.UploadReportTimer()
+            self._arm_heartbeat(task)
             self._scheduler.submit(lambda: self._deliver_bulk(task))
         except Exception:
             # #204 broad-except audit: handoff 注册后的同步提交事务横跨 JSON
             # 序列化、marker I/O、status reporter 与 scheduler，逃逸族混族；
-            # 任一路径失败都尚未向调用方承诺入队，必须统一撤销本机 barrier，
-            # marker 若已落盘则保留给重启 restore。裸 re-raise 保留原异常。
+            # 任一路径失败都尚未向调用方承诺入队，必须统一撤销本机 barrier 与
+            # 已武装心跳；marker 若已落盘则保留给重启 restore。裸 re-raise 保留原异常。
+            if task.heartbeat_armed:
+                upload_heartbeat.prune_heartbeat(
+                    task.heartbeat_registry,
+                    task.heartbeat_stop,
+                    task.execution_id,
+                    task.lease_id,
+                )
+                if task.heartbeat_thread is not None:
+                    task.heartbeat_thread.join(timeout=2)
+                    task.heartbeat_thread = None
+                task.heartbeat_armed = False
             self._handoff.cancel_begin(task)
             raise
 
@@ -213,13 +234,7 @@ class UploadQueue:
     def _deliver_bulk(self, task: UploadTask) -> None:
         """bulk 车道入口：prepare + artifact 上传，完成后挂入 report 车道。"""
         report_events.mark(task, "bulk_start")
-        if task.heartbeat_thread is None:
-            # Restored from disk: resume heartbeating so the lease survives.
-            # The status entry already exists — submit() upserted it at restore.
-            task.heartbeat_registry = self._heartbeat_registry
-            task.heartbeat_thread = upload_heartbeat.start_upload_heartbeat(
-                self._client, task, self._heartbeat_interval
-            )
+        self._arm_heartbeat(task)
         try:
             # #644 codex3 P1：判死任务在 bulk 入口终止（危害链与论证见
             # _condemned_before_bulk 的 docstring）——零压缩、零上传、零 report。

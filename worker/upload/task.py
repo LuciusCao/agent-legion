@@ -106,8 +106,10 @@ class UploadTask:
     max_archive_bytes_restored: bool = False
     heartbeat_stop: threading.Event = field(default_factory=threading.Event)
     heartbeat_thread: threading.Thread | None = None
-    # #352: 本任务租约归属的批量心跳 registry（_deliver_bulk 接管/恢复时
-    # 设置）。None = 旧单条心跳模式（无 registry 的单测路径）。
+    # 入队即武装的幂等闩：registry 模式 heartbeat_thread=None 不代表未注册。
+    heartbeat_armed: bool = False
+    # #352: 本任务租约归属的批量心跳 registry（submit 接管/恢复时设置）。
+    # None = 旧单条心跳模式（无 registry 的单测路径）。
     heartbeat_registry: Any = None
     # #644：租约判死共享事件。批量 registry 的 entry（start_upload_heartbeat
     # 注册）与 legacy 单拍线程（HeartbeatConfig）都指向同一个对象——beat 面

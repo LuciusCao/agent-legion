@@ -68,8 +68,8 @@ def transfer_prepared(
                 print(f"direct upload spooled for {task.execution_id}: {exc}", flush=True)
                 queue._status.set_phase(task.execution_id, "spooling")
                 refresh = True
-                if queue._stop.wait(backoff):
-                    return "aborted"
+                if CombinedStop(queue._stop, task.ownership_lost).wait(backoff):
+                    return "lost" if task.ownership_lost.is_set() else "aborted"
                 backoff = min(backoff * 2, queue_module._RETRY_CAP_SECONDS)
                 continue
             except (DirectUploadError, HostRequestError) as exc:
