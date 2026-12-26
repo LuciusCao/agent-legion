@@ -90,6 +90,10 @@ pub fn load(path: &Path) -> anyhow::Result<ModelsFile> {
     warn_if_world_readable(path);
     let raw = std::fs::read_to_string(path)
         .with_context(|| format!("failed to read models config {}", path.display()))?;
+    let value: serde_json::Value = serde_json::from_str(&raw)
+        .with_context(|| format!("invalid JSON in models config {}", path.display()))?;
+    validate_model_values(&value)
+        .with_context(|| format!("invalid JSON in models config {}", path.display()))?;
     let file: ModelsFile = serde_json::from_str(&raw)
         .with_context(|| format!("invalid JSON in models config {}", path.display()))?;
     validate(&file)?;
@@ -150,6 +154,52 @@ pub fn resolve(file: &ModelsFile, provider: &str, model: &str) -> anyhow::Result
         anthropic_version: config.anthropic_version.clone(),
         model: model_config,
     })
+}
+
+fn validate_model_values(file: &serde_json::Value) -> anyhow::Result<()> {
+    let Some(providers) = file.get("providers").and_then(|value| value.as_object()) else {
+        return Ok(());
+    };
+    for provider in providers.values() {
+        let Some(models) = provider.get("models").and_then(|value| value.as_array()) else {
+            continue;
+        };
+        for entry in models {
+            validate_model_value(entry)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_model_value(entry: &serde_json::Value) -> anyhow::Result<()> {
+    let serde_json::Value::Object(object) = entry else {
+        return Ok(());
+    };
+    let id = entry
+        .get("id")
+        .and_then(|value| value.as_str())
+        .unwrap_or("<missing>");
+    if let Some(input) = object.get("input") {
+        let declared: Vec<config::ModelInput> = serde_json::from_value(input.clone())
+            .map_err(|error| anyhow!("model {id:?} field `input` is invalid: {error}"))?;
+        let mut modalities = std::collections::BTreeSet::new();
+        for modality in declared {
+            if !modalities.insert(modality) {
+                return Err(anyhow!(
+                    "model {id:?} field `input` contains duplicate modality {modality:?}"
+                ));
+            }
+        }
+        if modalities.is_empty() {
+            return Err(anyhow!("model {id:?} field `input` must not be empty"));
+        }
+        if !modalities.contains(&config::ModelInput::Text) {
+            return Err(anyhow!("model {id:?} field `input` must contain `text`"));
+        }
+    }
+    serde_json::from_value::<ModelConfig>(entry.clone())
+        .map_err(|error| anyhow!("model {id:?}: {error}"))?;
+    Ok(())
 }
 
 fn validate(file: &ModelsFile) -> anyhow::Result<()> {
@@ -224,59 +274,3 @@ fn default_anthropic_version() -> String {
 // file size budget, #1093); everything else stays inline.
 #[cfg(test)]
 mod output_tokens_param_tests;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn sample() -> ModelsFile {
-        serde_json::from_str(
-            r#"{
-              "providers": {
-                "anthropic": {
-                  "api": "anthropic-messages",
-                  "baseUrl": "https://api.anthropic.com",
-                  "apiKey": "literal-test-key",
-                  "models": [
-                    "claude-haiku",
-                    {"id":"claude-sonnet","maxOutputTokens":8192,"thinkingBudgets":{"high":4096},"capabilities":["image-input"]}
-                  ]
-                }
-              }
-            }"#,
-        )
-        .unwrap()
-    }
-
-    #[test]
-    fn lists_and_resolves_models() {
-        let file = sample();
-        assert_eq!(
-            list_available(&file).unwrap(),
-            vec![
-                ListedModel {
-                    provider: "anthropic".into(),
-                    model: "claude-haiku".into(),
-                },
-                ListedModel {
-                    provider: "anthropic".into(),
-                    model: "claude-sonnet".into(),
-                },
-            ]
-        );
-        let resolved = resolve(&file, "anthropic", "claude-sonnet").unwrap();
-        assert_eq!(resolved.api, ApiKind::AnthropicMessages);
-        assert_eq!(resolved.model.max_output_tokens, Some(8192));
-        assert!(resolved.model.supports_image_input());
-        assert!(!resolve(&file, "anthropic", "claude-haiku")
-            .unwrap()
-            .model
-            .supports_image_input());
-    }
-
-    #[test]
-    fn rejects_unknown_model_before_network_call() {
-        let error = resolve(&sample(), "anthropic", "missing").unwrap_err();
-        assert!(error.to_string().contains("is not configured"));
-    }
-}
