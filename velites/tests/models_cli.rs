@@ -227,6 +227,63 @@ async fn read_media_accepts_input_capabilities_and_their_union_end_to_end() {
 }
 
 #[test]
+fn duplicate_model_fields_fail_with_id_field_and_no_credentials() {
+    let cases = [
+        (
+            "duplicate-input-model",
+            "input",
+            r#""id":"duplicate-input-model","input":["text"],"input":["text","image"]"#,
+        ),
+        (
+            "duplicate-id-model",
+            "id",
+            r#""id":"duplicate-id-model","id":"duplicate-id-model-2","input":["text"]"#,
+        ),
+        (
+            "duplicate-capabilities-model",
+            "capabilities",
+            r#""id":"duplicate-capabilities-model","capabilities":[],"capabilities":["image-input"],"input":["text"]"#,
+        ),
+        (
+            "duplicate-output-cap-model",
+            "maxOutputTokens",
+            r#""id":"duplicate-output-cap-model","maxOutputTokens":1024,"maxOutputTokens":2048,"input":["text"]"#,
+        ),
+        (
+            "duplicate-thinking-model",
+            "thinkingBudgets",
+            r#""id":"duplicate-thinking-model","thinkingBudgets":{},"thinkingBudgets":{"high":1024},"input":["text"]"#,
+        ),
+        (
+            "duplicate-output-param-model",
+            "outputTokensParam",
+            r#""id":"duplicate-output-param-model","outputTokensParam":"max_tokens","outputTokensParam":"max_completion_tokens","input":["text"]"#,
+        ),
+    ];
+    for (model_id, field, fields) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("models.json");
+        let raw = format!(
+            r#"{{"providers":{{"p":{{"api":"openai-completions","baseUrl":"https://example.test/v1","apiKey":"{TEST_CREDENTIAL}","models":[{{{fields}}}]}}}}}}"#
+        );
+        std::fs::write(&path, raw).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_velites"))
+            .args(["models", "list", "--json"])
+            .current_dir(dir.path())
+            .env("VELITES_MODELS_PATH", &path)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "field: {field}");
+        assert!(output.stdout.is_empty(), "field: {field}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("duplicate field"), "{stderr}");
+        assert!(stderr.contains(model_id), "{stderr}");
+        assert!(stderr.contains(field), "{stderr}");
+        assert!(!stderr.contains(TEST_CREDENTIAL), "{stderr}");
+    }
+}
+
+#[test]
 fn gateway_without_registry_ignores_legacy_env_bridge() {
     // #1102: the config.json / VELITES_BASE_URL bridge is removed. Even with
     // both legacy variables set, a direct gateway/openai_compat run without a

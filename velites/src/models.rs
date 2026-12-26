@@ -90,10 +90,6 @@ pub fn load(path: &Path) -> anyhow::Result<ModelsFile> {
     warn_if_world_readable(path);
     let raw = std::fs::read_to_string(path)
         .with_context(|| format!("failed to read models config {}", path.display()))?;
-    let value: serde_json::Value = serde_json::from_str(&raw)
-        .with_context(|| format!("invalid JSON in models config {}", path.display()))?;
-    validate_model_values(&value)
-        .with_context(|| format!("invalid JSON in models config {}", path.display()))?;
     let file: ModelsFile = serde_json::from_str(&raw)
         .with_context(|| format!("invalid JSON in models config {}", path.display()))?;
     validate(&file)?;
@@ -156,50 +152,83 @@ pub fn resolve(file: &ModelsFile, provider: &str, model: &str) -> anyhow::Result
     })
 }
 
-fn validate_model_values(file: &serde_json::Value) -> anyhow::Result<()> {
-    let Some(providers) = file.get("providers").and_then(|value| value.as_object()) else {
-        return Ok(());
-    };
-    for provider in providers.values() {
-        let Some(models) = provider.get("models").and_then(|value| value.as_array()) else {
-            continue;
-        };
-        for entry in models {
-            validate_model_value(entry)?;
+impl<'de> Deserialize<'de> for ModelEntry {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct EntryVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for EntryVisitor {
+            type Value = ModelEntry;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a model id string or model configuration object")
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(ModelEntry::Id(value.to_string()))
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let mut fields = Vec::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    fields.push((key, map.next_value::<serde_json::Value>()?));
+                }
+                parse_model_fields(fields)
+                    .map(ModelEntry::Config)
+                    .map_err(serde::de::Error::custom)
+            }
         }
+
+        deserializer.deserialize_any(EntryVisitor)
     }
-    Ok(())
 }
 
-fn validate_model_value(entry: &serde_json::Value) -> anyhow::Result<()> {
-    let serde_json::Value::Object(object) = entry else {
-        return Ok(());
-    };
-    let id = entry
-        .get("id")
-        .and_then(|value| value.as_str())
-        .unwrap_or("<missing>");
-    if let Some(input) = object.get("input") {
+fn parse_model_fields(fields: Vec<(String, serde_json::Value)>) -> Result<ModelConfig, String> {
+    let id = fields
+        .iter()
+        .filter(|(key, _)| key == "id")
+        .find_map(|(_, value)| value.as_str())
+        .unwrap_or("<missing>")
+        .to_string();
+    let mut names = std::collections::BTreeSet::new();
+    for (key, _) in &fields {
+        if !names.insert(key) {
+            return Err(format!("model {id:?} has duplicate field `{key}`"));
+        }
+    }
+    if let Some(input) = fields
+        .iter()
+        .find(|(key, _)| key == "input")
+        .map(|(_, value)| value)
+    {
         let declared: Vec<config::ModelInput> = serde_json::from_value(input.clone())
-            .map_err(|error| anyhow!("model {id:?} field `input` is invalid: {error}"))?;
+            .map_err(|error| format!("model {id:?} field `input` is invalid: {error}"))?;
         let mut modalities = std::collections::BTreeSet::new();
         for modality in declared {
             if !modalities.insert(modality) {
-                return Err(anyhow!(
+                return Err(format!(
                     "model {id:?} field `input` contains duplicate modality {modality:?}"
                 ));
             }
         }
         if modalities.is_empty() {
-            return Err(anyhow!("model {id:?} field `input` must not be empty"));
+            return Err(format!("model {id:?} field `input` must not be empty"));
         }
         if !modalities.contains(&config::ModelInput::Text) {
-            return Err(anyhow!("model {id:?} field `input` must contain `text`"));
+            return Err(format!("model {id:?} field `input` must contain `text`"));
         }
     }
-    serde_json::from_value::<ModelConfig>(entry.clone())
-        .map_err(|error| anyhow!("model {id:?}: {error}"))?;
-    Ok(())
+    let fields = fields.into_iter().collect::<serde_json::Map<_, _>>();
+    serde_json::from_value(serde_json::Value::Object(fields))
+        .map_err(|error| format!("model {id:?}: {error}"))
 }
 
 fn validate(file: &ModelsFile) -> anyhow::Result<()> {

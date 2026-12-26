@@ -202,7 +202,9 @@ fn duplicate_model_object_fields_remain_rejected() {
     }"#;
     let error = format!("{:#}", load_registry_raw(raw).unwrap_err());
     assert!(error.contains("invalid JSON"), "{error}");
-    assert!(error.contains("ModelEntry"), "{error}");
+    assert!(error.contains("first"), "{error}");
+    assert!(error.contains("duplicate field"), "{error}");
+    assert!(error.contains("id"), "{error}");
     assert!(!error.contains(SECRET), "{error}");
 }
 

@@ -7,8 +7,7 @@ use serde::Deserialize;
 
 use super::OutputTokensParam;
 
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
+#[derive(Debug)]
 pub enum ModelEntry {
     Id(String),
     Config(ModelConfig),

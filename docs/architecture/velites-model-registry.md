@@ -71,9 +71,10 @@ velites 的单一事实源是 `~/.velites/models.json`（`VELITES_MODELS_PATH` �
 ```
 
 `input` 缺省等价于 `["text"]`，当前只接受 `text` 和 `image`，必须包含 `text` 且不得重复；
-空数组、裸 `image`、未知模态、错误类型和未知字段（包括第三套 `modalities` 字段）均在加载时
-fail-fast，错误包含模型 ID 与字段名且不输出凭据。`input` 包含 `image` 时归一化为现有
-`image-input` capability；两字段并存时有效能力取并集，因此 `input: ["text"]` 不会撤销
+空数组、裸 `image`、未知模态、重复模态、重复模型字段、错误类型和未知字段（包括第三套
+`modalities` 字段）均在加载时 fail-fast，错误包含模型 ID 与字段名且不输出凭据。`input` 包含
+`image` 时归一化为现有 `image-input` capability；两字段并存时有效能力取并集，因此
+`input: ["text"]` 不会撤销
 `capabilities: ["image-input"]`。不会根据模型名或 provider 推断图片能力，也不会推断
 audio/video。
 
