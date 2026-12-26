@@ -149,6 +149,8 @@ def test_unsupported_identity_change_fails_closed_after_valid_sample(
         _sample(tmp_path, 500, age=-1)
     assert not guard.new_work_allowed()
     _sample(tmp_path, None, up=False, profile="unsupported")
+    decision = guard.evaluate()
+    assert decision.identity_degraded
     assert not guard.new_work_allowed()
     _sample(tmp_path, 149)
     assert not guard.new_work_allowed()

@@ -12,6 +12,7 @@ from server.app.configuration.storage_metrics import StorageMetricsConfig
 from server.app.services.ops_metrics.storage import StorageMetricsService
 from server.app.services.ops_metrics.storage_guard import StorageGuard
 from server.app.storage.host_metrics import HostStorageSample, write_host_sample
+from server.app.storage.storage_backpressure import HostStorageBackpressure
 
 pytestmark = pytest.mark.no_db
 _NOW = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
@@ -90,14 +91,16 @@ def _service(
         "AGENT_LEGION_HOST_RUNTIME": "docker",
         **(env or {}),
     }
+    storage_config = config or _config(tmp_path)
     return StorageMetricsService(
         SimpleNamespace(data_dir=tmp_path / "container"),
-        config=config or _config(tmp_path),
+        config=storage_config,
         env=environment,
         now=lambda: _NOW,
         statvfs=statvfs or (lambda _: SimpleNamespace(f_bavail=1024, f_frsize=1024)),
         fetch_json=fetch_json or (lambda _: _STATUS),
         cache_ttl_seconds=cache_ttl_seconds,
+        backpressure=HostStorageBackpressure(storage_config, env=environment, now=lambda: _NOW),
     )
 
 

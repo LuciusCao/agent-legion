@@ -492,7 +492,8 @@ P1 提供宿主真实可用空间、Docker Desktop 虚拟磁盘物理分配和�
    Host，不挂载整个宿主 home；Worker 默认读取 `work_root/host-metrics/sample.json`；
 3. `StorageMetricsService` 仅在 Compose 声明容器运行时后采 Host 容器 `statvfs`，并读取
    SeaweedFS master `GET /vol/status`，按当前 bucket 过滤卷并去除拓扑名称；
-4. admin-only `GET /api/ops/storage` 经 allowlist response model 返回汇总；
+4. admin-only `GET /api/ops/storage` 经 allowlist response model 返回汇总，并调用实际准入使用的
+   同一 per-data_dir `HostStorageBackpressure` 实例；
 5. 显式配置 warning/hard/resume 后，`HostStorageBackpressure` 统一守住 remote broker
    单条/批量 claim 与本地 code pool，Worker 的宿主/spool 合成门在 `drain_budget` 前压零
    新 claim 预算和 declared capacity。remote 返回可重试 `503 storage_backpressure`，本地
@@ -531,6 +532,9 @@ endpoint 才允许 Host 宿主归因。Worker 的本机 spool/宿主保护不推
   处理，不能用部分字节判定水位。因此 healthy/stale/down/future/incomplete-metric →
   `unsupported` 都不能回到 `not_applicable`；准入继续阻断并锁存 resume 恢复条件，ops 同步展示 `unavailable`、
   `collector_up=false`、`host_collector_up=false` 和 `host_collector_unavailable` 告警。
+- ops 观测读取也推进实际准入的同一滞回实例，而不是另建只读状态机：无论先 claim 还是先 GET，
+  首份 50 都进入 hard，120 仍保持 hard，达到 150 才恢复。只有 SeaweedFS HTTP 采集结果按 TTL
+  缓存；guard 判定、宿主样本与容器对照每次都重新读取，避免缓存掩盖恢复或退化。
 - warning/hard/resume 三项 env 必须同时配置且满足 `hard < warning <= resume`，全部留空
   表示 normal 观察且不启用硬门。`available <= hard` 为 hard，`available <= warning` 至少
   为 warning。hard 未达到 resume 前保持；达到 resume（含等号）退出。若
@@ -567,7 +571,8 @@ master URL 只接受无 userinfo/query/fragment 的 HTTP(S) 根地址；响应�
 `tests/workers/test_agent_worker_client_protocol.py`（可重试 503 分类）。
 
 覆盖宿主低容器高、上述适用环境矩阵、warning/hard/resume/stale 等号、恢复抖动、
-healthy/stale/down/future/incomplete-metric → `unsupported` → 149 仍阻断 → 150 恢复、ops 退级告警、
+healthy/stale/down/future/incomplete-metric → `unsupported` → 149 仍阻断 → 150 恢复、
+claim-first/ops-first 的 50 → 120 → 150 状态一致性、ops 退级告警、
 启动/超龄/原子写入清理竞争、并发 remote/local claim、零预算无 HTTP claim，以及
 heartbeat/finish/upload 继续。故障注入与人工 mutation 必须证明：去掉身份 armed、去掉任一
 清理豁免、移除 ops 退级告警或破坏阈值等号都会让对应测试失败；只跑绿不作为高风险面

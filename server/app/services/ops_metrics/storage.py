@@ -1,4 +1,4 @@
-"""Aggregated host/container/SeaweedFS observation for the admin ops API (#1696 P1)."""
+"""Aggregated storage observation using the admission watermark (#1696 P1/P2)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from server.app.configuration.storage_metrics import StorageMetricsConfig
-from server.app.services.ops_metrics.storage_guard import GuardDecision, StorageGuard
+from server.app.services.ops_metrics.storage_guard import GuardDecision
 from server.app.services.seaweedfs_collection import (
     SeaweedCollectionError,
     collect_seaweedfs_volumes,
@@ -20,7 +20,12 @@ from server.app.services.seaweedfs_collection import (
     resolve_master_url,
 )
 from server.app.settings import Settings
-from server.app.storage.storage_backpressure import HostStorageReading, read_host_storage
+from server.app.storage.storage_backpressure import (
+    HostStorageBackpressure,
+    HostStorageReading,
+    get_storage_backpressure,
+    read_host_storage,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +42,7 @@ class StorageMetricsService:
         statvfs: Callable[[Path], Any] = os.statvfs,
         fetch_json: Callable[[str], Any] | None = None,
         cache_ttl_seconds: float = 5.0,
+        backpressure: HostStorageBackpressure | None = None,
     ) -> None:
         self._settings = settings
         self._config = config
@@ -55,50 +61,27 @@ class StorageMetricsService:
         self._container_metrics_applicable = (
             self._env.get("AGENT_LEGION_HOST_RUNTIME", "").strip() == "docker"
         )
-        self._guard = StorageGuard(config)
-        self._host_armed = False
+        self._backpressure = backpressure or get_storage_backpressure(settings.data_dir)
         self._lock = threading.Lock()
-        self._cached_at = 0.0
-        self._cached: dict[str, Any] | None = None
+        self._seaweed_cached_at = 0.0
+        self._seaweed_cached: tuple[bool | None, list[dict[str, int]] | None] | None = None
         self._alert_signature: tuple[Any, ...] | None = None
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
-            monotonic = self._monotonic()
-            if self._cached is not None and monotonic - self._cached_at < self._cache_ttl_seconds:
-                return self._cached
             result, decision = self._collect()
-            self._cached = result
-            self._cached_at = monotonic
             self._log_transition(result, decision)
             return result
 
     def _collect(self) -> tuple[dict[str, Any], GuardDecision]:
         now = self._now().astimezone(UTC)
         host = read_host_storage(self._config, local_storage=self._local_storage, now=now)
-        if host.applicable and host.recognized and host.docker_sample:
-            self._host_armed = True
-        identity_degraded = host.unsupported and self._host_armed
+        decision = self._backpressure.evaluate(host)
+        identity_degraded = decision.identity_degraded
         metrics_applicable = host.applicable or identity_degraded
         host_up = False if identity_degraded else host.up
         container_up, container_available = self._read_container()
         seaweed_up, volumes = self._read_seaweed()
-        guard_applicable = identity_degraded or (
-            self._local_storage and (host.applicable or not host.recognized)
-        )
-        decision = self._guard.classify(
-            available_bytes=(
-                host.sample.host_filesystem_available_bytes
-                if host.sample is not None and host.metrics_complete
-                else None
-            ),
-            applicable=guard_applicable,
-            recognized=host.recognized,
-            collector_up=host_up,
-            stale=host.stale,
-        )
-        if identity_degraded:
-            self._guard.require_resume()
         alerts = list(decision.alerts)
         if container_up is False:
             alerts.append({"kind": "container_collector_unavailable", "severity": "warning"})
@@ -161,12 +144,21 @@ class StorageMetricsService:
     def _read_seaweed(self) -> tuple[bool | None, list[dict[str, int]] | None]:
         if self._master_url is None:
             return None, None
+        monotonic = self._monotonic()
+        if (
+            self._seaweed_cached is not None
+            and monotonic - self._seaweed_cached_at < self._cache_ttl_seconds
+        ):
+            return self._seaweed_cached
+        result: tuple[bool | None, list[dict[str, int]] | None]
         try:
             kwargs = {"fetch": self._fetch_json} if self._fetch_json is not None else {}
-            volumes = collect_seaweedfs_volumes(self._master_url, self._bucket, **kwargs)
-            return True, volumes
+            result = (True, collect_seaweedfs_volumes(self._master_url, self._bucket, **kwargs))
         except SeaweedCollectionError:
-            return False, None
+            result = (False, None)
+        self._seaweed_cached = result
+        self._seaweed_cached_at = monotonic
+        return result
 
     def _deployment(self, host: HostStorageReading, identity_degraded: bool = False) -> str:
         if not self._bucket:

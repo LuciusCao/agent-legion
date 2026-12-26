@@ -12,6 +12,7 @@ class GuardDecision:
     state: str
     alerts: list[dict[str, str]]
     resumed: bool = False
+    identity_degraded: bool = False
 
 
 class StorageGuard:
