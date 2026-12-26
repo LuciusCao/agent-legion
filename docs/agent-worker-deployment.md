@@ -397,8 +397,9 @@ spool stat 只有真实 FileNotFoundError 可以减账，PermissionError/其他 
 缺失/非 list `expected_outputs`、非字符串或空条目、绝对路径与 `..` 路径同样按未知字节处理：
 marker 保留、对应 execution 计入 uncertain 并暂停新 claim。rerun 以 request-driven 与
 lease-driven 的保守 union 发现候选；`request.lease_id` / `request.execution_id` 同时漂移时，
-共享非空 `node_run_id` 或仍 running 的 lease-only 历史行仍保留显式不确定候选。run settled 且
-lease 已消失的正常完成交接不误判为 unmatched。精确 owner 仍要求全身份相等，包括
+共享非空 `node_run_id` 或仍 running 的 lease-only 历史行仍保留显式不确定候选。无可靠关联的
+reporting request 即使 run settled 也保持 unmatched；只有全身份精确匹配的 released lease + settled
+run 才豁免为正常完成交接。settled lease-only 不阻塞。精确 owner 要求 run running 与全身份相等，包括
 `request.node_run_id=lease.node_run_id`；闭包内任何 active reporting 身份漂移（含过期）都返回
 `busy` 并回滚 request/lease/run/generation。
 

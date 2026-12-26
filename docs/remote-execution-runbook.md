@@ -398,10 +398,12 @@ mixed-fleet compatibility and upgrade order.
   lease-driven rows. Reliable links use `request.lease_id` /
   `request.execution_id`; a shared non-NULL `node_run_id` or an unresolved
   running lease-only history preserves an explicitly uncertain candidate when
-  both connection identifiers drift. A settled run whose lease is gone belongs
-  to normal result completion. Exact ownership still requires every identity,
-  including `request.node_run_id=lease.node_run_id`; any in-closure drift,
-  expired included, stays `busy` and rolls back request, lease, run and generation.
+  both connection identifiers drift. An unmatched reporting request stays a
+  candidate even after its run settles; only an exactly matching released
+  request/lease/run/generation identity with a settled run proves normal result
+  completion. Settled lease-only rows stay non-blocking. Exact ownership also
+  requires a running run and `request.node_run_id=lease.node_run_id`; any
+  in-closure drift, expired included, stays `busy` and rolls back all rows.
   HTTP 500/408/425/429 receive bounded retries only; 401/403/404/412/413/416, other deterministic 4xx and malformed
   specs fail fast without a CAS write. During Host HEAD/GET/copy, the same
   connection/timeout/502/503/504 whitelist answers `/result` with 503 before
