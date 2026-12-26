@@ -7,7 +7,6 @@ import os
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -21,20 +20,9 @@ from server.app.services.seaweedfs_collection import (
     resolve_master_url,
 )
 from server.app.settings import Settings
-from server.app.storage.host_metrics import HostSampleError, HostStorageSample, read_host_sample
+from server.app.storage.storage_backpressure import HostStorageReading, read_host_storage
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class _HostReading:
-    applicable: bool = False
-    recognized: bool = True
-    up: bool | None = None
-    stale: bool = False
-    age_seconds: float | None = None
-    sampled_at: str | None = None
-    sample: HostStorageSample | None = None
 
 
 class StorageMetricsService:
@@ -86,7 +74,7 @@ class StorageMetricsService:
 
     def _collect(self) -> tuple[dict[str, Any], GuardDecision]:
         now = self._now().astimezone(UTC)
-        host = self._read_host(now)
+        host = read_host_storage(self._config, local_storage=self._local_storage, now=now)
         container_up, container_available = self._read_container()
         seaweed_up, volumes = self._read_seaweed()
         guard_applicable = self._local_storage and (host.applicable or not host.recognized)
@@ -146,32 +134,6 @@ class StorageMetricsService:
         }
         return result, decision
 
-    def _read_host(self, now: datetime) -> _HostReading:
-        expected = self._config.host_profile == "docker-desktop"
-        if not self._local_storage or self._config.host_profile == "off":
-            return _HostReading()
-        try:
-            sample = read_host_sample(self._config.sample_file)
-        except (OSError, HostSampleError):
-            return _HostReading(
-                applicable=expected,
-                recognized=expected,
-                up=False if expected else None,
-            )
-        if sample.profile == "unsupported":
-            return _HostReading(applicable=expected, up=False if expected else None)
-        delta_seconds = (now - sample.sampled_at).total_seconds()
-        age = max(0.0, delta_seconds)
-        stale = delta_seconds < 0 or age >= self._config.stale_after_seconds
-        return _HostReading(
-            applicable=True,
-            up=sample.collector_up,
-            stale=stale,
-            age_seconds=age,
-            sampled_at=sample.sampled_at.isoformat(),
-            sample=sample,
-        )
-
     def _read_container(self) -> tuple[bool | None, int | None]:
         if not self._local_storage or not self._container_metrics_applicable:
             return None, None
@@ -194,7 +156,7 @@ class StorageMetricsService:
         except SeaweedCollectionError:
             return False, None
 
-    def _deployment(self, host: _HostReading) -> str:
+    def _deployment(self, host: HostStorageReading) -> str:
         if not self._bucket:
             return "unconfigured"
         if self._local_storage:
@@ -214,7 +176,7 @@ class StorageMetricsService:
         return backend if backend in {"seaweedfs", "rustfs"} else "unknown"
 
     @staticmethod
-    def _host_metric(host: _HostReading, name: str) -> int | None:
+    def _host_metric(host: HostStorageReading, name: str) -> int | None:
         return getattr(host.sample, name) if host.sample is not None else None
 
     def _log_transition(self, result: dict[str, Any], decision: GuardDecision) -> None:

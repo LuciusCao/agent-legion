@@ -25,6 +25,7 @@ from server.app.executors.models import (
 )
 from server.app.jobs import JobQueries
 from server.app.jobs.queries.job_bulk_sql import id_chunks
+from server.app.storage import storage_backpressure as storage
 
 __all__ = ["ExecutorLeaseRepository"]
 
@@ -38,6 +39,7 @@ class ExecutorLeaseRepository:
         data_dir: Path,
         job_event_buffer: Any | None = None,
         result_batcher: Any | None = None,
+        storage_backpressure: storage.HostStorageBackpressure | None = None,
     ):
         # #187: the repository is constructed from the JobQueries facade (a
         # bare DSN string stays accepted so tests and the transition period
@@ -58,6 +60,9 @@ class ExecutorLeaseRepository:
         # #591 group-commit queue (ResultCommitBatcher | None): None keeps
         # the direct serial path every pre-#591 caller and test relies on.
         self.result_batcher = result_batcher
+        self._storage_backpressure = storage_backpressure or storage.get_storage_backpressure(
+            data_dir
+        )
         init_db(self.path)
 
     def _broadcast_job_update(self, job_id: str) -> None:
@@ -67,9 +72,13 @@ class ExecutorLeaseRepository:
     # unit per call, retried on database conflicts).
 
     def try_claim(self, request: LeaseClaimRequest) -> ClaimedExecution | None:
+        if not self._storage_backpressure.new_work_allowed():
+            return None
         return retry_on_database_conflict(lambda: _lease_write_paths.try_claim(self, request))
 
     def try_claim_many(self, requests: list[LeaseClaimRequest]) -> list[ClaimedExecution | None]:
+        if requests and not self._storage_backpressure.new_work_allowed():
+            return [None] * len(requests)
         return retry_on_database_conflict(lambda: _lease_write_paths.try_claim_many(self, requests))
 
     def heartbeat(self, lease_id: str, ttl_seconds: int) -> bool:

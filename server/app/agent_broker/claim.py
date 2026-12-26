@@ -24,6 +24,7 @@ from server.app.agent_broker.claim_setup import prepare_claim_view
 from server.app.agent_broker.claim_windows import needed_claim_kinds, scan_kind
 from server.app.agent_broker.manifest_trim import cancel_request
 from server.app.agent_broker.worker_presence import touch_worker
+from server.app.storage.storage_backpressure import get_storage_backpressure
 
 if TYPE_CHECKING:
     from server.app.agent_broker.broker import AgentExecutionBroker
@@ -65,6 +66,7 @@ def claim_in_transaction(
     # it into worker_setup / scan / evaluate / writes (commit deliberately
     # unmeasured — it sits past this function's return).
     timer = _claim_timing.ClaimStageTimer()
+    get_storage_backpressure(broker.data_dir).require_new_work()
     view = prepare_claim_view(
         conn,
         worker_id,

@@ -6,6 +6,8 @@ re-exports these names so existing import sites keep working.
 
 from __future__ import annotations
 
+import json
+
 import requests
 
 
@@ -20,6 +22,18 @@ class TransientHostError(requests.RequestException):
     failures and these answers alike as "Host temporarily unavailable", while
     WorkerAuthError (a verdict) and programming errors still fail fast.
     """
+
+
+class StorageBackpressureError(TransientHostError):
+    """Host paused new claims until its native storage watermark recovers."""
+
+
+def is_storage_backpressure_body(body: bytes) -> bool:
+    try:
+        document = json.loads(body)
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(document, dict) and document.get("detail") == "storage_backpressure"
 
 
 class HostResponseError(RuntimeError):

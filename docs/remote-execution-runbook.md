@@ -408,8 +408,22 @@ mixed-fleet compatibility and upgrade order.
   (default 256 MiB) and `artifact_spool_min_free_bytes` (default 64 MiB)
   pause new claims and declared capacity while uploads continue. Rerun during
   a spool wait remains `busy` in this phase, and a long-offline Worker's local
-  bytes cannot be forwarded by the Host. The full matrix lives in
-  [materials-and-runs.md §4.4](architecture/materials-and-runs.md#44-job-产物exec-artifact-store-001--exec-artifact-worker-001).
+  bytes cannot be forwarded by the Host.
+- **Native host storage backpressure (#1696 P2).** Explicit warning/hard/resume
+  byte thresholds activate the same host-sample guard for remote claims, the
+  Host local code pool and Worker claim budgets; the default remains
+  observation-only. Hard, missing, malformed, future, stale, collector-down,
+  NaN and infinite host samples pause only new work. Container `df` headroom
+  and the `claim_enabled` display switch cannot override that verdict. Remote
+  claims answer retryable `503 {"detail":"storage_backpressure"}` with
+  `Retry-After` (no protocol-version bump), local leases stay queued, and
+  Worker budget/declared capacity clamp to zero/current active before
+  `drain_budget`. Heartbeat, result/finish, existing uploads and restored
+  forwarding keep running. A fresh sample at or above resume lifts the gate.
+  The artifact lifecycle matrix lives in
+  [materials-and-runs.md §4.4](architecture/materials-and-runs.md#44-job-产物exec-artifact-store-001--exec-artifact-worker-001);
+  the storage admission matrix is in
+  [materials-storage-deployment.md §7.2](materials-storage-deployment.md#72-配置告警与硬背压水位).
 - **Result metadata v2 (#843, Host side and Worker side since v0.7.19).**
   When a report carries `X-Agent-Result-Format: 2`, the metadata JSON
   arrives as the reserved result-archive member `result.json` (first
@@ -613,6 +627,7 @@ into `workflow_revisions` / `workspace_workflow_drafts.definition_yaml`.
 | Registration returns 401 | A scoped token is unknown or deleted on the Host (the Host rejects the whole registration when any token fails — deletion is the only lifecycle action, there is no revoke) | Issue a new key in the admin UI (workspace 设置 → Agent 与 Worker), add it in the Worker console (配置 → Workspace 访问), and delete the stale key — deletion cascade-cuts every Worker still bound to it |
 | Registration returns 400 `unsupported Agent Worker protocol` | Worker's `protocol_version` below `agent_workers.min_protocol_version` | Rebuild the worker image from the current repo; lower the minimum only as a short emergency escape hatch |
 | Claim returns 204 forever | No queued executions compatible with the worker's runtimes/labels | Check the workflow's Agent node routing and the worker's detected/enabled runtimes (配置 → Agent 运行时) plus `labels`; the Host-side `claim.empty` vs `claim.rejected` events (§7.1) distinguish a drained queue from an admission mismatch (reason code names the gate) |
+| Claim returns 503 `storage_backpressure`, or Worker logs that state with zero new claims | Explicit host storage thresholds are active and the native host sample is hard, missing, stale or invalid | Check `GET /api/ops/storage` and the native collector; restore a fresh sample at or above resume. Heartbeats, finishes and existing uploads should continue; container `df` headroom alone is not recovery |
 | Heartbeat/result 409 (`execution is not owned by this Worker`) | Network partition or Host restart — the execution lease expired and was reassigned/failed | Terminal for that execution; rerun the job. Persistent storms mean the tailnet is unstable |
 | Result upload 413, or node failed with `over the …-byte Host archive ceiling` / `result report rejected by Host: HTTP 413` | Archive exceeds `agent_workers.max_archive_bytes` (default 64 MiB). Since #959 the Worker prechecks the claim-delivered ceiling and reports the run failed instead of shipping the archive; a Host 413 (or any other 4xx verdict except 409 / 408 / 425 / 429) is degraded once into a failed report, so the execution is not silently rerun. Host 5xx / network errors are never degraded: the Worker keeps retrying while it holds the lease | Investigate why artifacts ballooned; raise the limit only if legitimate |
 | Node failed with `[work-dir-missing] result preparation failed` after its agent exited | The evidence run directory was unavailable before packaging. An exit-0 run recovers only when every declared output still exists and the emergency stream's latest agent attempt belongs to the current lease and contains `agent_start`, a fully passing `outputs_validation`, and a normal final `agent_end`; a cleanup race after the primary scan preserves the scanned verdict, and spool recovery reuses the execution directory without rerunning the node, but neither path skips artifact upload or Host validation | Inspect `<state>/evidence/<execution>__<node>/`: `events-emergency.jsonl` is the lease-bound pump fallback and `recovered/attempt-*` are fresh per-preparation staging directories, so an earlier lease or agent attempt cannot leave events or stderr anchors in the current archive. Missing outputs, unscoped/stale-lease events, incomplete/abnormal tails, and artifact upload failures still fail; neither `upload_pending.json` nor a possibly partial `result.tar.gz` alone proves success |

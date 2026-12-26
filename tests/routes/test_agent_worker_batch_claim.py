@@ -9,13 +9,23 @@ is gone (batch claim shipped in 0.7.4, the mixed-fleet window closed).
 
 from __future__ import annotations
 
+import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from server.app.executors.models import ExecutionResult
+from server.app.storage.host_metrics import HostStorageSample, write_host_sample
 from shared.protocol import PROTOCOL_VERSION
+from tests.executors.leases.helpers import (
+    _claim_request,
+    _create_job_in_workspace,
+    _setup_workspace,
+)
 from tests.helpers.agent_worker_api import (
     authenticate_admin,
+    empty_archive,
     enqueue_code,
     insert_code_job_rows,
     make_app,
@@ -279,3 +289,96 @@ def test_claim_response_carries_actual_host_lease_ttl(tmp_path: Path) -> None:
 
     assert response.status_code == 200, response.text
     assert response.json()["claims"][0]["lease_ttl_seconds"] == 42
+
+
+def _host_sample(tmp_path: Path, available: int) -> None:
+    write_host_sample(
+        tmp_path / "host-metrics" / "sample.json",
+        HostStorageSample(
+            "docker_desktop",
+            True,
+            datetime.now(UTC),
+            available,
+            2048,
+            4096,
+        ),
+    )
+
+
+def _storage_env(monkeypatch) -> None:
+    monkeypatch.setenv("AGENT_LEGION_S3_BUCKET", "bucket")
+    monkeypatch.setenv("AGENT_LEGION_S3_ENDPOINT", "http://seaweedfs:8333")
+    monkeypatch.setenv("AGENT_LEGION_STORAGE_WARNING_AVAILABLE_BYTES", "100")
+    monkeypatch.setenv("AGENT_LEGION_STORAGE_HARD_AVAILABLE_BYTES", "50")
+    monkeypatch.setenv("AGENT_LEGION_STORAGE_RESUME_AVAILABLE_BYTES", "150")
+
+
+def test_low_host_pauses_only_new_remote_claims(tmp_path: Path, monkeypatch) -> None:
+    _storage_env(monkeypatch)
+    _host_sample(tmp_path, 500)
+    app = make_app(tmp_path)
+    seed_request(app.state.job_db, job_id="job-storage-1", limit=10)
+    seed_request(app.state.job_db, job_id="job-storage-2", limit=10)
+
+    with TestClient(app) as client:
+        token = register(client)["worker_token"]
+        first = _batch_claim(client, token, {"limit": 1})
+        assert first.status_code == 200, first.text
+        claimed = first.json()["claims"][0]
+
+        _host_sample(tmp_path, 50)
+        blocked = _batch_claim(client, token, {"limit": 1})
+        assert blocked.status_code == 503, blocked.text
+        assert blocked.json() == {"detail": "storage_backpressure"}
+        assert int(blocked.headers["Retry-After"]) > 0
+
+        heartbeat = client.post(
+            f"/api/agent-executions/{claimed['execution_id']}/heartbeat",
+            headers={"X-Agent-Worker-Token": token, "X-Agent-Lease-Id": claimed["lease_id"]},
+        )
+        assert heartbeat.status_code == 204, heartbeat.text
+        report = client.post(
+            f"/api/agent-executions/{claimed['execution_id']}/result",
+            headers={
+                "X-Agent-Worker-Token": token,
+                "X-Agent-Lease-Id": claimed["lease_id"],
+                "X-Agent-Result": json.dumps({"status": "failed", "exit_code": 1}),
+            },
+            content=empty_archive(),
+        )
+        assert report.status_code == 204, report.text
+
+        _host_sample(tmp_path, 149)
+        assert _batch_claim(client, token, {"limit": 1}).status_code == 503
+        _host_sample(tmp_path, 150)
+        resumed = _batch_claim(client, token, {"limit": 1})
+        assert resumed.status_code == 200, resumed.text
+
+
+def test_low_host_pauses_local_code_claims_but_not_heartbeat_or_finish(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _storage_env(monkeypatch)
+    _host_sample(tmp_path, 500)
+    app = make_app(tmp_path)
+    workspace_id, job_id = _setup_workspace(
+        app.state.job_db, "storage-backpressure-local", local_limit=None
+    )
+    other_job = _create_job_in_workspace(app.state.job_db, workspace_id)
+    first_request = _claim_request(workspace_id, job_id, local_node_limit=None)
+    other_request = _claim_request(workspace_id, other_job, local_node_limit=None)
+    lease = app.state.executor_leases.try_claim(first_request)
+    assert lease is not None
+
+    _host_sample(tmp_path, 50)
+    assert app.state.executor_leases.heartbeat(lease.lease_id, 60) is True
+    assert app.state.executor_leases.try_claim(other_request) is None
+    assert app.state.executor_leases.try_claim_many([other_request]) == [None]
+    assert app.state.executor_leases.finish(
+        lease.lease_id, ExecutionResult(status="completed", exit_code=0)
+    )
+
+    _host_sample(tmp_path, 149)
+    assert app.state.executor_leases.try_claim(other_request) is None
+    _host_sample(tmp_path, 150)
+    assert app.state.executor_leases.try_claim(other_request) is not None

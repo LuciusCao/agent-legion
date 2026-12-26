@@ -1,4 +1,4 @@
-"""Hysteresis for read-only host watermarks; this module never gates execution."""
+"""Host watermark classification shared by ops observation and claim admission."""
 
 from __future__ import annotations
 
