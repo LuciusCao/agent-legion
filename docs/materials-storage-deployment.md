@@ -66,8 +66,11 @@ JSON PUT 与 artifact CopyObject 都在 DB 事务外，最终 materials/bundles/
 provenance/receipt 同事务发布。失败补偿只删仍未被材料行引用的本次目标 key，
 残留与普通材料孤儿一样经过单次使用文法、年龄和删除前新鲜反查三道门。
 schema v122 的 target revoke 只关闭目标后续新 job 的授权，不改 `package_shares.status`、
-receipt、已产生 job/lineage 或任何对象字节；本阶段不实现 target/source delete 或物理 GC，
-因此无需为撤权调整 bucket 生命周期规则。
+receipt、已产生 job/lineage 或任何对象字节。schema v127 增加 target delete 与源包 tombstone：
+两者先持久化完整操作和按 key 释放清单，再逐 key fresh revalidate 并关闭本 owner 的引用根；
+历史 package/share 行保留，released/pending/failed 计数与错误可从数据库重读。请求和重试只释放
+引用，不调用 DeleteObject，也不执行生产 GC、bucket lifecycle 或 #1692 保留期维护；物理字节仍由
+既有有界 GC 在零引用后回收。
 
 发布包的当前 `name` 只是 workspace 内可改、可检索的显示元数据；Share 与 run 继续以不可变 package ID、package manifest hash、target generation 和冻结 pins 为身份。rename 不改变 ZIP/Share manifest 字节、对象 key、下载文件名、receipt、run digest 或 lineage，因此无需为重命名重写对象、调整缓存或 bucket 生命周期。
 
@@ -279,10 +282,11 @@ EOF
 ### 3.3 启动后检查
 
 - 后端启动时在 PostgreSQL advisory 迁移锁下自动执行 schema 迁移；当前版本
-  以 `server/app/db/schema.py` 的 `SCHEMA_VERSION` 为准（目前 v126）——该数字由
+  以 `server/app/db/schema.py` 的 `SCHEMA_VERSION` 为准（目前 v127）——该数字由
   `scripts/architecture/docs_consistency.py` 与代码对账，迁移链在
   `server/app/db/migration_chain.py`（及其 `migration_chain_recent.py` /
-  `migration_chain_latest.py`）。v126 增加 secret revision UUID、workspace 隔离的
+  `migration_chain_latest.py`）。v127 增加发布包 tombstone、target delete、按 key 持久释放与
+  可重读回执；v126 增加 secret revision UUID、workspace 隔离的
   node memo entry/refs 与未释放 memo 对象引用索引；v125 为冗余 CAS ref 释放补充
   completed-job keyset 与 latest-name 清单索引；v124 为注册式对象引用根补充
   job/material/shared target 与 release/shared/package-share source 的定向反查索引；
@@ -360,7 +364,7 @@ EOF
     后重试留下的上一代 `g{代次}` key、行已删但对象删除失败的残留，
     #1269）由 `scripts/gc-s3-jobs.py` 治理：按前缀列举（材料为根前缀
     排除两个 jobs 前缀），以 `OBJECT_REFERENCE_ROOTS` 逐批定向反查永久根
-    （job/material 清单与包/Shared Resource 自有 target）、临时派生源
+    （job/material 清单、未释放的包/Package Share/Shared Resource 自有 target）、临时派生源
     （queued/building package 的 pending item、copying Shared Resource、
     copying 当前代次 Package Share）与活跃 request/lease staging。宽限窗
     （默认 24h，`--grace-hours`/`--staging-grace-hours` 可调）外且无根的对象
@@ -398,7 +402,8 @@ EOF
     job authority key 侧（#1309 判定，排除出 #1279 协议面）：#853 起产物
     每次写落 per-attempt uuid4 版本 key，不可复用已构造性成立；legacy 固定
     authority key 与含 `/.rollback/` 的恢复备份只报告不删除。rerun/supersede、
-    Job 删除、材料 delete/TTL 与 GC 共用同一 fresh roots；包删除/构建失败清理只复核
+    Job 删除、材料 delete/TTL 与 GC 共用同一 fresh roots；v127 源包 tombstone/target delete
+    逐 key 关闭 owner 根并等待其他引用归零，不删对象字节；既有构建失败 compensation 仍只复核
     临时派生根，owner target 不阻断自身清理。派生源允许延迟删除以保正确性，临时根
     释放后恢复回收。合法 owner 的 staging finish、rollback
     正常结局和失败构建 compensation 不被全局根保护一刀切。完整状态矩阵与锁协议见

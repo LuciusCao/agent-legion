@@ -7,6 +7,7 @@ import pytest
 
 from server.app.db.migration_registry import MIGRATIONS
 from server.app.db.schema import SCHEMA_VERSION, init_db
+from tests.db.package_lifecycle.lifecycle_testlib import rewind_v127
 
 
 def _workspace(job_db, workspace_id: str) -> None:
@@ -45,6 +46,7 @@ def _insert_historical_share(
 
 
 def _rewind_v122(conn) -> None:
+    rewind_v127(conn)
     conn.execute("drop table if exists package_share_lifecycle_operations")
     conn.execute("alter table package_shares drop column if exists target_id")
     conn.execute("alter table package_shares drop column if exists target_generation")
@@ -53,8 +55,8 @@ def _rewind_v122(conn) -> None:
 
 
 def test_v122_fresh_schema_separates_target_authorization_from_copy_receipt(job_db) -> None:
-    assert SCHEMA_VERSION == 126
-    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (126, "node_memo_foundation")
+    assert SCHEMA_VERSION == 127
+    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (127, "package_physical_lifecycle")
     _workspace(job_db, "lifecycle-target")
     with job_db.write() as conn:
         conn.execute(

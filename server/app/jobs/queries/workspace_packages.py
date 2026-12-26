@@ -4,10 +4,16 @@ from datetime import UTC, datetime
 from typing import Any
 
 from server.app.jobs.queries.job_bulk_sql import id_chunks
+from server.app.jobs.queries.package_lifecycle import (
+    PackageLifecycleQueriesMixin,
+    create_source_tombstone,
+)
 from server.app.jobs.queries.workspace_package_history import WorkspacePackageHistoryQueriesMixin
 
 
-class WorkspacePackageQueriesMixin(WorkspacePackageHistoryQueriesMixin):
+class WorkspacePackageQueriesMixin(
+    PackageLifecycleQueriesMixin, WorkspacePackageHistoryQueriesMixin
+):
     def insert_workspace_package(
         self,
         workspace_id: str,
@@ -50,7 +56,7 @@ class WorkspacePackageQueriesMixin(WorkspacePackageHistoryQueriesMixin):
             row = conn.execute(
                 """
                 select * from workspace_packages
-                where workspace_id = %s and id = %s
+                where workspace_id = %s and id = %s and tombstoned_at is null
                 """,
                 (workspace_id, package_id),
             ).fetchone()
@@ -64,15 +70,14 @@ class WorkspacePackageQueriesMixin(WorkspacePackageHistoryQueriesMixin):
     ) -> None:
         self.update_workspace_package(workspace_id, package_id, locked=locked)
 
-    def delete_workspace_package(self, workspace_id: str, package_id: int) -> None:
-        with self.connect() as conn:
-            conn.execute(
-                """
-                delete from workspace_packages
-                where workspace_id = %s and id = %s
-                """,
-                (workspace_id, package_id),
-            )
+    def delete_workspace_package(
+        self, workspace_id: str, package_id: int, *, requested_by: str = "system"
+    ) -> dict[str, Any]:
+        """Tombstone an immutable source and return its durable release receipt."""
+        operation_id = create_source_tombstone(
+            self, workspace_id, package_id, requested_by=requested_by
+        )
+        return self.release_package_lifecycle_operation(operation_id)
 
     def set_jobs_packed(self, job_ids: list[str], packed: int) -> None:
         # Chunk the IN list like other bulk writes (job_bulk_sql.CHUNK_ROWS):

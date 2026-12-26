@@ -112,4 +112,9 @@ def create_package_share_lifecycle_router(job_db: Any) -> APIRouter:
         )
         return PackageShareLifecycleOperationResponse.model_validate({"operation": operation})
 
+    from server.app.routes.package_physical_lifecycle import (
+        create_package_physical_lifecycle_router,
+    )
+
+    router.include_router(create_package_physical_lifecycle_router(job_db))
     return router

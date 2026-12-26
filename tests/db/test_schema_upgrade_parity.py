@@ -43,17 +43,41 @@ from server.app.db.schema import SCHEMA_VERSION, init_db
 from server.app.db.transaction import read_connection, write_transaction
 from tests.postgres_support import BASE_DATABASE_URL, TEST_DATABASE_URL, TEST_SCHEMA
 
-# Effects the newest migration (v126, node memo foundation) must leave behind
-# so the undo step rewinds a current-shape database to v125.
-_NEWEST_MIGRATION_TABLES: tuple[str, ...] = ("node_memo_object_refs", "node_memo_entries")
-_NEWEST_MIGRATION_COLUMNS: tuple[tuple[str, str, str], ...] = (
-    ("workspace_secrets", "revision", "uuid"),
-    ("instance_secrets", "revision", "uuid"),
+# Effects the newest migration (v127, package physical lifecycle) must leave
+# behind so the undo step rewinds a current-shape database to v126.
+_NEWEST_MIGRATION_TABLES: tuple[str, ...] = (
+    "package_lifecycle_object_releases",
+    "package_lifecycle_operations",
 )
-_NEWEST_MIGRATION_INDEXES: tuple[str, ...] = ()
-_NEWEST_MIGRATION_NAME = "node_memo_foundation"
+_NEWEST_MIGRATION_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("workspace_packages", "tombstoned_at", "timestamp with time zone"),
+    ("workspace_packages", "tombstoned_by", "text"),
+    ("release_package_items", "object_released_at", "timestamp with time zone"),
+    ("package_share_items", "target_released_at", "timestamp with time zone"),
+    ("package_share_targets", "deleted_by", "text"),
+    ("package_share_targets", "deleted_at", "timestamp with time zone"),
+)
+_NEWEST_MIGRATION_INDEXES: tuple[str, ...] = (
+    "idx_package_lifecycle_operations_source",
+    "idx_package_lifecycle_release_key_status",
+    "idx_package_lifecycle_release_operation_status",
+    "idx_release_package_items_live_storage_key",
+    "idx_package_share_items_live_target_storage_key",
+)
+_NEWEST_MIGRATION_NAME = "package_physical_lifecycle"
 _NEWEST_MIGRATION_COLUMNS_RESTORE: tuple[tuple[str, str], ...] = ()
-_NEWEST_MIGRATION_UNDO_DDL: tuple[str, ...] = ()
+_NEWEST_MIGRATION_UNDO_DDL: tuple[str, ...] = (
+    "drop trigger if exists workspace_packages_source_tombstone on workspace_packages",
+    "drop trigger if exists release_package_items_object_release on release_package_items",
+    "drop trigger if exists package_share_items_target_release on package_share_items",
+    "drop function if exists package_lifecycle_intent_immutable()",
+    "drop function if exists package_release_intent_immutable()",
+    "drop function if exists package_source_tombstone_monotonic()",
+    "drop function if exists package_object_release_monotonic()",
+    "alter table package_share_targets drop constraint if exists package_share_targets_status_check",
+    "alter table package_share_targets add constraint package_share_targets_status_check"
+    " check(status in ('active', 'revoked'))",
+)
 
 # (table, column, data_type) and (table, index, indexdef) triples.
 _CatalogColumns = set[tuple[str, str, str]]

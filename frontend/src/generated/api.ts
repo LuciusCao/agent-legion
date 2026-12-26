@@ -3225,6 +3225,23 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/workspaces/{workspace_id}/packages/{package_id}/lifecycle-operations/{operation_id}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Package Lifecycle Operation Route */
+    get: operations['get_package_lifecycle_operation_route_api_workspaces__workspace_id__packages__package_id__lifecycle_operations__operation_id__get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/workspaces/{workspace_id}/packages/{package_id}/retry': {
     parameters: {
       query?: never
@@ -3276,6 +3293,23 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/workspaces/{workspace_id}/packages/{package_id}/share-target-operations/{operation_id}/physical': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get Package Share Target Delete Operation */
+    get: operations['get_package_share_target_delete_operation_api_workspaces__workspace_id__packages__package_id__share_target_operations__operation_id__physical_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/workspaces/{workspace_id}/packages/{package_id}/share-targets': {
     parameters: {
       query?: never
@@ -3287,6 +3321,23 @@ export interface paths {
     get: operations['list_package_share_targets_api_workspaces__workspace_id__packages__package_id__share_targets_get']
     put?: never
     post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/workspaces/{workspace_id}/packages/{package_id}/share-targets/{target_workspace_id}/delete-operations': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /** Create Package Share Target Delete Operation */
+    post: operations['create_package_share_target_delete_operation_api_workspaces__workspace_id__packages__package_id__share_targets__target_workspace_id__delete_operations_post']
     delete?: never
     options?: never
     head?: never
@@ -7196,6 +7247,80 @@ export interface components {
       /** Storage Warning Available Bytes */
       storage_warning_available_bytes: number | null
     }
+    /** PackageLifecycleOperationRecord */
+    PackageLifecycleOperationRecord: {
+      /** Created At */
+      created_at?: string | null
+      /** Expected Generation */
+      expected_generation: number
+      /** Failed Count */
+      failed_count: number
+      /** Id */
+      id: string
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: 'source_tombstone' | 'target_delete'
+      /** Pending Count */
+      pending_count: number
+      /** Released Count */
+      released_count: number
+      /** Releases */
+      releases: components['schemas']['PackageLifecycleReleaseRecord'][]
+      /** Requested By */
+      requested_by: string
+      /** Resolved At */
+      resolved_at?: string | null
+      /** Source Package Id */
+      source_package_id: number
+      /** Source Workspace Id */
+      source_workspace_id: string
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: 'pending' | 'completed' | 'failed'
+      /** Target Id */
+      target_id?: string | null
+      /** Target Workspace Id */
+      target_workspace_id: string
+      /** Updated At */
+      updated_at?: string | null
+    }
+    /** PackageLifecycleOperationResponse */
+    PackageLifecycleOperationResponse: {
+      operation: components['schemas']['PackageLifecycleOperationRecord']
+    }
+    /** PackageLifecycleReleaseRecord */
+    PackageLifecycleReleaseRecord: {
+      /** Attempt Count */
+      attempt_count: number
+      /** Created At */
+      created_at?: string | null
+      /** Error Code */
+      error_code: string
+      /** Error Message */
+      error_message: string
+      /** Key Hash */
+      key_hash: string
+      /** Owned */
+      owned: boolean
+      /**
+       * Owner Kind
+       * @enum {string}
+       */
+      owner_kind: 'release_package_item' | 'material'
+      /** Released At */
+      released_at?: string | null
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: 'pending' | 'released' | 'failed'
+      /** Updated At */
+      updated_at?: string | null
+    }
     /** PackageShareBundleRecord */
     PackageShareBundleRecord: {
       /** File Count */
@@ -7362,7 +7487,7 @@ export interface components {
        * Status
        * @enum {string}
        */
-      status: 'active' | 'revoked'
+      status: 'active' | 'revoked' | 'deleted'
       /** Target Workspace Id */
       target_workspace_id: string
       /** Updated At */
@@ -7372,6 +7497,13 @@ export interface components {
     PackageShareTargetsResponse: {
       /** Targets */
       targets: components['schemas']['PackageShareTargetRecord'][]
+    }
+    /** PackageTargetDeleteOperationCreate */
+    PackageTargetDeleteOperationCreate: {
+      /** Expected Generation */
+      expected_generation: number
+      /** Idempotency Key */
+      idempotency_key: string
     }
     /** PreviewContextJobSummary */
     PreviewContextJobSummary: {
@@ -11740,6 +11872,9 @@ export interface components {
     WorkspacePackageDeleteResponse: {
       /** Deleted */
       deleted: boolean
+      operation?:
+        | components['schemas']['PackageLifecycleOperationRecord']
+        | null
     }
     /** WorkspacePackageItemResponse */
     WorkspacePackageItemResponse: {
@@ -18918,6 +19053,39 @@ export interface operations {
       }
     }
   }
+  get_package_lifecycle_operation_route_api_workspaces__workspace_id__packages__package_id__lifecycle_operations__operation_id__get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        package_id: number
+        operation_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['PackageLifecycleOperationResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
   retry_workspace_package_api_workspaces__workspace_id__packages__package_id__retry_post: {
     parameters: {
       query?: never
@@ -19033,6 +19201,39 @@ export interface operations {
       }
     }
   }
+  get_package_share_target_delete_operation_api_workspaces__workspace_id__packages__package_id__share_target_operations__operation_id__physical_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        package_id: number
+        operation_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['PackageLifecycleOperationResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
   list_package_share_targets_api_workspaces__workspace_id__packages__package_id__share_targets_get: {
     parameters: {
       query?: never
@@ -19052,6 +19253,43 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['PackageShareTargetsResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  create_package_share_target_delete_operation_api_workspaces__workspace_id__packages__package_id__share_targets__target_workspace_id__delete_operations_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        workspace_id: string
+        package_id: number
+        target_workspace_id: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PackageTargetDeleteOperationCreate']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['PackageLifecycleOperationResponse']
         }
       }
       /** @description Validation Error */

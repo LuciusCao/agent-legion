@@ -9,9 +9,9 @@ State matrix for temporary roots:
 - local staging: lease ``active`` (including an expired row awaiting the sweeper).
 
 Every other state releases the temporary reference. Owned target rows, all
-material rows (including failed/expired rows), and memo refs whose entry is
-``active`` and ``released_at IS NULL`` are permanent roots until their own
-lifecycle removes or releases them. Probes are the single registry used by scans and
+material rows (including failed/expired rows), unreleased package item targets,
+and memo refs whose entry is ``active`` and ``released_at IS NULL`` are permanent
+roots until their own lifecycle removes or releases them. Probes are the single registry used by scans and
 fresh revalidation; adding a root requires its index, state-matrix and deletion
 family tests in the same change.
 """
@@ -25,6 +25,10 @@ from typing import Any, Literal
 from server.app.db.dialect import ConnectSource
 from server.app.db.transaction import read_connection
 from server.app.jobs.queries.node_memo import probe_node_memo_object_refs
+from server.app.jobs.queries.object_reference_package_roots import (
+    probe_package_share_target,
+    probe_release_package_target,
+)
 
 RootProbe = Callable[[Any, list[str], tuple[str, ...]], set[str]]
 
@@ -146,9 +150,10 @@ OBJECT_REFERENCE_ROOTS: tuple[ObjectReferenceRoot, ...] = (
     ),
     ObjectReferenceRoot("materials.storage_key", "permanent", _permanent_column_root("materials")),
     ObjectReferenceRoot(
-        "release_package_items.storage_key",
-        "permanent",
-        _permanent_column_root("release_package_items"),
+        "release_package_items.storage_key", "permanent", probe_release_package_target
+    ),
+    ObjectReferenceRoot(
+        "package_share_items.target_storage_key", "permanent", probe_package_share_target
     ),
     ObjectReferenceRoot(
         "shared_resource_files.storage_key",

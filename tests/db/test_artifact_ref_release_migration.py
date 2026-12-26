@@ -4,6 +4,7 @@ import pytest
 
 from server.app.db.migration_registry import MIGRATIONS
 from server.app.db.schema import SCHEMA_VERSION, init_db
+from tests.db.package_lifecycle.lifecycle_testlib import rewind_v127
 
 INDEXES = {
     "idx_jobs_completed_updated_at_id",
@@ -25,12 +26,13 @@ def _indexes(conn) -> set[str]:
 
 
 def test_v125_ref_release_indexes_fresh_and_rewind_upgrade(job_db) -> None:
-    assert SCHEMA_VERSION == 126
-    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (126, "node_memo_foundation")
+    assert SCHEMA_VERSION == 127
+    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (127, "package_physical_lifecycle")
     with job_db.read() as conn:
         assert _indexes(conn) == INDEXES
 
     with job_db.write() as conn:
+        rewind_v127(conn)
         for index in sorted(INDEXES):
             conn.execute(f"drop index if exists {index}")
         conn.execute("drop table if exists node_memo_object_refs")
@@ -51,4 +53,5 @@ def test_v125_ref_release_indexes_fresh_and_rewind_upgrade(job_db) -> None:
     assert [(row["version"], row["name"]) for row in applied] == [
         (125, "artifact_ref_release"),
         (126, "node_memo_foundation"),
+        (127, "package_physical_lifecycle"),
     ]

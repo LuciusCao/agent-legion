@@ -29,9 +29,13 @@ def _one(row: Any) -> dict[str, Any] | None:
     return dict(row) if row is not None else None
 
 
-def _require_shareable_package(package: dict[str, Any] | None) -> None:
+def _require_shareable_package(
+    package: dict[str, Any] | None, *, allow_tombstoned: bool = False
+) -> None:
     if package is None or package.get("kind") != "immutable":
         raise NotFoundError("Immutable package not found")
+    if not allow_tombstoned and package.get("tombstoned_at") is not None:
+        raise ConflictError("A tombstoned package cannot create new Shares")
     if package.get("status") not in {"ready", "ready_with_failures"} or not package.get(
         "package_manifest_hash"
     ):
@@ -43,7 +47,7 @@ def lock_shareable_package_tx(
 ) -> dict[str, Any]:
     """Hold the source package until the copying root commits, or reject its removal."""
     row = conn.execute(
-        "select status, kind, package_manifest_hash from workspace_packages"
+        "select status, kind, package_manifest_hash, tombstoned_at from workspace_packages"
         " where workspace_id=%s and id=%s and package_manifest_hash=%s for share",
         (workspace_id, package_id, package_manifest_hash),
     ).fetchone()
@@ -164,7 +168,7 @@ class PackageShareQueries:
                 raise ConflictError("package share attempt changed concurrently; retry")
 
             if existing is None:
-                if str(target["status"]) == "revoked":
+                if str(target["status"]) in {"revoked", "deleted"}:
                     target = lock_share_target_tx(conn, share, activate=True)
                 share["target_id"] = str(target["id"])
                 share["target_generation"] = int(target["generation"])
@@ -279,7 +283,8 @@ class PackageShareQueries:
             ):
                 return None
             package = conn.execute(
-                "select status, kind, package_manifest_hash, operation_id from workspace_packages"
+                "select status, kind, package_manifest_hash, operation_id, tombstoned_at"
+                " from workspace_packages"
                 " where workspace_id=%s and id=%s and package_manifest_hash=%s for update",
                 (
                     share["source_workspace_id"],
@@ -287,7 +292,7 @@ class PackageShareQueries:
                     share["package_manifest_hash"],
                 ),
             ).fetchone()
-            _require_shareable_package(_one(package))
+            _require_shareable_package(_one(package), allow_tombstoned=True)
             operation_id = str(package["operation_id"] or "")
             if operation_id:
                 operation = conn.execute(

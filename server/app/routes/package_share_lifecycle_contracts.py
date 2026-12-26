@@ -15,7 +15,7 @@ class PackageShareTargetRecord(_StrictModel):
     target_workspace_id: str
     package_manifest_hash: str
     latest_available: bool
-    status: Literal["active", "revoked"]
+    status: Literal["active", "revoked", "deleted"]
     generation: int = Field(ge=1)
     latest_share_id: str | None = None
     latest_share_status: Literal["copying", "ready", "failed"] | None = None

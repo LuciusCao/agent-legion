@@ -28,8 +28,9 @@ class ObjectReferenceQueriesMixin(ArtifactReconcileQueriesMixin):
     ) -> set[str]:
         """Fresh candidate-batch revalidation across permanent and temporary roots.
 
-        ``ignored_material_ids`` lets an owner delete ignore only its own material
-        row; copying shared-resource sources and every other root remain active.
+        ``ignored_material_ids`` lets an owner delete ignore its own material row
+        and same-ID Share receipt items; copying sources and every other object's
+        roots remain active. Target deletion separately rechecks other Share IDs.
         """
         if not storage_keys:
             return set()

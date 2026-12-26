@@ -7,14 +7,16 @@ import uuid
 from typing import Any
 
 import server.app.jobs.queries.release_package_source_freeze as source_freeze
-from server.app.jobs.queries.connection import ConnectionQueriesMixin
+from server.app.jobs.queries.workspace_package_build_items import (
+    WorkspacePackageBuildItemQueriesMixin,
+)
 
 
 def _one(row: Any) -> dict[str, Any] | None:
     return dict(row) if row is not None else None
 
 
-class WorkspacePackageItemQueriesMixin(ConnectionQueriesMixin):
+class WorkspacePackageItemQueriesMixin(WorkspacePackageBuildItemQueriesMixin):
     """Adjunct mixed into WorkspacePackageQueriesMixin; no public SQL escapes."""
 
     def list_release_artifact_rows(
@@ -97,117 +99,6 @@ class WorkspacePackageItemQueriesMixin(ConnectionQueriesMixin):
                 (package_job_id,),
             ).fetchall()
         return [dict(row) for row in rows]
-
-    def start_release_package_job(
-        self, package_job_id: str, build_token: str
-    ) -> dict[str, Any] | None:
-        with self.connect() as conn:
-            row = conn.execute(
-                """
-                update release_package_jobs j set status='building', updated_at=current_timestamp
-                where j.id=%s and j.status in ('pending', 'building')
-                  and exists (
-                    select 1 from workspace_packages p
-                    where p.id=j.package_id and p.build_token=%s and p.status='building'
-                  )
-                returning j.*
-                """,
-                (package_job_id, build_token),
-            ).fetchone()
-        return _one(row)
-
-    def mark_release_package_item_ready(
-        self, item_id: str, build_token: str, *, content_hash: str, size_bytes: int
-    ) -> dict[str, Any] | None:
-        with self.connect() as conn:
-            row = conn.execute(
-                """
-                update release_package_items i
-                set status='ready', content_hash=%s, size_bytes=%s,
-                    reason_code=null, message=null, updated_at=current_timestamp
-                where i.id=%s and i.status='pending'
-                  and exists (
-                    select 1 from workspace_packages p
-                    where p.id=i.package_id and p.build_token=%s and p.status='building'
-                  )
-                returning i.*
-                """,
-                (content_hash, size_bytes, item_id, build_token),
-            ).fetchone()
-            if row is None:
-                row = conn.execute(
-                    "select * from release_package_items where id=%s and status='ready'",
-                    (item_id,),
-                ).fetchone()
-        return _one(row)
-
-    def succeed_release_package_job(
-        self, package_job_id: str, build_token: str
-    ) -> dict[str, Any] | None:
-        with self.connect() as conn:
-            row = conn.execute(
-                """
-                update release_package_jobs j
-                set status='succeeded', reason_code=null, message=null, updated_at=current_timestamp
-                where j.id=%s and j.status in ('pending', 'building')
-                  and not exists (
-                    select 1 from release_package_items i
-                    where i.package_job_id=j.id and i.status<>'ready'
-                  )
-                  and exists (
-                    select 1 from workspace_packages p
-                    where p.id=j.package_id and p.build_token=%s and p.status='building'
-                  )
-                returning j.*
-                """,
-                (package_job_id, build_token),
-            ).fetchone()
-            if row is None:
-                row = conn.execute(
-                    "select * from release_package_jobs where id=%s and status='succeeded'",
-                    (package_job_id,),
-                ).fetchone()
-        return _one(row)
-
-    def fail_release_package_job(
-        self,
-        package_job_id: str,
-        build_token: str,
-        *,
-        reason_code: str,
-        message: str,
-        require_building: bool = True,
-    ) -> dict[str, Any] | None:
-        """Fail the whole job and unpublish every item in one transaction."""
-        statuses = (
-            "('pending', 'building')"
-            if require_building
-            else "('pending', 'building', 'succeeded')"
-        )
-        with self.connect() as conn:
-            row = conn.execute(
-                f"""
-                update release_package_jobs j
-                set status='failed', reason_code=%s, message=%s, updated_at=current_timestamp
-                where j.id=%s and j.status in {statuses}
-                  and exists (
-                    select 1 from workspace_packages p
-                    where p.id=j.package_id and p.build_token=%s and p.status='building'
-                  )
-                returning j.*
-                """,
-                (reason_code, message[:1000], package_job_id, build_token),
-            ).fetchone()
-            if row is not None:
-                conn.execute(
-                    """
-                    update release_package_items i
-                    set status='failed', reason_code=%s, message=%s, updated_at=current_timestamp
-                    where i.package_job_id=%s and i.status in ('pending', 'ready')
-                    """,
-                    (reason_code, message[:1000], package_job_id),
-                )
-        return _one(row)
 
     def release_package_counts(self, package_id: int) -> dict[str, int]:
         with self._connect_read() as conn:
@@ -382,6 +273,7 @@ class WorkspacePackageItemQueriesMixin(ConnectionQueriesMixin):
                 set status='building', build_token=%s, build_claimed_at=current_timestamp,
                     error_message='', finished_at=null, updated_at=current_timestamp
                 where id=%s and kind='immutable' and status in ('queued', 'building')
+                  and tombstoned_at is null
                   and (build_token='' or build_token=%s or build_claimed_at <
                        current_timestamp - (%s * interval '1 second'))
                 returning *
@@ -394,7 +286,8 @@ class WorkspacePackageItemQueriesMixin(ConnectionQueriesMixin):
         with self.connect() as conn:
             row = conn.execute(
                 "update workspace_packages set build_claimed_at=current_timestamp"
-                " where id=%s and build_token=%s and status='building' returning id",
+                " where id=%s and build_token=%s and status='building'"
+                " and tombstoned_at is null returning id",
                 (package_id, build_token),
             ).fetchone()
         return row is not None
@@ -403,7 +296,7 @@ class WorkspacePackageItemQueriesMixin(ConnectionQueriesMixin):
         with self.connect() as conn:
             conn.execute(
                 "update workspace_packages set build_token='', build_claimed_at=null"
-                " where id=%s and build_token=%s and status='building'",
+                " where id=%s and build_token=%s and status='building' and tombstoned_at is null",
                 (package_id, build_token),
             )
 
@@ -415,7 +308,7 @@ class WorkspacePackageItemQueriesMixin(ConnectionQueriesMixin):
                 set status='cancelled', build_token='', build_claimed_at=null,
                     path='', size_bytes=0, error_message='Package creation was cancelled',
                     finished_at=current_timestamp, updated_at=current_timestamp
-                where id=%s and kind='immutable'
+                where id=%s and kind='immutable' and tombstoned_at is null
                   and status in ('queued', 'building', 'ready', 'ready_with_failures')
                 returning *
                 """,
@@ -429,7 +322,7 @@ class WorkspacePackageItemQueriesMixin(ConnectionQueriesMixin):
                 "update workspace_packages p set status='failed', build_token='',"
                 " build_claimed_at=null, path='', size_bytes=0, error_message=%s,"
                 " finished_at=current_timestamp, updated_at=current_timestamp"
-                " where p.id=%s and p.kind='immutable' and ("
+                " where p.id=%s and p.kind='immutable' and p.tombstoned_at is null and ("
                 " p.status in ('queued', 'building') or ("
                 " p.status in ('ready', 'ready_with_failures') and p.operation_id<>''"
                 " and not exists (select 1 from job_batch_operations o"
@@ -468,6 +361,7 @@ class WorkspacePackageItemQueriesMixin(ConnectionQueriesMixin):
                     build_token='', build_claimed_at=null, finished_at=current_timestamp,
                     updated_at=current_timestamp
                 where p.id=%s and p.build_token=%s and p.status='building'
+                  and p.tombstoned_at is null
                   and (p.operation_id='' or exists (
                     select 1 from job_batch_operations o
                     where o.id=p.operation_id and o.status<>'cancelled'

@@ -19,6 +19,7 @@ def test_job_artifact_and_owned_targets_are_permanent_roots(job_db) -> None:
         for name in (
             "job_artifacts.storage_key",
             "release_package_items.storage_key",
+            "package_share_items.target_storage_key",
             "shared_resource_files.storage_key",
         ):
             root = next(root for root in OBJECT_REFERENCE_ROOTS if root.name == name)
@@ -111,15 +112,40 @@ def test_package_share_source_root_state_matrix(
         assert _keys(conn, roots, [source]) == expected
 
 
-def test_package_share_attempt_target_is_not_a_permanent_root(job_db) -> None:
+@pytest.mark.parametrize(
+    ("item_status", "expected"),
+    [
+        ("ready", True),
+        ("reused", True),
+        ("pending", False),
+        ("failed", False),
+        ("superseded", False),
+    ],
+)
+def test_package_share_target_root_requires_live_receipt_item(
+    job_db, item_status: str, expected: bool
+) -> None:
     target = "roots-target/hash/v2g0/m_attempt/attempt.txt"
     with job_db.write() as conn:
-        seed.seed_package_share(conn)
+        seed.seed_package_share(
+            conn,
+            status="ready",
+            generation=1,
+            item_generation=1,
+            item_status=item_status,
+        )
         conn.execute(
             "update package_share_items set target_storage_key=%s where id='share-item'",
             (target,),
         )
-        assert ObjectReferenceRoots(job_db).existing_tx(conn, [target]) == set()
+        roots = ObjectReferenceRoots(job_db)
+        assert roots.existing_tx(conn, [target]) == ({target} if expected else set())
+        if expected:
+            conn.execute(
+                "update package_share_items set target_released_at=current_timestamp"
+                " where id='share-item'"
+            )
+            assert roots.existing_tx(conn, [target]) == set()
 
 
 @pytest.mark.parametrize("state", ["queued", "claimed", "reporting", "done", "cancelled"])

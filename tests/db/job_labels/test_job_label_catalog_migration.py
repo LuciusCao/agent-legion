@@ -10,6 +10,7 @@ from server.app.db.migration_registry import MIGRATIONS
 from server.app.db.migrations.job_label_catalog import JOB_LABEL_PALETTE
 from server.app.db.schema import SCHEMA_VERSION, init_db
 from server.app.services.job_errors import ConflictError
+from tests.db.package_lifecycle.lifecycle_testlib import rewind_v127
 from tests.postgres_support import TEST_DATABASE_URL
 
 pytestmark = pytest.mark.fresh_schema
@@ -41,14 +42,15 @@ def _actor(job_db, workspace_id: str) -> dict:
 
 def _rewind_v123(job_db) -> None:
     with job_db.write() as conn:
+        rewind_v127(conn)
         conn.execute("alter table job_labels drop column if exists label_id")
         conn.execute("drop table if exists job_label_catalog")
         conn.execute("delete from schema_migrations where version >= 123")
 
 
 def test_v123_catalog_shape_preserves_v121_identity_and_adds_stable_identity(job_db) -> None:
-    assert SCHEMA_VERSION == 126
-    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (126, "node_memo_foundation")
+    assert SCHEMA_VERSION == 127
+    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (127, "package_physical_lifecycle")
     assert JOB_LABEL_PALETTE == (
         "blue",
         "orange",

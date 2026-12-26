@@ -7,12 +7,14 @@ import pytest
 from server.app.db.migration_registry import MIGRATIONS
 from server.app.db.migrations.node_memo_foundation import migrate_node_memo_foundation
 from server.app.db.schema import SCHEMA_VERSION, init_db
+from tests.db.package_lifecycle.lifecycle_testlib import rewind_v127
 
 pytestmark = pytest.mark.fresh_schema
 
 
 def _rewind_and_seed(job_db) -> None:
     with job_db.write() as conn:
+        rewind_v127(conn)
         conn.execute("drop table if exists node_memo_object_refs")
         conn.execute("drop table if exists node_memo_entries")
         conn.execute("alter table workspace_secrets drop column if exists revision")
@@ -44,8 +46,8 @@ def _historical_ciphertexts(job_db) -> dict[str, str]:
 
 
 def test_v126_fresh_and_existing_upgrade_backfill_random_revisions(job_db) -> None:
-    assert SCHEMA_VERSION == 126
-    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (126, "node_memo_foundation")
+    assert SCHEMA_VERSION == 127
+    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (127, "package_physical_lifecycle")
     with job_db.read() as conn:
         assert (
             conn.execute("select to_regclass('node_memo_entries') as table").fetchone()["table"]

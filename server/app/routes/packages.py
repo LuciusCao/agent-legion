@@ -19,7 +19,6 @@ from ..settings import Settings
 from ..storage_paths import resolve_package_file
 from .package_clear_packed import register_clear_packed_route
 from .package_history_contracts import (
-    WorkspacePackageDeleteResponse,
     WorkspacePackagesResponse,
     WorkspacePackageUpdate,
     WorkspacePackageUpdateResponse,
@@ -59,22 +58,6 @@ def create_packages_router(
             {"packages": result, "next_cursor": page["next_cursor"]}
         )
 
-    @router.delete(
-        "/workspaces/{workspace_id}/packages/{package_id:int}",
-        response_model=WorkspacePackageDeleteResponse,
-        dependencies=[Depends(reject_studio_agent_scope)],
-    )
-    def delete_workspace_package_route(
-        workspace_id: str, package_id: int
-    ) -> WorkspacePackageDeleteResponse:
-        try:
-            job_packages.delete_workspace_package(workspace_id, package_id)
-        except WorkspacePackageNotFoundError:
-            raise HTTPException(status_code=404, detail="Package not found") from None
-        except WorkspacePackageLockedError:
-            raise HTTPException(status_code=400, detail="Package is locked") from None
-        return WorkspacePackageDeleteResponse(deleted=True)
-
     @router.patch(
         "/workspaces/{workspace_id}/packages/{package_id:int}",
         response_model=WorkspacePackageUpdateResponse,
@@ -104,6 +87,9 @@ def create_packages_router(
         )
 
     register_clear_packed_route(router, job_db, job_packages)
+    from .package_source_lifecycle import register_package_lifecycle_read_route
+
+    register_package_lifecycle_read_route(router, job_packages)
 
     @router.get(
         "/workspaces/{workspace_id}/packages/{filename:path}",

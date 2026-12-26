@@ -371,7 +371,8 @@ fresh revalidate 与逐根 mutation 共用的唯一注册表。本阶段不做�
 | --- | --- | --- |
 | `job_artifacts.storage_key` | 永久，清单行存在期间 | 清单行退役/级联删除 |
 | `materials.storage_key` | 永久，`uploading/ready/failed/expired` 行均计入 | owner 删除/TTL 删行；删除探针只排除本行 id |
-| `release_package_items.storage_key` | 永久，包自有 raw snapshot | 包行删除后的 owner cleanup |
+| `release_package_items.storage_key` | 永久，包自有 raw snapshot 且 `object_released_at IS NULL` | v127 源包 tombstone 释放；历史行保留 |
+| `package_share_items.target_storage_key` | 永久，item=`ready/reused` 且 `target_released_at IS NULL`；普通 material owner delete 忽略同 ID receipt | v127 对应 target generation 完成释放；释放探针另用显式 other-Share 检查保护其他 Share/generation |
 | `shared_resource_files.storage_key` | 永久，资源自有对象 | 现行 v1 不做物理版本删除 |
 | release `source_storage_key` | 临时：package=`queued/building` 且 item=`pending` | snapshot ready，或 package/item failed/cancelled；package ready 后不再读源 |
 | shared `source_storage_key` | 临时：version=`copying` | ready/failed；已发布版本只读自有对象 |
@@ -388,7 +389,8 @@ fresh revalidate 与逐根 mutation 共用的唯一注册表。本阶段不做�
 | Job 删除 | jobs/清单级联提交后，fresh roots 过滤对象清理；pending release 源延迟到临时根释放后回收 |
 | 材料 delete | 行锁事务内排除 owner 自身 material id 后查根；copying shared 源抛 `MaterialInUseError`，ready/failed 后恢复删除 |
 | 材料 TTL | 同一事务、同一探针；copying 源跳过本轮，临时根释放后下轮恢复既有删行→删对象顺序 |
-| release package 删除/构建失败清理 | 只 fresh 复核临时派生根，owner 的永久 target 不阻断自身清理；copying Share 的 snapshot 延迟，失败 compensation 保持原协议 |
+| release package tombstone/target delete | v127 按 key fresh 复核 target generation、job/run pins、Share、bundle、shared copying 与全部注册根，只释放 owner 引用；不删对象字节 |
+| release package 构建失败清理 | 只 fresh 复核临时派生根，owner 的永久 target 不阻断自身清理；copying Share 的 snapshot 延迟，失败 compensation 保持原协议 |
 | S3 扫描/apply | 每 1000 个候选定向查根；apply 每批强制 fresh revalidate，缺失反查整批扣下，文法/年龄/rollback 门禁仍在删除动作复核 |
 
 最终反查到物理删除之间由引用创建协议封口，而不是假设“再查一次”足够：release intake 已在有序
@@ -404,7 +406,8 @@ entry+refs；source delete/supersede 先提交则创建失败，创建先提交�
 
 DB 侧不再物化全量根集合，单次 probe 的输入、输出行与 staging id 集合均为 O(候选批大小)。v124 为
 job/material/shared target、shared/package-share source 建普通 key 索引，为 pending release source 建部分
-索引；request/lease 走主键；v126 为未释放 memo refs 的 `storage_key` 建部分索引，`EXPLAIN` 对每个适配器的真实 1000-key 批量 SQL 验证无全表顺序扫描。手动 CLI 的
+索引；request/lease 走主键；v126 为未释放 memo refs 的 `storage_key` 建部分索引；v127 为未释放
+release/Share target 与按 key 的释放回执建索引，`EXPLAIN` 对每个适配器的真实 1000-key 批量 SQL 验证无全表顺序扫描。手动 CLI 的
 dry-run 报告不是常驻 sweeper，也不作为跨轮删除授权；自动保留期 sweeper 属于 #1692，不在本阶段。
 
 #### 4.8.1 有界 dry-run/apply CLI（#1696 P3）
@@ -441,7 +444,7 @@ vacuum/compact/fstrim 或执行生产维护。
 - `tests/services/test_object_reference_{delete_surfaces,races}.py`：全部直接删除族、根释放后恢复、owner
   cleanup，以及源行锁两侧的真实 PostgreSQL 阻塞/重读竞态。
 - `tests/db/object_reference_roots/test_{object_reference_root_migration,explain}.py` 与 `tests/db/test_schema_upgrade_parity.py`：
-  fresh/v123→v125→v126 catalog parity、迁移幂等和逐根 1000-key `EXPLAIN`。
+  fresh/v126→v127 catalog parity、迁移幂等和逐根 1000-key `EXPLAIN`。
 - `tests/db/node_memo/`：memo 迁移回滚、多来源/跨 workspace、schema 约束、source delete/supersede
   竞态与根状态；`tests/services/test_object_reference_delete_surfaces.py` 证明 memo root 救下 fresh
   revalidate，淘汰后同一 bounded GC 才删除对象。
@@ -453,7 +456,29 @@ vacuum/compact/fstrim 或执行生产维护。
   删除→direct PUT 等待后安全重建两个方向；pool size 1 连续批次复用 guard 连接、零 PoolTimeout，fresh
   probe 失败仍零删除。
   `test_state_matrix.py` 继续逐格覆盖全状态并逐根移除 mutation，`test_explain.py` 固定真实 1000-key 计划。
+  `tests/services/package_lifecycle/` 与 `tests/routes/package_shares/test_package_physical_lifecycle_api.py`
+  覆盖源 tombstone、目标零引用/多引用、run-only pins、新旧 generation、崩溃恢复、跨 workspace 与真实回执。
   高风险清理由 fresh reviewer 独立对抗复验。
+
+### 4.9 发布包物理生命周期（#1664，schema v127）
+
+源包 `DELETE` 不再级联删除不可变包历史。`workspace_packages.tombstoned_at` 隐藏普通读取并拒绝新 Share
+和新 run accept，既有 ready receipt、已接受 copying Share、历史 job 与 quality replay 保持原语义；
+`release_package_items.object_released_at` 只关闭包自有 snapshot 根。queued/building 包在 tombstone 时
+取消 build ownership，后续 claim/heartbeat/finalize/失败补偿不得复活发布。
+
+target editor 通过 `POST .../share-targets/{target}/delete-operations` 绑定 `expected_generation` 与
+幂等键。第一段事务锁定 target、备齐全部 key 后统一推进到 `deleted` 的新 generation，并写入
+`package_lifecycle_operations` 与 `package_lifecycle_object_releases`；显式新 Share 可在之后以更高
+generation 重新授权，旧删除仍只处理原 generation。源包与目标回执都有独立 GET，可从持久状态重读，
+DTO 只暴露 key 的 SHA-256，不暴露 storage key。
+
+释放按 key 串行且可重试：先复核 operation/target/source 身份与 generation，再处理 target 的 bundle、
+Share item 根和本 target 拥有的 material。任何 job `input_json`、run 的 `frozen_pins_json.package_shares`、
+其他 Share/generation、copying Shared Resource 或注册根仍命中时保持 pending；只有本 target 创建且已
+零引用的 material 行才删除，reused/外部 owner 只释放本 target 的引用。每 key 事务失败记录真实 failed
+状态与错误，崩溃留下 pending；重试推进本 operation 及同 key 的其他 operation，计数始终由持久行计算。
+此协议不执行对象存储 I/O、生产 GC 或保留期 sweeper，零引用字节交给 §4.8 的有界 GC。
 
 ## 5. Connector
 

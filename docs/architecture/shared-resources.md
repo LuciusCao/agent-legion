@@ -83,7 +83,7 @@ revoke 不修改 selection、版本、对象或既有 job pin，只停止新任�
 
 版本删除是逻辑删除：先以 `FOR UPDATE` 锁定 resource 行、与 owner tombstone 串行，再锁版本行并统计所有 workspace 的 selection、`shared_resource_job_pins` 与已冻结 run spec，任一引用存在即 409；零引用时仅设置 `deleted_at`，响应明确 `physical_objects_deleted: false`。job 创建事务使用 `insert_job_pin_tx` 写 pin，该 helper 对版本取 `FOR KEY SHARE`，与删除守卫串行化；feeder/dispatch 不得回读当前 selection 或 latest。
 
-`shared-resources/` 前缀从材料根孤儿扫描中排除，文件 target key 是 `OBJECT_REFERENCE_ROOTS` 的永久根；version=`copying` 时的 `source_storage_key` 同时注册为临时根，统一保护扫描、材料 delete/TTL 与其他直接删除面，ready/failed 后释放。首版不自动物理删除已发布对象或失败残留，后续人工回收必须另做零引用复核与故障恢复，不能直接把该前缀加入材料删除道。
+`shared-resources/` 前缀从材料根孤儿扫描中排除，文件 target key 是 `OBJECT_REFERENCE_ROOTS` 的永久根；version=`copying` 时的 `source_storage_key` 同时注册为临时根，统一保护扫描、材料 delete/TTL、v127 Package Share target 释放与其他直接删除面，ready/failed 后释放。首版不自动物理删除已发布对象或失败残留，后续人工回收必须另做零引用复核与故障恢复，不能直接把该前缀加入材料删除道。
 
 ## Quality Impact
 
