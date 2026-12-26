@@ -190,8 +190,10 @@ Worker prepare 复用同一内容寻址缓存和 ETag 通道，物化后才替�
 
 #1695 的冗余 CAS ref 释放由同一 maintenance 线程增量执行。dispatch 仍在每次执行前写入
 CAS 并冻结 `sha256:<digest>`；本机制不追求正常路径零 CAS 写入，只解除完成后的长期常驻。
-扫描每轮最多处理 200 个候选，仅看 `jobs.updated_at` 位于最近 1 天且已过 600 秒 grace 的
-completed job，不提供历史 refs 批清入口。schema v125 以 completed jobs 复合索引驱动
+每页最多处理 200 个候选，单次 run 内持续分页直到空页完成整个近期 cycle，不提供历史 refs 批清入口。
+`scan_started_at` 作为本轮 high-watermark 冻结窗口，避免持续写入让 cycle 不结束；下一次 hourly run
+处理新增部分，不是每天只处理一页的限流。仅看 `jobs.updated_at` 位于最近 1 天且已过 600 秒 grace 的
+completed job。schema v125 以 completed jobs 复合索引驱动
 recent-job keyset，先限制 jobs 页、per-job lateral refs 与全局 refs 页，再计算
 latest/divergent/RMW；大量历史数据与单 job 多 refs 下的 rolled-back EXPLAIN 检查根
 Plan 的 jobs/artifact_refs 节点，禁止 Seq Scan 且行数随 batch 而非全历史或单 job refs 增长。最后扫描的 ref 持久化在

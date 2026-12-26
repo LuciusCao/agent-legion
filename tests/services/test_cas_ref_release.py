@@ -213,20 +213,18 @@ def test_permanent_head_failures_advance_across_batches_restart_and_cycle(
 
     storage.head_object = _record_head  # type: ignore[method-assign]
 
-    assert _release(job_db, object_store, limit=1) == 0
+    assert _release(job_db, object_store, limit=1) == 1
+    assert good_cas.refs_for_job("job-good") == []
     assert _release(job_db, object_store, limit=1) == 0
     restarted_db = JobQueries(TEST_DATABASE_URL, job_db.jobs_dir)
-    released = _release(restarted_db, object_store, limit=1)
-    assert released == 1, (
-        head_calls,
-        restarted_db.get_global_settings_document("maintenance.cas_ref_release.cursor"),
-        good_cas.refs_for_job("job-good"),
-    )
-    assert good_cas.refs_for_job("job-good") == []
-    assert _release(restarted_db, object_store, limit=1) == 0
     assert _release(restarted_db, object_store, limit=1) == 0
 
-    assert head_calls == [*bad_keys, str(good_row["storage_key"]), bad_keys[0]]
+    assert head_calls == [
+        *bad_keys,
+        str(good_row["storage_key"]),
+        *bad_keys,
+        *bad_keys,
+    ]
 
 
 def test_cursor_advances_within_one_job_over_ineligible_rows(
@@ -251,8 +249,6 @@ def test_cursor_advances_within_one_job_over_ineligible_rows(
 
     storage.head_object = _record_head  # type: ignore[method-assign]
 
-    assert _release(job_db, object_store, limit=1) == 0
-    assert _release(job_db, object_store, limit=1) == 0
     assert _release(job_db, object_store, limit=1) == 1
     assert _release(job_db, object_store, limit=1) == 0
     assert _release(job_db, object_store, limit=1) == 0
@@ -260,6 +256,7 @@ def test_cursor_advances_within_one_job_over_ineligible_rows(
     assert head_calls == [
         str(bad["storage_key"]),
         str(valid["storage_key"]),
+        str(bad["storage_key"]),
         str(bad["storage_key"]),
     ]
     assert {ref["name"] for ref in cas.refs_for_job(_JOB_ID)} == {"bad.bin", "legacy.bin"}

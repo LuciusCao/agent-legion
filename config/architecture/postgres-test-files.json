@@ -217,6 +217,7 @@
     "tests/services/test_artifact_store.py",
     "tests/services/test_builtin_agent_seed.py",
     "tests/services/test_cas_ref_release.py",
+    "tests/services/test_cas_ref_release_cycle.py",
     "tests/services/test_cleanup_sweep_planner.py",
     "tests/services/test_code_claim.py",
     "tests/services/test_code_claim_sweeper.py",

@@ -324,7 +324,8 @@ EOF
   hash 全一致、非 RMW 且 authority HEAD 可证，并在共享锁序后的条件 DELETE 前重查 ref/key。
   窗口外历史 refs 不批清，legacy/RMW/hash 分叉/HEAD 失败均保留；不要用手工 SQL
   批量清 refs。schema v125 的 recent-job 索引 keyset 与 `global_settings` 持久游标
-  保证失败项也向后推进，只有完整 cycle 后才重试。释放不改 `job_artifacts` 或
+  保证失败项也向后推进，单次 run 持续分页直到空页，hourly 调度只启动下一次 cycle，
+  不是每日 200 条上限；本轮 high-watermark 防持续写入导致不结束。释放不改 `job_artifacts` 或
   authority 对象，blob 物理回收仍只走既有零引用 + grace orphan GC
   （`scripts/gc_artifacts.py` 默认 dry-run）。safe nested raw/gzip 输入可从 authority
   回源，quality replay 只向隔离 target 水合，源 job_dir 不写入。
