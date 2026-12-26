@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import fcntl
 import io
+import ipaddress
 import json
 import os
+import socket
 import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -436,13 +438,37 @@ def test_docker_adapter_rejects_nonfinite_timeout(timeout: float) -> None:
         DockerSeaweedFS(container="one-off", timeout_seconds=timeout)
 
 
-def test_docker_endpoint_binding_requires_same_container_loopback_publication() -> None:
+def _stub_resolution(monkeypatch: pytest.MonkeyPatch, addresses: list[str]) -> None:
+    def getaddrinfo(host: str, port: int, **kwargs: object) -> list[tuple]:
+        records = []
+        for value in addresses:
+            address = ipaddress.ip_address(value)
+            if address.version == 6:
+                records.append((socket.AF_INET6, socket.SOCK_STREAM, 6, "", (value, port, 0, 0)))
+            else:
+                records.append((socket.AF_INET, socket.SOCK_STREAM, 6, "", (value, port)))
+        return records
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+
+
+def _assert_binding(publication: str, endpoint: str) -> None:
+    def runner(command: list[str], input_text: str | None, timeout: float) -> ShellResult:
+        return ShellResult(0, publication)
+
+    DockerSeaweedFS(container="one-off", runner=runner).assert_published_endpoint(9333, endpoint)
+
+
+def test_docker_endpoint_binding_requires_same_container_loopback_publication(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     calls: list[list[str]] = []
 
     def runner(command: list[str], input_text: str | None, timeout: float) -> ShellResult:
         calls.append(command)
         return ShellResult(0, "127.0.0.1:9333\n")
 
+    _stub_resolution(monkeypatch, ["127.0.0.1"])
     adapter = DockerSeaweedFS(container="one-off", runner=runner)
     adapter.assert_published_endpoint(9333, "http://localhost:9333")
     assert calls == [["docker", "port", "one-off", "9333/tcp"]]
@@ -457,6 +483,100 @@ def test_docker_endpoint_binding_requires_same_container_loopback_publication() 
     ):
         with pytest.raises(VacuumError):
             adapter.assert_published_endpoint(9333, endpoint)
+
+
+@pytest.mark.parametrize(
+    ("publication", "endpoint"),
+    [
+        ("127.0.0.1:9333\n", "http://[::1]:9333"),
+        ("[::1]:9333\n", "http://127.0.0.1:9333"),
+    ],
+)
+def test_cross_stack_endpoint_and_publication_are_rejected(publication: str, endpoint: str) -> None:
+    with pytest.raises(VacuumError, match="mismatch|literal"):
+        _assert_binding(publication, endpoint)
+
+
+def test_s3_cross_stack_endpoint_is_rejected_before_canary() -> None:
+    def runner(command: list[str], input_text: str | None, timeout: float) -> ShellResult:
+        assert command[-1] == "8333/tcp"
+        return ShellResult(0, "127.0.0.1:8333\n")
+
+    adapter = DockerSeaweedFS(container="one-off", runner=runner)
+    with pytest.raises(VacuumError, match="mismatch|literal"):
+        adapter.assert_published_endpoint(8333, "http://[::1]:8333")
+
+
+@pytest.mark.parametrize(
+    ("publication", "endpoint"),
+    [
+        ("127.0.0.1:9333\n", "http://127.0.0.1:9333"),
+        ("[::1]:9333\n", "http://[::1]:9333"),
+        ("[::1]:9333\n", "http://[0:0:0:0:0:0:0:1]:9333"),
+        ("[0:0:0:0:0:0:0:1]:9333\n", "http://[::1]:9333"),
+    ],
+)
+def test_literal_ip_endpoint_requires_matching_normalized_publication(
+    publication: str, endpoint: str
+) -> None:
+    _assert_binding(publication, endpoint)
+
+
+def test_localhost_dual_stack_rejects_single_stack_publication(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _stub_resolution(monkeypatch, ["127.0.0.1", "::1"])
+    with pytest.raises(VacuumError, match="dual-stack|mismatch|literal"):
+        _assert_binding("127.0.0.1:9333\n", "http://localhost:9333")
+
+
+def test_localhost_dual_stack_accepts_when_container_publishes_both_stacks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _stub_resolution(monkeypatch, ["127.0.0.1", "::1"])
+    _assert_binding("127.0.0.1:9333\n[::1]:9333\n", "http://localhost:9333")
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1", "::1"])
+def test_localhost_single_stack_resolution_matches_same_publication(
+    monkeypatch: pytest.MonkeyPatch, address: str
+) -> None:
+    _stub_resolution(monkeypatch, [address])
+    publication = f"[{address}]:9333\n" if address == "::1" else f"{address}:9333\n"
+    _assert_binding(publication, "http://localhost:9333")
+
+
+def test_localhost_resolution_failure_rejects_before_docker_port(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_resolution(host: str, port: int, **kwargs: object) -> list[tuple]:
+        raise socket.gaierror("localhost resolution failed")
+
+    calls: list[list[str]] = []
+
+    def runner(command: list[str], input_text: str | None, timeout: float) -> ShellResult:
+        calls.append(command)
+        return ShellResult(0, "127.0.0.1:9333\n")
+
+    monkeypatch.setattr(socket, "getaddrinfo", fail_resolution)
+    adapter = DockerSeaweedFS(container="one-off", runner=runner)
+    with pytest.raises(VacuumError, match="resolution|literal"):
+        adapter.assert_published_endpoint(9333, "http://localhost:9333")
+    assert calls == []
+
+
+def test_localhost_resolving_to_non_loopback_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _stub_resolution(monkeypatch, ["192.0.2.1"])
+    with pytest.raises(VacuumError, match="loopback|literal"):
+        _assert_binding("127.0.0.1:9333\n", "http://localhost:9333")
+
+
+@pytest.mark.parametrize("publication", ["0.0.0.0:9333\n", "[::]:9333\n"])
+def test_wildcard_publication_is_rejected_with_loopback_guidance(publication: str) -> None:
+    with pytest.raises(VacuumError, match="wildcard|loopback"):
+        _assert_binding(publication, "http://127.0.0.1:9333")
 
 
 class FakeS3:

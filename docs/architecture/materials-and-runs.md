@@ -549,7 +549,10 @@ API 脱敏、admin/member/anonymous 权限和缓存。故障注入与人工 muta
 调度。当前支持形态刻意限定为 macOS Docker Desktop 中的本地 all-in-one SeaweedFS 4.45：目标在
 master 上只有一个位置，collection 与配置的 S3 bucket 完全相同，`.dat/.idx` 同在该容器的 `/data`
 （或显式 `--data-dir`）目录，且有新鲜 P1 原生宿主样本。master:9333 与 S3:8333 必须是 loopback HTTP，
-并经只读 `docker port` 证明都发布自同一目标容器，防止交叉连接两个本地实例。同一 ID 出现在多个节点、
+并经只读 `docker port` 证明实际连接 IP 与目标容器发布 IP 一致，端口相同不再作为充分条件。
+`localhost` 若解析为双栈，只有两个候选都由该容器明确发布才接受；仅单栈发布时要求改用对应字面量
+`127.0.0.1` 或 `[::1]`。`0.0.0.0/::` 通配发布、DNS 失败、非 loopback 结果和任何歧义都 fail-closed，
+不推断另一个本地实例也属于目标。同一 ID 出现在多个节点、
 磁盘或 collection、远端分层卷、缺失指标及任何不能唯一解析的目标都 fail-closed；不会把单 ID 请求扩成
 副本组操作。
 
@@ -614,8 +617,9 @@ P5 的 Docker.raw compact/fstrim/归还不在本工具内，首次生产维护�
   `test_seaweedfs_vacuum_apply.py` 覆盖 pre/post 身份、revision +2、post 临时文件残留、非有限 core 超时、
   并发写、单卷失败、零退出码空操作和 post-canary 失败。
 - `tests/scripts/test_seaweedfs_volume_vacuum.py` 用真实 HTTP fake master 跑默认零写 CLI、精确三项确认、
-  `.env` 非授权、外部锁争用、单 ID shell 序列与 canary 清理；NaN/Inf 与 30 天旧样本不能绕过，PUT
-  PreconditionFailed/ack 不明保留预置或未确认对象。故障注入须证明 revision/VM 等号/post identity/post
+  `.env` 非授权、外部锁争用、单 ID shell 序列与 canary 清理；master/S3 跨栈地址、IPv6 规范化、
+  localhost 双栈、DNS 失败/歧义及 wildcard 发布均先于 master/canary 拒绝。NaN/Inf 与 30 天旧样本不能绕过，
+  PUT PreconditionFailed/ack 不明保留预置或未确认对象。故障注入须证明 revision/VM 等号/post identity/post
   temp 等 guard 被破坏后测试确实失败。
 - `scripts/e2e/seaweedfs_volume_vacuum.py` 只在随机命名、动态回环端口、独立目录的 SeaweedFS 4.45
   容器中构造 16 MiB 上限小卷，覆盖空间不足零 vacuum、已有 `.cpd` 拒绝后恢复、真实单 ID vacuum、

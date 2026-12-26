@@ -671,8 +671,10 @@ uv run python scripts/remote/seaweedfs_volume_vacuum.py \
 ```
 
 `--master-url` 可省略，此时按 P1 的本地 endpoint 规则推导。master:9333 与 S3:8333 必须使用
-loopback HTTP，工具先以只读 `docker port` 验证两个端口都发布自 `--container`，再读取任何卷证据；
-交叉指定两个本地容器会拒绝。`--data-dir` 默认 `/data`，只用于目标容器内的实际文件与 VM `statvfs`
+loopback HTTP，工具先以只读 `docker port` 验证实际连接 IP 与 `--container` 发布 IP 一致，再读取任何卷证据；
+同端口但 IPv4/IPv6 跨栈会拒绝。`localhost` 双栈仅在两个候选都由目标容器发布时接受，仅单栈发布请按
+`docker port` 输出改用字面量 `127.0.0.1` 或 `[::1]`；`0.0.0.0/::` 通配发布需先改为显式 loopback 发布，
+DNS 失败/歧义同样拒绝。`--data-dir` 默认 `/data`，只用于目标容器内的实际文件与 VM `statvfs`
 读取。输出复核 master、collection、volume ID、node、disk type/id、
 `Size/DeletedByteCount/CompactRevision`，以及：
 

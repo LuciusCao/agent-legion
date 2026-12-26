@@ -5,6 +5,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
+from scripts.remote.seaweedfs_endpoint_addresses import (
+    assert_publication_covers,
+    resolve_connection_addresses,
+)
 from server.app.storage.seaweedfs_vacuum import ShellResult
 from server.app.storage.seaweedfs_volume import VacuumError
 
@@ -25,7 +29,7 @@ def validate_published_endpoint(
         raise VacuumError("invalid maintenance endpoint") from None
     if (
         parts.scheme != "http"
-        or parts.hostname not in {"127.0.0.1", "localhost", "::1"}
+        or not parts.hostname
         or port is None
         or parts.username is not None
         or parts.password is not None
@@ -34,15 +38,8 @@ def validate_published_endpoint(
         or parts.fragment
     ):
         raise VacuumError("maintenance endpoints must use loopback HTTP")
+    connection_addresses = resolve_connection_addresses(parts.hostname, port)
     result = runner(["docker", "port", container, f"{container_port}/tcp"], None, timeout)
     if result.returncode != 0:
         raise VacuumError("container endpoint binding read failed")
-    for line in result.stdout.splitlines():
-        host, separator, published_port = line.strip().rpartition(":")
-        if (
-            separator
-            and host.removeprefix("[").removesuffix("]") in {"127.0.0.1", "::1"}
-            and published_port == str(port)
-        ):
-            return
-    raise VacuumError("endpoint is not published by the target container")
+    assert_publication_covers(connection_addresses, port, result.stdout)
