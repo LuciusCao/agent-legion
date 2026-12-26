@@ -112,7 +112,11 @@ def rerun_ineligible_from_nodes(
         actual_node_key,
         rerun_reset_closure(definition, {actual_node_key}),
         nodes,
-        [state for state in lease_states if state.job_id == job_id],
+        [
+            state
+            for state in lease_states
+            if state.job_id == job_id or state.request_job_id == job_id
+        ],
         current_generation,
     )
     if ownership_error is not None:

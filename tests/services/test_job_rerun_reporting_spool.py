@@ -549,3 +549,84 @@ def test_node_run_identity_drift_is_busy_with_full_rollback(
         fixture.job["execution_generation"]
     )
     assert job_db.get_job_node(fixture.job["id"], "write_script")["status"] == "running"
+
+
+@pytest.mark.parametrize("drift_field", ["execution_id", "job_id", "node_key"])
+def test_expired_request_identity_drift_is_found_and_busy_with_full_rollback(
+    job_db, settings, drift_field: str
+) -> None:
+    fixture = _reporting_fixture(job_db, settings)
+    drift_value = {
+        "execution_id": "exec-drift",
+        "job_id": "job-drift",
+        "node_key": "review_script",
+    }[drift_field]
+    unrelated_job = None
+    if drift_field == "job_id":
+        unrelated_job = job_db.create_job(
+            workflow_key="education_video_problems_generation",
+            source_type="question",
+            source_id="Q2",
+            run_id=fixture.job["run_id"],
+            title="Unrelated job",
+            node_keys=["write_script"],
+            workspace_id=fixture.job["workspace_id"],
+        )
+        drift_value = str(unrelated_job["id"])
+    stale = datetime.now(UTC) - timedelta(minutes=10)
+    with job_db.connect() as conn:
+        conn.execute(
+            "update executor_leases set expires_at=%s where id=%s",
+            (stale, fixture.lease_id),
+        )
+        conn.execute(
+            "update agent_execution_requests set heartbeat_at=%s where execution_id=%s",
+            (stale, fixture.execution_id),
+        )
+        conn.execute(
+            "update agent_workers set last_seen_at=%s where worker_id='worker-spool'",
+            (stale,),
+        )
+        conn.execute(
+            f"update agent_execution_requests set {drift_field}=%s where execution_id=%s",
+            (drift_value, fixture.execution_id),
+        )
+    job_db.update_job_node(fixture.job["id"], "write_script", status="completed")
+
+    preview = batch_rerun_preview(
+        fixture.service,
+        fixture.job["workspace_id"],
+        [fixture.job["id"]],
+        "write_script",
+    )
+    with pytest.raises(JobOperationError) as outcome:
+        fixture.service.rerun(fixture.job["workspace_id"], fixture.job["id"], "write_script")
+    with job_db._connect_read() as conn:
+        states = read_reporting_lease_states(conn, [fixture.job["id"]], datetime.now(UTC))
+
+    assert preview["eligible_count"] == 0
+    assert preview["plans"][0]["planned_targets"] == []
+    assert outcome.value.reason_code == "busy"
+    assert len(states) == 1
+    assert states[0].reporting_active
+    assert not states[0].reporting_owned
+    with job_db._connect_read() as conn:
+        request = conn.execute(
+            "select execution_id, job_id, node_key, state from agent_execution_requests"
+            " where lease_id=%s",
+            (fixture.lease_id,),
+        ).fetchone()
+        lease = conn.execute(
+            "select status from executor_leases where id=%s", (fixture.lease_id,)
+        ).fetchone()
+        run = conn.execute("select status from node_runs where id=%s", (fixture.run_id,)).fetchone()
+    assert request["state"] == "reporting"
+    assert request[drift_field] == drift_value
+    assert lease["status"] == "active"
+    assert run["status"] == "running"
+    assert int(job_db.get_job(fixture.job["id"])["execution_generation"]) == int(
+        fixture.job["execution_generation"]
+    )
+    assert job_db.get_job_node(fixture.job["id"], "write_script")["status"] == "completed"
+    if unrelated_job is not None:
+        assert int(job_db.get_job(unrelated_job["id"])["execution_generation"]) == 0
