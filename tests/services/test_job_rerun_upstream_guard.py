@@ -248,11 +248,16 @@ def test_rerun_failed_upstream_rechecked_under_mutation_lock(rerun_service, job_
     original = job_db.lease_guarded_mutation
 
     @contextmanager
-    def race(job_id, now, *, reject_running_nodes):
+    def race(job_id, now, *, reject_running_nodes, revoke_reporting_nodes=None):
         # 取锁前 write_script 转 failed（无 lease 的 config-failure 路径
         # 不会被 busy 复查拦住）。
         job_db.update_job_node(job_id, "write_script", status="failed")
-        with original(job_id, now, reject_running_nodes=reject_running_nodes) as conn:
+        with original(
+            job_id,
+            now,
+            reject_running_nodes=reject_running_nodes,
+            revoke_reporting_nodes=revoke_reporting_nodes,
+        ) as conn:
             yield conn
 
     monkeypatch.setattr(job_db, "lease_guarded_mutation", race)

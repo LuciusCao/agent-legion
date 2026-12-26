@@ -185,9 +185,12 @@ def run_execution(
         # 消除 check→文件打开之间的 TOCTOU，这个 handoff 才是唯一复用边界。
         # 新 lease 的 heartbeat 已经注册，等待期间仍会续租；status.start 放
         # 在屏障之后，避免旧任务的迟到 finish 删除新 attempt 的状态记录。
+        generation = task_identity["execution_generation"]
         try:
             if (
-                not uploads.wait_for_prior_upload(execution_id, lease_id, shutdown, ownership_lost)
+                not uploads.wait_for_prior_upload(
+                    execution_id, lease_id, shutdown, ownership_lost, generation
+                )
                 or ownership_lost.is_set()
             ):
                 # The new lease can itself expire while the old uploader drains.

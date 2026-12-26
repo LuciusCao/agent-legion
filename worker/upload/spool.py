@@ -85,7 +85,7 @@ def rebuild_bytes(work_root: Path) -> tuple[dict[str, int], set[str]]:
             )
             uncertain.add(child.name)
         except (ValueError, TypeError, AttributeError):
-            continue
+            uncertain.add(child.name)
     return retained, uncertain
 
 

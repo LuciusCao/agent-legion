@@ -64,6 +64,18 @@ def _seed_request(lease_id: str = "lease-1") -> None:
             " lease_id=%s, execution_generation=7 where execution_id='exec-1'",
             (lease_id,),
         )
+        run = conn.execute(
+            "insert into node_runs(job_id, node_key, status, execution_generation)"
+            " values ('job-1', 'node_a', 'running', 7) returning id"
+        ).fetchone()
+        conn.execute(
+            "insert into executor_leases(id, execution_id, executor_id, workspace_id, job_id,"
+            " node_key, node_run_id, status, acquired_at, heartbeat_at, expires_at,"
+            " execution_generation) values (%s, 'exec-1', 'agent:node_a', 'ws-1', 'job-1',"
+            " 'node_a', %s, 'active', current_timestamp, current_timestamp,"
+            " current_timestamp + interval '1 hour', 7)",
+            (lease_id, run["id"]),
+        )
 
 
 def _client(
@@ -127,6 +139,18 @@ def test_heartbeat_refresh_rechecks_exact_lease() -> None:
     _seed_request(lease_id="lease-current")
     store = JobArtifactObjectStore(TEST_DATABASE_URL, FakeObjectStorage())
     client = _client(store, lease_id="lease-stale")
+
+    response = client.post("/agent-executions/exec-1/heartbeat", json={"artifact_uploads": True})
+
+    assert response.status_code == 409
+
+
+def test_heartbeat_refresh_rejects_stale_generation_with_active_lease() -> None:
+    _seed_request()
+    with write_transaction(TEST_DATABASE_URL) as conn:
+        conn.execute("update jobs set execution_generation=8 where id='job-1'")
+    store = JobArtifactObjectStore(TEST_DATABASE_URL, FakeObjectStorage())
+    client = _client(store)
 
     response = client.post("/agent-executions/exec-1/heartbeat", json={"artifact_uploads": True})
 

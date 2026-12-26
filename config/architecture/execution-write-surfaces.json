@@ -59,6 +59,13 @@
       ],
       "note": "release-slot 翻转 reporting，释放 agent 容量槽"
     },
+    "server/app/agent_broker/reporting_spool.py": {
+      "via": [
+        "lease_guarded_mutation",
+        "MANIFEST_TRIM"
+      ],
+      "note": "Build C：rerun 的 job-mutation 锁内按重置闭包与 execution/lease/generation 精确身份撤销 reporting ownership，请求取消、lease 释放与历史 run 收尾同事务"
+    },
     "server/app/agent_broker/sweeper_definitions.py": {
       "via": [
         "fail_stale_definition_requests",

@@ -381,11 +381,16 @@ authority finish 前节点保持未完成，恢复后自动补传；finish 已�
 - `artifact_spool_min_free_bytes`：默认 64 MiB，低于或等于该可用空间时同样暂停新 claim；0 = 关闭
   这项低水位检查。已 claim 的执行仍可能写入结果，因此在途超冲是允许的，该机制不是文件系统硬配额。
 
-启动时先按 marker 与实际产物重建字节账，再开放 claim。当前期 spool 等待时 rerun/run-to/upgrade
-沿用 active lease 的 `busy` 结果，严格 spool-aware mutation 由后续 Build C 实现。Worker 长期离线时
-Host 无法代传仅存于该 Worker execution_dir 的字节；应恢复同一 Worker 及其 work_root，不要删除
-pending 目录。部署与回滚仍保持 Host first：协议 v10 Worker 需要 v10 Host，旧 Worker 的普通
-claim/heartbeat/result 继续由新 Host 接受。已注册 Worker 遇到 Host 回滚后的刷新 204/404/405 或响应缺少
+启动时先按 marker 与实际产物重建字节账，再开放 claim。显式 rerun 会在 Host 的同一原子事务里
+按重置闭包撤销精确 execution/lease/generation 的 reporting ownership（含过 TTL 的 active 行），
+旧请求取消、旧 lease 释放后才推进新代次；claimed、闭包外或身份不明的工作仍返回 `busy`。batch
+heartbeat 对 cancelled 返回 lost 并及时唤醒退避，旧 PUT 只有在 ownership 仍有效时才写 uploaded
+ref，登记与 finish 继续受共享 generation/lease 闸约束。崩溃后的目录接管复核 v2 marker 全身份与
+artifact key，无法复核时保留目录并放弃接管；旧 lease 的延迟清理不得删除新 marker。pause、run-batch
+cancel 与 run-to/upgrade 不接 rerun 的撤销例外，有效 reporting spool 继续补传。
+Worker 长期离线时 Host 无法代传仅存于该 Worker execution_dir 的字节；应恢复同一 Worker 及其
+work_root，不要删除 pending 目录。部署与回滚仍保持 Host first：协议 v10 Worker 需要 v10 Host，旧
+Worker 的普通 claim/heartbeat/result 继续由新 Host 接受。已注册 Worker 遇到 Host 回滚后的刷新 204/404/405 或响应缺少
 `artifact_uploads` 时保持 spool waiting：batch heartbeat 持续续租、按有界退避刷新，只有 ownership loss
 或 shutdown 才结束等待，不把已完成计算判失败或允许 Host 重跑；下一次注册的版本握手仍会 fail closed。
 spool stat 只有真实 FileNotFoundError 可以减账，PermissionError/其他 OSError 会保留旧账并触发保守背压。

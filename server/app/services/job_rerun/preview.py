@@ -13,8 +13,8 @@ from server.app.jobs.queries.job_filtering import JobListFilter
 from server.app.services.job_operation_error import JobOperationError
 from server.app.services.job_rerun.eligibility import failed_nodes_by_job
 from server.app.services.job_rerun.failure_plan import plan_failure_rerun
+from server.app.services.job_rerun.prefetch import PrefetchedRerunState, prefetch_rerun_state
 from server.app.services.job_rerun.preview_checks import (
-    PreviewDefinitions,
     rerun_ineligible_from_nodes,
     resolve_rerun_node_from_nodes,
 )
@@ -50,18 +50,15 @@ def batch_rerun_preview(
     if not ids:
         return {"total_count": 0, "eligible_count": 0, "plans": []}
 
-    jobs = service.job_db.list_job_rerun_states_for_jobs(workspace_id, ids)
-    nodes_by_job = service.job_db.list_job_node_states_for_jobs(ids)
-    busy_pairs = service.lease_repo.active_lease_node_keys_for_jobs(ids, service._now())
-    definitions = PreviewDefinitions(service)
+    pre = prefetch_rerun_state(service, ids)
+    jobs = pre.jobs
+    nodes_by_job = pre.nodes_by_job
+    definitions = pre.definitions
 
     if failure_category is not None:
         planned = _failure_category_plans(
             service,
-            definitions,
-            jobs,
-            nodes_by_job,
-            busy_pairs,
+            pre,
             workspace_id,
             failure_category,
             strategy,
@@ -84,7 +81,12 @@ def batch_rerun_preview(
                 else:
                     if (
                         rerun_ineligible_from_nodes(
-                            definitions.for_job(job), nodes, busy_pairs, job_id, actual_node_key
+                            definitions.for_job(job),
+                            nodes,
+                            pre.lease_states,
+                            job_id,
+                            actual_node_key,
+                            pre.generations_by_job.get(job_id),
                         )
                         is None
                     ):
@@ -97,16 +99,16 @@ def batch_rerun_preview(
 
 def _failure_category_plans(
     service: JobRerunService,
-    definitions: PreviewDefinitions,
-    jobs: dict[str, dict[str, Any]],
-    nodes_by_job: dict[str, list[dict[str, Any]]],
-    busy_pairs: set[tuple[str, str]],
+    pre: PrefetchedRerunState,
     workspace_id: str,
     category: str,
     strategy: str,
     from_node_key: str | None,
     ids: list[str],
 ) -> dict[str, list[str]]:
+    definitions = pre.definitions
+    jobs = pre.jobs
+    nodes_by_job = pre.nodes_by_job
     grouped = failed_nodes_by_job(service, workspace_id, category, ids)
     planned: dict[str, list[str]] = {}
     for job_id, failed_nodes in grouped.items():
@@ -117,11 +119,12 @@ def _failure_category_plans(
             definitions.for_job(job),
             failed_nodes,
             nodes_by_job.get(job_id, []),
-            busy_pairs,
+            pre.lease_states,
             job_id,
             category,
             strategy,
             from_node_key,
+            pre.generations_by_job.get(job_id),
         )
         planned[job_id] = plan.planned_targets
     return planned

@@ -169,6 +169,7 @@ class UploadQueue:
         lease_id: str,
         stop: threading.Event,
         ownership_lost: threading.Event | None = None,
+        execution_generation: int | None = None,
     ) -> bool:
         """Fence execution-dir reuse behind the prior upload's full teardown.
 
@@ -182,14 +183,16 @@ class UploadQueue:
         Returns False when Worker shutdown or the incoming lease's own lost
         verdict interrupts the wait.
         """
-        return self._handoff.wait_for_prior(execution_id, lease_id, stop, ownership_lost)
+        return self._handoff.wait_for_prior(
+            execution_id, lease_id, stop, ownership_lost, execution_generation
+        )
 
     def restore(self, work_root: Path) -> int:
         """Re-queue executions whose results never reached the Host.
 
         Marker intake goes through ``cleanup.restore_task_from_marker``
-        (#1174 F3): unreadable markers are discarded wholesale, and markers
-        whose terminal outcome was already finalized but whose unlink failed
+        (#1174 F3): unreadable markers stay on disk for identified recovery,
+        and markers whose terminal outcome was already finalized but whose unlink failed
         (unwritable execution dir) are skipped via the state-side tombstone —
         re-reporting them would only replay the Host's idempotent 204/409.
 

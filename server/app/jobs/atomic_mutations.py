@@ -6,8 +6,11 @@ from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from server.app.agent_broker.manifest_trim import cancel_queued_sql
+from server.app.agent_broker.reporting_spool import (
+    ReportingSpoolConflict,
+    guard_execution_for_mutation,
+)
 from server.app.db.connection import DatabaseConnection
-from server.app.db.rowmap import utc_datetime
 from server.app.db.transaction import write_transaction
 from server.app.jobs.artifact_row_retire import retire_artifact_rows_by_name
 from server.app.jobs.job_state_mutations import (
@@ -40,6 +43,7 @@ def lease_guarded_mutation(
     now: datetime,
     *,
     reject_running_nodes: bool,
+    revoke_reporting_nodes: set[str] | frozenset[str] | None = None,
 ) -> Iterator[DatabaseConnection]:
     """Serialize a Job mutation with lease claims and validate busy state."""
     with write_transaction(path) as conn:
@@ -47,24 +51,16 @@ def lease_guarded_mutation(
         # 锁序：池级锁（code-pool/agent-ws/agent-worker）→
         # job-mutation:<job_id> → 行锁；mutation 侧只取本锁，不取池级锁。
         conn.execute("select pg_advisory_xact_lock(hashtext('job-mutation:' || %s))", (job_id,))
-        active_lease = conn.execute(
-            """
-            select 1 from executor_leases
-            where job_id=%s and status='active' and expires_at>%s
-            limit 1
-            """,
-            (job_id, utc_datetime(now)),
-        ).fetchone()
-        if active_lease is not None:
-            raise JobMutationConflict("busy", "Job has an active executor lease")
-
-        if reject_running_nodes:
-            running_node = conn.execute(
-                "select 1 from job_nodes where job_id=%s and status='running' limit 1",
-                (job_id,),
-            ).fetchone()
-            if running_node is not None:
-                raise JobMutationConflict("busy", "Job has running nodes")
+        try:
+            guard_execution_for_mutation(
+                conn,
+                job_id,
+                now,
+                reject_running_nodes=reject_running_nodes,
+                revoke_reporting_nodes=revoke_reporting_nodes,
+            )
+        except ReportingSpoolConflict as exc:
+            raise JobMutationConflict("busy", str(exc)) from exc
 
         yield conn
 
@@ -186,12 +182,14 @@ class AtomicJobMutationsMixin:
         now: datetime,
         *,
         reject_running_nodes: bool,
+        revoke_reporting_nodes: set[str] | frozenset[str] | None = None,
     ) -> AbstractContextManager[DatabaseConnection]:
         return lease_guarded_mutation(
             self._path,
             job_id,
             now,
             reject_running_nodes=reject_running_nodes,
+            revoke_reporting_nodes=revoke_reporting_nodes,
         )
 
     def job_mutation_lock(
