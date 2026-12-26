@@ -455,6 +455,27 @@ vacuum/compact/fstrim 或执行生产维护。
   `test_state_matrix.py` 继续逐格覆盖全状态并逐根移除 mutation，`test_explain.py` 固定真实 1000-key 计划。
   高风险清理由 fresh reviewer 独立对抗复验。
 
+## 4.9 节点结果 memo P1a（#1697）
+
+显式 `memoize: true` 的非分片 code 节点在真实执行成功后可写入精确 memo。指纹 v1 绑定 workspace/node、
+不可变 `code_hash`、dispatch 冻结的 normalized input refs 与解压后 SHA-256、有效配置及公开连接身份；
+canonical JSON 键排序、数组顺序、浮点与空值语义稳定，只有 `timeout_seconds` 不入键。本地 pre-vault dispatch
+和远端 Worker claim 将同一份 `_node_memo` 审计冻结到 `node_runs.config_snapshot_json`，secret 仅包含
+`secret_ref + revision UUID`，finish 不重读最新 revision 或漂移输入，也不保存明文/ciphertext/短效 token。
+quality replay、Agent、分片、RMW、material/shared_resources、零输出和可识别的非确定性/未计入上下文形态
+一律 fail-closed。
+
+只有 completed、输出校验完成、声明输出被精确证明且全部一次性 `.v` authority rows/size/hash 就绪并属于
+当前 node run 启动后的写入时，`finish_lease` 才在同一 job-mutation 事务内复用
+`create_node_memo_entry_tx` 写 entry+refs；失败、取消、
+超时、stale generation、输出校验失败、authority 不完整与 pending spool 不写。store 由独立 savepoint 隔离，
+异常不留下半条 entry/ref，也不翻转成功节点。active refs 就是 §4.8 的持久根，来源 rerun/supersede/job delete
+与 S3 GC 的 fresh revalidate 都会保护对象；entry 失效/淘汰只释放 refs，物理字节仍由既有有界 GC 回收。
+
+本切片只提供确定 miss/defer 判定和事件元数据，不实现 cache hit、产物恢复、Worker/沙箱跳过、force、
+缓存管理 API/UI、历史 backfill 或自动保留期 sweeper。完整指纹/事务协议与测试矩阵见
+[execution-generation.md §2.12](execution-generation.md)。
+
 ## 5. Connector
 
 connector 不是独立实体类型：连接配置 = `external_connections` 条目（endpoint + 凭据入实例

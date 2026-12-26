@@ -13,6 +13,7 @@ from server.app.executors._lease_control import (
     sync_job_status,
 )
 from server.app.executors._lease_finish_promotion import promote_result_staged_moves_contained
+from server.app.executors._lease_memo import store_completed_node_memo
 from server.app.executors._lease_shards import finish_shard_execution
 from server.app.executors._lease_transactions import database_timestamp
 from server.app.executors._lease_transient_retry import try_return_node_to_pending
@@ -96,7 +97,8 @@ def finish_lease(
     conn.execute("update executor_leases set status='released' where id=%s", (lease_id,))
 
     node_run = conn.execute(
-        "select n.log_path, j.workspace_id as job_workspace_id,"
+        "select n.log_path, n.config_snapshot_json, n.agent_definition_hash, n.started_at,"
+        " j.workspace_id as job_workspace_id,"
         " j.storage_dir as job_storage_dir, j.workflow_definition_snapshot_json"
         " from node_runs n left join jobs j on j.id = n.job_id where n.id=%s",
         (lease["node_run_id"],),
@@ -178,6 +180,7 @@ def finish_lease(
             lease["node_key"],
         ),
     )
+    store_completed_node_memo(conn, lease, node_run, result)
     sync_job_status(conn, lease["job_id"])
 
     if result.status == "completed":

@@ -86,6 +86,8 @@ class ExecutionResult:
     # overwrite the new generation's job_dir inputs nor plant its events
     # log. Empty for every caller outside the Worker completion path.
     staged_file_moves: tuple[tuple[str, str], ...] = ()
+    # Dispatch/execution-frozen input identities; finish never re-reads input bytes.
+    node_memo_input_refs: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)

@@ -11,6 +11,7 @@ from server.app.executors.models import (
     ExecutionContext,
     ExecutionResult,
 )
+from server.app.services.node_memo import local_execution_input_refs
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +61,7 @@ class ExecutionRuntime:
             daemon=True,
         )
         heartbeat_thread.start()
+        memo_input_refs = local_execution_input_refs(context, getattr(self.leases, "job_db", None))
 
         try:
             result = executor.execute(context)
@@ -91,6 +93,7 @@ class ExecutionRuntime:
         if lease_lost_event.is_set():
             result = _failed_result(context, "lease was lost during execution")
 
+        result = replace(result, node_memo_input_refs=memo_input_refs)
         self.leases.finish(claim.lease_id, result)
         return result
 

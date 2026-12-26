@@ -1,7 +1,8 @@
 from dataclasses import asdict
 from typing import Any
 
-from server.app.workflows.schema import WorkflowDefinitionError, WorkflowNodeExecution
+from server.app.workflows.execution_schema import WorkflowNodeExecution
+from server.app.workflows.schema import WorkflowDefinitionError
 
 #: #513：自定义提示词的拼接模式。append（默认）= 追加在默认指令之后，
 #: overwrite = 覆写默认指令。平台信封两种模式下都不可覆盖。

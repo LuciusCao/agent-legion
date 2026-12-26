@@ -13,6 +13,7 @@ from typing import Any
 from uuid import uuid4
 
 from server.app.jobs.queries.connection import ConnectionQueriesMixin
+from server.app.jobs.queries.node_memo_execution import NodeMemoExecutionQueriesMixin
 from server.app.jobs.queries.run_healing import RunHealingQueriesMixin
 
 _HASH = re.compile(r"[0-9a-f]{64}")
@@ -107,8 +108,8 @@ class NodeMemoQueriesMixin(ConnectionQueriesMixin):
                 objects=objects,
             )
 
+    @staticmethod
     def create_node_memo_entry_tx(
-        self,
         conn: Any,
         *,
         workspace_id: str,
@@ -284,7 +285,9 @@ class NodeMemoQueriesMixin(ConnectionQueriesMixin):
         return self._close_node_memo_entry(workspace_id, entry_id, "evicted", reason)
 
 
-class NodeMemoRunQueriesMixin(NodeMemoQueriesMixin, RunHealingQueriesMixin):
+class NodeMemoRunQueriesMixin(
+    NodeMemoExecutionQueriesMixin, NodeMemoQueriesMixin, RunHealingQueriesMixin
+):
     """Compose memo persistence into the existing run-domain facade arm."""
 
 

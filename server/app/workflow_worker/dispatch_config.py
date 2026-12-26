@@ -29,6 +29,7 @@ from server.app.services.node_execution_config import (
     merge_reserved_execution_schema,
     node_config_reserved_defaults,
 )
+from server.app.services.node_memo import attach_node_memo_audit, freeze_node_memo_audit
 from server.app.services.runtime_reserved_config import run_audit_json
 from server.app.services.vault import VaultService
 from server.app.workflows.definition import WorkflowNode
@@ -58,6 +59,17 @@ def resolve_dispatch_node_config(
         config_schema, node, workflow_key, workspace, run_payload, fallback_defaults
     )
     snapshot_json = run_audit_json(manifest_safe_config(config_schema, node_config), decided)
+    if not (isinstance(run_payload, Mapping) and "quality_replay" in run_payload):
+        snapshot_json = attach_node_memo_audit(
+            snapshot_json,
+            freeze_node_memo_audit(
+                worker.job_db,
+                node=node,
+                config_schema=config_schema,
+                effective_config=node_config,
+                workspace_id=workspace_id,
+            ),
+        )
     # Per-pass memo (issue #124): one scheduling pass re-reads each
     # secret_ref once no matter how many claimed nodes reference it.
     vault = VaultService(worker.job_db, worker.settings.config, memo=worker.state.secret_memo)
