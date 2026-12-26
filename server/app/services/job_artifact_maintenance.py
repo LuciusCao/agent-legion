@@ -1,6 +1,6 @@
-"""Job artifact maintenance: reconciler re-upload + job_dir cache eviction.
+"""Job artifact maintenance: re-upload, redundant CAS release + cache eviction.
 
-Two slow-cadence duties for the D12 artifact object store
+Three slow-cadence duties for the D12 artifact object store
 (EXEC-ARTIFACT-STORE-001), driven by one thread mirroring the orphan-GC loop
 discipline:
 
@@ -9,6 +9,8 @@ discipline:
   recently completed nodes whose ``job_artifacts`` row is missing OR stale
   (a node re-run produced new bytes while the upload failed) and
   (re-)uploads them from the local job_dir copy.
+- ``release_redundant_cas_refs`` — completed jobs with a hash-matching,
+  HEAD-live authority object no longer hold redundant dispatch-input CAS refs.
 - ``evict_cache_to_capacity`` — the local job_dir is an evictable cache
   under ``AGENT_LEGION_JOB_CACHE_MAX_BYTES``. Only files with a confirmed
   manifest row (i.e. durably stored, recorded size and content hash still
@@ -36,6 +38,7 @@ from server.app.services.job_artifact_gzip import (
 )
 from server.app.services.job_artifact_objects import JobArtifactObjectStore
 from server.app.services.job_artifact_reconcile_definitions import ReconcileDefinitions
+from server.app.services.job_artifact_ref_release import release_redundant_cas_refs
 from server.app.services.job_errors import NotFoundError
 from server.app.services.workflow_definitions import require_workspace_active_definition
 from server.app.services.workflow_revision_format import definition_from_job_snapshot
@@ -369,6 +372,9 @@ class JobArtifactMaintenanceThread:
         uploaded = reupload_missing(self._store, self._job_db, self._settings)
         if uploaded:
             logger.info("job artifact reconciler uploaded %d artifacts", uploaded)
+        released = release_redundant_cas_refs(self._store, self._job_db)
+        if released:
+            logger.info("job artifact maintenance released %d redundant CAS refs", released)
         evicted = evict_cache_to_capacity(self._store, self._job_db, self._settings)
         if evicted:
             logger.info("job artifact cache GC evicted %d files", evicted)
@@ -379,7 +385,7 @@ class JobArtifactMaintenanceThread:
                 self.run_once()
             except Exception:
                 # #204 broad-except audit: the maintenance thread's life
-                # support. run_once (reupload + eviction) is a long walk over
+                # support. run_once (reupload + ref release + eviction) is a long walk over
                 # the jobs table, manifest rows, and the filesystem — any
                 # unexpected failure (DB restart mid-walk, a narrow catch
                 # above missing a case) must not kill the only thread that

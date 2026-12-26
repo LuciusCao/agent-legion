@@ -17,12 +17,18 @@ RELATED: [execution-generation.md](execution-generation.md) §2.11
 
 | 阶段 | 定义 | 关键模块 |
 |---|---|---|
-| S1 dispatch 冻结 | `stage_agent_inputs` 把 Worker 将消费的 input 字节 put 进 CAS、按 (job,node) 持 ref 防 GC、`sha256:<digest>` 冻结进 DB manifest | `agent_broker/agent_artifacts.py` |
+| S1 dispatch 冻结 | `stage_agent_inputs` 把 Worker 将消费的 input 字节 put 进 CAS、按 (job,node) 持 ref 防执行期 GC、`sha256:<digest>` 冻结进 DB manifest | `agent_broker/agent_artifacts.py` |
 | S2 claim 变换 | claim 时把 CAS ref 做等价 transport 变换为 presigned GET（digest 比对守卫，memory-only 不落库） | `agent_broker/remote_artifact_support.py` |
 | S3 Worker 物化 | 按 ref 形态下载（presigned/CAS 双 transport），digest 自验，失配/失败回落 CAS；重复规范化名在冻结点已去重（单一归一化键），legacy manifest 按排序后键序物化、排序最后者 wins | `worker/artifact/inputs.py` |
 | S4 执行 | Worker 跑节点（ velites / code ），写 outputs | worker 执行域 |
 | S5 completion | 解包归档、remote refs 验证/提升下载、产物 ref 登记（撞名守卫）、Host 侧声明视图校验 | `agent_control/completion_staged.py`、`workflows/validation_view.py` |
 | S6 promotion | reconcile → 代次闸 → 提升 → manifest commit → 镜像 | `executors/_lease_finish_promotion.py`、`executors/artifact_mirror.py` |
+
+全部执行结束后，#1695 的维护扫描只在 completed、过 grace、无 active
+lease/request、同名清单 hash 全一致、非 RMW 且 authority HEAD 可证时释放冗余
+ref；条件 DELETE 在共享 `job-mutation → artifact-manifest` 锁序后复核同一 ref 与
+authority key。它不产生新的身份解析点：
+后续 rerun/replay 先从 authority 回源缓存，再由自己的 dispatch 重新冻结。
 
 ## 2. 八变异轴与威胁模型
 
@@ -30,7 +36,7 @@ RELATED: [execution-generation.md](execution-generation.md) §2.11
 |---|---|---|
 | C1 通道 | local code / remote refs / legacy archive | 三通道字节来源与登记路径不同，身份冻结必须在三通道同语义 |
 | C2 形态 | plain / gzip-v4 / gzip-to-v3 | 压缩态与未压缩态的 digest 口径错配（口径恒为未压缩内容 sha256，三处同基准） |
-| C3 输入身份供给 | 冻结 CAS ref / legacy 无 ref / blob 缺失 | 无 ref 是 #833 前 legacy 豁免（随旧 job 耗尽归零）；blob 缺失是 GC 竞态 fail-open 降级 |
+| C3 输入身份供给 | 冻结 CAS ref / legacy 无 ref / blob 缺失 / 完成后冗余 ref 已释放 | 无 ref 是 #833 前 legacy 豁免（随旧 job 耗尽归零）；blob 缺失是 GC 竞态 fail-open 降级；完成后释放只服务后续 rerun/replay 的 authority 回源与重新冻结 |
 | C4 存储后端 | 硬链 / 拷贝回落（reflink 优先） | 硬链共享 inode 让 validator 写穿越；拷贝回落的 I/O 成本 |
 | C5 时序事件 | E1 dispatch→claim 重写 / E2 签发→GET 覆盖 / E3 池排队跨 GC tick / E4 校验→提升代次翻转 / E5 双读间重写 / E6 reclaim/requeue | 每个事件都是「两个读点之间世界变了」的 TOCTOU 族 |
 | C6 validator 行为 | 不碰 / in-place / temp+replace / delete+recreate / chmod / 恶意写 input | 写模式族决定 reconcile 覆盖度；恶意写检验私有副本隔离 |
@@ -61,12 +67,12 @@ RELATED: [execution-generation.md](execution-generation.md) §2.11
 |---|---|---|---|
 | INV-1 | C1 | ✅ | `tests/services/test_agent_artifacts.py::test_stage_agent_inputs_uploads_inputs_and_rewrites_manifest`（冻结机制）、`tests/services/test_agent_artifact_inject.py::test_inject_adds_uploads_and_upgrades_staged_inputs`（agent 道）、`tests/services/test_agent_artifact_inject.py::test_code_claim_rebuild_injects_object_block`（code 道）、`tests/services/test_agent_artifact_inject.py::test_inject_degrades_to_legacy_channel_on_storage_error`（legacy 降级） |
 | INV-1 | C2 | ✅ | `tests/services/test_agent_artifact_inject.py::test_inject_v4_worker_gz_input_upgrades_with_encoding_marker`、`tests/services/test_agent_artifact_inject.py::test_inject_legacy_worker_keeps_cas_form_for_gz_input`；论证：同 key 覆盖者只能是 v4 合法 gzip（.gz staging key 仅 v4+ Worker 可写），content_hash 三处同为未压缩口径（Worker gunzip 后校验 / verify_remote_digest 解压流 / stage_agent_inputs 原始字节） |
-| INV-1 | C3 | ✅ | `tests/workflows/test_output_validation_view.py::test_input_bytes_come_from_the_dispatch_frozen_cas_copy`（冻结 ref）、`tests/workflows/test_output_validation_view.py::test_cas_blob_missing_falls_back_to_the_job_dir`（blob 缺失）、`tests/services/test_agent_artifact_inject.py::test_inject_keeps_cas_form_for_inputs_without_row`（legacy 无行）、`tests/workflows/test_output_validation_view.py::test_input_refs_without_a_store_take_the_job_dir`（无 store） |
+| INV-1 | C3 | ✅ | `tests/workflows/test_output_validation_view.py::test_input_bytes_come_from_the_dispatch_frozen_cas_copy`（冻结 ref）、`tests/workflows/test_output_validation_view.py::test_cas_blob_missing_falls_back_to_the_job_dir`（blob 缺失）、`tests/services/test_agent_artifact_inject.py::test_inject_keeps_cas_form_for_inputs_without_row`（legacy 无行）、`tests/workflows/test_output_validation_view.py::test_input_refs_without_a_store_take_the_job_dir`（无 store）、`tests/services/test_quality_replays.py::test_replay_hydrates_frozen_nested_input_from_authority`（完成后释放形态：raw/gzip authority 回源后重新冻结） |
 | INV-1 | E1 | ✅ | `tests/services/test_agent_artifact_inject.py::test_inject_keeps_cas_form_when_row_was_rewritten_after_dispatch`、`tests/services/test_agent_artifact_inject.py::test_inject_v4_worker_keeps_cas_form_for_rewritten_gz_row`、`tests/services/test_agent_artifact_inject.py::test_inject_dict_ref_with_rewritten_row_downgrades_to_cas` |
 | INV-1 | E2 | ✅ | `tests/workers/test_artifact_input_downloads.py::test_download_input_artifacts_dict_form_falls_back_to_cas_on_digest_mismatch`、`tests/workers/test_artifact_input_downloads.py::test_download_input_artifacts_presigned_http_failure_falls_back_to_cas`、`tests/workers/test_artifact_input_downloads.py::test_download_input_artifacts_truncated_gzip_falls_back_to_cas` |
 | INV-1 | E3 | ✅ | `tests/db/test_completion_view_inputs.py::test_legacy_channel_output_ref_registered_before_validation`、`tests/db/test_completion_view_inputs.py::test_colliding_undeclared_report_skips_the_frozen_input_slot` |
 | INV-1 | E5 | ✅ | `tests/workflows/test_output_validation_view.py::test_duplicate_input_aliases_follow_serialized_key_order` |
-| INV-1 | E6 | 🧱 | reclaim 三点闭环：staging 源的唯一安全删除点是 finish 提交之后（`discard_staging_refs`，codex #774 复审钉死）；requeue 后重 claim 用新鲜 manifest 重新判定身份；CAS blob 由 (job,node) ref 防 GC（job 存活期间不可回收）。三点各自封闭，无残余竞态面 |
+| INV-1 | E6 | ✅ | reclaim 三点闭环：staging 源的唯一安全删除点是 finish 提交之后（`discard_staging_refs`，codex #774 复审钉死）；requeue 后重 claim 用新鲜 manifest 重新判定身份；执行期 CAS blob 由 (job,node) ref 防 GC，完成后仅 #1695 全条件冗余 ref release 可释放，物理回收仍走零引用 + grace。`tests/services/test_cas_ref_release.py::test_final_lease_recheck_rejects_rerun_after_head`、`tests/services/test_cas_ref_release.py::test_final_identity_recheck_rejects_manifest_retarget_after_head`、`tests/services/test_cas_ref_release.py::test_concurrent_rmw_between_head_and_delete_is_retained` 钉住动作前状态、authority 身份与并发 RMW 复核 |
 | INV-1 | C7 | ✅ | `tests/db/test_completion_view_inputs.py::test_colliding_undeclared_report_skips_the_frozen_input_slot`（撞名上报）、`tests/db/test_completion_truncated_manifest.py::test_completion_truncated_manifest_judged_from_archive_view`（截断 manifest） |
 | INV-1 | C8 | ✅ | `tests/workers/test_artifact_input_downloads.py::test_download_input_artifacts_fallback_failure_carries_both_segments`（两段皆败归因）、`tests/workers/test_artifact_input_downloads.py::test_download_input_artifacts_fallback_cas_bytes_are_digest_verified`（CAS 假字节自验）、`tests/workers/test_artifact_input_downloads.py::test_download_input_artifacts_corrupt_gzip_header_falls_back_to_cas`（gzip 头坏）、`tests/workers/test_artifact_input_downloads.py::test_download_input_artifacts_truncated_gzip_falls_back_to_cas`（截断）、`tests/workers/test_artifact_input_downloads.py::test_download_input_artifacts_corrupt_deflate_body_falls_back_to_cas`（deflate 体坏——zlib.error 经归一化进回落族）、`tests/workers/test_artifact_input_downloads.py::test_download_input_artifacts_mid_stream_protocol_error_falls_back_to_cas`（urllib3 读时 ProtocolError 中段断连：归一化→重试→耗尽→回落）、`tests/workers/test_artifact_input_downloads.py::test_download_input_artifacts_read_timeout_falls_back_to_cas`（ReadTimeoutError 同族）、`tests/workers/test_artifact_input_downloads.py::test_download_read_errors_normalize_to_runtime_error`（传输族归一化单点） |
 | INV-2 | C1 | ✅ | `tests/workflows/test_output_validation_view.py::test_undeclared_files_never_enter_the_view`、`tests/db/test_completion_view_inputs.py::test_declared_input_never_backfills_expected_output`（归档/残留永不可达） |

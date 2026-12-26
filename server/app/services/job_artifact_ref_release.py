@@ -1,0 +1,60 @@
+"""Controlled release of authority-backed redundant CAS refs (#1695).
+
+Dispatch still freezes every input through CAS. This slow maintenance pass only
+drops a ref after the job has completed inside the recent incremental window,
+passed its grace period, and proven the same uncompressed digest in a HEAD-live
+authority object. It never changes ``job_artifacts``, deletes an authority
+object, or unlinks a CAS blob; the existing zero-ref GC retains that duty.
+"""
+
+from __future__ import annotations
+
+import logging
+
+from server.app.jobs import JobQueries
+from server.app.services.artifact_store import GC_GRACE_SECONDS
+from server.app.services.job_artifact_objects import JobArtifactObjectStore
+
+logger = logging.getLogger(__name__)
+
+CAS_REF_RELEASE_WINDOW_DAYS = 1
+CAS_REF_RELEASE_BATCH = 200
+
+
+def release_redundant_cas_refs(
+    store: JobArtifactObjectStore,
+    job_db: JobQueries,
+    *,
+    window_days: int = CAS_REF_RELEASE_WINDOW_DAYS,
+    grace_seconds: float = GC_GRACE_SECONDS,
+    limit: int = CAS_REF_RELEASE_BATCH,
+) -> int:
+    """Release eligible refs one at a time; return the number actually removed."""
+    if not store.enabled:
+        return 0
+    candidates = job_db.list_redundant_cas_ref_candidates(
+        window_days=window_days, grace_seconds=grace_seconds, limit=limit
+    )
+    released = 0
+    for candidate in candidates:
+        try:
+            if not store.authority_head_matches(candidate):
+                continue
+            released += job_db.delete_redundant_cas_ref_after_head(
+                candidate, window_days=window_days, grace_seconds=grace_seconds
+            )
+        except Exception:
+            # #204 broad-except audit: each ref is an independent best-effort
+            # maintenance unit spanning HEAD and a conditional DB delete. Storage
+            # failures, DB failures and unexpected per-row errors all leave the
+            # ref in place unless the guarded delete already committed; a repeat
+            # pass is idempotent either way. Keep the pass alive for other refs
+            # and preserve the traceback for diagnosis.
+            logger.warning(
+                "redundant CAS ref release failed for job %s node %s artifact %s",
+                candidate.get("job_id"),
+                candidate.get("node_key"),
+                candidate.get("name"),
+                exc_info=True,
+            )
+    return released
