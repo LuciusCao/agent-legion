@@ -366,6 +366,8 @@ Worker 默认**直连出网**：service 入口会剥离启动 shell 继承的代
 `work_root/<execution_id>/job/`，`upload_pending.json` v2 记录执行身份、generation、每个产物的
 key/size/SHA-256/attempt，既有 heartbeat 按需刷新同一 key 的 presigned PUT 规格。开始消费首个待传产物时
 即刷新，避免长期排队后首次 PUT 使用过期 claim URL。URL 只存在内存，不落 marker、数据库或 relay 快照。
+首次网络刷新前校验全部旧 claim/marker spec；非 mapping 以脱敏 `unexpected type` 判败，恰好一个 failed
+report、零 PUT/CAS，并清理 marker/heartbeat。非法条目仅以 null 占位，不保存原值。
 authority finish 前节点保持未完成，恢复后自动补传；finish 已提交
 但 204 丢失时，迟到 409 会清理本地 spool。v1 marker 继续走 legacy 通道。
 

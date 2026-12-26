@@ -50,6 +50,7 @@ def transfer_prepared(
             ref: dict[str, Any] | str | None
             try:
                 if direct:
+                    marker.validate_upload_specs(task)
                     spec = task.artifact_uploads[name]
                     if isinstance(spec, Mapping) and (refresh or not str(spec.get("url") or "")):
                         _refresh(queue, task)

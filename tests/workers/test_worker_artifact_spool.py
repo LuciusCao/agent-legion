@@ -200,6 +200,59 @@ def test_stale_claim_url_is_refreshed_before_first_put(
     }
 
 
+@pytest.mark.parametrize("restored", [False, True], ids=["claim", "marker"])
+def test_malformed_sibling_spec_fails_before_refresh_without_heartbeat_leak(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restored: bool
+) -> None:
+    work_root = tmp_path / "work"
+    execution_dir = _execution_dir(work_root)
+    (execution_dir / "job" / "second.json").write_bytes(PAYLOAD)
+    second_key = "jobs-staging/ws-1/job-1/exec-1/second.json"
+    task = _direct_task(work_root, expected_outputs=("output.json", "second.json"))
+    task.artifact_uploads = {
+        "output.json": dict(SPEC),
+        "second.json": "not-a-mapping",
+    }
+    refreshed = {
+        "output.json": dict(SPEC),
+        "second.json": {"storage_key": second_key, "url": "https://s3.test/put/second"},
+    }
+    client = RefreshClient()
+
+    def refresh_specs(execution_id: str, lease_id: str) -> tuple[int, dict[str, dict[str, str]]]:
+        client.refresh_calls += 1
+        return 200, refreshed
+
+    client.refresh_artifact_uploads = refresh_specs  # type: ignore[method-assign]
+    registry = BatchHeartbeatRegistry()
+    queue = _queue(client, registry=registry)
+    urls = _fake_put(monkeypatch, [])
+    try:
+        if restored:
+            payload = task.to_json()
+            payload["artifact_uploads"]["second.json"] = "not-a-mapping"
+            (execution_dir / PENDING_FILENAME).write_text(json.dumps(payload), encoding="utf-8")
+            assert queue.restore(work_root) == 1
+        else:
+            queue.submit(task)
+    finally:
+        queue.shutdown()
+
+    assert client.refresh_calls == 0
+    assert urls == []
+    assert client.uploads == {}
+    assert len(client.reports) == 1
+    report = client.reports[0]
+    assert report["status"] == "failed"
+    assert report["output_artifacts"] == {}
+    assert "unexpected type" in report["error_message"]
+    assert "not-a-mapping" not in report["error_message"]
+    assert str(execution_dir) not in report["error_message"]
+    assert registry.snapshot() == []
+    assert not (execution_dir / PENDING_FILENAME).exists()
+    assert queue.depth == 0
+
+
 def test_unavailable_refreshes_same_key_and_recovers_without_cas(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

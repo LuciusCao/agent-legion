@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -25,11 +26,15 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def scrubbed_uploads(task: UploadTask) -> dict[str, dict[str, str]]:
+def scrubbed_uploads(task: UploadTask) -> dict[str, Any]:
+    """Strip URLs and retain malformed entries as null for deterministic rejection."""
     return {
-        str(name): {"storage_key": str(spec.get("storage_key") or "")}
+        str(name): (
+            {"storage_key": str(spec.get("storage_key") or "")}
+            if isinstance(spec, Mapping)
+            else None
+        )
         for name, spec in task.artifact_uploads.items()
-        if isinstance(spec, dict)
     }
 
 
@@ -85,7 +90,16 @@ def completed_refs(task: UploadTask) -> dict[str, dict[str, Any]]:
     }
 
 
+def validate_upload_specs(task: UploadTask) -> None:
+    for spec in task.artifact_uploads.values():
+        if not isinstance(spec, Mapping):
+            raise DirectUploadError(
+                f"artifact upload spec has unexpected type {type(spec).__name__}"
+            )
+
+
 def apply_refreshed(task: UploadTask, refreshed: dict[str, Any]) -> None:
+    validate_upload_specs(task)
     expected = set(task.artifact_uploads)
     if set(refreshed) != expected:
         raise DirectUploadError("artifact upload refresh names do not match the spool marker")
@@ -164,12 +178,15 @@ def from_json(payload: dict[str, Any], work_root: Path) -> UploadTask:
     )
 
 
-def scrubbed_uploads_from_payload(raw: Any) -> dict[str, dict[str, str]]:
+def scrubbed_uploads_from_payload(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError("upload marker artifact_uploads must be an object")
-    result: dict[str, dict[str, str]] = {}
+    result: dict[str, Any] = {}
     for name, spec in raw.items():
-        if not isinstance(spec, dict) or not str(spec.get("storage_key") or ""):
+        if not isinstance(spec, Mapping):
+            result[str(name)] = None
+            continue
+        if not str(spec.get("storage_key") or ""):
             raise ValueError(f"upload marker has an invalid artifact spec for {name!r}")
         result[str(name)] = {"storage_key": str(spec["storage_key"])}
     return result

@@ -213,6 +213,7 @@ SHA-256/spooled_at/attempt/uploaded；presigned URL 永不落盘。v1 marker 不
 row 并复核精确 lease，按持久 manifest 重建相同 staging key；Worker 拒绝 name/key 漂移。常规 batch
 heartbeat 与 supervisor relay 不携带 URL，上传退避时的按需 single 请求把响应直接交给 spool 所在进程。
 每个 direct 任务开始消费首个待传产物时先刷新，避免长期排队后首次 PUT 使用过期 claim URL；已上传的恢复产物不重复刷新或 PUT。
+首次网络刷新前验证全部旧 claim/marker spec 都是 mapping；非 mapping 统一产生不含原值或路径的 `unexpected type` DirectUploadError，恰好一个 failed report、零 PUT/CAS，pending marker 与 heartbeat 均终态清理。非法条目落盘仅以 null 占位，不保存原始坏值。
 Host 回滚出现 200 无刷新块、204、404 或 405 时，Worker 保持 persistent waiting：batch heartbeat 继续
 续租并按有界退避重试刷新，只有 ownership loss 或 shutdown 才结束等待，不允许 marker 留下但 heartbeat
 被 prune 后由 Host 重跑计算。spool 字节账目仅允许真实 `FileNotFoundError` 减账；PermissionError 或其他

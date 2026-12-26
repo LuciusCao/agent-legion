@@ -379,7 +379,11 @@ mixed-fleet compatibility and upgrade order.
   existing single heartbeat and retries with capped exponential backoff; it never
   switches these failures to CAS or reruns completed Agent/code computation.
   Marker v2 persists job/node/execution/lease/generation and per-artifact
-  key/size/SHA-256/spooled_at/attempt, while presigned URLs remain memory-only;
+  key/size/SHA-256/spooled_at/attempt, while presigned URLs remain memory-only.
+  Every old claim/marker spec is validated before the first network refresh; a
+  non-mapping sibling produces a sanitized unexpected-type failure with one
+  failed report, no PUT/CAS, and terminal marker/heartbeat cleanup. Malformed
+  entries are persisted only as null sentinels without their original values.
   v1 markers retain the legacy channel. A rolled-back Host answering 204/404/405
   or omitting the refresh block keeps the spool waiting with batch-heartbeat renewal and bounded refresh backoff; only ownership loss or shutdown ends that wait, never a prune that permits re-execution.
   PermissionError and other OSError during spool stat preserve the previous byte account and force conservative backpressure; only a genuine FileNotFoundError may release it.
