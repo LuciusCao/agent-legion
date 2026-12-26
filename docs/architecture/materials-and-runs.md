@@ -527,8 +527,9 @@ endpoint 才允许 Host 宿主归因。Worker 的本机 spool/宿主保护不推
   等号也算过期；未来时间戳同样不作为新鲜样本。stale 响应可保留最后样本字节供诊断，
   但不根据旧值进入 warning/hard。
 - 每份语法有效且已识别的 Docker Desktop 样本都会 arm 宿主身份，与 fresh、`collector_up`
-  或指标是否齐全无关。因此 healthy/stale/down/future → `unsupported` 都不能回到
-  `not_applicable`；准入继续阻断并锁存 resume 恢复条件，ops 同步展示 `unavailable`、
+  或指标是否齐全无关。指标缺失不抹掉身份，但 `metrics_complete=false` 时按 `unavailable`
+  处理，不能用部分字节判定水位。因此 healthy/stale/down/future/incomplete-metric →
+  `unsupported` 都不能回到 `not_applicable`；准入继续阻断并锁存 resume 恢复条件，ops 同步展示 `unavailable`、
   `collector_up=false`、`host_collector_up=false` 和 `host_collector_unavailable` 告警。
 - warning/hard/resume 三项 env 必须同时配置且满足 `hard < warning <= resume`，全部留空
   表示 normal 观察且不启用硬门。`available <= hard` 为 hard，`available <= warning` 至少
@@ -566,7 +567,7 @@ master URL 只接受无 userinfo/query/fragment 的 HTTP(S) 根地址；响应�
 `tests/workers/test_agent_worker_client_protocol.py`（可重试 503 分类）。
 
 覆盖宿主低容器高、上述适用环境矩阵、warning/hard/resume/stale 等号、恢复抖动、
-healthy/stale/down/future → `unsupported` → 149 仍阻断 → 150 恢复、ops 退级告警、
+healthy/stale/down/future/incomplete-metric → `unsupported` → 149 仍阻断 → 150 恢复、ops 退级告警、
 启动/超龄/原子写入清理竞争、并发 remote/local claim、零预算无 HTTP claim，以及
 heartbeat/finish/upload 继续。故障注入与人工 mutation 必须证明：去掉身份 armed、去掉任一
 清理豁免、移除 ops 退级告警或破坏阈值等号都会让对应测试失败；只跑绿不作为高风险面

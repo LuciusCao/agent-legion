@@ -156,6 +156,28 @@ def test_unsupported_identity_change_fails_closed_after_valid_sample(
     assert guard.new_work_allowed()
 
 
+@pytest.mark.parametrize(
+    "metric",
+    [
+        "host_filesystem_available_bytes",
+        "docker_disk_image_allocated_bytes",
+        "docker_disk_image_logical_bytes",
+    ],
+)
+def test_incomplete_metric_identity_stays_armed_until_resume(tmp_path: Path, metric: str) -> None:
+    value = HostStorageSample("docker_desktop", True, _NOW, 50, 2048, 4096).to_dict()
+    value[metric] = None
+    (tmp_path / "sample.json").write_text(json.dumps(value))
+    guard = _guard(tmp_path)
+    assert not guard.new_work_allowed()
+    _sample(tmp_path, None, up=False, profile="unsupported")
+    assert not guard.new_work_allowed()
+    _sample(tmp_path, 149)
+    assert not guard.new_work_allowed()
+    _sample(tmp_path, 150)
+    assert guard.new_work_allowed()
+
+
 def test_recovery_requires_resume_and_tolerates_warning_band_jitter(tmp_path: Path) -> None:
     guard = _guard(tmp_path)
     for available, allowed in [

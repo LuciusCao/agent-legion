@@ -197,6 +197,30 @@ def test_worker_unsupported_identity_change_fails_closed_after_valid_sample(
     assert not guard.blocked()
 
 
+@pytest.mark.parametrize(
+    "metric",
+    [
+        "host_filesystem_available_bytes",
+        "docker_disk_image_allocated_bytes",
+        "docker_disk_image_logical_bytes",
+    ],
+)
+def test_worker_incomplete_metric_identity_stays_armed_until_resume(
+    tmp_path: Path, metric: str
+) -> None:
+    value = HostStorageSample("docker_desktop", True, _NOW, 50, 2048, 4096).to_dict()
+    value[metric] = None
+    (tmp_path / "sample.json").write_text(json.dumps(value))
+    guard = HostStorageGuard(_config(tmp_path), now=lambda: _NOW)
+    assert guard.blocked()
+    _sample(tmp_path, None, up=False, profile="unsupported")
+    assert guard.blocked()
+    _sample(tmp_path, 149)
+    assert guard.blocked()
+    _sample(tmp_path, 150)
+    assert not guard.blocked()
+
+
 class _Uploads:
     def __init__(self) -> None:
         self.depth = 2

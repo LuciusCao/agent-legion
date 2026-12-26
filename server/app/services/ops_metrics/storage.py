@@ -88,7 +88,9 @@ class StorageMetricsService:
         )
         decision = self._guard.classify(
             available_bytes=(
-                host.sample.host_filesystem_available_bytes if host.sample is not None else None
+                host.sample.host_filesystem_available_bytes
+                if host.sample is not None and host.metrics_complete
+                else None
             ),
             applicable=guard_applicable,
             recognized=host.recognized,
@@ -105,7 +107,7 @@ class StorageMetricsService:
 
         health: list[bool] = []
         if metrics_applicable:
-            health.append(host_up is True and not host.stale)
+            health.append(host_up is True and not host.stale and host.metrics_complete)
         elif self._local_storage and not host.recognized:
             health.append(False)
         if container_up is not None:
@@ -114,7 +116,7 @@ class StorageMetricsService:
             health.append(seaweed_up)
         host_collector_up = None
         if host_up is not None:
-            host_collector_up = host_up and not host.stale
+            host_collector_up = host_up and not host.stale and host.metrics_complete
         result = {
             "deployment": self._deployment(host, identity_degraded),
             "storage_backend": self._storage_backend(),
