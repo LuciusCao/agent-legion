@@ -38,6 +38,7 @@ class HostStorageReading:
     sample: HostStorageSample | None = None
     unsupported: bool = False
     docker_sample: bool = False
+    metrics_complete: bool = False
 
 
 def read_host_storage(
@@ -69,6 +70,7 @@ def read_host_storage(
         sampled_at=sample.sampled_at.isoformat(),
         sample=sample,
         docker_sample=True,
+        metrics_complete=sample.metrics_complete,
     )
 
 
@@ -112,7 +114,9 @@ class HostStorageBackpressure:
             identity_degraded = host.unsupported and self._host_armed
             decision = self._guard.classify(
                 available_bytes=(
-                    host.sample.host_filesystem_available_bytes if host.sample is not None else None
+                    host.sample.host_filesystem_available_bytes
+                    if host.sample is not None and host.metrics_complete
+                    else None
                 ),
                 applicable=identity_degraded
                 or (self._local_storage and (host.applicable or not host.recognized)),

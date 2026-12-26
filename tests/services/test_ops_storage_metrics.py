@@ -279,6 +279,42 @@ def test_recognized_host_degradation_stays_unavailable_until_resume(
     assert resumed["alerts"] == []
 
 
+@pytest.mark.parametrize(
+    "metric",
+    [
+        "host_filesystem_available_bytes",
+        "docker_disk_image_allocated_bytes",
+        "docker_disk_image_logical_bytes",
+    ],
+)
+def test_incomplete_metric_identity_stays_unavailable_until_resume(
+    tmp_path: Path, metric: str
+) -> None:
+    value = HostStorageSample("docker_desktop", True, _NOW, 50, 2048, 4096).to_dict()
+    value[metric] = None
+    (tmp_path / "sample.json").write_text(json.dumps(value))
+    service = _service(tmp_path)
+    initial = service.snapshot()
+
+    _sample(tmp_path, available=None, up=False, profile="unsupported")
+    degraded = service.snapshot()
+    assert degraded["deployment"] == "docker_desktop"
+    assert degraded["storage_guard_state"] == "unavailable"
+    assert degraded["host_metrics_applicable"] is True
+    assert degraded["collector_up"] is False
+    assert degraded["host_collector_up"] is False
+    assert degraded["alerts"] == [{"kind": "host_collector_unavailable", "severity": "warning"}]
+
+    _sample(tmp_path, available=149)
+    assert service.snapshot()["storage_guard_state"] == "hard"
+    _sample(tmp_path, available=150)
+    resumed = service.snapshot()
+    assert resumed["storage_guard_state"] == "normal"
+    assert resumed["collector_up"] is True
+    assert resumed["alerts"] == []
+    assert initial["storage_guard_state"] == "unavailable"
+
+
 def test_external_seaweed_collects_volumes_without_host_attribution(tmp_path: Path) -> None:
     _sample(tmp_path, available=1)
     result = _service(

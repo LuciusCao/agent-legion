@@ -93,6 +93,7 @@ class _HostSample:
     collector_up: bool
     sampled_at: datetime
     available_bytes: int | None
+    metrics_complete: bool
 
 
 @dataclass(frozen=True)
@@ -104,6 +105,7 @@ class _Reading:
     available_bytes: int | None = None
     unsupported: bool = False
     docker_sample: bool = False
+    metrics_complete: bool = False
 
 
 class HostStorageGuard:
@@ -162,6 +164,7 @@ class HostStorageGuard:
             stale=delta_seconds < 0 or delta_seconds >= config.stale_after_seconds,
             available_bytes=sample.available_bytes,
             docker_sample=True,
+            metrics_complete=sample.metrics_complete,
         )
 
     def _classify(self, reading: _Reading) -> str:
@@ -177,7 +180,7 @@ class HostStorageGuard:
             return "unavailable"
         if reading.stale:
             return "stale"
-        available = reading.available_bytes
+        available = reading.available_bytes if reading.metrics_complete else None
         if available is None:
             return "unavailable"
         config = self._config
@@ -235,12 +238,6 @@ def _read_sample(path: Path) -> _HostSample:
         raise _HostSampleError("invalid host sample identity")
     sampled_at = _parse_timestamp(value.get("sampled_at"))
     metrics = {key: _sample_metric(value.get(key)) for key in _METRIC_KEYS}
-    if (
-        profile == "docker_desktop"
-        and collector_up
-        and any(metric is None for metric in metrics.values())
-    ):
-        raise _HostSampleError("incomplete host metrics")
     if not collector_up and any(metric is not None for metric in metrics.values()):
         raise _HostSampleError("failed host sample carries metrics")
     return _HostSample(
@@ -248,6 +245,7 @@ def _read_sample(path: Path) -> _HostSample:
         collector_up,
         sampled_at,
         metrics["host_filesystem_available_bytes"],
+        all(metric is not None for metric in metrics.values()),
     )
 
 
