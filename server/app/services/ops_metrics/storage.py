@@ -24,7 +24,6 @@ from server.app.storage.storage_backpressure import (
     HostStorageBackpressure,
     HostStorageReading,
     get_storage_backpressure,
-    read_host_storage,
 )
 
 logger = logging.getLogger(__name__)
@@ -75,8 +74,7 @@ class StorageMetricsService:
 
     def _collect(self) -> tuple[dict[str, Any], GuardDecision]:
         now = self._now().astimezone(UTC)
-        host = read_host_storage(self._config, local_storage=self._local_storage, now=now)
-        decision = self._backpressure.evaluate(host)
+        host, decision = self._backpressure.observe()
         identity_degraded = decision.identity_degraded
         metrics_applicable = host.applicable or identity_degraded
         host_up = False if identity_degraded else host.up

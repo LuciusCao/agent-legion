@@ -1,8 +1,10 @@
 """Fail-closed host-sample admission for new storage-producing work (#1696 P2).
 
 Claim/lease admission and ops storage snapshots call this guard. Observation
-reads intentionally advance the same per-data_dir hysteresis so read order
-cannot diverge. Heartbeats, finishes and artifact transfers never call it.
+reads intentionally advance the same per-data_dir hysteresis. ``observe``
+reads and classifies the current sample under one lock and returns the matching
+reading/decision pair, so a delayed supplied reading cannot roll back a newer
+hard watermark. Heartbeats, finishes and artifact transfers never call it.
 Container filesystem readings are deliberately absent: a fresh native host
 sample is the sole capacity signal.
 """
@@ -105,44 +107,47 @@ class HostStorageBackpressure:
         self._last_signature: tuple[str, bool] | None = None
         self.retry_after_seconds = min(30, max(1, math.ceil(config.stale_after_seconds)))
 
-    def evaluate(self, host: HostStorageReading | None = None) -> GuardDecision:
-        if host is None and not self._config.thresholds_configured:
+    def evaluate(self) -> GuardDecision:
+        if not self._config.thresholds_configured:
             return GuardDecision("normal", [])
+        return self.observe()[1]
+
+    def observe(self) -> tuple[HostStorageReading, GuardDecision]:
         with self._lock:
-            if host is None:
-                now = self._now().astimezone(UTC)
-                host = read_host_storage(self._config, local_storage=self._local_storage, now=now)
-            if host.applicable and host.recognized and host.docker_sample:
-                self._host_armed = True
-            identity_degraded = host.unsupported and self._host_armed
-            decision = self._guard.classify(
-                available_bytes=(
-                    host.sample.host_filesystem_available_bytes
-                    if host.sample is not None and host.metrics_complete
-                    else None
-                ),
-                applicable=identity_degraded
-                or (self._local_storage and (host.applicable or not host.recognized)),
-                recognized=host.recognized,
-                collector_up=False if identity_degraded else host.up,
-                stale=host.stale,
-            )
-            if identity_degraded:
-                self._guard.require_resume()
-            blocked = self.blocks_new_work(decision)
-            signature = (decision.state, blocked)
-            if signature != self._last_signature:
-                if blocked:
-                    logger.warning(
-                        "storage_backpressure paused new work; state=%s retryable=true",
-                        decision.state,
-                    )
-                elif self._last_signature is not None and self._last_signature[1]:
-                    logger.info("storage_backpressure resumed new work; state=%s", decision.state)
-                self._last_signature = signature
-            return GuardDecision(
-                decision.state, decision.alerts, decision.resumed, identity_degraded
-            )
+            now = self._now().astimezone(UTC)
+            host = read_host_storage(self._config, local_storage=self._local_storage, now=now)
+            return host, self._evaluate(host)
+
+    def _evaluate(self, host: HostStorageReading) -> GuardDecision:
+        if host.applicable and host.recognized and host.docker_sample:
+            self._host_armed = True
+        identity_degraded = host.unsupported and self._host_armed
+        decision = self._guard.classify(
+            available_bytes=(
+                host.sample.host_filesystem_available_bytes
+                if host.sample is not None and host.metrics_complete
+                else None
+            ),
+            applicable=identity_degraded
+            or (self._local_storage and (host.applicable or not host.recognized)),
+            recognized=host.recognized,
+            collector_up=False if identity_degraded else host.up,
+            stale=host.stale,
+        )
+        if identity_degraded:
+            self._guard.require_resume()
+        blocked = self.blocks_new_work(decision)
+        signature = (decision.state, blocked)
+        if signature != self._last_signature:
+            if blocked:
+                logger.warning(
+                    "storage_backpressure paused new work; state=%s retryable=true",
+                    decision.state,
+                )
+            elif self._last_signature is not None and self._last_signature[1]:
+                logger.info("storage_backpressure resumed new work; state=%s", decision.state)
+            self._last_signature = signature
+        return GuardDecision(decision.state, decision.alerts, decision.resumed, identity_degraded)
 
     def blocks_new_work(self, decision: GuardDecision) -> bool:
         return self._config.thresholds_configured and decision.state in _BLOCKED_STATES
