@@ -45,7 +45,7 @@ velites 的单一事实源是 `~/.velites/models.json`（`VELITES_MODELS_PATH` �
 }
 ```
 
-模型条目可写成裸 id 字符串，或带方言参数的对象（未知键一律拒绝）：
+模型条目可写成裸 id 字符串，或带方言参数、输入能力声明的对象（未知键一律拒绝）：
 
 - `maxOutputTokens`：两种 API 的单次输出上限默认值。节点/CLI 显式下发
   `--max-output-tokens` 时优先于该默认值（#771）；OpenAI-compatible 在两者都未配置时
@@ -57,6 +57,30 @@ velites 的单一事实源是 `~/.velites/models.json`（`VELITES_MODELS_PATH` �
   无论上限来自节点/CLI 还是 `maxOutputTokens` 都按此字段选择；未配置上限时两个字段都不发。
   在 `anthropic-messages` provider 上声明非缺省值会让 registry 加载失败（该方言恒用
   `max_tokens`，声明不会生效）。
+
+图片输入有两种等价声明。现有 `capabilities` 写法继续有效：
+
+```json
+{"id": "verified-vision-model", "capabilities": ["image-input"]}
+```
+
+也可使用常规 `input` 写法（#1665）：
+
+```json
+{"id": "verified-vision-model", "input": ["text", "image"]}
+```
+
+`input` 缺省等价于 `["text"]`，当前只接受 `text` 和 `image`，必须包含 `text` 且不得重复；
+空数组、裸 `image`、未知模态、重复模态、重复模型字段、错误类型和未知字段（包括第三套
+`modalities` 字段）均在加载时 fail-fast，错误包含模型 ID 与字段名且不输出凭据。`input` 包含
+`image` 时归一化为现有 `image-input` capability；两字段并存时有效能力取并集，因此
+`input: ["text"]` 不会撤销
+`capabilities: ["image-input"]`。不会根据模型名或 provider 推断图片能力，也不会推断
+audio/video。
+
+`resolve` 与运行时能力判断使用上述归一化结果。`read_media` 仍只检查有效 `image-input`：
+缺省 `input` 或 `input: ["text"]` 时保持 fail-closed；该声明不改变工具白名单、sandbox 或
+模型路由。
 
 `apiKey` 可为 0600 文件中的字面值；推荐使用精确的 `$ENV` / `${ENV}` 引用。模型发现
 会解析凭据引用：引用缺失即探测失败，该 runtime 不广播任何模型，不会领取 Agent 任务。
@@ -146,6 +170,8 @@ Host 下发的 provider 名称原样传入 velites并记录到事件中；不再
 ## Quality Impact
 
 - Rust 单元/集成：registry 解析、凭据 fail-closed、模型发现 CLI、OpenAI 兼容回归、
+  `input` 非法矩阵、混合模型条目与 `capabilities` 并集，以及不同 cwd 下真实 CLI +
+  独立临时 registry + MockServer 的 `read_media` 图片往返和纯文本 fail-closed（#1665）、
   真实 CLI + 临时 registry + MockServer 的默认值/显式覆盖/方言/缺省请求体矩阵（#771）、
   Anthropic request/message/tool/SSE/usage/stop 映射；
 - Worker 单元：每个 runtime 独立命令、allowlist 交集、单 runtime 故障隔离、Pi 文本方言；

@@ -7,8 +7,7 @@ use serde::Deserialize;
 
 use super::OutputTokensParam;
 
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
+#[derive(Debug)]
 pub enum ModelEntry {
     Id(String),
     Config(ModelConfig),
@@ -18,6 +17,13 @@ pub enum ModelEntry {
 pub enum ModelCapability {
     #[serde(rename = "image-input")]
     ImageInput,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum ModelInput {
+    Text,
+    Image,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -35,11 +41,18 @@ pub struct ModelConfig {
     /// model id or provider: the operator must opt in after verifying support.
     #[serde(default)]
     pub capabilities: BTreeSet<ModelCapability>,
+    #[serde(default = "default_input")]
+    pub(super) input: Vec<ModelInput>,
+}
+
+fn default_input() -> Vec<ModelInput> {
+    vec![ModelInput::Text]
 }
 
 impl ModelConfig {
     pub fn supports_image_input(&self) -> bool {
         self.capabilities.contains(&ModelCapability::ImageInput)
+            || self.input.contains(&ModelInput::Image)
     }
 }
 
@@ -50,7 +63,13 @@ impl ModelEntry {
                 id: id.clone(),
                 ..ModelConfig::default()
             },
-            Self::Config(config) => config.clone(),
+            Self::Config(config) => {
+                let mut config = config.clone();
+                if config.input.contains(&ModelInput::Image) {
+                    config.capabilities.insert(ModelCapability::ImageInput);
+                }
+                config
+            }
         }
     }
 }

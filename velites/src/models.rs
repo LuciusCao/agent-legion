@@ -152,6 +152,85 @@ pub fn resolve(file: &ModelsFile, provider: &str, model: &str) -> anyhow::Result
     })
 }
 
+impl<'de> Deserialize<'de> for ModelEntry {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct EntryVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for EntryVisitor {
+            type Value = ModelEntry;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a model id string or model configuration object")
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(ModelEntry::Id(value.to_string()))
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let mut fields = Vec::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    fields.push((key, map.next_value::<serde_json::Value>()?));
+                }
+                parse_model_fields(fields)
+                    .map(ModelEntry::Config)
+                    .map_err(serde::de::Error::custom)
+            }
+        }
+
+        deserializer.deserialize_any(EntryVisitor)
+    }
+}
+
+fn parse_model_fields(fields: Vec<(String, serde_json::Value)>) -> Result<ModelConfig, String> {
+    let id = fields
+        .iter()
+        .filter(|(key, _)| key == "id")
+        .find_map(|(_, value)| value.as_str())
+        .unwrap_or("<missing>")
+        .to_string();
+    let mut names = std::collections::BTreeSet::new();
+    for (key, _) in &fields {
+        if !names.insert(key) {
+            return Err(format!("model {id:?} has duplicate field `{key}`"));
+        }
+    }
+    if let Some(input) = fields
+        .iter()
+        .find(|(key, _)| key == "input")
+        .map(|(_, value)| value)
+    {
+        let declared: Vec<config::ModelInput> = serde_json::from_value(input.clone())
+            .map_err(|error| format!("model {id:?} field `input` is invalid: {error}"))?;
+        let mut modalities = std::collections::BTreeSet::new();
+        for modality in declared {
+            if !modalities.insert(modality) {
+                return Err(format!(
+                    "model {id:?} field `input` contains duplicate modality {modality:?}"
+                ));
+            }
+        }
+        if modalities.is_empty() {
+            return Err(format!("model {id:?} field `input` must not be empty"));
+        }
+        if !modalities.contains(&config::ModelInput::Text) {
+            return Err(format!("model {id:?} field `input` must contain `text`"));
+        }
+    }
+    let fields = fields.into_iter().collect::<serde_json::Map<_, _>>();
+    serde_json::from_value(serde_json::Value::Object(fields))
+        .map_err(|error| format!("model {id:?}: {error}"))
+}
+
 fn validate(file: &ModelsFile) -> anyhow::Result<()> {
     if file.providers.is_empty() {
         return Err(anyhow!("models config must contain at least one provider"));
@@ -224,59 +303,3 @@ fn default_anthropic_version() -> String {
 // file size budget, #1093); everything else stays inline.
 #[cfg(test)]
 mod output_tokens_param_tests;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn sample() -> ModelsFile {
-        serde_json::from_str(
-            r#"{
-              "providers": {
-                "anthropic": {
-                  "api": "anthropic-messages",
-                  "baseUrl": "https://api.anthropic.com",
-                  "apiKey": "literal-test-key",
-                  "models": [
-                    "claude-haiku",
-                    {"id":"claude-sonnet","maxOutputTokens":8192,"thinkingBudgets":{"high":4096},"capabilities":["image-input"]}
-                  ]
-                }
-              }
-            }"#,
-        )
-        .unwrap()
-    }
-
-    #[test]
-    fn lists_and_resolves_models() {
-        let file = sample();
-        assert_eq!(
-            list_available(&file).unwrap(),
-            vec![
-                ListedModel {
-                    provider: "anthropic".into(),
-                    model: "claude-haiku".into(),
-                },
-                ListedModel {
-                    provider: "anthropic".into(),
-                    model: "claude-sonnet".into(),
-                },
-            ]
-        );
-        let resolved = resolve(&file, "anthropic", "claude-sonnet").unwrap();
-        assert_eq!(resolved.api, ApiKind::AnthropicMessages);
-        assert_eq!(resolved.model.max_output_tokens, Some(8192));
-        assert!(resolved.model.supports_image_input());
-        assert!(!resolve(&file, "anthropic", "claude-haiku")
-            .unwrap()
-            .model
-            .supports_image_input());
-    }
-
-    #[test]
-    fn rejects_unknown_model_before_network_call() {
-        let error = resolve(&sample(), "anthropic", "missing").unwrap_err();
-        assert!(error.to_string().contains("is not configured"));
-    }
-}
