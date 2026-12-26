@@ -7,6 +7,7 @@ import threading
 from concurrent.futures import Future
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -37,6 +38,15 @@ def test_restore_rebuilds_retained_bytes_before_claim(tmp_path: Path) -> None:
     assert queue.spool_backpressure(work_root, max_bytes=35, min_free_bytes=0) is False
 
 
+def test_missing_work_root_rebuild_is_empty_not_unavailable(tmp_path: Path) -> None:
+    queue = _queue(QueueFakeClient())
+
+    queue._spool.rebuild(tmp_path / "missing-work-root")
+
+    assert queue.spool_bytes == 0
+    assert queue.spool_backpressure(tmp_path, max_bytes=1, min_free_bytes=0) is False
+
+
 def test_delivery_releases_accounted_bytes(tmp_path: Path) -> None:
     work_root = tmp_path / "work"
     execution_dir = _execution_dir(work_root)
@@ -51,29 +61,75 @@ def test_delivery_releases_accounted_bytes(tmp_path: Path) -> None:
     assert queue.spool_backpressure(work_root, max_bytes=1, min_free_bytes=0) is False
 
 
-def test_unreadable_spool_stat_preserves_previous_account(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("error_type", [PermissionError, OSError], ids=["permission", "oserror"])
+def test_unreadable_output_preserves_live_account_and_backpressure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error_type: type[OSError],
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     work_root = tmp_path / "work"
-    _execution_dir(work_root)
-    (work_root / "exec-1" / "job" / "output.json").write_bytes(b"x" * 17)
+    output = _execution_dir(work_root) / "job" / "output.json"
+    output.write_bytes(b"x" * 17)
     queue = _queue(QueueFakeClient())
     task = _task(work_root)
-    queue._spool.update(task)
-    assert queue.spool_bytes == 0  # no marker yet: there is no retained spool
     (work_root / "exec-1" / PENDING_FILENAME).write_text(json.dumps(task.to_json()))
     queue._spool.update(task)
     assert queue.spool_bytes == 17
-    original = Path.is_file
+    original = Path.stat
 
-    def denied(path: Path) -> bool:
-        if path.name == PENDING_FILENAME:
-            raise OSError("permission denied")
-        return original(path)
+    def denied(path: Path, *args: Any, **kwargs: Any):
+        if path == output:
+            raise error_type("sensitive-local-path")
+        return original(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "is_file", denied)
+    monkeypatch.setattr(Path, "stat", denied)
+    queue._spool.update(task)
+
+    assert original(output).st_size == 17
+    assert queue.spool_bytes == 17
+    assert queue.spool_backpressure(work_root, max_bytes=1, min_free_bytes=0) is True
+    assert "sensitive-local-path" not in capsys.readouterr().out
+    monkeypatch.undo()
+    output.unlink()
+    queue._spool.update(task)
+    assert queue.spool_bytes == 0
+    assert queue.spool_backpressure(work_root, max_bytes=1, min_free_bytes=0) is False
+
+
+@pytest.mark.parametrize("error_type", [PermissionError, OSError], ids=["permission", "oserror"])
+def test_rebuild_unreadable_output_is_conservative_and_missing_file_releases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error_type: type[OSError]
+) -> None:
+    work_root = tmp_path / "work"
+    output = _execution_dir(work_root) / "job" / "output.json"
+    output.write_bytes(b"x" * 17)
+    queue = _queue(QueueFakeClient())
+    task = _task(work_root)
+    (work_root / "exec-1" / PENDING_FILENAME).write_text(json.dumps(task.to_json()))
     queue._spool.update(task)
     assert queue.spool_bytes == 17
+    original = Path.stat
+
+    def denied(path: Path, *args: Any, **kwargs: Any):
+        if path == output:
+            raise error_type("sensitive-local-path")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", denied)
+    queue._spool.rebuild(work_root)
+
+    assert original(output).st_size == 17
+    assert queue.spool_bytes == 17
+    assert queue.spool_backpressure(work_root, max_bytes=1, min_free_bytes=0) is True
+    fresh_queue = _queue(QueueFakeClient())
+    fresh_queue._spool.rebuild(work_root)
+    assert fresh_queue.spool_backpressure(work_root, max_bytes=1, min_free_bytes=0) is True
+    monkeypatch.undo()
+    output.unlink()
+    queue._spool.rebuild(work_root)
+    assert queue.spool_bytes == 0
+    assert queue.spool_backpressure(work_root, max_bytes=1, min_free_bytes=0) is False
 
 
 def test_spool_accounting_finishes_before_handoff_release(

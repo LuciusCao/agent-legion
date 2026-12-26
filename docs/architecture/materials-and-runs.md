@@ -212,6 +212,10 @@ SHA-256/spooled_at/attempt/uploaded；presigned URL 永不落盘。v1 marker 不
 通道。协议 v10 在既有 single heartbeat 上增加可选 `artifact_uploads` 刷新：Host 在续租后重读同一 active
 row 并复核精确 lease，按持久 manifest 重建相同 staging key；Worker 拒绝 name/key 漂移。常规 batch
 heartbeat 与 supervisor relay 不携带 URL，上传退避时的按需 single 请求把响应直接交给 spool 所在进程。
+Host 回滚出现 200 无刷新块、204、404 或 405 时，Worker 保持 persistent waiting：batch heartbeat 继续
+续租并按有界退避重试刷新，只有 ownership loss 或 shutdown 才结束等待，不允许 marker 留下但 heartbeat
+被 prune 后由 Host 重跑计算。spool 字节账目仅允许真实 `FileNotFoundError` 减账；PermissionError 或其他
+OSError 保留旧账并进入不确定背压，启动重建同样不得放行 claim，直到后续成功 stat 证明实际大小。
 
 PUT 成功即先持久化 ref，再生成最终 result 并重报；崩溃于 PUT 后、report 前只重做传输，promote 后、
 finish 前重报仍走既有 lease/generation CAS，finish 后迟到 409 清理本 attempt spool。authority finish

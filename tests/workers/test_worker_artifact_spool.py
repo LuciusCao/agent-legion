@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ import requests
 
 from tests.workers.upload_queue_testlib import QueueFakeClient, _execution_dir, _queue, _task
 from worker.artifact import upload as artifact_upload
+from worker.execution.heartbeat_batch import BatchHeartbeatRegistry, batch_heartbeat_loop
 from worker.upload import queue as upload_queue
 from worker.upload.queue import PENDING_FILENAME, UploadTask
 
@@ -31,6 +33,11 @@ class RefreshClient(QueueFakeClient):
         self.refresh_calls = 0
         self.refreshed_spec = dict(SPEC)
         self.empty_refresh = False
+        self.now = 0.0
+        self.last_heartbeat = 0.0
+        self.lease_ttl = 1.0
+        self.batch_calls: list[list[tuple[str, str]]] = []
+        self.requeued: list[str] = []
 
     def refresh_artifact_uploads(
         self, execution_id: str, lease_id: str
@@ -45,6 +52,29 @@ class RefreshClient(QueueFakeClient):
         return self.refresh_status, (
             {"output.json": dict(self.refreshed_spec)} if self.refresh_status == 200 else {}
         )
+
+    def heartbeat_batch(self, leases: list[tuple[str, str]]) -> tuple[int, dict]:
+        self.batch_calls.append(list(leases))
+        self.last_heartbeat = self.now
+        return 200, {
+            "renewed": [execution_id for execution_id, _ in leases],
+            "lost": [],
+            "cancelled_execution_ids": [],
+        }
+
+    def expire_stale_lease(self) -> bool:
+        if self.now - self.last_heartbeat <= self.lease_ttl:
+            return False
+        self.requeued.append("lease-new")
+        return True
+
+
+def _wait_for(predicate: Any, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() >= deadline:
+            raise AssertionError("condition did not become true before timeout")
+        time.sleep(0.005)
 
 
 def _direct_task(work_root: Path, **kwargs: Any) -> UploadTask:
@@ -322,7 +352,7 @@ def test_refresh_transport_failure_retries_without_cas_or_recompute(
 
 
 @pytest.mark.parametrize("status", [200, 204, 404, 405])
-def test_refresh_unsupported_host_keeps_spool_without_failed_report(
+def test_refresh_unsupported_host_keeps_lease_alive_and_spool_waiting(
     tmp_path: Path, status: int
 ) -> None:
     work_root = tmp_path / "work"
@@ -332,13 +362,32 @@ def test_refresh_unsupported_host_keeps_spool_without_failed_report(
     (execution_dir / PENDING_FILENAME).write_text(json.dumps(seed.to_json()), encoding="utf-8")
     client = RefreshClient(refresh_status=status)
     client.empty_refresh = status == 200
-    queue = _queue(client)
+    registry = BatchHeartbeatRegistry()
+    stop = threading.Event()
+    queue = _queue(client, stop=stop, registry=registry)
+    coordinator = threading.Thread(
+        target=batch_heartbeat_loop, args=(client, registry, stop, 0.01), daemon=True
+    )
+    coordinator.start()
+    try:
+        assert queue.restore(work_root) == 1
+        _wait_for(lambda: client.refresh_calls >= 1)
+        assert [(entry.execution_id, entry.lease_id) for entry in registry.snapshot()] == [
+            ("exec-1", "lease-1")
+        ]
+        _wait_for(lambda: len(client.batch_calls) >= 1)
+        client.now += client.lease_ttl + 1
+        _wait_for(lambda: len(client.batch_calls) >= 2)
+        assert client.expire_stale_lease() is False
+        assert client.requeued == []
+        assert client.reports == []
+        assert (execution_dir / PENDING_FILENAME).is_file()
+    finally:
+        stop.set()
+        queue.shutdown()
+        coordinator.join(timeout=2)
 
-    assert queue.restore(work_root) == 1
-    queue.shutdown()
-
-    assert client.reports == []
-    assert client.uploads == {}
+    assert registry.snapshot() == []  # shutdown may prune; unsupported may not
     assert (execution_dir / PENDING_FILENAME).is_file()
 
 
@@ -349,10 +398,12 @@ def test_lease_lost_during_refresh_discards_spool_without_report(tmp_path: Path)
     seed = _direct_task(work_root)
     (execution_dir / PENDING_FILENAME).write_text(json.dumps(seed.to_json()), encoding="utf-8")
     client = RefreshClient(refresh_status=409)
-    queue = _queue(client)
+    registry = BatchHeartbeatRegistry()
+    queue = _queue(client, registry=registry)
 
     assert queue.restore(work_root) == 1
     queue.shutdown()
 
     assert client.reports == []
+    assert registry.snapshot() == []
     assert not (execution_dir / PENDING_FILENAME).exists()

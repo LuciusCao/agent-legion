@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import threading
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
@@ -35,17 +34,21 @@ def task_bytes(task: UploadTask) -> int:
             continue
         try:
             total += (task.execution_dir / "job" / relative).stat().st_size
-        except OSError:
+        except FileNotFoundError:
             continue
     return total
 
 
-def rebuild_bytes(work_root: Path) -> dict[str, int]:
+def rebuild_bytes(work_root: Path) -> tuple[dict[str, int], set[str]]:
     retained: dict[str, int] = {}
+    uncertain: set[str] = set()
     try:
         children = list(work_root.iterdir())
-    except OSError:
-        return retained
+    except FileNotFoundError:
+        return retained, uncertain
+    except OSError as exc:
+        print(f"artifact spool rebuild failed: {type(exc).__name__}", flush=True)
+        return retained, {"*"}
     for child in children:
         marker = child / PENDING_FILENAME
         try:
@@ -62,12 +65,28 @@ def rebuild_bytes(work_root: Path) -> dict[str, int]:
                     continue
                 try:
                     total += (child / "job" / relative).stat().st_size
-                except OSError:
+                except FileNotFoundError:
                     continue
-            retained[child.name] = total
-        except (OSError, ValueError, TypeError, AttributeError):
+                except OSError as exc:
+                    print(
+                        f"artifact spool stat failed for {child.name}: {type(exc).__name__}",
+                        flush=True,
+                    )
+                    uncertain.add(child.name)
+                    break
+            else:
+                retained[child.name] = total
+        except FileNotFoundError:
             continue
-    return retained
+        except OSError as exc:
+            print(
+                f"artifact spool marker read failed for {child.name}: {type(exc).__name__}",
+                flush=True,
+            )
+            uncertain.add(child.name)
+        except (ValueError, TypeError, AttributeError):
+            continue
+    return retained, uncertain
 
 
 def backpressure_reason(
@@ -79,44 +98,3 @@ def backpressure_reason(
     if min_free_bytes > 0 and free <= min_free_bytes:
         return f"free bytes {free} reached low-water mark {min_free_bytes}"
     return ""
-
-
-class SpoolAccounting:
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._retained: dict[str, int] = {}
-        self._last_reason: str | None = None
-
-    def rebuild(self, work_root: Path) -> None:
-        retained = rebuild_bytes(work_root)
-        with self._lock:
-            self._retained = retained
-
-    def update(self, task: UploadTask) -> None:
-        try:
-            retained = task_bytes(task)
-        except OSError:
-            # 目录权限漂移时保留旧账，不把「无法证明已清理」当成零字节。
-            return
-        with self._lock:
-            if retained:
-                self._retained[task.execution_id] = retained
-            else:
-                self._retained.pop(task.execution_id, None)
-
-    @property
-    def total(self) -> int:
-        with self._lock:
-            return sum(self._retained.values())
-
-    def blocked(self, work_root: Path, *, max_bytes: int, min_free_bytes: int) -> bool:
-        reason = backpressure_reason(
-            work_root, self.total, max_bytes=max_bytes, min_free_bytes=min_free_bytes
-        )
-        if reason != self._last_reason:
-            if reason:
-                print(f"artifact spool backpressure: {reason}; new claims paused", flush=True)
-            elif self._last_reason:
-                print("artifact spool backpressure cleared; new claims resumed", flush=True)
-            self._last_reason = reason or None
-        return bool(reason)
