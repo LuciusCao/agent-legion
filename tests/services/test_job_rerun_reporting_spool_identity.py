@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from itertools import combinations
+from itertools import combinations, product
 from typing import Any
 
 import pytest
 
 from server.app.agent_broker import AgentExecutionRequest
 from server.app.agent_broker.reporting_spool import read_reporting_lease_states
+from server.app.db.transaction import write_transaction
+from server.app.executors._lease_lifecycle import finish_lease
+from server.app.executors.models import ExecutionResult
 from server.app.services.job_operation_error import JobOperationError
 from server.app.services.job_rerun.preview import batch_rerun_preview
 from tests.services.reporting_spool_fixture import reporting_fixture as _reporting_fixture
@@ -29,6 +32,14 @@ _DRIFT_CASES = [
     ("execution_id", "job_id", "lease_id", "node_run_id"),
     _DRIFT_FIELDS,
 ]
+_TRUTH_CASES = list(
+    product(
+        ("queued", "claimed", "reporting", "done", "cancelled"),
+        ("active", "released", "missing"),
+        ("running", "settled"),
+        ("exact", "drift", "missing"),
+    )
+)
 
 
 def _enqueue_current(fixture) -> str | None:
@@ -119,7 +130,7 @@ def _snapshot(job_db, fixture, request_execution_id: str) -> dict[str, Any]:
         ).fetchall()
     return {
         "request": dict(request),
-        "lease": dict(lease),
+        "lease": dict(lease) if lease is not None else None,
         "runs": [dict(row) for row in runs],
     }
 
@@ -334,3 +345,227 @@ def test_correctly_released_unrelated_rows_do_not_block_exact_rerun(job_db, sett
         ).fetchone()
     assert lease["status"] == "released"
     assert request["state"] == "cancelled"
+
+
+def test_settled_triple_connection_drift_is_busy_with_full_rollback(job_db, settings) -> None:
+    fixture = _reporting_fixture(job_db, settings)
+    stale = fixture.service._now() - timedelta(minutes=10)
+    with job_db.connect() as conn:
+        other_run = conn.execute(
+            "insert into node_runs(job_id, node_key, status, execution_generation, finished_at)"
+            " values (%s, 'write_script', 'completed', %s, current_timestamp) returning id",
+            (fixture.job["id"], fixture.job["execution_generation"]),
+        ).fetchone()
+        conn.execute(
+            "update node_runs set status='completed', finished_at=current_timestamp where id=%s",
+            (fixture.run_id,),
+        )
+        conn.execute(
+            "update executor_leases set expires_at=%s where id=%s",
+            (stale, fixture.lease_id),
+        )
+        conn.execute(
+            "update agent_execution_requests set heartbeat_at=%s, lease_id=%s,"
+            " execution_id=%s, node_run_id=%s where execution_id=%s",
+            (
+                stale,
+                "lease-drift",
+                "exec-drift",
+                other_run["id"],
+                fixture.execution_id,
+            ),
+        )
+        conn.execute(
+            "update agent_workers set last_seen_at=%s where worker_id='worker-spool'",
+            (stale,),
+        )
+    job_db.update_job_node(fixture.job["id"], "write_script", status="completed")
+    with job_db._connect_read() as conn:
+        states = read_reporting_lease_states(conn, [fixture.job["id"]], fixture.service._now())
+
+    assert any(
+        state.reporting_active and state.reporting_unmatched and not state.reporting_owned
+        for state in states
+    )
+    _assert_busy_with_full_rollback(fixture, "exec-drift")
+    assert _enqueue_current(fixture) is None
+    with job_db._connect_read() as conn:
+        request = conn.execute(
+            "select state from agent_execution_requests where execution_id='exec-drift'"
+        ).fetchone()
+        lease = conn.execute(
+            "select status from executor_leases where id=%s", (fixture.lease_id,)
+        ).fetchone()
+    assert request["state"] == "reporting"
+    assert lease["status"] == "active"
+
+
+def _prepare_truth_case(
+    fixture,
+    request_state: str,
+    lease_state: str,
+    run_state: str,
+    association: str,
+) -> tuple[str, dict[str, Any]]:
+    job_db = fixture.service.job_db
+    stale = fixture.service._now() - timedelta(minutes=10)
+    normal_handoff = (
+        request_state == "reporting"
+        and lease_state == "released"
+        and run_state == "settled"
+        and association == "exact"
+    )
+    if normal_handoff:
+        with write_transaction(job_db.dsn_identity) as conn:
+            verdict = finish_lease(conn, fixture.lease_id, ExecutionResult("completed", 0))
+        assert verdict.applied
+    with job_db.connect() as conn:
+        conn.execute(
+            "update executor_leases set expires_at=%s where id=%s",
+            (stale, fixture.lease_id),
+        )
+        if not normal_handoff:
+            if lease_state == "released":
+                conn.execute(
+                    "update executor_leases set status='released' where id=%s",
+                    (fixture.lease_id,),
+                )
+            elif lease_state == "missing":
+                conn.execute("delete from executor_leases where id=%s", (fixture.lease_id,))
+            if run_state == "settled":
+                conn.execute(
+                    "update node_runs set status='completed', finished_at=current_timestamp"
+                    " where id=%s",
+                    (fixture.run_id,),
+                )
+        other_run = None
+        if association != "exact":
+            other_run = conn.execute(
+                "insert into node_runs(job_id, node_key, status, execution_generation, finished_at)"
+                " values (%s, 'write_script', %s, %s,"
+                " case when %s='settled' then current_timestamp else null end) returning id",
+                (
+                    fixture.job["id"],
+                    "completed" if run_state == "settled" else "running",
+                    fixture.job["execution_generation"],
+                    run_state,
+                ),
+            ).fetchone()
+        conn.execute(
+            "update agent_execution_requests set state=%s, heartbeat_at=%s,"
+            " finished_at=case when %s in ('done', 'cancelled') then current_timestamp"
+            " else finished_at end where execution_id=%s",
+            (request_state, stale, request_state, fixture.execution_id),
+        )
+        if association == "drift":
+            conn.execute(
+                "update agent_execution_requests set node_run_id=%s where execution_id=%s",
+                (other_run["id"], fixture.execution_id),
+            )
+        elif association == "missing":
+            conn.execute(
+                "update agent_execution_requests set lease_id='lease-drift',"
+                " execution_id='exec-drift', node_run_id=%s where execution_id=%s",
+                (other_run["id"], fixture.execution_id),
+            )
+        conn.execute(
+            "update agent_workers set last_seen_at=%s where worker_id='worker-spool'",
+            (stale,),
+        )
+    job_db.update_job_node(fixture.job["id"], "write_script", status="completed")
+    request_execution_id = "exec-drift" if association == "missing" else fixture.execution_id
+    return request_execution_id, _snapshot(job_db, fixture, request_execution_id)
+
+
+def _truth_case_is_busy(
+    request_state: str, lease_state: str, run_state: str, association: str
+) -> bool:
+    if request_state != "reporting":
+        return lease_state == "active" and run_state == "running" and association == "missing"
+    exact_revoke = lease_state == "active" and run_state == "running" and association == "exact"
+    completion_handoff = (
+        lease_state == "released" and run_state == "settled" and association == "exact"
+    )
+    return not (exact_revoke or completion_handoff)
+
+
+@pytest.mark.parametrize(
+    ("request_state", "lease_state", "run_state", "association"),
+    _TRUTH_CASES,
+    ids=["-".join(case) for case in _TRUTH_CASES],
+)
+def test_reporting_candidate_truth_table(
+    job_db,
+    settings,
+    request_state: str,
+    lease_state: str,
+    run_state: str,
+    association: str,
+) -> None:
+    fixture = _reporting_fixture(job_db, settings)
+    request_execution_id, before = _prepare_truth_case(
+        fixture, request_state, lease_state, run_state, association
+    )
+    busy = _truth_case_is_busy(request_state, lease_state, run_state, association)
+
+    preview = batch_rerun_preview(
+        fixture.service,
+        fixture.job["workspace_id"],
+        [fixture.job["id"]],
+        "write_script",
+    )
+    if busy:
+        with pytest.raises(JobOperationError) as outcome:
+            fixture.service.rerun(fixture.job["workspace_id"], fixture.job["id"], "write_script")
+        assert outcome.value.reason_code == "busy"
+        assert preview["eligible_count"] == 0
+        assert preview["plans"][0]["planned_targets"] == []
+        assert _snapshot(job_db, fixture, request_execution_id) == before
+        assert int(job_db.get_job(fixture.job["id"])["execution_generation"]) == int(
+            fixture.job["execution_generation"]
+        )
+        assert job_db.get_job_node(fixture.job["id"], "write_script")["status"] == "completed"
+        if request_state == "reporting":
+            assert _enqueue_current(fixture) is None
+        if association != "exact":
+            assert fixture.broker.sweep_expired_claims() == []
+        assert _snapshot(job_db, fixture, request_execution_id) == before
+        return
+
+    result = fixture.service.rerun(fixture.job["workspace_id"], fixture.job["id"], "write_script")
+    assert result["status"] == "succeeded"
+    assert preview["eligible_count"] == 1
+    assert preview["plans"][0]["planned_targets"] == ["write_script"]
+    assert (
+        int(job_db.get_job(fixture.job["id"])["execution_generation"])
+        == int(fixture.job["execution_generation"]) + 1
+    )
+    assert job_db.get_job_node(fixture.job["id"], "write_script")["status"] == "pending"
+    if request_state == "reporting" and lease_state == "active":
+        revoked = _snapshot(job_db, fixture, request_execution_id)
+        assert revoked["request"]["state"] == "cancelled"
+        assert revoked["lease"]["status"] == "released"
+        assert revoked["runs"][0]["status"] == "cancelled"
+        assert _enqueue_current(fixture) is not None
+    elif request_state == "reporting":
+        assert _snapshot(job_db, fixture, request_execution_id) == before
+        assert (
+            fixture.broker.mark_done(
+                fixture.execution_id,
+                "worker-spool",
+                fixture.lease_id,
+                {"status": "completed"},
+            )
+            is not None
+        )
+        assert _enqueue_current(fixture) is not None
+        assert _snapshot(job_db, fixture, request_execution_id)["request"]["state"] == "done"
+    else:
+        settled = _snapshot(job_db, fixture, request_execution_id)
+        if request_state == "queued":
+            assert settled["request"]["state"] == "cancelled"
+            assert settled["lease"] == before["lease"]
+            assert settled["runs"] == before["runs"]
+        else:
+            assert settled == before
+    assert fixture.broker.sweep_expired_claims() == []

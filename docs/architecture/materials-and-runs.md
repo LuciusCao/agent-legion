@@ -256,8 +256,10 @@ claim；`artifact_spool_max_bytes`（默认 4 × 64 MiB = 256 MiB）与
 及其 declared capacity 暂停。已 claim 工作仍可能形成有界在途超冲，水位不是文件系统硬配额。
 Build C 以 request-driven 与 lease-driven 的保守 union 发现候选；可靠连接是 `request.lease_id` /
 `request.execution_id`，共享非空 `node_run_id` 和仍 running 的 lease-only 历史行只保留不确定候选。
-因此连接标识同时漂移或关联失败不等于无候选；settled run 且 lease 已消失的正常完成交接除外。
-显式 rerun 在 `job-mutation` 事务内按重置闭包撤销精确 execution/lease/generation 的
+因此连接标识同时漂移或关联失败不等于无候选，settled reporting request 也不例外；只有全身份精确
+匹配的 released lease + settled run 才豁免为正常完成交接。settled lease-only 不阻塞，active exact
+但 run settled 在 preview/commit 均 busy。显式 rerun 在 `job-mutation` 事务内按重置闭包撤销精确
+execution/lease/generation 且 run 仍 running 的
 active reporting ownership（含已过 TTL 的 active 行），请求取消、lease 释放、历史 run 收尾与
 generation bump 原子提交；claimed、闭包外或身份不明的工作继续 `busy`。batch heartbeat 对 `done`
 返回 settled、对 `cancelled` 返回 lost，退避中的旧 spool 因而及时 ownership lost。新 attempt 接管前

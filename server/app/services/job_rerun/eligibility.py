@@ -71,13 +71,14 @@ def check_rerun_eligibility(
             f"Node {actual_node_key} not found for job",
         )
 
+    lease_states = service.lease_repo.reporting_lease_states_for_jobs([job_id], service._now())
     nodes = service.job_db.list_job_nodes(job_id)
     ownership_error = rerun_ownership_error(
         job_id,
         actual_node_key,
         rerun_reset_closure(definition, {actual_node_key}),
         nodes,
-        service.lease_repo.reporting_lease_states_for_jobs([job_id], service._now()),
+        lease_states,
     )
     if ownership_error is not None:
         return ownership_error

@@ -230,6 +230,53 @@ def test_finish_and_rerun_converge_without_old_generation_completion(job_db, set
     assert fixture.broker.heartbeat(fixture.execution_id, "worker-spool", fixture.lease_id) is False
 
 
+@pytest.mark.parametrize("batch", [False, True], ids=["single", "batch"])
+def test_finish_between_ownership_and_node_reads_converges(
+    job_db, settings, monkeypatch, batch: bool
+) -> None:
+    fixture = _reporting_fixture(job_db, settings)
+    original_states = fixture.service.lease_repo.reporting_lease_states_for_jobs
+
+    def finish_then_states(*args):
+        with write_transaction(job_db.dsn_identity) as conn:
+            finish_lease(conn, fixture.lease_id, ExecutionResult("completed", 0))
+        return original_states(*args)
+
+    monkeypatch.setattr(
+        fixture.service.lease_repo,
+        "reporting_lease_states_for_jobs",
+        finish_then_states,
+    )
+
+    if batch:
+        preview = batch_rerun_preview(
+            fixture.service,
+            fixture.job["workspace_id"],
+            [fixture.job["id"]],
+            "write_script",
+        )
+        assert preview["eligible_count"] == 1
+        outcome = fixture.service.batch_rerun(
+            fixture.job["workspace_id"], [fixture.job["id"]], "write_script"
+        )
+        assert [item["status"] for item in outcome] == ["succeeded"]
+    else:
+        outcome = fixture.service.rerun(
+            fixture.job["workspace_id"], fixture.job["id"], "write_script"
+        )
+        assert outcome["status"] == "succeeded"
+    assert (
+        fixture.broker.mark_done(
+            fixture.execution_id,
+            "worker-spool",
+            fixture.lease_id,
+            {"status": "completed"},
+        )
+        is not None
+    )
+    assert job_db.get_job_node(fixture.job["id"], "write_script")["status"] == "pending"
+
+
 def test_expired_sweeper_and_rerun_share_job_lock_without_ab_ba(job_db, settings) -> None:
     fixture = _reporting_fixture(job_db, settings)
     fixture.broker.lease_ttl_seconds = 1

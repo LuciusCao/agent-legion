@@ -25,6 +25,7 @@ class PrefetchedRerunState:
 def prefetch_rerun_state(service: JobRerunService, ids: Collection[str]) -> PrefetchedRerunState:
     ordered = list(ids)
     jobs = service.job_db.list_job_rerun_states_for_jobs("", ordered)
+    lease_states = service.lease_repo.reporting_lease_states_for_jobs(ordered, service._now())
     nodes_by_job = service.job_db.list_job_node_states_for_jobs(ordered)
     generations_by_job: dict[str, int] = {}
     for workspace_id in {str(job["workspace_id"]) for job in jobs.values()}:
@@ -44,7 +45,7 @@ def prefetch_rerun_state(service: JobRerunService, ids: Collection[str]) -> Pref
     return PrefetchedRerunState(
         jobs=jobs,
         nodes_by_job=nodes_by_job,
-        lease_states=service.lease_repo.reporting_lease_states_for_jobs(ordered, service._now()),
+        lease_states=lease_states,
         generations_by_job=generations_by_job,
         definitions=PreviewDefinitions(service),
     )
