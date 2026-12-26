@@ -3,9 +3,8 @@
 不变式：任何被 GC 删除的材料前缀对象，在删除时刻及之后都不可能被任何
 materials 行（含 uploading intent）引用。
 
-每个用例都在真实 Postgres + 内存对象存储上，用 CLI 同一编排
-（``s3_material_gc.collect_gc_report`` + ``s3_jobs_gc.apply_gc`` +
-``s3_material_gc.apply_material_gc``，``--grace-hours 0``）把 GC ``--apply``
+每个用例都在真实 Postgres + 内存对象存储上，用 CLI 同一流式编排
+（``s3_gc_runner.run_gc``，``--grace-hours 0``）把 GC ``--apply``
 插进写者的某一步，再核对不变式。
 对象 LastModified 由 ``put_age_hours`` 注入：故障注入用例把它设成 48h 前，
 模拟「PUT 后卡住远超任何年龄下限」的写者——年龄门帮不上忙，只剩写端
@@ -23,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from server.app.services import s3_jobs_gc, s3_material_gc
+from server.app.services import s3_jobs_gc
 from server.app.services.job_errors import ConflictError
 from server.app.services.material_object_publish import (
     MaterialObjectWrite,
@@ -31,12 +30,14 @@ from server.app.services.material_object_publish import (
 )
 from server.app.services.materials import MaterialsService
 from server.app.services.run_text_batch import store_text_batch
+from server.app.services.s3_gc_report import GcSummary
+from server.app.services.s3_gc_runner import run_gc
 from server.app.services.s3_jobs_gc import ObjectEntry
 from tests.fakes.storage import FakeObjectStorage
 
 
 class ClockedStorage(FakeObjectStorage):
-    """带 LastModified 与 PUT 钩子的内存存储；兼作 apply_gc 的批删客户端。"""
+    """带 LastModified 与 PUT 钩子的内存存储；兼作流式 apply 的批删客户端。"""
 
     def __init__(self) -> None:
         super().__init__()
@@ -66,16 +67,37 @@ class ClockedStorage(FakeObjectStorage):
                 yield ObjectEntry(key, self.mtimes[key], len(self.objects[key]))
 
 
-def run_gc_apply(job_db, storage: ClockedStorage) -> s3_material_gc.MaterialApplyResult:
-    """CLI ``--apply --grace-hours 0 --staging-grace-hours 0`` 的同一编排；
-    返回材料道结果。"""
-    key_exists = s3_jobs_gc.make_db_key_existence(job_db)
-    report, split = s3_material_gc.collect_gc_report(
-        storage.entries, key_exists, grace_hours=0.0, staging_grace_hours=0.0
+def run_gc_apply(job_db, storage: ClockedStorage) -> GcSummary:
+    """CLI ``--apply --grace-hours 0 --staging-grace-hours 0`` 的同一编排。"""
+    return run_gc(
+        storage.entries,
+        s3_jobs_gc.make_db_key_existence(job_db),
+        grace_hours=0.0,
+        staging_grace_hours=0.0,
+        apply=True,
+        client=storage,
+        bucket="bkt",
+        revalidate=job_db.existing_object_storage_keys,
+        authority_guard=job_db.authority_delete_guard,
     )
-    revalidate = job_db.existing_object_storage_keys
-    s3_jobs_gc.apply_gc(storage, "bkt", report, revalidate=revalidate)
-    return s3_material_gc.apply_material_gc(storage, "bkt", split.deletable, revalidate)
+
+
+def _deleted(summary: GcSummary) -> int:
+    return sum(
+        totals.objects for _, reason, totals in summary.cells("apply") if reason == "deleted"
+    )
+
+
+def _revalidated(summary: GcSummary) -> int:
+    return sum(
+        totals.objects for _, reason, totals in summary.cells("apply") if reason == "referenced"
+    )
+
+
+def _candidates(summary: GcSummary) -> int:
+    return sum(
+        totals.objects for _, reason, totals in summary.cells("scan") if reason == "candidate"
+    )
 
 
 def _rows(job_db, workspace_id: str) -> list[dict]:
@@ -140,7 +162,7 @@ def test_gc_apply_between_put_and_publish_keeps_object(job_db, storage, workspac
     48h，任何年龄门都已失效）→ intent 行让新鲜反查救下对象；随后发布成功，
     ready 行指向存在的对象。"""
     storage.put_age_hours = 48.0
-    gc_results: list[s3_material_gc.MaterialApplyResult] = []
+    gc_results: list[GcSummary] = []
     deleted_before: dict[str, bytes] = {}
 
     def gc_mid_write(key: str) -> None:
@@ -152,8 +174,8 @@ def test_gc_apply_between_put_and_publish_keeps_object(job_db, storage, workspac
     writer(job_db, storage, workspace_id)
 
     (result,) = gc_results
-    assert result.deleted == 0
-    assert result.skipped_revalidated == 0  # 扫描期 key_exists 就已见 intent 行
+    assert _deleted(result) == 0
+    assert _revalidated(result) == 0  # 扫描期 key_exists 就已见 intent 行
     (row,) = _rows(job_db, workspace_id)
     assert row["status"] == "ready"
     assert storage.objects[row["storage_key"]] == b"A"
@@ -232,7 +254,7 @@ def test_gc_after_failed_publish_reclaims_compensation_leftover(
 
     result = run_gc_apply(job_db, storage)
 
-    assert result.deleted == 1
+    assert _deleted(result) == 1
     assert storage.objects == {}
     _assert_invariant(job_db, storage, [leftover])
 
@@ -278,7 +300,7 @@ def test_presign_uploading_row_never_completed_keeps_object(job_db, storage, wor
 
     result = run_gc_apply(job_db, storage)
 
-    assert result.deleted == 0
+    assert _deleted(result) == 0
     assert key in storage.objects
 
 
@@ -319,7 +341,7 @@ def test_ghost_put_after_row_deleted_is_reclaimed(
 
     result = run_gc_apply(job_db, storage)
 
-    assert result.deleted == 1
+    assert _deleted(result) == 1
     _assert_invariant(job_db, storage, [key])
 
 
@@ -341,7 +363,7 @@ def test_ghost_put_after_failed_flip_stays_protected(job_db, storage, workspace_
 
 
 def test_gc_concurrent_with_repair_rotation(job_db, storage, workspace_id):
-    """GC × repair 轮换：GC 扫描（缓存 key 集合）后 repair 把 ready 行轮换到
+    """GC × repair 轮换：第一轮独立扫描后 repair 把 ready 行轮换到
     v2g1 并重传——旧 key 在删除前新鲜反查时已无行 → 删除安全（旧对象正是
     被判毒化的那份）；新 key 由轮换后的行引用 → 保留。"""
     service = MaterialsService(job_db, storage)
@@ -352,11 +374,13 @@ def test_gc_concurrent_with_repair_rotation(job_db, storage, workspace_id):
     storage.put_object(old_key, b"payload")
     service.complete(workspace_id, material_id)
 
-    key_exists = s3_jobs_gc.make_db_key_existence(job_db)
-    _, split = s3_material_gc.collect_gc_report(
-        storage.entries, key_exists, grace_hours=0.0, staging_grace_hours=0.0
+    scan = run_gc(
+        storage.entries,
+        s3_jobs_gc.make_db_key_existence(job_db),
+        grace_hours=0.0,
+        staging_grace_hours=0.0,
     )
-    assert split.deletable == []  # 扫描时 old_key 仍被 ready 行引用
+    assert _candidates(scan) == 0  # 扫描时 old_key 仍被 ready 行引用
     repaired = service.request_material_reupload(workspace_id, material_id)
     new_key = str(repaired["storage_key"])
     storage.put_object(new_key, b"payload")
@@ -365,7 +389,7 @@ def test_gc_concurrent_with_repair_rotation(job_db, storage, workspace_id):
 
     assert old_key not in storage.objects
     assert new_key in storage.objects
-    assert result.deleted == 1
+    assert _deleted(result) == 1
     _assert_invariant(job_db, storage, [old_key])
 
 

@@ -4,10 +4,7 @@ from datetime import UTC, datetime
 
 from server.app.services.release_package_objects import ReleasePackageZipJobError
 from server.app.services.s3_jobs_gc import ObjectEntry
-from server.app.services.s3_material_gc import (
-    partition_material_orphans,
-    release_package_key_owned,
-)
+from server.app.services.s3_material_gc import material_scan_reason, release_package_key_owned
 from tests.fakes.storage import FakeObjectStorage
 from tests.services.artifact_release.release_package_helpers import (
     create_job,
@@ -91,6 +88,7 @@ def test_release_snapshot_orphan_uses_single_use_age_gate() -> None:
     key = "release-packages/ws/123/item/raw"
     assert release_package_key_owned(key)
     old = ObjectEntry(key=key, last_modified=datetime(2020, 1, 1, tzinfo=UTC), size_bytes=1)
-    split = partition_material_orphans([old], grace_hours=1, now=datetime(2026, 1, 1, tzinfo=UTC))
-    assert split.deletable == [old]
-    assert not split.report_only
+    assert (
+        material_scan_reason(old, grace_hours=1, now=datetime(2026, 1, 1, tzinfo=UTC))
+        == "candidate"
+    )

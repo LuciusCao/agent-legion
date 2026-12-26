@@ -310,7 +310,7 @@ TMP="$(mktemp "$BK/.agent_legion-dump.XXXXXX")" \
 为 `{workspace_id}/{hash}/v2g{代次}/m_{material_id}/{filename}`（首发即 v2g0，代次段让上传能力随
 重试失效，v2g 版本标记（写端不可注入）+ m_ 标记的 material_id 唯一段（#1279）让 key
 跨行不可复用且对 GC 门禁无歧义；更早的
-存量行无代次段、key 不可变，旧代次对象成为孤儿，由 GC/bucket lifecycle 回收；
+存量行无代次段、key 不可变，符合单次使用文法的旧代次孤儿由 DB 感知 GC 回收，旧文法只报告；
 `scripts/gc-s3-jobs.py` 的材料根前缀扫描（#1269）只删除 v2g 单次使用文法、超过材料年龄下限且
 反查无行的孤儿，旧文法孤儿只报告不删除（#1314），#1267），材料 API 拒绝目录形态与下载时不可归一化的
 `filename`——以 `/` 结尾、含空 / `.` / `..` 段、含反斜杠或控制字符；`content_hash`
@@ -815,8 +815,10 @@ TMP="$(mktemp "$BK/.skills-tar.XXXXXX")" \
 
   冷备份恢复应当为空；热备份恢复可能列出 dump 与复制之间被删除或取代的对象，影响
   的 job 重跑即可。`scripts/gc-s3-jobs.py` 默认 dry-run（Docker stack 在 Host
-  容器内执行：`docker compose "${F[@]}" exec host python scripts/gc-s3-jobs.py`），先只看报告——列出的
-  是 dump 之后写入、清单里没有行的孤儿对象，确认无误后再加 `--apply`。「行在、
+  容器内执行：`docker compose "${F[@]}" exec host python scripts/gc-s3-jobs.py`），先只看报告。
+  确认后 apply 必须独立重扫并显式确认 bucket（Docker stack：`docker compose "${F[@]}" exec host
+  sh -lc 'AGENT_LEGION_S3_GC_CONFIRM="$AGENT_LEGION_S3_BUCKET" python scripts/gc-s3-jobs.py --apply'`）；
+  旧报告不能授权删除，每批仍做 fresh roots 复核，逐键失败留下孤儿。「行在、
   对象缺失」的产物会让依赖它的下游节点停在等待中，job 详情页对应节点显示
   「输入恢复不全，建议重跑 <生产节点>」，按提示重跑生产节点即可。
 

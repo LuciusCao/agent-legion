@@ -41,6 +41,7 @@ from server.app.db.dialect import ConnectSource
 from server.app.db.transaction import read_connection, write_transaction
 from server.app.executors._artifact_promotion import (
     ARTIFACT_ROW_UPSERT_SQL,
+    _lock_authority_keys_tx,
     hash_local_file,
     put_stream_with_retries,
     upload_via_staging_guarded,
@@ -142,11 +143,10 @@ class JobArtifactObjectStore:
         polluted bytes. Returns None on such a rejection.
 
         Without ``lease_id`` (reconciler re-uploads, approval artifact
-        promotion) the legacy direct write stays: those callers run outside
-        any lease context, so there is no execution generation to CAS against
-        — the write gate could never open for them, and their upsert semantics
-        (refresh the manifest row to match the bytes on disk) are the desired
-        reconciliation behavior.
+        promotion) there is no execution generation to CAS against. The direct
+        PUT and manifest registration instead share the authority-key lock with
+        GC deletion, closing the fresh-revalidate→delete gap while preserving
+        the reconciliation upsert semantics.
         """
         if self.storage is None:
             return None
@@ -196,10 +196,12 @@ class JobArtifactObjectStore:
                 superseded=superseded,
             )
         else:
-            put_stream_with_retries(
-                self.storage, storage_key, local_path, size_bytes, job_id=job_id, name=name
-            )
-            registered = self._register_row(**row, superseded=superseded)
+            with write_transaction(self._dsn) as conn:
+                _lock_authority_keys_tx(conn, [storage_key])
+                put_stream_with_retries(
+                    self.storage, storage_key, local_path, size_bytes, job_id=job_id, name=name
+                )
+                registered = self._register_row_tx(conn, **row, superseded=superseded)
         if registered is not None:
             versions.discard_superseded_objects(self, superseded, job_id)
         return registered
@@ -280,8 +282,9 @@ class JobArtifactObjectStore:
                 for row in rows
             ]
 
-    def _register_row(
+    def _register_row_tx(
         self,
+        conn: Any,
         *,
         job_id: str,
         node_key: str,
@@ -291,28 +294,20 @@ class JobArtifactObjectStore:
         content_hash: str,
         superseded: list[str] | None = None,
     ) -> dict[str, Any] | None:
-        """Single-row upsert in its own transaction (batch path inlines it).
-
-        Generation-ungated by design: the only callers left are the no-lease
-        reconciler and approval direct writes — lease-carrying writes go through
-        ``register_rows_guarded`` inside the shared promote primitive. The
-        artifact-manifest lock only serializes with recovery's final gate.
-        ``superseded`` (#853) collects the key the row pointed at before.
-        """
-        with write_transaction(self._dsn) as conn:
-            lock_artifact_manifest_jobs(conn, [job_id])
-            key_row = {"job_id": job_id, "node_key": node_key, "name": name}
-            collect_superseded_tx(conn, [{**key_row, "storage_key": storage_key}], superseded)
-            return upsert_artifact_row_tx(
-                conn,
-                ARTIFACT_ROW_UPSERT_SQL,
-                job_id=job_id,
-                node_key=node_key,
-                name=name,
-                storage_key=storage_key,
-                size_bytes=size_bytes,
-                content_hash=content_hash,
-            )
+        """Register a direct write in the transaction holding its authority key lock."""
+        lock_artifact_manifest_jobs(conn, [job_id])
+        key_row = {"job_id": job_id, "node_key": node_key, "name": name}
+        collect_superseded_tx(conn, [{**key_row, "storage_key": storage_key}], superseded)
+        return upsert_artifact_row_tx(
+            conn,
+            ARTIFACT_ROW_UPSERT_SQL,
+            job_id=job_id,
+            node_key=node_key,
+            name=name,
+            storage_key=storage_key,
+            size_bytes=size_bytes,
+            content_hash=content_hash,
+        )
 
     def lookup(self, job_id: str, name: str) -> dict[str, Any] | None:
         """Latest manifest row for an artifact name (internal: has storage_key).

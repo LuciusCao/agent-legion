@@ -282,8 +282,8 @@ job，所有计划和批次健康证明先备妥。
 每 job 独立进入既有 `lease_guarded_mutation` / rerun 事务，复查 active lease、running nodes，并在锁内重读
 代次、执行控制、定义、完整节点状态和当下 live 面。计划守卫逐钉比对同名完整行集，按名 retire 后先核对实际
 RETURNING 的 node/key 集合，再在 COMMIT 前依次 try 获取 `artifact-manifest:<job_id>` 与既有
-`implementation-publication:<workspace>`。无 lease `record_remote_many` / `_register_row` 在写事务首句按
-job_id 排序去重获取前者，发布路径本来即持后者。任一锁被活跃写持有即 `stale_plan`；两锁内最终重读预期提交后
+`implementation-publication:<workspace>`。无 lease `record_remote_many` 在写事务首句按 job_id 排序去重
+获取前者；direct upload 则在 authority 锁内获取前者，发布路径本来即持后者。任一锁被活跃写持有即 `stale_plan`；两锁内最终重读预期提交后
 投影（generation+1、seed pending、其余闭包 stale、目标名零行）以及 active definition/live 面，任何漂移同样回滚。
 此后不再写 DB，COMMIT 是唯一后续动作。锁前已提交写入由最终重读发现，活跃写使 try 失败，最终锁后的写入只能
 在 COMMIT 后合法登记。锁序为 job-mutation → artifact-manifest → implementation-publication；普通 rerun 和默认
@@ -353,6 +353,32 @@ job/material/shared target、shared/package-share source 建普通 key 索引，
 索引；request/lease 走主键，`EXPLAIN` 对每个适配器的真实 1000-key 批量 SQL 验证无全表顺序扫描。手动 CLI 的
 dry-run 报告不是常驻 sweeper，也不作为跨轮删除授权；自动保留期 sweeper 属于 #1692，不在本阶段。
 
+#### 4.8.1 有界 dry-run/apply CLI（#1696 P3）
+
+`scripts/gc-s3-jobs.py` 的两种模式都经 `s3_gc_runner.run_gc` 独立流式扫描当前 bucket；apply 不读取 dry-run
+报告，JSONL 也只有输出方向。S3 LIST、候选 roots probe 和 DeleteObjects 每页/批均最多 1000，可用
+`--page-size` / `--delete-batch-size` 调小。内存只保留当前页、当前删除批、固定 lane/reason 计数和每个
+格子 8 个 16 hex key 指纹示例（API 可调，硬上限 100），不物化全量对象、roots set 或候选清单。候选 SQL 继续复用 v124 的
+逐根索引与 EXPLAIN 证据。
+
+默认 dry-run 不调用 DeleteObject，只按 lane/reason 报告对象数与估算 S3 字节；`deleted` 也只是 S3 逻辑
+删除结果，二者都不表示 SeaweedFS volume、容器虚拟磁盘或宿主机空间已经回收。`--apply` 还必须让
+本次调用进程环境中的 `AGENT_LEGION_S3_GC_CONFIRM` 精确等于当前 bucket（`.env` 自动载入值不算确认），否则在 LIST/DB/S3 客户端动作前退出 2。authority 删除批还需取得对应 `artifact-authority` 锁，争用只记 `guard_deferred`，不删除。
+
+删除安全按三个交错点验收：扫描后新增的永久/派生/活跃 staging 根由当前批 fresh revalidate 救下；
+revalidate→delete 之间，authority 由 direct write 与 GC 共享的 `artifact-authority:<key>` 批锁封闭
+（分别覆盖 PUT→登记与 fresh revalidate→DeleteObjects，争用 key 仅 defer）；派生源由 §4.8 的源行锁、
+不可复用 material/package key 与单次使用 staging execution/lease 身份封闭合法引用创建窗口。删除动作
+本身再次核验文法与当时 cutoff，随后才执行批删。
+派生源与活跃 staging 的判定始终来自 fresh roots，不信任扫描缓存。revalidate 失败不删当前批，S3 逐键
+错误不影响同批其他 key 的结果记录，失败对象留给下一次独立扫描；存在逐键错误时 CLI 退出 1。
+
+可选 `--jsonl PATH` 逐条写 scan/apply 决策、per-key 错误与最终 summary，先写同目录私有临时文件，完整
+结束后 `os.replace` 原子发布，扫描异常不留下半成品正式报告。该文件包含完整对象 key，只能留在受控本地；
+常规输出与日志不含完整 key、签名 URL、DB/异常详情，只含数量、错误类型和截断 SHA256 指纹。报告文件
+不能在后续 apply 中作为输入或授权。此工具不启动 #1692 自动 sweeper，也不修改 bucket lifecycle、运行
+vacuum/compact/fstrim 或执行生产维护。
+
 #### Quality Impact
 
 - `tests/db/object_reference_roots/test_state_matrix.py`：全部状态、精确 staging 身份、owner 排除和逐根移除
@@ -361,8 +387,14 @@ dry-run 报告不是常驻 sweeper，也不作为跨轮删除授权；自动保�
   cleanup，以及源行锁两侧的真实 PostgreSQL 阻塞/重读竞态。
 - `tests/db/object_reference_roots/test_{object_reference_root_migration,explain}.py` 与 `tests/db/test_schema_upgrade_parity.py`：
   fresh/v123→v124 catalog parity、迁移幂等和逐根 1000-key `EXPLAIN`。
-- `tests/services/test_s3_jobs_gc.py`：扫描后新增根由 fresh revalidate 救下，缺少 revalidate 零删除，
-  rollback/legacy/材料门禁不可由手工报告绕过。高风险清理由 fresh reviewer 独立对抗复验。
+- `tests/services/test_s3_gc_runner.py` 与 `tests/scripts/test_gc_s3_jobs.py`：dry-run 零删除、独立 apply
+  重扫、页/批/示例有界、环境确认、删除时文法/cutoff mutation、原子 JSONL、逐键错误与日志脱敏。
+- `tests/services/test_s3_gc_runner_postgres.py` 与 `test_object_reference_delete_surfaces.py`：真实 PostgreSQL
+  下全 roots 保护、临时根释放后回收、扫描后新增 release/活跃 staging 根的 fresh revalidate 竞态；
+  `test_s3_gc_authority_races.py` 以双端 backend pid 阻塞证据覆盖 direct writer 持锁→GC defer、GC 持锁
+  删除→direct PUT 等待后安全重建两个方向。
+  `test_state_matrix.py` 继续逐格覆盖全状态并逐根移除 mutation，`test_explain.py` 固定真实 1000-key 计划。
+  高风险清理由 fresh reviewer 独立对抗复验。
 
 ## 5. Connector
 

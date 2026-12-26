@@ -350,8 +350,13 @@ EOF
     （queued/building package 的 pending item、copying Shared Resource、
     copying 当前代次 Package Share）与活跃 request/lease staging。宽限窗
     （默认 24h，`--grace-hours`/`--staging-grace-hours` 可调）外且无根的对象
-    才判定为孤儿；默认 dry-run，加 `--apply` 执行删除，每批删除前必须 fresh
-    revalidate，缺少反查整批扣下，幂等可重跑。**材料删除批（#1314）**：材料根前缀
+    才判定为孤儿。dry-run 与 apply 每次都独立流式重扫，LIST/roots probe/DeleteObjects
+    每页或每批最多 1000（`--page-size`/`--delete-batch-size` 可调小），只保留当前页批与
+    固定 lane/reason 摘要，不缓存全量 roots 或候选报告。默认 dry-run 零 DeleteObject，只报
+    对象数与估算 S3 字节；`--apply` 另需本次进程环境中的 `AGENT_LEGION_S3_GC_CONFIRM`
+    精确等于当前 bucket（`.env` 自动载入值不算确认），authority 删除批还须持有对应
+    `artifact-authority` 锁，锁争用仅 defer。每批删除前必须 fresh revalidate、删除动作复核文法与 cutoff，缺少反查整批扣下，失败
+    留作下轮孤儿，幂等可重跑。旧 JSONL 不能作为 apply 输入或删除授权。**材料删除批（#1314）**：材料根前缀
     孤儿只有同时过三道门才删除——①单次使用 key 文法（`v2g{代次}` +
     `m_{material_id}`，#1279，`s3_jobs_gc.material_key_single_use`）；
     ②对象年龄过 `max(--grace-hours, 1h)`（1h 为材料年龄下限
@@ -365,9 +370,9 @@ EOF
     兜住仍「先 PUT 后建行」的 #1312 期旧 Host（秒级窗口）与时钟偏差。
     旧文法材料孤儿（`g{代次}`、legacy 无代次段、`inline-{uuid}` 旧形态——
     key 可复用，check-then-delete 关不死窗口）仍**只报告不删除**（#1282
-    收口纪律），回收靠 bucket lifecycle 规则兜底。输出分三栏：进删除批 /
-    未满年龄下限暂缓 / 旧文法只报告；`--apply` 另报「材料删除门禁扣下」
-    与「反查救下」的对象数。写端进程在 PUT 与发布之间崩溃会留下 uploading
+    收口纪律），不得为此新增只按年龄的盲 lifecycle。输出按 lane/reason 分列候选、
+    窗内/年龄下限暂缓、旧文法、引用保护、删除成功与逐键错误；有逐键错误时退出 1。
+    写端进程在 PUT 与发布之间崩溃会留下 uploading
     intent 行（对象受保护、不会被 GC），与浏览器放弃上传的 uploading 行
     同类，可在材料列表删除。逐格交错决策表见
     architecture/materials-and-runs-design.md §6.4.2。
@@ -383,6 +388,19 @@ EOF
     释放后恢复回收。合法 owner 的 staging finish、rollback
     正常结局和失败构建 compensation 不被全局根保护一刀切。完整状态矩阵与锁协议见
     [architecture/materials-and-runs.md §4.8](architecture/materials-and-runs.md#48-注册式对象引用根与删除安全1696schema-v124)。
+
+    先 dry-run 审阅，再在独立维护命令中显式确认 bucket：
+
+    ```bash
+    uv run python scripts/gc-s3-jobs.py --jsonl ./gc-dry-run.jsonl
+    AGENT_LEGION_S3_GC_CONFIRM='<bucket-name>' \
+      uv run python scripts/gc-s3-jobs.py --apply --jsonl ./gc-apply.jsonl
+    ```
+
+    JSONL 逐条记录 scan/apply 决策、per-key 错误和 summary，完整结束后原子替换发布；文件含
+    完整对象 key，只能留在受控本地。普通输出/日志只含计数、错误类型与截断 SHA256 指纹。
+    dry-run/apply 的字节均是 S3 逻辑估算/删除量，不表示宿主机空间已回收。本工具不修改
+    bucket lifecycle，不执行 vacuum/compact/fstrim，也不是 #1692 自动保留期 sweeper。
   - ETag 失配的恢复面（#1279）：消费侧 If-Match 检出 412 后，行级修复走
     `uv run python scripts/request_material_reupload.py <workspace_id>
     <material_id>`——把 ready 行翻回 uploading（代次 +1、轮换 v2g key、
