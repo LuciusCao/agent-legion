@@ -160,6 +160,8 @@
                     <label>代码并发 <span class="hint">code 节点沙箱执行，0 = 不领取；热更新免重启，0→&gt;0 需本机已装 velites</span><input name="max_code_concurrency" type="number" min="0" max="2048" required /></label>
                     <label class="wide">节点并发上限 <span class="hint">本机按节点 key 限并发（#1158），每行 node_key=N，N 为正整数；留空不限制；code 节点再与 workspace 全局上限取 min 生效；热更新免重启</span><textarea name="node_concurrency_limits" rows="3" placeholder="heavy_transcode=1"></textarea></label>
                     <label>上传并发<input name="upload_max_concurrency" type="number" min="1" max="2048" required /></label>
+                    <label>Spool 字节上限 <span class="hint">默认 256 MiB；达到后暂停新 claim，已有产物继续补传</span><input name="artifact_spool_max_bytes" type="number" min="1" step="1" required /></label>
+                    <label>Spool 最低可用磁盘 <span class="hint">默认 64 MiB；0 = 关闭低水位检查</span><input name="artifact_spool_min_free_bytes" type="number" min="0" step="1" required /></label>
                     <label>批领取上限 <span class="hint">一次 claim 往返最多领取数（#546），1 = 逐条领取；热更新免重启</span><input name="claim_batch_limit" type="number" min="1" max="256" required /></label>
                   </div>
                 </div>

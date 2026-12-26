@@ -16,8 +16,8 @@ behind other tasks' bulk transfers. The lane limit is hot-adjustable via
 Durability: every task writes an ``upload_pending.json`` marker into its
 execution dir before entering the queue; the marker is removed only after
 the Host accepts the result. A crashed Worker rescans it on startup and
-re-enters through the bulk lane (artifact stores are content-addressed, so
-re-upload is harmless). Markers that cannot be unlinked after the upload's
+re-enters through the bulk lane (CAS is content-addressed and direct staging
+keys are execution-stable, so re-upload is harmless). Markers that cannot be unlinked after the upload's
 final outcome settled (unwritable execution dir, #1174 F3) are skipped on
 rescan via the state-side tombstone instead of re-reporting forever.
 
@@ -41,20 +41,18 @@ from __future__ import annotations
 
 import json
 import threading
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from worker._atomic import atomic_write
-from worker._retry import run_with_retry
-from worker.artifact.upload import upload_artifact_direct
-from worker.artifact.upload_errors import DirectUploadError, DirectUploadUnavailable
-from worker.host.transfer import HostRequestError, TransferOperations
+from worker.artifact.upload import upload_artifact_direct as upload_artifact_direct
 from worker.runtime.controls import MAX_DYNAMIC_CONCURRENCY
 from worker.upload import heartbeat as upload_heartbeat
 from worker.upload import report_events
 from worker.upload.cleanup import drop_marker, restore_task_from_marker
 from worker.upload.constants import PENDING_FILENAME as PENDING_FILENAME
-from worker.upload.control import BulkOutcome, CombinedStop
+from worker.upload.control import BulkOutcome
+from worker.upload.direct_spool import transfer_prepared
 from worker.upload.handoff import UploadHandoff
 from worker.upload.report import report_task
 from worker.upload.task import PendingUploadExists as PendingUploadExists
@@ -64,16 +62,13 @@ if TYPE_CHECKING:
     from worker.execution.heartbeat_batch import BatchHeartbeatRegistry
 
 # MAX_ERROR_MESSAGE_CHARS 的定义在 result_metadata（failed_metadata 的截断
-# 上限）；execution_run 沿本模块导入，`as` 惯用法重导出而非再定义一份
-# 副本（#200/#201 同族的 sync-by-comment 反模式）。failed_metadata 经
-# prepare 重导出（prepare_or_failed 同车）。
-from worker.upload.embed_precheck import embed_switch_rejection
-from worker.upload.prepare import failed_metadata, prepare_or_failed
-from worker.upload.result_manifest import finalize_result_metadata
+# 上限）；execution_run 沿本模块导入，`as` 惯用法重导出而非再定义一份副本。
+from worker.upload.prepare import prepare_or_failed
 from worker.upload.result_metadata import (
     MAX_ERROR_MESSAGE_CHARS as MAX_ERROR_MESSAGE_CHARS,
 )
 from worker.upload.scheduler import LaneScheduler
+from worker.upload.spool_accounting import SpoolAccounting
 
 _RETRY_BASE_SECONDS = 2.0
 _RETRY_CAP_SECONDS = 60.0
@@ -101,6 +96,7 @@ class UploadQueue:
             MAX_DYNAMIC_CONCURRENCY, max_concurrency, thread_name_prefix="agent-upload"
         )
         self._handoff = UploadHandoff()
+        self._spool = SpoolAccounting()
 
     def set_heartbeat_registry(self, registry: BatchHeartbeatRegistry) -> None:
         """Attach the per-Worker batch heartbeat coordinator (#352), once,
@@ -113,6 +109,13 @@ class UploadQueue:
         """Tasks queued or in flight; the claim loop reads this for backpressure."""
         return self._handoff.depth
 
+    @property
+    def spool_bytes(self) -> int:
+        return self._spool.total
+
+    def spool_backpressure(self, work_root: Path, *, max_bytes: int, min_free_bytes: int) -> bool:
+        return self._spool.blocked(work_root, max_bytes=max_bytes, min_free_bytes=min_free_bytes)
+
     def set_max_concurrency(self, value: int) -> None:
         """热更新上传并发：调大立即补位，调小不抢占、在途任务自然跑完。"""
         self._scheduler.set_limit(value)
@@ -122,10 +125,10 @@ class UploadQueue:
 
         Marker first: a crash between the two loses at most the result (the
         Host requeues after the lease expires), never reports twice."""
-        marker = task.execution_dir / PENDING_FILENAME
         self._handoff.begin(task)
         try:
-            atomic_write(marker, json.dumps(task.to_json(), ensure_ascii=False))
+            self._persist_task(task)
+            self._spool.update(task)
             # upsert: 重启恢复的任务在 reporter 里尚无条目，积压期间也要以
             # queued_upload 可见。
             self._status.upsert_phase(task.execution_id, "queued_upload", **task.status_fields)
@@ -175,6 +178,7 @@ class UploadQueue:
         的逃逸 = 退出码 1 = supervisor 退避无限重启（整卷 EROFS 下是启动
         崩溃循环）。滞留 marker 留给下次启动重试 / 24h stale sweeper。
         """
+        self._spool.rebuild(work_root)
         restored = 0
         try:
             children = sorted(work_root.iterdir())
@@ -229,7 +233,7 @@ class UploadQueue:
                 outcome = self._bulk_transfer(task)
         except Exception as exc:
             # #204 broad-except audit: bulk 车道任务的存活安全网。
-            # _bulk_transfer 的已知失败族（unavailable 回落、rejected 判败、
+            # _bulk_transfer 的已知失败族（unavailable spool、rejected 判败、
             # HostRequestError 终态、传输重试、判死中止）都在内部处理，逃到
             # 这里的是意外路径——但车道函数跑在 LaneScheduler 的池线程里，
             # 未捕获异常会落进无人读取的 Future 而完全静默，这里既是安全
@@ -301,100 +305,30 @@ class UploadQueue:
             # #551：每个上传任务一条 execution.reported（分段耗时 + 结局）。
             report_events.note_execution_reported(task, outcome)
         finally:
-            # delivery_done 最后置位：同 execution 的新 attempt 只有在 marker /
-            # 目录收尾与全部记账都完成后才可重用 execution_dir。
+            # 先完成本 attempt 的 spool 记账，再释放目录 handoff；新 attempt
+            # 重建目录后不得被旧任务的迟到账目覆盖。
+            self._spool.update(task)
             self._handoff.complete_finalize(task)
 
-    def _upload_one_artifact(
-        self, job_dir: Path, name: str, task: UploadTask, direct: bool
-    ) -> dict[str, Any] | str | None:
-        """Upload one output: presigned PUT (#160 D12, dict refs) or the
-        retrying CAS channel (string refs); None = stopped (retry next
-        startup). Terminal 4xx propagates (HostRequestError): the caller
-        reports the run failed instead of retrying a verdict."""
-        path = job_dir / PurePosixPath(name)
-        stop = CombinedStop(self._stop, task.ownership_lost)
-        if direct:
-            return upload_artifact_direct(path, task.artifact_uploads[name], stop=stop)
-        return self._upload_with_retry(path, task)
+    def _persist_task(self, task: UploadTask) -> None:
+        atomic_write(
+            task.execution_dir / PENDING_FILENAME,
+            json.dumps(task.to_json(), ensure_ascii=False),
+        )
 
     def _bulk_transfer(self, task: UploadTask) -> BulkOutcome:
         """prepare + artifact 上传；只返回结局，finalize 由车道外层唯一持有。"""
         if self._stop.is_set():
-            return "aborted"  # never started; marker intact for the next startup
+            return "aborted"
         self._status.set_phase(task.execution_id, "uploading")
-        job_dir = task.execution_dir / "job"
         metadata, archive, outputs = prepare_or_failed(task)
         report_events.mark(task, "prepare_done")
         if self._condemned_before_bulk(task):
             return "lost"
-        # #160 D12：直传判定经 UploadTask.is_direct_upload（#201 单点收敛）；
-        # 直传走 presigned PUT，否则整体回落旧通道（CAS POST + tar 内嵌，tar
-        # 已在 prepare_result 按同一方法决定是否内嵌）。
-        direct = task.is_direct_upload(outputs)
-        while True:
-            uploaded: dict[str, Any] = {}
-            restart = False
-            for name in outputs:
-                # #644 codex4 P1：入口检查只覆盖 arm 时刻；在途上传/退避
-                # 数秒到数分钟，期间 lease 可能过期且本 worker 已重新
-                # claim（新 attempt 删建同一 execution_dir）——每个跨
-                # attempt 的文件动作（上传 / 回落 prepare）前重验，判死
-                # 即中止走终态收尾。
-                if self._condemned_before_bulk(task):
-                    return "lost"
-                try:
-                    ref = self._upload_one_artifact(job_dir, name, task, direct)
-                except DirectUploadUnavailable as exc:
-                    # 仅连接/超时/502/503/504 保留既有换轨：清掉上传规格，
-                    # 复用已扫描 verdict/outputs 重打包，走 CAS 通道。
-                    print(f"direct upload unavailable for {task.execution_id}: {exc}", flush=True)
-                    if self._condemned_before_bulk(task):
-                        return "lost"
-                    # #755 codex P1：换轨预检（embed_precheck）——内嵌总量超
-                    # 「Host 实际上限 − 安全余量」时不换轨（必撞 Host 413 →
-                    # 丢结果 → 租约过期重跑循环），直接诚实判败上报；归档保持
-                    # 直传形态（产物字节本就不在 tar，events/日志照常携带）。
-                    rejection = embed_switch_rejection(task)
-                    if rejection is not None:
-                        print(
-                            f"direct upload fallback rejected for {task.execution_id}:"
-                            f" {rejection} (switch trigger: {exc})",
-                            flush=True,
-                        )
-                        metadata = failed_metadata(task, rejection)
-                        uploaded = {}
-                        break
-                    task.artifact_uploads = {}
-                    metadata, archive, outputs = prepare_or_failed(task, (metadata, outputs))
-                    if self._condemned_before_bulk(task):
-                        return "lost"
-                    direct, restart = False, True
-                    break
-                except (DirectUploadError, HostRequestError) as exc:
-                    if self._condemned_before_bulk(task):
-                        return "lost"
-                    # 确定性拒绝：直传不换轨写 CAS，legacy 也不无限重试。
-                    print(f"artifact upload rejected for {task.execution_id}: {exc}", flush=True)
-                    metadata = failed_metadata(task, str(exc))
-                    uploaded = {}
-                    break
-                if ref is None:
-                    return "lost" if task.ownership_lost.is_set() else "aborted"
-                uploaded[name] = ref
-            if not restart:
-                break
-        metadata["output_artifacts"] = uploaded
-        # #843 v2（PR-2）：终态 metadata（此刻产物清单才定）写成归档首成员
-        # result.json——report 车道发送的归档即最终形态。超限/写失败在
-        # finalize 内诚实判败（failed metadata + 可提交的 metadata-only 归档），
-        # 换轨重备后的大小兜底也收口在此（原 embed_restat_rejection 面由
-        # 同一 ceiling 检查覆盖）。
-        metadata, archive = finalize_result_metadata(task, metadata, archive)
-        task.prepared_metadata = metadata
-        task.prepared_archive = archive
-        report_events.mark(task, "bulk_done")
-        return "ready"
+        outcome = transfer_prepared(self, task, metadata, archive, outputs)
+        if outcome == "ready":
+            report_events.mark(task, "bulk_done")
+        return outcome
 
     def _condemned_before_bulk(self, task: UploadTask) -> bool:
         """Fast cancellation check; directory safety comes from the handoff barrier.
@@ -405,25 +339,3 @@ class UploadQueue:
         impossible-to-make-atomic sequence of check-then-open calls.
         """
         return task.ownership_lost.is_set()
-
-    def _upload_with_retry(self, path: Path, task: UploadTask) -> str | None:
-        """Upload one artifact; None = stopped (retry next startup); 4xx propagates."""
-
-        def retry_log(exc: BaseException, _backoff: float) -> None:
-            print(f"artifact upload retry for {path.name}: {exc}", flush=True)
-
-        return run_with_retry(
-            lambda: (
-                self._client.upload_artifact(
-                    path, stop=CombinedStop(self._stop, task.ownership_lost)
-                )
-                if isinstance(self._client, TransferOperations)
-                else self._client.upload_artifact(path)
-            ),
-            retriable=(RuntimeError,),
-            terminal=(HostRequestError,),
-            base_seconds=_RETRY_BASE_SECONDS,
-            cap_seconds=_RETRY_CAP_SECONDS,
-            stop=CombinedStop(self._stop, task.ownership_lost),
-            on_retry=retry_log,
-        )

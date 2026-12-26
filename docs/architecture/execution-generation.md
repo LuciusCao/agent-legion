@@ -293,6 +293,13 @@ copy 前先做无锁预检再走共享序列；本地上传由 `JobArtifactObjec
 lease 臂把字节写到 per-invocation staging key 后走同一 primitive，循环中途落地的
 reset 既登记不进去也污染不了 authority 对象。
 
+Worker 持有的结果 spool（#1695 Build B）不增加写面：产物仍在原 execution_dir，heartbeat 只重建
+同一 execution staging key 的内存态 presigned 规格，补传仍经 `remote_artifact_promote` 与上述
+lease/generation CAS。marker v2 的 generation 仅作恢复账目，绝不替代 Host 闸内判定；authority
+finish 前节点不完成，finish 后迟到 409 才清理本地 spool。等待期间 lease 保持 reporting，
+rerun/run-to/upgrade 因既有 active-lease 检查返回 `busy`；严格 spool-aware mutation 属于后续
+Build C。Worker 长期离线时 Host 没有其本地字节，不能代传。
+
 **Worker 结果归档的本地文件平面**：`AgentCompletionHandler.finish` 把归档只解包
 到 job_dir 内的 staging 目录（校验/分片读/镜像都读该视图，镜像同样携带
 lease_id）；expected 输出、events.jsonl 与 node.log 的提升经

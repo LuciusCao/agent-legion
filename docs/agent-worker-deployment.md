@@ -246,7 +246,7 @@ curl -sS -b ./al-cookies.txt -H 'x-agent-legion-request: 1' \
 - 注册令牌允许接入的 Workspace 范围；
 - 运行时、并发数、标签和最近日志。
 
-页面保存配置后会原子写入控制卷。身份、可用模型或注册 Token 变化时会重启执行进程并重新注册；领取开关和热字段（`max_concurrency` / `max_code_concurrency` / `node_concurrency_limits` / `upload_max_concurrency` / `ramp_up` / `claim_batch_limit`）都会热更新，无需重启。
+页面保存配置后会原子写入控制卷。身份、可用模型或注册 Token 变化时会重启执行进程并重新注册；领取开关和热字段（`max_concurrency` / `max_code_concurrency` / `node_concurrency_limits` / `upload_max_concurrency` / `artifact_spool_max_bytes` / `artifact_spool_min_free_bytes` / `ramp_up` / `claim_batch_limit`）都会热更新，无需重启。
 
 **claim 默认关闭**（本节是该规则的权威出处）：Worker 执行进程每次启动（服务启动、手动重启）都先把 `claim_enabled` 置为 false，即使上次退出前是开启状态；必须在控制台点击「开始领取」或执行 `workerctl claim enable` / `PUT /api/config {"claim_enabled": true}`，Worker 才会按本机容量拉取任务。唯一例外是执行进程崩溃（如被 OOM killer 杀掉）后由 supervisor 自动重启（#681）：保留操作员已打开的 claim，新进程按 `ramp_up` 重新爬坡；但上一个执行进程运行不足 60 秒（崩溃循环），或 1 小时内已这样保留过 3 次时，仍回落为关闭，控制台日志写明原因（`worker/restart_policy.py`）。
 
@@ -359,6 +359,30 @@ Worker 默认**直连出网**：service 入口会剥离启动 shell 继承的代
 - **只升不降**：窗口内热更到更小的 `initial` 不回撤在途档位（避免与完成流耦合振荡）；`claim_enabled` 关闭期间爬坡虚拟时钟不前进——停领一小时的 Worker 恢复后不会直接跳到高档。
 - **生效范围仅冷启动窗口**：稳态的完成/补领槽位波动不经过状态机；爬坡只钳制新领取的预算，已在跑的执行不受影响。
 - 控制台容量卡在爬坡期显示「容量爬坡中 e/t」进度；未勾选提交 `null` 即时禁用。与 claim pacing（#472）正交：pacing 管两次 claim 之间的等待，爬坡管本 pass 最多领多少。
+
+### 产物 spool 与磁盘背压（#1695）
+
+对象存储连接失败、读写超时或 502/503/504 时，Worker 已完成的 Agent/code 计算不会重跑：产物留在
+`work_root/<execution_id>/job/`，`upload_pending.json` v2 记录执行身份、generation、每个产物的
+key/size/SHA-256/attempt，既有 heartbeat 按需刷新同一 key 的 presigned PUT 规格。URL 只存在内存，
+不落 marker、数据库或 relay 快照。authority finish 前节点保持未完成，恢复后自动补传；finish 已提交
+但 204 丢失时，迟到 409 会清理本地 spool。v1 marker 继续走 legacy 通道。
+
+控制台/API 的两个热字段控制本机容量：
+
+- `artifact_spool_max_bytes`：默认 256 MiB（现有上传并发 4 × 既有 64 MiB 产物上限）。达到后暂停
+  新 claim，并把 declared capacity 压到当前活跃数；补传继续，降下水位后自动恢复。
+- `artifact_spool_min_free_bytes`：默认 64 MiB，低于或等于该可用空间时同样暂停新 claim；0 = 关闭
+  这项低水位检查。已 claim 的执行仍可能写入结果，因此在途超冲是允许的，该机制不是文件系统硬配额。
+
+启动时先按 marker 与实际产物重建字节账，再开放 claim。当前期 spool 等待时 rerun/run-to/upgrade
+沿用 active lease 的 `busy` 结果，严格 spool-aware mutation 由后续 Build C 实现。Worker 长期离线时
+Host 无法代传仅存于该 Worker execution_dir 的字节；应恢复同一 Worker 及其 work_root，不要删除
+pending 目录。部署与回滚仍保持 Host first：协议 v10 Worker 需要 v10 Host，旧 Worker 的普通
+claim/heartbeat/result 继续由新 Host 接受。已注册 Worker 遇到 Host 回滚后的刷新 204/404/405 或响应缺少
+`artifact_uploads` 时保持 spool waiting：batch heartbeat 持续续租、按有界退避刷新，只有 ownership loss
+或 shutdown 才结束等待，不把已完成计算判失败或允许 Host 重跑；下一次注册的版本握手仍会 fail closed。
+spool stat 只有真实 FileNotFoundError 可以减账，PermissionError/其他 OSError 会保留旧账并触发保守背压。
 
 ### code 节点执行池（协议 v2）
 

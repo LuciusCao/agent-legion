@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import json
 import tempfile
-from collections.abc import Callable
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from worker.state_evidence import (
     EMERGENCY_EVENTS_FILENAME,
@@ -14,7 +13,6 @@ from worker.state_evidence import (
     tree_missing_inside,
 )
 from worker.state_evidence_sink import EMERGENCY_ATTEMPT_EVENT
-from worker.upload.degraded_archive import write_agent_archive
 from worker.upload.stderr_evidence import stderr_tail_for_run
 
 if TYPE_CHECKING:
@@ -129,26 +127,3 @@ def scanned_stderr_tail(
             flush=True,
         )
         return b""
-
-
-def from_scan(
-    task: UploadTask,
-    scanned_result: tuple[dict[str, Any], list[str]] | None,
-    prepare: Callable[[UploadTask], tuple[dict[str, Any], Path, list[str]]],
-) -> tuple[dict[str, Any], Path, list[str]]:
-    """Choose a fresh scan or same-task repack; code/prebuilt lanes stay fresh."""
-    if scanned_result is None or task.kind != "process" or task.exec_kind == "code":
-        return prepare(task)
-    return repack_scanned_result(task, *scanned_result)
-
-
-def repack_scanned_result(
-    task: UploadTask, metadata: dict[str, Any], outputs: list[str]
-) -> tuple[dict[str, Any], Path, list[str]]:
-    """Repack an agent result without rescanning evidence on direct-upload fallback."""
-    archive = task.execution_dir / "result.tar.gz"
-    job_dir = task.execution_dir / "job"
-    run_dir = job_dir / "runs" / task.node_key / "worker"
-    evidence_dir = task.scanned_evidence_dir or run_dir
-    write_agent_archive(task, archive, job_dir, run_dir, evidence_dir, outputs, True)
-    return dict(metadata), archive, list(outputs)

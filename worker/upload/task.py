@@ -15,8 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from shared.code_contract import MIN_RESULT_ARCHIVE_BYTES
-
-_PENDING_VERSION = 1
+from worker.upload import marker
 
 
 def degrade_ceiling(task: UploadTask, snapshot_stale: bool = False) -> int:
@@ -66,6 +65,9 @@ class UploadTask:
     # "process": run post-processing (scan/compress/archive) then report.
     # "prebuilt": metadata is final (pre-process failure / pre-start cancel).
     kind: str
+    job_id: str = ""
+    workspace_id: str = ""
+    execution_generation: int = 0
     # "agent"（缺省）或 "code"（批次 2）：上面的 kind 已被
     # "process"/"prebuilt" 占用，agent/code 维度用 exec_kind 表达（勿复用）。
     exec_kind: str = "agent"
@@ -78,11 +80,13 @@ class UploadTask:
     prebuilt_metadata: dict[str, Any] | None = None
     # #160 D12: claim manifest 的 artifact_uploads（name → {storage_key, url}
     # presigned PUT）。非空时产物直传 S3、result.tar.gz 不再内嵌产物；
-    # 空 = 旧通道（CAS POST + tar 内嵌）。不持久化：presigned URL 会过期，
-    # 崩溃恢复的任务从 bulk 车道重进时走旧通道（Host 两种形态都收）。
+    # 空 = 旧通道（CAS POST + tar 内嵌）。marker v2 只持久化 key；URL 会过期，
+    # 崩溃恢复的任务经 heartbeat 刷新同一规格后继续直传。
     artifact_uploads: dict[str, Any] = field(default_factory=dict)
+    artifact_spool: dict[str, dict[str, Any]] = field(default_factory=dict)
+    marker_version: int = 2
     # #755 codex P1：Host 经 claim 下发的 agent_workers.max_archive_bytes
-    # 实际值（在线任务预检/换轨的判定口径）；0 = 未知（旧 Host 未下发 /
+    # 实际值（在线任务预检/归档的判定口径）；0 = 未知（旧 Host 未下发 /
     # #1174 前的旧 marker 无字段）——预检不猜上限、交 Host 413 判决，
     # 413 回收臂则按协议下限裁剪（语义矩阵见 report_policy 模块
     # docstring）。#1174 F1 起随 marker 持久化（与 artifact_uploads 的
@@ -91,7 +95,7 @@ class UploadTask:
     # → 413 兜底；上调 → 预检误杀成功执行），预检（precheck_ceiling）
     # 只信在线值、恢复任务一律不预检、回收位（degrade_ceiling）在快照
     # 失效信号（413 / restored）下按下限；唯一例外是 report_policy 非
-    # 413 判决的换轨 embed 尝试仍沿用快照值做上限（失败即回落下限回收，
+    # 413 判决的归档回收尝试仍沿用快照值做上限（失败即回落下限回收，
     # 行为有界——超限回落保证证据归档，低值形态反而多保证据），分层
     # 见该处注释。
     max_archive_bytes: int = 0
@@ -128,63 +132,27 @@ class UploadTask:
     # 判败载荷的调试/观测锚点。
     prepared_metadata: dict[str, Any] | None = None
     prepared_archive: Path | None = None
-    # 同任务直传回落重打包使用的首次扫描证据目录；运行态、不持久化。
-    scanned_evidence_dir: Path | None = None
     # #551 观测：分段计时器（submit 时创建；运行态，不入 marker——崩溃恢复
     # 的任务重新计时，queue_wait 从重新入队起算）。
     report_timer: Any = None
+
+    def __post_init__(self) -> None:
+        self.job_id = self.job_id or str(self.status_fields.get("job_id") or "")
+        self.workspace_id = self.workspace_id or str(self.status_fields.get("workspace_id") or "")
 
     def is_direct_upload(self, outputs: list[str]) -> bool:
         """#160 D12 直传判定（#201 单点收敛）：manifest 带 artifact_uploads 且
         每个产出都有上传规格才走直传 S3 通道；否则整体回落旧通道（CAS POST +
         tar 内嵌）。归档是否内嵌产物（upload_prepare / code_runner 的
         prepare_result）与上传通道（_bulk_transfer）必须用同一判定，否则产物
-        既不在 tar 里也没直传。注意 DirectUploadUnavailable 的回落路径会把
-        artifact_uploads 清空再重取判定，本方法天然随之变 False。"""
+        既不在 tar 里也没直传。v1 恢复没有对象规格，继续走 legacy 通道。"""
         return bool(self.artifact_uploads) and all(
             name in self.artifact_uploads for name in outputs
         )
 
     def to_json(self) -> dict[str, Any]:
-        return {
-            "version": _PENDING_VERSION,
-            "execution_id": self.execution_id,
-            "lease_id": self.lease_id,
-            "node_key": self.node_key,
-            "status_fields": self.status_fields,
-            "kind": self.kind,
-            "exec_kind": self.exec_kind,
-            "code_result": self.code_result,
-            "exit_code": self.exit_code,
-            "expected_outputs": list(self.expected_outputs),
-            "command": list(self.command),
-            "prebuilt_metadata": self.prebuilt_metadata,
-            # #1174 F1：随 marker 持久化（纯 int、无过期问题），恢复任务的
-            # 预检/回收裁剪与在线任务同口径；旧版本 marker 缺字段归 0。
-            "max_archive_bytes": int(self.max_archive_bytes),
-        }
+        return marker.to_json(self)
 
     @classmethod
     def from_json(cls, payload: dict[str, Any], work_root: Path) -> UploadTask:
-        if int(payload.get("version", 0)) != _PENDING_VERSION:
-            raise ValueError(f"unsupported upload marker version: {payload.get('version')!r}")
-        execution_id = str(payload["execution_id"])
-        return cls(
-            execution_id=execution_id,
-            lease_id=str(payload["lease_id"]),
-            execution_dir=work_root / execution_id,
-            node_key=str(payload["node_key"]),
-            status_fields={str(k): str(v) for k, v in dict(payload["status_fields"]).items()},
-            kind=str(payload["kind"]),
-            exec_kind=str(payload.get("exec_kind") or "agent"),
-            code_result=payload.get("code_result"),
-            exit_code=int(payload.get("exit_code", 1)),
-            expected_outputs=tuple(str(name) for name in payload.get("expected_outputs", [])),
-            command=tuple(str(part) for part in payload.get("command", [])),
-            prebuilt_metadata=payload.get("prebuilt_metadata"),
-            max_archive_bytes=int(payload.get("max_archive_bytes") or 0),
-            # #1184 复审：marker 读回的上限是可过期快照（来源标记，运行态
-            # 不持久化）——预检不猜、回收按下限（precheck_ceiling /
-            # degrade_ceiling 读此标记分流）。
-            max_archive_bytes_restored=True,
-        )
+        return marker.from_json(payload, work_root)

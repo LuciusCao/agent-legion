@@ -176,7 +176,7 @@ mixed-fleet compatibility and upgrade order.
   `/api/agent-executions/{id}/heartbeat` and `/api/agent-executions/{id}/result`.
   Registration carries `protocol_version` and `image_version`; the Host rejects
   workers below `agent_workers.min_protocol_version` (DB instance settings,
-  `/api/admin/instance-settings`). Current source protocol is **v9**: v2 added
+  `/api/admin/instance-settings`). Current source protocol is **v10**: v2 added
   `kind: "code"` claims and heartbeat cancellation bodies; v3 adds
   runtime-scoped model declarations plus a `host_protocol_version`
   registration handshake (the Host reads an old Worker's bare provider/model
@@ -211,8 +211,12 @@ mixed-fleet compatibility and upgrade order.
   verifies/materializes exactly that file into its read-only cache view. Pre-v9
   Workers would ignore the declaration, so `material_input` claims skip them with
   `agent_material_protocol_too_old` and stay queued; legacy manifests and
-  downstream `input_artifacts` are unchanged. The single execution endpoint is
-  unchanged and still serves older Workers. Code capacity only requires protocol
+  downstream `input_artifacts` are unchanged. v10 adds optional lease-bound
+  `artifact_uploads` refresh on the existing single heartbeat (#1695): a Worker
+  holding an artifact spool can replace an expired presigned URL without
+  persisting it, while the Host rebuilds the same execution staging key.
+  The single execution endpoint remains available to older Workers, which
+  never request the refresh field. Code capacity only requires protocol
   ≥ v2. Rolling-upgrade note: after the Host upgrade, pre-v6 Workers keep claiming
   everything EXCEPT etag-gated material jobs — those queue until the fleet
   upgrades; pre-v7 Workers likewise keep claiming non-resource jobs while
@@ -284,10 +288,10 @@ mixed-fleet compatibility and upgrade order.
   | **v0.8.0 – v0.8.6** (v6) | **broken** (#547) | **broken** (#547) | works; material-etag-gated jobs stay queued for pre-v6 Workers | works (v1 header shape; the #843 dual-shape read); material-etag-gated jobs stay queued for pre-v6 Workers | works (result metadata v2); material-etag-gated jobs stay queued for pre-v6 Workers | works (material ETag consumption-side verification) | registration refused, exit 2 (host_protocol_version v6 < v7) |
   | **v0.9.0** (v7) | **broken** (#547) | **broken** (#547) | works; material-etag-gated jobs stay queued for pre-v6 Workers | works (v1 header shape; the #843 dual-shape read); material-etag-gated jobs stay queued for pre-v6 Workers | works (result metadata v2); material-etag-gated jobs stay queued for pre-v6 Workers | works (material ETag consumption-side verification); shared-resource code claims stay queued | works (material ETag verification plus exact-pinned shared resources) |
 
-  The matrix above covers releases through v0.9.0/v7. The current pairing is
-  Host v0.9.1, worker-v0.9.1 and velites-v0.5.13 (protocol v9): v9 Workers
-  require a v9 Host; pre-v9 Workers keep claims that do not declare the new
-  Agent-material input. On a v0.9.0+ Host, **every** pre-v7 Worker column also
+  The matrix above covers releases through v0.9.0/v7. Current source declares
+  protocol v10: a v10 Worker requires a v10 Host for artifact-spool refresh;
+  pre-v10 Workers keep their existing claims because only the new spool path
+  requests the optional heartbeat field. On a v0.9.0+ Host, **every** pre-v7 Worker column also
   has `shared_resource_protocol_too_old` for resource-bearing code claims: those
   requests stay queued rather than executing with empty resources, while
   non-resource nodes retain the behavior shown in the matrix. A v9 Host adds
@@ -336,7 +340,8 @@ mixed-fleet compatibility and upgrade order.
   misroute claims. For the Artifacts Release, pair Host v0.9.0 with
   worker-v0.9.0 and velites-v0.5.12; the v7 Worker cannot register against a v6
   Host. A v9 source Worker requires a v9 Host and a material-capable velites
-  binary. Roll back Host and Workers together from a matching full backup rather
+  binary; a v10 source Worker requires a v10 Host for spool refresh.
+  Roll back Host and Workers together from a matching full backup rather
   than pointing old binaries at schema v112.
 - **Result header (#748, v1 legacy shape — workers before worker-v0.7.19).**
   `X-Agent-Result` carries raw UTF-8 bytes (CJK error summaries are
@@ -365,12 +370,20 @@ mixed-fleet compatibility and upgrade order.
   marker, abandons the attempt, exits via the status-sync auth path
   (supervisor restart → re-registration) and redelivers after
   re-registration if the lease still belongs to it.
-- **Direct-artifact storage failures (#1695).** Presigned PUT connection
-  failures/timeouts, including requests `ChunkedEncodingError` for truncated
-  response bodies, and 502/503/504 retain the existing bounded-retry then
-  legacy-CAS fallback. HTTP 500/408/425/429 receive bounded retries only;
-  401/403/404/412/413/416, other deterministic 4xx and malformed specs fail
-  fast without a CAS write. During Host HEAD/GET/copy, the same
+- **Direct-artifact storage failures and Worker spool (#1695).** Presigned PUT
+  connection failures/timeouts, including requests `ChunkedEncodingError` for
+  truncated response bodies, and 502/503/504 exhaust bounded retries into the
+  Worker-owned persistent spool in the same execution dir. The upload loop
+  keeps the lease alive, refreshes the same staging spec through the existing
+  single heartbeat and retries with capped exponential backoff; it never
+  switches these failures to CAS or reruns completed Agent/code computation.
+  Marker v2 persists job/node/execution/lease/generation and per-artifact
+  key/size/SHA-256/spooled_at/attempt, while presigned URLs remain memory-only;
+  v1 markers retain the legacy channel. A rolled-back Host answering 204/404/405
+  or omitting the refresh block keeps the spool waiting with batch-heartbeat renewal and bounded refresh backoff; only ownership loss or shutdown ends that wait, never a prune that permits re-execution.
+  PermissionError and other OSError during spool stat preserve the previous byte account and force conservative backpressure; only a genuine FileNotFoundError may release it.
+  HTTP 500/408/425/429 receive bounded retries only; 401/403/404/412/413/416, other deterministic 4xx and malformed
+  specs fail fast without a CAS write. During Host HEAD/GET/copy, the same
   connection/timeout/502/503/504 whitelist answers `/result` with 503 before
   lease finish and `mark_done`; the Worker keeps the result and uses its
   existing heartbeat/backoff report loop while the lease remains owned.
@@ -381,7 +394,11 @@ mixed-fleet compatibility and upgrade order.
   never enter the remote 503 path. Worker hash/stat/payload-open/read EACCES
   and ENOSPC produce one sanitized failed report with zero CAS and terminal
   pending cleanup, while socket/remote errors stay outside that local boundary.
-  The full matrix lives in
+  Startup rebuilds retained bytes before claims; `artifact_spool_max_bytes`
+  (default 256 MiB) and `artifact_spool_min_free_bytes` (default 64 MiB)
+  pause new claims and declared capacity while uploads continue. Rerun during
+  a spool wait remains `busy` in this phase, and a long-offline Worker's local
+  bytes cannot be forwarded by the Host. The full matrix lives in
   [materials-and-runs.md §4.4](architecture/materials-and-runs.md#44-job-产物exec-artifact-store-001--exec-artifact-worker-001).
 - **Result metadata v2 (#843, Host side and Worker side since v0.7.19).**
   When a report carries `X-Agent-Result-Format: 2`, the metadata JSON
@@ -588,7 +605,7 @@ into `workflow_revisions` / `workspace_workflow_drafts.definition_yaml`.
 | Claim returns 204 forever | No queued executions compatible with the worker's runtimes/labels | Check the workflow's Agent node routing and the worker's detected/enabled runtimes (配置 → Agent 运行时) plus `labels`; the Host-side `claim.empty` vs `claim.rejected` events (§7.1) distinguish a drained queue from an admission mismatch (reason code names the gate) |
 | Heartbeat/result 409 (`execution is not owned by this Worker`) | Network partition or Host restart — the execution lease expired and was reassigned/failed | Terminal for that execution; rerun the job. Persistent storms mean the tailnet is unstable |
 | Result upload 413, or node failed with `over the …-byte Host archive ceiling` / `result report rejected by Host: HTTP 413` | Archive exceeds `agent_workers.max_archive_bytes` (default 64 MiB). Since #959 the Worker prechecks the claim-delivered ceiling and reports the run failed instead of shipping the archive; a Host 413 (or any other 4xx verdict except 409 / 408 / 425 / 429) is degraded once into a failed report, so the execution is not silently rerun. Host 5xx / network errors are never degraded: the Worker keeps retrying while it holds the lease | Investigate why artifacts ballooned; raise the limit only if legitimate |
-| Node failed with `[work-dir-missing] result preparation failed` after its agent exited | The evidence run directory was unavailable before packaging. An exit-0 run recovers only when every declared output still exists and the emergency stream's latest agent attempt belongs to the current lease and contains `agent_start`, a fully passing `outputs_validation`, and a normal final `agent_end`; a cleanup race after the primary scan preserves the scanned verdict, and direct-upload fallback repacks that same verdict and evidence directory without rescanning vanished evidence, but neither path skips artifact upload or Host validation | Inspect `<state>/evidence/<execution>__<node>/`: `events-emergency.jsonl` is the lease-bound pump fallback and `recovered/attempt-*` are fresh per-preparation staging directories, so an earlier lease or agent attempt cannot leave events or stderr anchors in the current archive. Missing outputs, unscoped/stale-lease events, incomplete/abnormal tails, and artifact upload failures still fail; neither `upload_pending.json` nor a possibly partial `result.tar.gz` alone proves success |
+| Node failed with `[work-dir-missing] result preparation failed` after its agent exited | The evidence run directory was unavailable before packaging. An exit-0 run recovers only when every declared output still exists and the emergency stream's latest agent attempt belongs to the current lease and contains `agent_start`, a fully passing `outputs_validation`, and a normal final `agent_end`; a cleanup race after the primary scan preserves the scanned verdict, and spool recovery reuses the execution directory without rerunning the node, but neither path skips artifact upload or Host validation | Inspect `<state>/evidence/<execution>__<node>/`: `events-emergency.jsonl` is the lease-bound pump fallback and `recovered/attempt-*` are fresh per-preparation staging directories, so an earlier lease or agent attempt cannot leave events or stderr anchors in the current archive. Missing outputs, unscoped/stale-lease events, incomplete/abnormal tails, and artifact upload failures still fail; neither `upload_pending.json` nor a possibly partial `result.tar.gz` alone proves success |
 | Execution failed with `Agent bundle has more than … members` / `unpacks to more than … bytes` | The execution bundle exceeds the Worker's extraction limits (20,000 members / 1 GiB unpacked, #967) | Inspect the bound skill repository / node libs for accidentally committed bulk data |
 | Agent model calls fail inside the worker container | Gateway unreachable or token rejected | Re-run the §3 container smoke test; confirm `LLM_GATEWAY_TOKEN` is set in `deploy/.env`, matches the gateway, and is referenced as `$LLM_GATEWAY_TOKEN` in the mounted velites `models.json` |
 | Gateway 502 | LLM provider unreachable from the laptop (VPN dropped, network change) | Restore the laptop's network path to the provider; workers' agent runs fail fast and surface as failed executions |
