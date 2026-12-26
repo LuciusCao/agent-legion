@@ -263,8 +263,9 @@ ready gate 仍按显式入边选择、input 文件与生产者状态判定；本
 同名多生产者仍共用一个名称：普通 input 屏障等待非自身生产者到达 `completed` / `not_applicable`；
 hydration 需要清单恢复时选择 `(uploaded_at, node_key)` 决胜的 latest 行，dispatch 则冻结当时 job_dir
 中的实际字节。`inputs` 不指定精确 `node+output`，需要区分来源时应使用不同产物名。条件分支仍按现有
-`when` / `not_applicable` 语义参与调度，跨层 input 本身不会激活未选中的分支；quality replay 在原
-job 本地缓存缺失时先按清单回源，再复制其冻结输入到隔离 copy job，不新增按历史 attempt 固定生产者的语义。
+`when` / `not_applicable` 语义参与调度，跨层 input 本身不会激活未选中的分支；quality replay 对已有
+冻结输入只读复制，对原 job 本地缓存缺失的输入按清单直接回源到隔离 copy job，不写原 job_dir，
+不新增按历史 attempt 固定生产者的语义。
 
 ### 4.5 产物 key 布局与直连 URL 版本固定（#853）
 
