@@ -14,7 +14,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from worker.host.errors import HostResponseError, WorkerAuthError
+from worker.host import errors as storage_errors
+from worker.host.errors import HostResponseError, StorageBackpressureError, WorkerAuthError
 from worker.host.transfer_lease import apply_lease_ttl
 from worker.transfer_lease_controls import transfer_timeout_cap
 
@@ -68,6 +69,8 @@ class ClaimOperations:
             return []
         if status in (401, 409):
             raise WorkerAuthError(f"HTTP {status}: {body[:300]!r}")
+        if status == 503 and storage_errors.is_storage_backpressure_body(body):
+            raise StorageBackpressureError("storage_backpressure")
         # #960：Host 侧的一切不合契约应答（意外状态码、不可解码或形状不对
         # 的 body）统一收口为 HostResponseError——executor claim 循环只对
         # 它与传输族（requests.RequestException）退避，Worker 侧编程错误

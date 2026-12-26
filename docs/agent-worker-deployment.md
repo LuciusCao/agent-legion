@@ -404,6 +404,22 @@ run 才豁免为正常完成交接。active owner 与该豁免都比较 `node_ru
 和 request/lease，run 字段不匹配保留 uncertain/busy。settled lease-only 不阻塞。精确 owner 还要求
 run running；闭包内任何 active reporting 身份漂移（含过期）都返回 `busy` 并回滚所有相关行。
 
+### 宿主存储背压（#1696 P2）
+
+Worker 与 Host 使用同名 `AGENT_LEGION_STORAGE_WARNING_AVAILABLE_BYTES` /
+`AGENT_LEGION_STORAGE_HARD_AVAILABLE_BYTES` / `AGENT_LEGION_STORAGE_RESUME_AVAILABLE_BYTES`
+env（字节，三项必须同时设置）以及 `AGENT_LEGION_STORAGE_SAMPLE_STALE_AFTER_SECONDS`
+（秒，有限正数）。全部留空即关闭宿主硬门，既有 spool 规则不变；这些是部署 env，不新增
+控制台字段。完整阈值、适用部署形态与恢复矩阵见 [materials-storage-deployment.md §7.2](materials-storage-deployment.md#72-配置告警与硬背压水位)。
+
+Worker 默认读取 `work_root/host-metrics/sample.json`；原生 Worker 可让宿主采集器写入该位置，
+容器 Worker 用 override 将同一份脱敏样本只读挂载后通过
+`AGENT_LEGION_HOST_STORAGE_SAMPLE_FILE` 指向它。宿主低水位或样本缺失/stale/畸形时，新
+claim 预算和 declared capacity 在 `drain_budget` 前压零；`artifact_spool_min_free_bytes`
+的容器 `df` 读数即使充足也不能放行。达到 resume 后自动恢复。既有 heartbeat、在途执行、
+上传与恢复补传继续，Host 同时用同一水位守住 remote claim 和本地 code pool，不能把
+`claim_enabled` 当作存储开关。
+
 ### code 节点执行池（协议 v2）
 
 自足的 workflow code 节点（静态 import 闭包 ⊆ `workspace_libs` + stdlib + `requests`；repo 内置的示例节点全部满足）可以被分派到 Worker：Host 把节点代码文本 + sha256 `code_hash` 与 `workspace_libs` 快照打进 bundle 下发，Worker 在 `velites sandbox wrap` OS 沙箱内执行（内置与自定义节点同一条沙箱路径）。接入方式：
