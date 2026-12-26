@@ -61,9 +61,9 @@ def transfer_prepared(
                     ref = _upload_direct(queue, task, name)
                 else:
                     ref = _upload_legacy(queue, task, name)
-            except (_RefreshAuthLost, _RefreshUnsupported):
+            except _RefreshAuthLost:
                 return "aborted"
-            except DirectUploadUnavailable as exc:
+            except (_RefreshUnsupported, DirectUploadUnavailable) as exc:
                 print(f"direct upload spooled for {task.execution_id}: {exc}", flush=True)
                 queue._status.set_phase(task.execution_id, "spooling")
                 refresh = True

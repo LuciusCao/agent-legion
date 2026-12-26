@@ -68,7 +68,7 @@ from worker.upload.result_metadata import (
     MAX_ERROR_MESSAGE_CHARS as MAX_ERROR_MESSAGE_CHARS,
 )
 from worker.upload.scheduler import LaneScheduler
-from worker.upload.spool import SpoolAccounting
+from worker.upload.spool_accounting import SpoolAccounting
 
 _RETRY_BASE_SECONDS = 2.0
 _RETRY_CAP_SECONDS = 60.0

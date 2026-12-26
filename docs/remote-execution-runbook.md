@@ -379,8 +379,9 @@ mixed-fleet compatibility and upgrade order.
   switches these failures to CAS or reruns completed Agent/code computation.
   Marker v2 persists job/node/execution/lease/generation and per-artifact
   key/size/SHA-256/spooled_at/attempt, while presigned URLs remain memory-only;
-  v1 markers retain the legacy channel. A rolled-back Host answering 404/405
-  or omitting the refresh block leaves the spool pending instead of failing completed compute.
+  v1 markers retain the legacy channel. A rolled-back Host answering 204/404/405
+  or omitting the refresh block keeps the spool waiting with batch-heartbeat renewal and bounded refresh backoff; only ownership loss or shutdown ends that wait, never a prune that permits re-execution.
+  PermissionError and other OSError during spool stat preserve the previous byte account and force conservative backpressure; only a genuine FileNotFoundError may release it.
   HTTP 500/408/425/429 receive bounded retries only; 401/403/404/412/413/416, other deterministic 4xx and malformed
   specs fail fast without a CAS write. During Host HEAD/GET/copy, the same
   connection/timeout/502/503/504 whitelist answers `/result` with 503 before

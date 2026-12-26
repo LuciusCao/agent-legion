@@ -379,8 +379,10 @@ key/size/SHA-256/attempt，既有 heartbeat 按需刷新同一 key 的 presigned
 沿用 active lease 的 `busy` 结果，严格 spool-aware mutation 由后续 Build C 实现。Worker 长期离线时
 Host 无法代传仅存于该 Worker execution_dir 的字节；应恢复同一 Worker 及其 work_root，不要删除
 pending 目录。部署与回滚仍保持 Host first：协议 v10 Worker 需要 v10 Host，旧 Worker 的普通
-claim/heartbeat/result 继续由新 Host 接受。已注册 Worker 遇到 Host 回滚后的刷新 404/405 或响应缺少
-`artifact_uploads` 时保留 spool 等待恢复，不把已完成计算判失败；下一次注册的版本握手仍会 fail closed。
+claim/heartbeat/result 继续由新 Host 接受。已注册 Worker 遇到 Host 回滚后的刷新 204/404/405 或响应缺少
+`artifact_uploads` 时保持 spool waiting：batch heartbeat 持续续租、按有界退避刷新，只有 ownership loss
+或 shutdown 才结束等待，不把已完成计算判失败或允许 Host 重跑；下一次注册的版本握手仍会 fail closed。
+spool stat 只有真实 FileNotFoundError 可以减账，PermissionError/其他 OSError 会保留旧账并触发保守背压。
 
 ### code 节点执行池（协议 v2）
 
