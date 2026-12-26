@@ -8,6 +8,7 @@ page completes (and later resets) the cycle.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 from server.app.jobs.queries.connection import ConnectionQueriesMixin
@@ -17,8 +18,8 @@ with recent_jobs as materialized (
     select j.id, j.updated_at
     from jobs j
     where j.status='completed'
-    and j.updated_at > now() - make_interval(days => %s)
-    and j.updated_at <= now() - make_interval(secs => %s)
+    and j.updated_at > %s::timestamptz - make_interval(days => %s)
+    and j.updated_at <= %s::timestamptz - make_interval(secs => %s)
     and exists (
         select 1 from artifact_refs ar
         where ar.job_id=j.id
@@ -103,15 +104,19 @@ class ArtifactRefReleaseScanQueriesMixin(ConnectionQueriesMixin):
         grace_seconds: float,
         limit: int,
         cursor: dict[str, Any],
+        scan_started_at: Any = None,
     ) -> list[dict[str, Any]]:
         """Return one early-bounded page with per-row eligibility and cursor fields."""
         bounded_limit = max(1, min(int(limit), 1000))
+        scan_started_at = scan_started_at or datetime.now(UTC)
         has_cursor = bool(cursor)
         with self._connect_read() as conn:
             rows = conn.execute(
                 _SCAN_SQL,
                 (
+                    scan_started_at,
                     max(1, int(window_days)),
+                    scan_started_at,
                     max(0.0, float(grace_seconds)),
                     has_cursor,
                     str(cursor.get("job_id", "")),

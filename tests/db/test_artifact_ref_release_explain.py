@@ -76,7 +76,9 @@ def _seed_scan_history(conn: Any) -> None:
 def _scan_params(limit: int) -> tuple[Any, ...]:
     epoch = "1970-01-01T00:00:00+00:00"
     return (
+        epoch,
         1,
+        epoch,
         0,
         False,
         "",

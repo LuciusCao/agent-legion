@@ -9,6 +9,7 @@ every predicate plus the exact HEAD-verified object identity under shared locks.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 from server.app.executors._lease_control import lock_job_mutation_and_read_generation
@@ -26,8 +27,8 @@ _LATEST_AUTHORITY = """
 
 _ELIGIBLE = """
     j.status='completed'
-    and j.updated_at > now() - make_interval(days => %s)
-    and j.updated_at <= now() - make_interval(secs => %s)
+    and j.updated_at > %s::timestamptz - make_interval(days => %s)
+    and j.updated_at <= %s::timestamptz - make_interval(secs => %s)
     and not exists (
         select 1 from executor_leases l
         where l.job_id=j.id and l.status='active'
@@ -56,6 +57,7 @@ class ArtifactRefReleaseQueriesMixin(ArtifactRefReleaseScanQueriesMixin):
         *,
         window_days: int,
         grace_seconds: float,
+        scan_started_at: Any = None,
     ) -> bool:
         """Delete exactly the HEAD-proven candidate if every guard still holds.
 
@@ -64,6 +66,7 @@ class ArtifactRefReleaseQueriesMixin(ArtifactRefReleaseScanQueriesMixin):
         job-mutation → artifact-manifest lock order closes the statement-snapshot
         gap before the exact storage key/size/hash and lifecycle revalidation.
         """
+        scan_started_at = scan_started_at or datetime.now(UTC)
         with self.write() as conn:
             job_id = str(candidate["job_id"])
             if lock_job_mutation_and_read_generation(conn, job_id) is None:
@@ -87,7 +90,9 @@ class ArtifactRefReleaseQueriesMixin(ArtifactRefReleaseScanQueriesMixin):
                     str(candidate["storage_key"]),
                     int(candidate["size_bytes"]),
                     str(candidate["content_hash"]),
+                    scan_started_at,
                     max(1, int(window_days)),
+                    scan_started_at,
                     max(0.0, float(grace_seconds)),
                 ),
             )
