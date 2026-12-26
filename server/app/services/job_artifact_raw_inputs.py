@@ -109,16 +109,18 @@ def copy_frozen_inputs(
     target_dir: Path,
     inputs: tuple[str, ...],
 ) -> tuple[str, ...]:
-    """Hydrate missing source inputs, then copy them into a replay job_dir."""
-    restore_missing_inputs(store, job_id=job_id, job_dir=source_dir, inputs=inputs)
-    missing = tuple(name for name in inputs if not (source_dir / name).is_file())
-    if missing:
-        return missing
+    """Copy present inputs read-only and hydrate missing ones only into the target."""
     for name in inputs:
-        target = target_dir / name
+        if not (source_dir / name).is_file():
+            continue
+        target = resolve_managed_path(
+            target_dir, name, allow_missing=True, record_id=job_id, root_kind="job"
+        )
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source_dir / name, target)
-    return ()
+    missing = tuple(name for name in inputs if not (target_dir / name).is_file())
+    restore_missing_inputs(store, job_id=job_id, job_dir=target_dir, inputs=missing)
+    return tuple(name for name in inputs if not (target_dir / name).is_file())
 
 
 def _log_restore_failure(job_id: str, name: str) -> None:

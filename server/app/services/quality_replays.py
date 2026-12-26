@@ -1,8 +1,8 @@
 """Quality replays (schema v29): re-run one sampled node on frozen inputs.
 
 A replay builds an isolated copy job from the original job's frozen workflow
-snapshot: the target node's input files are restored from the authority object
-when their local cache is missing, then copied into the copy's job directory;
+snapshot: present target inputs are copied read-only, while missing inputs are
+hydrated from the authority object directly into the copy's job directory;
 upstream nodes are marked completed, downstream nodes
 not_applicable, so only the target node is ever scheduled and the copy
 converges to ``completed`` once the target finishes. The original job's

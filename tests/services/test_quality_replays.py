@@ -244,8 +244,61 @@ def test_replay_hydrates_frozen_nested_input_from_authority(
     assert replay["status"] == "pending"
     copy_job = job_db.get_job(str(replay["replay_job_id"]))
     assert (resolve_job_dir(copy_job, job_db.jobs_dir) / name).read_bytes() == payload
-    assert (original_dir / name).read_bytes() == payload
+    assert not (original_dir / name).exists()
     assert storage.opened > 0
+
+
+def test_replay_hydrates_active_source_only_into_isolated_target(job_db, tmp_path) -> None:
+    """A running source and its active downstream lease never see hydration writes."""
+    env = _Env(job_db, tmp_path, "handler_executor")
+    payload = b'{"q": 1}'
+    original_dir = resolve_job_dir(env.job, job_db.jobs_dir)
+    (original_dir / "question.json").unlink()
+    storage = FakeObjectStorage()
+    object_store = JobArtifactObjectStore(job_db, storage)
+    key = f"jobs/{env.workspace_id}/{env.job_id}/.v/frozen/question.json"
+    storage.objects[key] = payload
+    seed_artifact_row(
+        object_store,
+        workspace_id=env.workspace_id,
+        job_id=env.job_id,
+        node_key="intake",
+        name="question.json",
+        storage_key=key,
+        size_bytes=len(payload),
+        content_hash=hashlib.sha256(payload).hexdigest(),
+    )
+    with job_db.write() as conn:
+        conn.execute("update jobs set status='running' where id=%s", (env.job_id,))
+        run = conn.execute(
+            "insert into node_runs(job_id, node_key, status) values (%s, 'assemble', 'running')"
+            " returning id",
+            (env.job_id,),
+        ).fetchone()
+        conn.execute(
+            "insert into executor_leases("
+            " id, execution_id, executor_id, workspace_id, job_id, node_key, node_run_id,"
+            " status, acquired_at, heartbeat_at, expires_at)"
+            " values ('active-source-lease', 'active-source-exec', 'code', %s, %s,"
+            " 'assemble', %s, 'active', now(), now(), now() + make_interval(hours => 1))",
+            (env.workspace_id, env.job_id, run["id"]),
+        )
+
+    replay = env.service(object_store=object_store).create_replay(env.workspace_id, "item-1")
+
+    assert replay["status"] == "pending"
+    assert not (original_dir / "question.json").exists()
+    copy_job = job_db.get_job(str(replay["replay_job_id"]))
+    copied = resolve_job_dir(copy_job, job_db.jobs_dir) / "question.json"
+    assert copied.read_bytes() == payload
+    assert hashlib.sha256(copied.read_bytes()).hexdigest() == hashlib.sha256(payload).hexdigest()
+    with job_db.read() as conn:
+        source = conn.execute("select status from jobs where id=%s", (env.job_id,)).fetchone()
+        lease = conn.execute(
+            "select status from executor_leases where id='active-source-lease'"
+        ).fetchone()
+    assert source["status"] == "running"
+    assert lease["status"] == "active"
 
 
 def test_create_replay_skips_implicit_consumers(job_db, tmp_path) -> None:

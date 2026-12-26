@@ -5,6 +5,8 @@ drops a ref after the job has completed inside the recent incremental window,
 passed its grace period, and proven the same uncompressed digest in a HEAD-live
 authority object. It never changes ``job_artifacts``, deletes an authority
 object, or unlinks a CAS blob; the existing zero-ref GC retains that duty.
+A durable keyset cursor advances after every scanned row, including failures,
+and resets only after an empty page completes a full cycle.
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ from __future__ import annotations
 import logging
 
 from server.app.jobs import JobQueries
+from server.app.jobs.queries.artifact_ref_release_scan import cas_ref_release_cursor
 from server.app.services.artifact_store import GC_GRACE_SECONDS
 from server.app.services.job_artifact_objects import JobArtifactObjectStore
 
@@ -19,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 CAS_REF_RELEASE_WINDOW_DAYS = 1
 CAS_REF_RELEASE_BATCH = 200
+_CURSOR_KEY = "maintenance.cas_ref_release.cursor"
 
 
 def release_redundant_cas_refs(
@@ -32,11 +36,14 @@ def release_redundant_cas_refs(
     """Release eligible refs one at a time; return the number actually removed."""
     if not store.enabled:
         return 0
-    candidates = job_db.list_redundant_cas_ref_candidates(
-        window_days=window_days, grace_seconds=grace_seconds, limit=limit
+    cursor = job_db.get_global_settings_document(_CURSOR_KEY) or {}
+    candidates = job_db.scan_redundant_cas_ref_candidates(
+        window_days=window_days, grace_seconds=grace_seconds, limit=limit, cursor=cursor
     )
     released = 0
     for candidate in candidates:
+        if not candidate["eligible"]:
+            continue
         try:
             if not store.authority_head_matches(candidate):
                 continue
@@ -57,4 +64,6 @@ def release_redundant_cas_refs(
                 candidate.get("name"),
                 exc_info=True,
             )
+    position = cas_ref_release_cursor(candidates[-1]) if candidates else {}
+    job_db.put_global_settings_document(_CURSOR_KEY, position)
     return released

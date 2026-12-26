@@ -191,7 +191,11 @@ Worker prepare 复用同一内容寻址缓存和 ETag 通道，物化后才替�
 #1695 的冗余 CAS ref 释放由同一 maintenance 线程增量执行。dispatch 仍在每次执行前写入
 CAS 并冻结 `sha256:<digest>`；本机制不追求正常路径零 CAS 写入，只解除完成后的长期常驻。
 扫描每轮最多处理 200 个候选，仅看 `jobs.updated_at` 位于最近 1 天且已过 600 秒 grace 的
-completed job，不提供历史 refs 批清入口。释放/保留矩阵如下：
+completed job，不提供历史 refs 批清入口。schema v125 以 completed jobs 复合索引驱动
+recent-job keyset，先限制 jobs/refs 页，再计算 latest/divergent/RMW；大量历史数据下的
+rolled-back EXPLAIN 禁止 Seq Scan 且行数随 batch 而非全历史增长。最后扫描的 ref 持久化在
+`global_settings`，eligible、ineligible 与 HEAD 失败行都推进，只有空页完成整个 cycle 后
+才重置，避免永久失败项饿死后续候选。释放/保留矩阵如下：
 
 | 状态 | 决策 | 复核与证据 |
 | --- | --- | --- |
@@ -204,8 +208,8 @@ completed job，不提供历史 refs 批清入口。释放/保留矩阵如下：
 
 释放不修改 `job_artifacts`、不删除 authority 对象，也不直接 unlink CAS blob；物理回收仍由既有
 零引用 + grace orphan GC 独占。safe nested 相对路径经 managed root 防逃逸解析回源，raw/gzip
-均复核未压缩 content hash；quality replay 用现有注入的 `object_store` 回源缺失的冻结输入后
-再复制到隔离副本，因此缓存淘汰与 ref 释放不改变重放输入。
+均复核未压缩 content hash；quality replay 用现有注入的 `object_store` 把缺失冻结输入直接
+水合到隔离副本，已有源文件只读复制，源 job_dir 不写入，因此缓存淘汰与 ref 释放不改变重放输入。
 
 Worker/Host 存储错误按异常类型与结构化 HTTP 状态分类（`worker/artifact/upload_errors.py`、
 `server/app/agent_broker/remote_artifact_errors.py`），不从错误字符串猜测。Host 分类只运行在

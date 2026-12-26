@@ -55,7 +55,7 @@ def object_store(job_db: JobQueries, storage: FakeObjectStorage) -> JobArtifactO
     return JobArtifactObjectStore(job_db, storage)
 
 
-def _seed_job(job_db: JobQueries, status: str = "completed") -> None:
+def _seed_job(job_db: JobQueries, status: str = "completed", *, job_id: str = _JOB_ID) -> None:
     with job_db.write() as conn:
         conn.execute(
             "insert into workspaces(id, name) values (%s, 'ws') on conflict (id) do nothing",
@@ -64,12 +64,12 @@ def _seed_job(job_db: JobQueries, status: str = "completed") -> None:
         conn.execute(
             "insert into jobs(id, workspace_id, source_type, source_id, title, status, storage_dir)"
             " values (%s, %s, 's', 's1', 't', %s, 'jobs/ws/job-1')",
-            (_JOB_ID, _WORKSPACE_ID, status),
+            (job_id, _WORKSPACE_ID, status),
         )
         conn.execute(
             "insert into node_runs(job_id, node_key, status, finished_at)"
             " values (%s, %s, 'completed', now())",
-            (_JOB_ID, _CONSUMER),
+            (job_id, _CONSUMER),
         )
 
 
@@ -79,10 +79,11 @@ def _seed_cas(
     payload: bytes = _PAYLOAD,
     *,
     name: str = _NAME,
+    job_id: str = _JOB_ID,
 ) -> tuple[ArtifactStore, str]:
     store = ArtifactStore(tmp_path / "cas", job_db)
     digest = store.put(payload)
-    store.add_ref(_JOB_ID, _CONSUMER, name, digest)
+    store.add_ref(job_id, _CONSUMER, name, digest)
     return store, digest
 
 
@@ -95,16 +96,17 @@ def _seed_authority(
     stored: bytes | None = None,
     content_hash: str | None = None,
     version: str = "v1",
+    job_id: str = _JOB_ID,
 ) -> dict[str, Any]:
     assert object_store.storage is not None
-    key = f"jobs/{_WORKSPACE_ID}/{_JOB_ID}/.v/{version}/{name}"
+    key = f"jobs/{_WORKSPACE_ID}/{job_id}/.v/{version}/{name}"
     if stored is not None:
         key += ".gz"
     object_store.storage.objects[key] = payload if stored is None else stored
     return seed_artifact_row(
         object_store,
         workspace_id=_WORKSPACE_ID,
-        job_id=_JOB_ID,
+        job_id=job_id,
         node_key=node_key,
         name=name,
         storage_key=key,
@@ -178,6 +180,89 @@ def test_releases_only_the_redundant_ref_and_is_idempotent(
     assert storage.objects == authority
     # Ref release does not bypass the existing physical-blob in-flight grace.
     assert gc_orphans(cas) == 0
+
+
+def test_permanent_head_failures_advance_across_batches_restart_and_cycle(
+    job_db: JobQueries,
+    object_store: JobArtifactObjectStore,
+    storage: FakeObjectStorage,
+    tmp_path: Path,
+) -> None:
+    bad_keys: list[str] = []
+    for index, job_id in enumerate(("job-bad-1", "job-bad-2")):
+        _seed_job(job_db, job_id=job_id)
+        _seed_cas(job_db, tmp_path, job_id=job_id)
+        row = _seed_authority(object_store, job_id=job_id, version=f"bad-{index}")
+        bad_keys.append(str(row["storage_key"]))
+        del storage.objects[str(row["storage_key"])]
+    _seed_job(job_db, job_id="job-good")
+    good_cas, _ = _seed_cas(job_db, tmp_path, job_id="job-good")
+    good_row = _seed_authority(object_store, job_id="job-good", version="good")
+    with job_db.write() as conn:
+        for hours, job_id in ((4, "job-bad-1"), (3, "job-bad-2"), (2, "job-good")):
+            conn.execute(
+                "update jobs set updated_at=now()-make_interval(hours => %s) where id=%s",
+                (hours, job_id),
+            )
+    head_calls: list[str] = []
+    real_head = storage.head_object
+
+    def _record_head(key: str) -> Any:
+        head_calls.append(key)
+        return real_head(key)
+
+    storage.head_object = _record_head  # type: ignore[method-assign]
+
+    assert _release(job_db, object_store, limit=1) == 0
+    assert _release(job_db, object_store, limit=1) == 0
+    restarted_db = JobQueries(TEST_DATABASE_URL, job_db.jobs_dir)
+    released = _release(restarted_db, object_store, limit=1)
+    assert released == 1, (
+        head_calls,
+        restarted_db.get_global_settings_document("maintenance.cas_ref_release.cursor"),
+        good_cas.refs_for_job("job-good"),
+    )
+    assert good_cas.refs_for_job("job-good") == []
+    assert _release(restarted_db, object_store, limit=1) == 0
+    assert _release(restarted_db, object_store, limit=1) == 0
+
+    assert head_calls == [*bad_keys, str(good_row["storage_key"]), bad_keys[0]]
+
+
+def test_cursor_advances_within_one_job_over_ineligible_rows(
+    job_db: JobQueries,
+    object_store: JobArtifactObjectStore,
+    storage: FakeObjectStorage,
+    tmp_path: Path,
+) -> None:
+    _seed_job(job_db)
+    _seed_cas(job_db, tmp_path, name="bad.bin")
+    bad = _seed_authority(object_store, name="bad.bin", version="bad")
+    del storage.objects[str(bad["storage_key"])]
+    cas, _ = _seed_cas(job_db, tmp_path, name="legacy.bin")
+    _seed_cas(job_db, tmp_path, name="valid.bin")
+    valid = _seed_authority(object_store, name="valid.bin", version="valid")
+    head_calls: list[str] = []
+    real_head = storage.head_object
+
+    def _record_head(key: str) -> Any:
+        head_calls.append(key)
+        return real_head(key)
+
+    storage.head_object = _record_head  # type: ignore[method-assign]
+
+    assert _release(job_db, object_store, limit=1) == 0
+    assert _release(job_db, object_store, limit=1) == 0
+    assert _release(job_db, object_store, limit=1) == 1
+    assert _release(job_db, object_store, limit=1) == 0
+    assert _release(job_db, object_store, limit=1) == 0
+
+    assert head_calls == [
+        str(bad["storage_key"]),
+        str(valid["storage_key"]),
+        str(bad["storage_key"]),
+    ]
+    assert {ref["name"] for ref in cas.refs_for_job(_JOB_ID)} == {"bad.bin", "legacy.bin"}
 
 
 @pytest.mark.parametrize("status", ["queued", "running", "failed", "cancelled"])

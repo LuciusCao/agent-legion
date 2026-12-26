@@ -29,15 +29,15 @@ def _indexes(conn) -> set[str]:
 
 
 def test_v124_reference_root_indexes_fresh_and_rewind_upgrade(job_db) -> None:
-    assert SCHEMA_VERSION == 124
-    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (124, "object_reference_roots")
+    assert SCHEMA_VERSION == 125
+    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (125, "artifact_ref_release")
     with job_db.read() as conn:
         assert _indexes(conn) == INDEXES
 
     with job_db.write() as conn:
         for index in sorted(INDEXES):
             conn.execute(f"drop index if exists {index}")
-        conn.execute("delete from schema_migrations where version=124")
+        conn.execute("delete from schema_migrations where version>=124")
         assert _indexes(conn) == set()
 
     init_db(job_db.dsn_identity)

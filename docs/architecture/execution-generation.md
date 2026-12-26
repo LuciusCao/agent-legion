@@ -480,7 +480,7 @@ worker 端 `sha256_file` 下载后校验；claim 升级前行 `content_hash` 与
 | Host 校验 CAS-first（`_validation_view_inputs.resolve_input_source`） | transport 消费 | 合法 | 按冻结 ref 开 blob，ref 来自 DB manifest（claim 注入 memory-only 不落库） |
 | 校验 job_dir 回落（无 ref） | 重解析 | 仅 legacy 豁免：服务 #833 前无冻结 ref 的 manifest，随旧 job 耗尽归零 | 新 manifest 必有冻结 ref；暴露面与 #833 前校验直读 job_dir 一致 |
 | 校验 job_dir 回落（有 ref 但 blob 缺失） | 重解析 | 合法（fail-open 降级） | GC 竞态/陈旧 ref 的残余面，与 legacy 同一暴露面，validator 自判缺失 |
-| hydration（job_dir 缓存回填） | 重解析 | 合法（不决定执行身份） | 只服务可淘汰的 job_dir 本地缓存（EXEC-ARTIFACT-STORE-001），执行身份仍由 manifest ref 决定；safe nested raw/gzip 回源不改变 digest，quality replay 先回源冻结输入再由副本 dispatch 重新冻结 |
+| hydration（job_dir 缓存回填） | 重解析 | 合法（不决定执行身份） | 只服务可淘汰的 job_dir 本地缓存（EXEC-ARTIFACT-STORE-001），执行身份仍由 manifest ref 决定；safe nested raw/gzip 回源不改变 digest，quality replay 直接向隔离 target 回源冻结输入（源 job_dir 不写）再由副本 dispatch 重新冻结 |
 | 产物读端点 / UI 读 | 当下行读 | 合法（#508 文档化语义） | 读最新是展示语义，不参与执行与校验 |
 
 新增任何读 input 字节的路径先过判定准则：digest 来自 dispatch 冻结
