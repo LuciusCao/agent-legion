@@ -11,7 +11,6 @@ inside its DB transaction. Per-job results are identical to looping
 from __future__ import annotations
 
 from collections.abc import Collection
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from server.app.jobs.queries.job_filtering import JobListFilter
@@ -23,8 +22,8 @@ from server.app.services.job_rerun.by_failure_results import (
 )
 from server.app.services.job_rerun.eligibility import failed_nodes_by_job
 from server.app.services.job_rerun.failure_plan import plan_failure_rerun
+from server.app.services.job_rerun.prefetch import PrefetchedRerunState, prefetch_rerun_state
 from server.app.services.job_rerun.preview_checks import (
-    PreviewDefinitions,
     rerun_ineligible_from_nodes,
     resolve_rerun_node_from_nodes,
 )
@@ -33,26 +32,6 @@ from server.app.services.job_selection_resolver import resolve_batch_selection
 
 if TYPE_CHECKING:
     from server.app.services.job_rerun import JobRerunService
-
-
-@dataclass
-class PrefetchedRerunState:
-    """One bulk fetch per data domain, shared by all jobs of a batch."""
-
-    jobs: dict[str, dict[str, Any]]
-    nodes_by_job: dict[str, list[dict[str, Any]]]
-    busy_pairs: set[tuple[str, str]]
-    definitions: PreviewDefinitions
-
-
-def prefetch_rerun_state(service: JobRerunService, ids: Collection[str]) -> PrefetchedRerunState:
-    ordered = list(ids)
-    return PrefetchedRerunState(
-        jobs=service.job_db.list_job_rerun_states_for_jobs("", ordered),
-        nodes_by_job=service.job_db.list_job_node_states_for_jobs(ordered),
-        busy_pairs=service.lease_repo.active_lease_node_keys_for_jobs(ordered, service._now()),
-        definitions=PreviewDefinitions(service),
-    )
 
 
 def plan_rerun_target(
@@ -83,7 +62,12 @@ def plan_rerun_target(
     except JobOperationError as exc:
         return exc
     ineligible = rerun_ineligible_from_nodes(
-        pre.definitions.for_job(job), nodes, pre.busy_pairs, job_id, actual_node_key
+        pre.definitions.for_job(job),
+        nodes,
+        pre.lease_states,
+        job_id,
+        actual_node_key,
+        pre.generations_by_job.get(job_id),
     )
     if ineligible is not None:
         return ineligible
@@ -222,11 +206,12 @@ def rerun_by_failure_category(
             definition,
             failed_nodes,
             pre.nodes_by_job.get(job_id, []),
-            pre.busy_pairs,
+            pre.lease_states,
             job_id,
             category,
             strategy,
             from_node_key,
+            pre.generations_by_job.get(job_id),
         )
         if plan.error is not None:
             results[job_id] = job_failure_result(

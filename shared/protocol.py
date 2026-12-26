@@ -68,6 +68,9 @@ Version history:
   the existing single heartbeat for a freshly presigned copy of the same
   execution-bound artifact upload specs. URLs exist only in the response and
   Worker memory; marker v2 persists identity, keys, hashes and attempts instead.
+  Refresh re-checks request/lease/job generations. Cancelled requests stay in
+  the existing lost family rather than the done-only settled followup, waking
+  spool backoff without a wire-shape change.
 
 Field-level deprecations ride without a version bump while the wire shape is
 unchanged; a deprecated field's removal rides without one too once no

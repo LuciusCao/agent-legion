@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from server.app.agent_broker.reporting_spool import ReportingLeaseState
 from server.app.services.job_operation_error import JobOperationError, JobOperationResult
 from server.app.services.job_rerun.preview_checks import rerun_ineligible_from_nodes
 from server.app.workflows.start_node import START_NODE_TYPE
@@ -74,11 +75,12 @@ def plan_failure_rerun(
     definition: Any,
     failed_nodes: list[str],
     nodes: list[dict[str, Any]],
-    busy_pairs: set[tuple[str, str]],
+    lease_states: list[ReportingLeaseState],
     job_id: str,
     category: str,
     strategy: str,
     from_node_key: str | None,
+    current_generation: int | None = None,
 ) -> FailureRerunPlan:
     targets, error = resolve_failure_rerun_targets(
         definition, failed_nodes, category, strategy, from_node_key, job_id
@@ -87,6 +89,8 @@ def plan_failure_rerun(
         return FailureRerunPlan(error=error)
     entries: list[str | JobOperationResult] = []
     for target in targets:
-        ineligible = rerun_ineligible_from_nodes(definition, nodes, busy_pairs, job_id, target)
+        ineligible = rerun_ineligible_from_nodes(
+            definition, nodes, lease_states, job_id, target, current_generation
+        )
         entries.append(ineligible.to_result() if ineligible is not None else target)
     return FailureRerunPlan(targets=targets, entries=tuple(entries))

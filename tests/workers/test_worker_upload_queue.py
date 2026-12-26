@@ -252,7 +252,7 @@ def test_restore_requeues_pending_markers(tmp_path: Path) -> None:
     assert not (work_root / "exec-1").exists()
 
 
-def test_restore_discards_unreadable_marker(tmp_path: Path) -> None:
+def test_restore_preserves_unreadable_marker_for_manual_recovery(tmp_path: Path) -> None:
     work_root = tmp_path / "work"
     (work_root / "exec-1").mkdir(parents=True)
     (work_root / "exec-1" / PENDING_FILENAME).write_text("not json", encoding="utf-8")
@@ -261,7 +261,7 @@ def test_restore_discards_unreadable_marker(tmp_path: Path) -> None:
     assert queue.restore(work_root) == 0
     queue.shutdown()
     assert client.reports == []
-    assert not (work_root / "exec-1").exists()
+    assert (work_root / "exec-1" / PENDING_FILENAME).is_file()
 
 
 def test_stopped_queue_keeps_marker_for_next_startup(tmp_path: Path) -> None:

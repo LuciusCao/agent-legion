@@ -313,9 +313,14 @@ def test_rerun_uses_atomic_lease_guarded_mutation(rerun_service, job, monkeypatc
     original = rerun_service.job_db.lease_guarded_mutation
 
     @contextmanager
-    def tracked(job_id: str, now, *, reject_running_nodes: bool):
+    def tracked(job_id: str, now, *, reject_running_nodes: bool, revoke_reporting_nodes=None):
         calls.append(job_id)
-        with original(job_id, now, reject_running_nodes=reject_running_nodes) as conn:
+        with original(
+            job_id,
+            now,
+            reject_running_nodes=reject_running_nodes,
+            revoke_reporting_nodes=revoke_reporting_nodes,
+        ) as conn:
             yield conn
 
     monkeypatch.setattr(rerun_service.job_db, "lease_guarded_mutation", tracked)
@@ -334,7 +339,7 @@ def test_rerun_atomic_guard_catches_lease_created_after_precheck(rerun_service, 
     monkeypatch.setattr(rerun_service, "_job_has_running_nodes", lambda _job_id: False)
 
     @contextmanager
-    def race(job_id: str, now, *, reject_running_nodes: bool):
+    def race(job_id: str, now, *, reject_running_nodes: bool, revoke_reporting_nodes=None):
         nonlocal created
         if not created:
             _create_lease(
@@ -344,7 +349,12 @@ def test_rerun_atomic_guard_catches_lease_created_after_precheck(rerun_service, 
                 expires_offset_seconds=300,
             )
             created = True
-        with original(job_id, now, reject_running_nodes=reject_running_nodes) as conn:
+        with original(
+            job_id,
+            now,
+            reject_running_nodes=reject_running_nodes,
+            revoke_reporting_nodes=revoke_reporting_nodes,
+        ) as conn:
             yield conn
 
     monkeypatch.setattr(rerun_service.job_db, "lease_guarded_mutation", race)

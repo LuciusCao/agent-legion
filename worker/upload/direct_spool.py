@@ -79,6 +79,8 @@ def transfer_prepared(
                 metadata = failed_metadata(task, str(exc))
                 uploaded = {}
                 return _finalize(task, metadata, archive, uploaded)
+            if queue._condemned_before_bulk(task):
+                return "lost"
             if ref is None:
                 return "lost" if task.ownership_lost.is_set() else "aborted"
             uploaded[name] = ref

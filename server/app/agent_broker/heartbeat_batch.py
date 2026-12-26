@@ -58,10 +58,9 @@ def _renew_one(
     #590 review: a row miss is ambiguous between "lease swept/requeued" (the
     Worker must react) and "execution finished — the relay's snapshot entry
     is merely stale" (the benign completion followup). One extra primary-key
-    read inside the SAME transaction settles it: a row in a terminal state
-    (done/cancelled) is the followup and reports HEARTBEAT_SETTLED — the
-    Worker prunes the lease quietly; anything else (queued after a sweep,
-    unknown id, foreign worker) is the loud HEARTBEAT_NOT_OWNED."""
+    read inside the SAME transaction settles it: done is the followup and
+    reports HEARTBEAT_SETTLED. Cancelled is ownership revocation, so it stays
+    in the loud HEARTBEAT_NOT_OWNED family and wakes pending-spool backoff."""
     row = conn.execute(
         "select lease_id from agent_execution_requests"
         " where execution_id=%s and worker_id=%s and lease_id=%s"
@@ -74,7 +73,7 @@ def _renew_one(
             "select state from agent_execution_requests where execution_id=%s",
             (execution_id,),
         ).fetchone()
-        if state_row is not None and str(state_row["state"]) in ("done", "cancelled"):
+        if state_row is not None and str(state_row["state"]) == "done":
             return HEARTBEAT_SETTLED
         return HEARTBEAT_NOT_OWNED
     conn.execute(

@@ -12,40 +12,44 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
+from worker.execution.pending_v2 import validate_v2_takeover
 from worker.upload.queue import PENDING_FILENAME, PendingUploadExists
 
 
-def refuse_if_pending_upload(execution_dir: Path, claim: dict[str, Any]) -> None:
-    """Raise when execution_dir is owned by *this claim's* pending upload.
+def _refuse(execution_dir: Path, reason: str) -> NoReturn:
+    raise PendingUploadExists(
+        f"execution dir {execution_dir} holds an undelivered {PENDING_FILENAME}: {reason}"
+    )
 
-    Ownership is the marker's ``lease_id`` (present since marker schema v1 —
-    ``UploadTask.to_json`` persists the claim-time lease). A marker carrying
-    a different lease is an orphan: its result can never be reported (the
-    Host 409s any stale lease) and the claim that produced it is gone, so
-    the current attempt must not sacrifice itself for it (#203 P1: every
-    claim burns attempt+1 and the sweeper stops requeueing past
-    requeue_limit — the last allowed attempt hitting a stale marker would
-    fail the node outright). Unreadable markers are treated as orphans for
-    the same reason: restore() already discarded unreadable ones at startup.
+
+def refuse_if_pending_upload(execution_dir: Path, claim: dict[str, Any]) -> None:
+    """Fail closed unless a new Host claim proves stale-marker takeover safe.
+
+    Marker v1 keeps its legacy lease-only compatibility. Marker v2 must match
+    the complete execution identity and artifact specs; its generation may
+    precede the incoming claim but may never be newer. The same lease always
+    means the UploadQueue still owns the directory and refuses preparation.
     """
     marker = execution_dir / PENDING_FILENAME
     if not marker.is_file():
         return
     try:
         payload = json.loads(marker.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return  # 孤儿（损坏）marker：见 docstring，让 claim 照常进行
-    # #1184：合法 JSON 但非对象（[]/null）与损坏 JSON 同语义——按孤儿
-    # 处理（类型级校验，payload.get 的 AttributeError 不得炸穿 claim 路径）。
+    except (OSError, ValueError) as exc:
+        _refuse(execution_dir, f"marker cannot be revalidated ({type(exc).__name__})")
     if not isinstance(payload, dict):
-        return
+        _refuse(execution_dir, "marker is not an object")
+    try:
+        version = int(payload.get("version", 1))
+    except (TypeError, ValueError):
+        _refuse(execution_dir, "marker version is invalid")
     owned = str(payload.get("lease_id") or "")
     current = str(claim.get("lease_id") or "")
     if owned and owned == current:
-        raise PendingUploadExists(
-            f"execution dir for {claim.get('execution_id')} holds an undelivered"
-            f" {PENDING_FILENAME} owned by this lease; owned by the upload queue,"
-            " refusing to prepare"
-        )
+        _refuse(execution_dir, "owned by the same lease")
+    if version == 2:
+        validate_v2_takeover(execution_dir, payload, claim)
+    elif version != 1:
+        _refuse(execution_dir, f"unsupported marker version {version}")

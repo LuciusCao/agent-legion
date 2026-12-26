@@ -11,7 +11,7 @@ from server.app.db.retry import retry_on_database_conflict
 from server.app.db.schema import init_db
 from server.app.db.transaction import read_connection, write_transaction
 from server.app.events import JobEventManager
-from server.app.executors import _lease_finish_batch, _lease_write_paths
+from server.app.executors import _lease_activity, _lease_finish_batch, _lease_write_paths
 from server.app.executors._approval_repository import park_awaiting_approval_repo
 from server.app.executors._lease_config_failure import fail_without_lease
 from server.app.executors._lease_control import active_lease_counts
@@ -24,7 +24,6 @@ from server.app.executors.models import (
     LeaseClaimRequest,
 )
 from server.app.jobs import JobQueries
-from server.app.jobs.queries.job_bulk_sql import id_chunks
 
 __all__ = ["ExecutorLeaseRepository"]
 
@@ -149,18 +148,10 @@ class ExecutorLeaseRepository:
         self, job_ids: Sequence[str], now: datetime
     ) -> set[tuple[str, str]]:
         """Bulk ``has_active_for_node`` for read-only batch checks (rerun preview)."""
-        busy: set[tuple[str, str]] = set()
-        # #712: ≤CHUNK_ROWS ids per statement, no single giant IN list.
-        for chunk in id_chunks(job_ids):
-            placeholders = ",".join("%s" for _ in chunk)
-            with read_connection(self.path) as conn:
-                rows = conn.execute(
-                    f"select job_id, node_key from executor_leases"
-                    f" where job_id in ({placeholders}) and status='active' and expires_at>%s",
-                    (*chunk, database_timestamp(now)),
-                ).fetchall()
-            busy.update((str(row["job_id"]), str(row["node_key"])) for row in rows)
-        return busy
+        return _lease_activity.active_lease_node_keys_for_jobs(self, job_ids, now)
+
+    def reporting_lease_states_for_jobs(self, job_ids: Sequence[str], now: datetime) -> list[Any]:
+        return _lease_activity.reporting_lease_states_for_jobs(self, job_ids, now)
 
     def recover_orphaned_running_jobs(self, now: datetime) -> list[str]:
         """Reset jobs stuck in 'running' with no active lease back to 'queued'."""

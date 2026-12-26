@@ -11,11 +11,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from server.app.agent_broker.reporting_spool import ReportingLeaseState
 from server.app.services.job_operation_error import JobOperationError
+from server.app.services.job_rerun.ownership import rerun_ownership_error
 from server.app.services.job_rerun.upstream_guard import (
     failed_upstream_node_keys,
     upstream_failed_error,
 )
+from server.app.services.job_reset_closure import rerun_reset_closure
 from server.app.services.workflow_definitions import require_workspace_active_definition
 from server.app.services.workflow_revision_format import definition_from_job_snapshot
 
@@ -79,9 +82,10 @@ def resolve_rerun_node_from_nodes(
 def rerun_ineligible_from_nodes(
     definition: Any,
     nodes: list[dict[str, Any]],
-    busy_pairs: set[tuple[str, str]],
+    lease_states: list[ReportingLeaseState],
     job_id: str,
     actual_node_key: str,
+    current_generation: int | None = None,
 ) -> JobOperationError | None:
     """Bulk-data equivalent of ``check_rerun_eligibility``: same five rules,
     same errors, no queries."""
@@ -103,24 +107,16 @@ def rerun_ineligible_from_nodes(
             "node_not_found",
             f"Node {actual_node_key} not found for job",
         )
-    if (job_id, actual_node_key) in busy_pairs:
-        return JobOperationError(
-            job_id,
-            "rerun",
-            "skipped",
-            actual_node_key,
-            "busy",
-            "Node has an active executor lease",
-        )
-    if any(node["status"] == "running" for node in nodes):
-        return JobOperationError(
-            job_id,
-            "rerun",
-            "skipped",
-            actual_node_key,
-            "busy",
-            "Job has running nodes",
-        )
+    ownership_error = rerun_ownership_error(
+        job_id,
+        actual_node_key,
+        rerun_reset_closure(definition, {actual_node_key}),
+        nodes,
+        [state for state in lease_states if state.job_id == job_id],
+        current_generation,
+    )
+    if ownership_error is not None:
+        return ownership_error
     failed_upstream = failed_upstream_node_keys(definition, nodes, actual_node_key)
     if failed_upstream:
         return upstream_failed_error(job_id, actual_node_key, failed_upstream)
