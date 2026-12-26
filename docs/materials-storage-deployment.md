@@ -667,8 +667,9 @@ Worker 默认读取 `work_root/host-metrics/sample.json`，可用
 `AGENT_LEGION_HOST_STORAGE_SAMPLE_FILE` 指向只读挂载的脱敏样本；容器 Worker 需要由部署方
 用 override 挂入同一份样本，不能用容器文件系统读数代替。无需新增 UI，继续复用
 `GET /api/ops/storage` 的宿主指标与 `storage_guard_state`。该 GET 与准入共用 per-data_dir
-滞回实例，观测读取也会推进状态：首读 50 即 hard，120 仍 hard，150 才恢复；只有 SeaweedFS
-HTTP 采集缓存，guard 判定不缓存。
+滞回实例，`observe` 在同一锁内读取当前样本并分类、原子返回 reading/decision，延迟的旧高水位
+不能覆盖后续 hard。观测读取也会推进状态：首读 50 即 hard，120 仍 hard，150 才恢复；只有
+SeaweedFS HTTP 采集缓存，guard 判定不缓存。
 
 本功能不自动回收卷或虚拟磁盘，不执行 vacuum/compact/fstrim，也不改变保留策略。看到宿主
 低容器高时先检查原生采集器和样本新鲜度，再按维护者批准的维护流程处理。

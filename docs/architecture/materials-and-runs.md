@@ -532,9 +532,11 @@ endpoint 才允许 Host 宿主归因。Worker 的本机 spool/宿主保护不推
   处理，不能用部分字节判定水位。因此 healthy/stale/down/future/incomplete-metric →
   `unsupported` 都不能回到 `not_applicable`；准入继续阻断并锁存 resume 恢复条件，ops 同步展示 `unavailable`、
   `collector_up=false`、`host_collector_up=false` 和 `host_collector_unavailable` 告警。
-- ops 观测读取也推进实际准入的同一滞回实例，而不是另建只读状态机：无论先 claim 还是先 GET，
-  首份 50 都进入 hard，120 仍保持 hard，达到 150 才恢复。只有 SeaweedFS HTTP 采集结果按 TTL
-  缓存；guard 判定、宿主样本与容器对照每次都重新读取，避免缓存掩盖恢复或退化。
+- ops 观测读取也推进实际准入的同一滞回实例，而不是另建只读状态机：`observe` 在同一锁内读取
+  当前样本并分类，原子返回匹配的 reading/decision，不接收外部 supplied reading，因此延迟的旧
+  高水位不能覆盖后续 hard。无论先 claim 还是先 GET，首份 50 都进入 hard，120 仍保持 hard，
+  达到 150 才恢复。只有 SeaweedFS HTTP 采集结果按 TTL 缓存；guard 判定、宿主样本与容器对照
+  每次都重新读取，避免缓存掩盖恢复或退化。
 - warning/hard/resume 三项 env 必须同时配置且满足 `hard < warning <= resume`，全部留空
   表示 normal 观察且不启用硬门。`available <= hard` 为 hard，`available <= warning` 至少
   为 warning。hard 未达到 resume 前保持；达到 resume（含等号）退出。若
@@ -572,7 +574,7 @@ master URL 只接受无 userinfo/query/fragment 的 HTTP(S) 根地址；响应�
 
 覆盖宿主低容器高、上述适用环境矩阵、warning/hard/resume/stale 等号、恢复抖动、
 healthy/stale/down/future/incomplete-metric → `unsupported` → 149 仍阻断 → 150 恢复、
-claim-first/ops-first 的 50 → 120 → 150 状态一致性、ops 退级告警、
+claim-first/ops-first 的 50 → 120 → 150 状态一致性、延迟 GET 不倒退新 hard 的受控并发、ops 退级告警、
 启动/超龄/原子写入清理竞争、并发 remote/local claim、零预算无 HTTP claim，以及
 heartbeat/finish/upload 继续。故障注入与人工 mutation 必须证明：去掉身份 armed、去掉任一
 清理豁免、移除 ops 退级告警或破坏阈值等号都会让对应测试失败；只跑绿不作为高风险面

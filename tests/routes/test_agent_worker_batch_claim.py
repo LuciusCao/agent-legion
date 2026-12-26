@@ -10,6 +10,8 @@ is gone (batch claim shipped in 0.7.4, the mixed-fleet window closed).
 from __future__ import annotations
 
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -420,3 +422,67 @@ def test_ops_and_claim_share_hysteresis(tmp_path: Path, monkeypatch, first_read:
         recovered = client.get("/api/ops/storage")
         assert recovered.status_code == 200, recovered.text
         assert recovered.json()["storage_guard_state"] == "normal"
+
+
+def test_delayed_ops_cannot_overwrite_newer_hard_sample(tmp_path: Path, monkeypatch) -> None:
+    _storage_env(monkeypatch)
+    monkeypatch.setattr(
+        "server.app.services.ops_metrics.storage.collect_seaweedfs_volumes",
+        lambda *args, **kwargs: [],
+    )
+    from server.app.storage import storage_backpressure as backpressure
+
+    read_started = threading.Event()
+    release_read = threading.Event()
+    release_old_evaluate = threading.Event()
+    original_read = backpressure.read_host_storage
+    original_evaluate = backpressure.HostStorageBackpressure.evaluate
+
+    def controlled_read(config, *, local_storage, now):
+        reading = original_read(config, local_storage=local_storage, now=now)
+        available = (
+            reading.sample.host_filesystem_available_bytes if reading.sample is not None else None
+        )
+        if available == 150:
+            read_started.set()
+            assert release_read.wait(timeout=10)
+        return reading
+
+    def controlled_evaluate(self, host=None):
+        available = (
+            host.sample.host_filesystem_available_bytes
+            if host is not None and host.sample is not None
+            else None
+        )
+        if available == 150:
+            assert release_old_evaluate.wait(timeout=10)
+        return original_evaluate(self) if host is None else original_evaluate(self, host)
+
+    monkeypatch.setattr(backpressure, "read_host_storage", controlled_read)
+    monkeypatch.setattr(
+        "server.app.services.ops_metrics.storage.read_host_storage",
+        controlled_read,
+        raising=False,
+    )
+    monkeypatch.setattr(backpressure.HostStorageBackpressure, "evaluate", controlled_evaluate)
+    app = make_app(tmp_path)
+    seed_request(app.state.job_db, job_id="job-ops-race", limit=10)
+
+    with TestClient(app) as client:
+        token = register(client)["worker_token"]
+        _host_sample(tmp_path, 150)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            get_future = pool.submit(client.get, "/api/ops/storage")
+            assert read_started.wait(timeout=10)
+            _host_sample(tmp_path, 50)
+            first_claim = pool.submit(_batch_claim, client, token, {"limit": 1})
+            release_read.set()
+            assert first_claim.result(timeout=10).status_code == 503
+            release_old_evaluate.set()
+            ops = get_future.result(timeout=10)
+            assert ops.status_code == 200, ops.text
+            assert ops.json()["storage_guard_state"] == "normal"
+
+        _host_sample(tmp_path, 120)
+        current = _batch_claim(client, token, {"limit": 1})
+        assert current.status_code == 503, current.text
