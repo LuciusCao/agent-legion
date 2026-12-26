@@ -25,6 +25,11 @@ from worker.runtime.controls import (
     validate_claim_controls,
 )
 from worker.runtime.preflight import resource_envelope_error
+from worker.spool_controls import normalize_spool_config
+from worker.upload.spool import (
+    DEFAULT_ARTIFACT_SPOOL_MAX_BYTES,
+    DEFAULT_ARTIFACT_SPOOL_MIN_FREE_BYTES,
+)
 
 _WORKER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _EDITABLE_FIELDS = {
@@ -37,6 +42,8 @@ _EDITABLE_FIELDS = {
     "max_code_concurrency",
     "node_concurrency_limits",
     "upload_max_concurrency",
+    "artifact_spool_max_bytes",
+    "artifact_spool_min_free_bytes",
     "models",
     "labels",
     "poll_interval_seconds",
@@ -57,6 +64,8 @@ _DEFAULTS: dict[str, Any] = {
     # 节点级并发上限（#1158）：{node_key: N} 机器资源保护层，空 = 不限制。
     "node_concurrency_limits": {},
     "upload_max_concurrency": 4,
+    "artifact_spool_max_bytes": DEFAULT_ARTIFACT_SPOOL_MAX_BYTES,
+    "artifact_spool_min_free_bytes": DEFAULT_ARTIFACT_SPOOL_MIN_FREE_BYTES,
     "models": [],
     "labels": {},
     # scoped token 目录：state_dir/register_tokens/，每个 token 一个
@@ -121,13 +130,7 @@ def validate_config(raw: dict[str, Any], *, require_identity: bool = True) -> di
         or not 0 <= code_concurrency <= MAX_DYNAMIC_CONCURRENCY
     ):
         raise ValueError(f"code 并发数必须是 0 到 {MAX_DYNAMIC_CONCURRENCY} 的整数")
-    upload_concurrency = config.get("upload_max_concurrency")
-    if (
-        isinstance(upload_concurrency, bool)
-        or not isinstance(upload_concurrency, int)
-        or not 1 <= upload_concurrency <= MAX_DYNAMIC_CONCURRENCY
-    ):
-        raise ValueError(f"上传并发数必须是 1 到 {MAX_DYNAMIC_CONCURRENCY} 的整数")
+    upload_concurrency = normalize_spool_config(config)
     normalized_labels = worker_declarations.normalize_labels(config.get("labels", {}))
     # 节点级并发上限（#1158）：随每次 claim 声明热同步到 Host，无需重注册。
     node_limits = worker_declarations.normalize_node_concurrency_limits(

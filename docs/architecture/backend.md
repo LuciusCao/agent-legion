@@ -453,7 +453,8 @@ server/app/
 | WorkerPresenceRequest | BaseModel | claim_enabled: bool | app/routes/agent_workers_contracts.py |
 | AgentWorkerConsoleUrl | BaseModel | console_url: str | app/routes/agent_workers_contracts.py |
 | AgentWorkerDeleteResponse | BaseModel | worker_id: str, deleted: bool | app/routes/agent_workers_contracts.py |
-| AgentHeartbeatResponse | BaseModel | cancelled_execution_ids: list[str] | app/routes/agent_workers_contracts.py |
+| AgentHeartbeatRequest | BaseModel | artifact_uploads: bool | app/routes/agent_workers_contracts.py |
+| AgentHeartbeatResponse | BaseModel | cancelled_execution_ids: list[str], artifact_uploads: dict[str, dict[str, str... | app/routes/agent_workers_contracts.py |
 | AgentStatusResponse | BaseModel | id: str, name: str, busy: bool | app/routes/agents.py |
 | AgentsResponse | BaseModel | agents: list[AgentStatusResponse] | app/routes/agents.py |
 | ArtifactUploadResponse | BaseModel | hash: str | app/routes/artifacts.py |

@@ -134,6 +134,7 @@ def test_direct_upload_manifest_rides_result_json_unchained(
     task = _task(work_root, expected_outputs=outputs)
     specs = {name: {"storage_key": f"jobs-staging/x/{name}", "url": "http://x"} for name in outputs}
     task.artifact_uploads = dict(specs)
+    client.refresh_artifact_uploads = lambda execution_id, lease_id: (200, task.artifact_uploads)
     queue = _queue(client)
     queue.submit(task)
     queue.shutdown()

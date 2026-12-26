@@ -133,24 +133,29 @@ def test_completed_exit_zero_writes_stderr_trace_without_failing(tmp_path: Path)
 # -- #748 review P1/P2：重入幂等（直传回落 / 重启恢复）与出口脱敏 --
 
 
-def test_direct_upload_fallback_keeps_stderr_attribution(
+def test_direct_upload_spool_recovery_keeps_stderr_attribution(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """review P1 复现：首趟 prepare（tail 落盘 + 压缩 rewrite）→ 直传失败回落
-    → 二趟 prepare 重跑。修复前第二趟扫的是已压缩的 events.jsonl，tail 为空、
-    归因全丢；修复后 agent-stderr.log 是幂等锚点，二趟从文件读回。"""
+    """A transient direct failure and refresh must not lose the scanned stderr anchor."""
     from worker.artifact.upload import DirectUploadUnavailable
 
-    def failing_direct(_path: Path, _spec: object, **_kw: object) -> str:
-        raise DirectUploadUnavailable("presigned PUT unavailable")
+    attempts = 0
 
-    monkeypatch.setattr(upload_queue, "upload_artifact_direct", failing_direct)
+    def recovering_direct(_path: Path, _spec: object, **_kw: object) -> dict:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise DirectUploadUnavailable("presigned PUT unavailable")
+        return {"storage_key": "jobs-staging/x", "size_bytes": 2, "content_hash": "a" * 64}
+
+    monkeypatch.setattr(upload_queue, "upload_artifact_direct", recovering_direct)
     work_root = tmp_path / "work"
     _execution_dir(work_root)
     _events_with_stderr(work_root, ["thread panicked at src/main.rs:42:", "assertion failed"])
     client = QueueFakeClient()
     task = _task(work_root, exit_code=3)
     task.artifact_uploads = {"output.json": {"storage_key": "jobs-staging/x", "url": "http://x"}}
+    client.refresh_artifact_uploads = lambda execution_id, lease_id: (200, task.artifact_uploads)
     queue = _queue(client)
     queue.submit(task)
     queue.shutdown()

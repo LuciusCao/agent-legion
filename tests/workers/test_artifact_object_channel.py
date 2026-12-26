@@ -35,6 +35,7 @@ from worker.artifact.upload import (
 )
 from worker.result_archive import prepare_code_result
 from worker.status import ExecutionStatusReporter
+from worker.upload import queue as upload_queue
 from worker.upload.queue import UploadQueue, UploadTask
 
 pytestmark = pytest.mark.no_db
@@ -313,17 +314,19 @@ def test_upload_direct_chunked_encoding_error_retries_real_http(
     assert ref["content_hash"] == HASH
 
 
-def test_queue_chunked_encoding_error_exhaustion_falls_back_to_cas_once(
+def test_queue_chunked_encoding_error_exhaustion_spools_then_recovers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     work_root = tmp_path / "work"
     _execution_dir(work_root)
     monkeypatch.setattr(artifact_upload, "_RETRY_BASE_SECONDS", 0.001)
+    monkeypatch.setattr(upload_queue, "_RETRY_BASE_SECONDS", 0.001)
     monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
     client = QueueFakeClient()
     queue = _queue(client)
 
-    with _short_body_server(None) as (state, url):
+    with _short_body_server(3) as (state, url):
+        client.refresh_spec = {**SPEC, "url": url}
         queue.submit(
             _task(
                 work_root,
@@ -332,14 +335,20 @@ def test_queue_chunked_encoding_error_exhaustion_falls_back_to_cas_once(
         )
         queue.shutdown()
 
-    assert state["attempts"] == 3
-    assert state["received"] == [PAYLOAD, PAYLOAD, PAYLOAD]
-    assert len(client.uploads) == 1
+    assert state["attempts"] == 4
+    assert state["received"] == [PAYLOAD, PAYLOAD, PAYLOAD, PAYLOAD]
+    assert client.uploads == {}
     assert len(client.reports) == 1
     report = client.reports[0]
     assert report["status"] == "completed"
-    assert report["output_artifacts"] == {"output.json": f"sha256:{HASH}"}
-    assert "output.json" in _archive_members(client, tmp_path)
+    assert report["output_artifacts"] == {
+        "output.json": {
+            "storage_key": SPEC["storage_key"],
+            "size_bytes": len(PAYLOAD),
+            "content_hash": HASH,
+        }
+    }
+    assert "output.json" not in _archive_members(client, tmp_path)
     assert not (work_root / "exec-1").exists()
 
 
@@ -365,6 +374,11 @@ class QueueFakeClient:
 
     def heartbeat(self, execution_id: str, lease_id: str) -> tuple[int, list[str]]:
         return 204, []
+
+    def refresh_artifact_uploads(
+        self, execution_id: str, lease_id: str
+    ) -> tuple[int, dict[str, dict[str, str]]]:
+        return 200, {"output.json": dict(getattr(self, "refresh_spec", SPEC))}
 
 
 def _execution_dir(work_root: Path, execution_id: str = "exec-1") -> Path:
@@ -453,26 +467,32 @@ def test_queue_without_upload_spec_keeps_legacy_channel(tmp_path: Path) -> None:
     assert "output.json" in members  # 旧通道 tar 内嵌产物
 
 
-def test_queue_unavailable_direct_upload_falls_back_to_cas(
+def test_queue_unavailable_direct_upload_spools_then_recovers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """白名单存储不可用保留既有换轨：清规格重跑 prepare，tar 内嵌产物。"""
+    """白名单存储不可用保留 execution_dir，刷新原规格后恢复直传。"""
     work_root = tmp_path / "work"
     _execution_dir(work_root)
     monkeypatch.setattr(artifact_upload, "_RETRY_BASE_SECONDS", 0.001)
-    _fake_put(monkeypatch, [503, 503, 503])
+    monkeypatch.setattr(upload_queue, "_RETRY_BASE_SECONDS", 0.001)
+    received = _fake_put(monkeypatch, [503, 503, 503, 200])
     client = QueueFakeClient()
     queue = _queue(client)
 
     queue.submit(_task(work_root, artifact_uploads={"output.json": dict(SPEC)}))
     queue.shutdown()
 
-    assert len(client.uploads) == 1
+    assert received == [PAYLOAD] * 4
+    assert client.uploads == {}
     report = client.reports[0]
     assert report["status"] == "completed"
-    assert report["output_artifacts"]["output.json"] == f"sha256:{HASH}"
+    assert report["output_artifacts"]["output.json"] == {
+        "storage_key": SPEC["storage_key"],
+        "size_bytes": len(PAYLOAD),
+        "content_hash": HASH,
+    }
     members = _archive_members(client, tmp_path)
-    assert "output.json" in members
+    assert "output.json" not in members
 
 
 @pytest.mark.parametrize("status", [401, 403, 404, 412, 413, 416])

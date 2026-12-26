@@ -38,10 +38,13 @@ logger = logging.getLogger(__name__)
 # 并打日志），不依赖重启预检。ramp_up（#471 冷启动爬坡）同为热更：改参数
 # 调整下一次档位节奏、置 null 立即结束爬坡窗口。claim_batch_limit（#546
 # 批领取上限）同为热更：下一轮批申请即按新值折算。node_concurrency_limits
-# （#1158 节点级并发上限）同为热更：下一次 claim 的声明即带新映射。host_url
+# （#1158 节点级并发上限）与 artifact_spool_max_bytes / min_free_bytes
+# 同为热更：下一次 claim 的声明与 spool 背压检查即使用新值。host_url
 # / worker_id / disabled_runtimes 等进程级配置仍走重启路径（生效 runtimes
 # 随重启重新探测）。
 _HOT_CONFIG_FIELDS = {
+    "artifact_spool_max_bytes",
+    "artifact_spool_min_free_bytes",
     "claim_enabled",
     "max_concurrency",
     "max_code_concurrency",

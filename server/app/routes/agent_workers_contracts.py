@@ -152,10 +152,16 @@ class AgentWorkerDeleteResponse(BaseModel):
     deleted: bool
 
 
+class AgentHeartbeatRequest(BaseModel):
+    artifact_uploads: bool = False
+
+
 class AgentHeartbeatResponse(BaseModel):
     """Protocol v2 heartbeat body: explicit cancellations for this Worker.
 
     Only kind='code' executions are listed (batch 2 decision 6); v1 Workers
-    get the legacy empty 204. Protocol-v5 batch contracts: ``agent_worker_heartbeat_batch``."""
+    get the legacy empty 204. Protocol-v10 adds optional artifact upload specs;
+    batch contracts stay in ``agent_worker_heartbeat_batch``."""
 
     cancelled_execution_ids: list[str]
+    artifact_uploads: dict[str, dict[str, str]] | None = None

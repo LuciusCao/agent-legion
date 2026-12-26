@@ -27,6 +27,8 @@ class WorkerConfigPayload(BaseModel):
     # 热更新生效（下一次 claim 即按新映射声明给 Host）。
     node_concurrency_limits: dict[str, int] | None = None
     upload_max_concurrency: int | None = None
+    artifact_spool_max_bytes: int | None = Field(default=None, ge=1)
+    artifact_spool_min_free_bytes: int | None = Field(default=None, ge=0)
     models: list[dict[str, str]] | None = None
     labels: dict[str, str] | None = None
     poll_interval_seconds: float | None = None

@@ -236,15 +236,21 @@ def test_terminal_error_consistency_handles_long_text(tmp_path: Path) -> None:
     assert report["error_message"] == message
 
 
-def test_direct_upload_fallback_reuses_online_terminal_attribution(
+def test_direct_upload_spool_recovery_reuses_online_terminal_attribution(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from worker.artifact.upload import DirectUploadUnavailable
 
-    def failing_direct(_path: Path, _spec: object, **_kwargs: object) -> str:
-        raise DirectUploadUnavailable("presigned PUT unavailable")
+    attempts = 0
 
-    monkeypatch.setattr(upload_queue, "upload_artifact_direct", failing_direct)
+    def recovering_direct(_path: Path, _spec: object, **_kwargs: object) -> dict:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise DirectUploadUnavailable("presigned PUT unavailable")
+        return {"storage_key": "jobs-staging/x", "size_bytes": 2, "content_hash": "a" * 64}
+
+    monkeypatch.setattr(upload_queue, "upload_artifact_direct", recovering_direct)
     work_root = tmp_path / "work"
     _execution_dir(work_root)
     run_dir = work_root / "exec-1" / "job" / "runs" / "node_a" / "worker"
@@ -255,6 +261,7 @@ def test_direct_upload_fallback_reuses_online_terminal_attribution(
     task = _task(work_root, exit_code=1, command=("velites",))
     task.artifact_uploads = {"output.json": {"storage_key": "jobs-staging/x", "url": "http://x"}}
     client = QueueFakeClient()
+    client.refresh_artifact_uploads = lambda execution_id, lease_id: (200, task.artifact_uploads)
     queue = _queue(client)
     queue.submit(task)
     queue.shutdown()

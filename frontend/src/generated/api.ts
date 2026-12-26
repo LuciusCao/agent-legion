@@ -4849,14 +4849,29 @@ export interface components {
       latest?: components['schemas']['AgentVersionResponse'] | null
       published?: components['schemas']['AgentVersionResponse'] | null
     }
+    /** AgentHeartbeatRequest */
+    AgentHeartbeatRequest: {
+      /**
+       * Artifact Uploads
+       * @default false
+       */
+      artifact_uploads: boolean
+    }
     /**
      * AgentHeartbeatResponse
      * @description Protocol v2 heartbeat body: explicit cancellations for this Worker.
      *
      *     Only kind='code' executions are listed (batch 2 decision 6); v1 Workers
-     *     get the legacy empty 204. Protocol-v5 batch contracts: ``agent_worker_heartbeat_batch``.
+     *     get the legacy empty 204. Protocol-v10 adds optional artifact upload specs;
+     *     batch contracts stay in ``agent_worker_heartbeat_batch``.
      */
     AgentHeartbeatResponse: {
+      /** Artifact Uploads */
+      artifact_uploads?: {
+        [key: string]: {
+          [key: string]: string
+        }
+      } | null
       /** Cancelled Execution Ids */
       cancelled_execution_ids: string[]
     }
@@ -8034,7 +8049,7 @@ export interface components {
       allowed_workspaces: string[]
       /**
        * Host Protocol Version
-       * @default 9
+       * @default 10
        */
       host_protocol_version: number
       /** Worker Token */
@@ -12701,7 +12716,13 @@ export interface operations {
       }
       cookie?: never
     }
-    requestBody?: never
+    requestBody?: {
+      content: {
+        'application/json':
+          | components['schemas']['AgentHeartbeatRequest']
+          | null
+      }
+    }
     responses: {
       /** @description Successful Response */
       200: {

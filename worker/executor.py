@@ -24,7 +24,6 @@ from worker.claim_batch import (
     drain_budget,
     load_claim_batch_limit,
 )
-from worker.claim_budget import pass_budget
 from worker.claim_pacing import ClaimPacing
 from worker.cleanup import clean_work_root
 from worker.execution.execution_lane import ExecutionLanePool, LaneSpawnError
@@ -49,6 +48,7 @@ from worker.relay_sync import RelaySyncState, executor_relay_sync
 from worker.runtime import controls as runtime_controls
 from worker.runtime.controls import MAX_DYNAMIC_CONCURRENCY
 from worker.runtime.setup import prepare_runtime_models
+from worker.spool_controls import pass_budget_with_spool as pass_budget
 from worker.stale_sweep import SWEEP_INTERVAL_SECONDS, sweep_stale_executions
 from worker.state_evidence import configure_evidence_root, evidence_root
 from worker.state_evidence_cleanup import sweep_raw_event_copies
@@ -286,8 +286,7 @@ def main() -> int:
                 targets=(max_concurrency, max_code_concurrency),
                 claim_enabled=claim_enabled,
                 pool_deferred=pool_deferred,
-                upload_depth=uploads.depth,
-                backlog=controls.transfer.upload_backlog_limit,
+                spool=(uploads, work_root, controls.transfer),
             )
             # #546 batch claim：分池批申请（agent_limit/code_limit）+ 总上
             # 限 limit，一次往返领一批——瞬时 code 洪峰不再逐个吃循环节拍；
