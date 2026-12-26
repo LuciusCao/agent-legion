@@ -33,7 +33,7 @@ class SpoolAccounting:
     def update(self, task: UploadTask) -> None:
         try:
             retained = task_bytes(task)
-        except OSError as exc:
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
             with self._lock:
                 self._uncertain.add(task.execution_id)
             print(

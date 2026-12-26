@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from server.app.agent_broker.broker_result_commit import REQUEST_LEASE_IDENTITY_SQL
 from server.app.agent_broker.worker_events import (
     HEARTBEAT_LEASE_NOT_ACTIVE,
     HEARTBEAT_NOT_OWNED,
@@ -64,8 +65,7 @@ def _renew_one(
     row = conn.execute(
         "select lease_id from agent_execution_requests"
         " where execution_id=%s and worker_id=%s and lease_id=%s"
-        " and state in ('claimed', 'reporting')"
-        " for update",
+        " and state in ('claimed', 'reporting')" + REQUEST_LEASE_IDENTITY_SQL + " for update",
         (execution_id, worker_id, lease_id),
     ).fetchone()
     if row is None:

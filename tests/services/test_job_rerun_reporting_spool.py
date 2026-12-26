@@ -12,6 +12,7 @@ import pytest
 from server.app.agent_broker import AgentExecutionBroker, AgentExecutionRequest
 from server.app.agent_broker.heartbeat_batch import batch_heartbeat
 from server.app.agent_broker.remote_artifact_refresh import refresh_artifact_uploads
+from server.app.agent_broker.reporting_spool import read_reporting_lease_states
 from server.app.agent_control.registry import AgentWorkerRegistry
 from server.app.db.transaction import write_transaction
 from server.app.executors._lease_lifecycle import finish_lease
@@ -443,3 +444,108 @@ def test_repeated_explicit_rerun_never_resurrects_revoked_spool(job_db, settings
     with write_transaction(job_db.dsn_identity) as conn:
         verdict = finish_lease(conn, fixture.lease_id, ExecutionResult("completed", 0))
     assert not verdict.applied
+
+
+@pytest.mark.parametrize("expires_seconds", [300, -1], ids=["unexpired", "expired"])
+def test_node_run_identity_drift_is_busy_with_full_rollback(
+    job_db, settings, expires_seconds: int
+) -> None:
+    fixture = _reporting_fixture(job_db, settings)
+    with job_db.connect() as conn:
+        other_run = conn.execute(
+            "insert into node_runs(job_id, node_key, status, execution_generation)"
+            " values (%s, 'write_script', 'running', %s) returning id",
+            (fixture.job["id"], fixture.job["execution_generation"]),
+        ).fetchone()
+        conn.execute(
+            "update agent_execution_requests set node_run_id=%s where execution_id=%s",
+            (other_run["id"], fixture.execution_id),
+        )
+        if expires_seconds < 0:
+            stale = datetime.now(UTC) - timedelta(minutes=10)
+            conn.execute(
+                "update executor_leases set expires_at=%s where id=%s",
+                (stale, fixture.lease_id),
+            )
+            conn.execute(
+                "update agent_execution_requests set heartbeat_at=%s where execution_id=%s",
+                (stale, fixture.execution_id),
+            )
+            conn.execute(
+                "update agent_workers set last_seen_at=%s where worker_id='worker-spool'",
+                (stale,),
+            )
+        conn.execute(
+            "update agent_execution_requests set state='claimed' where execution_id=%s",
+            (fixture.execution_id,),
+        )
+
+    assert not fixture.broker.release_slot(fixture.execution_id, "worker-spool", fixture.lease_id)
+    with job_db.connect() as conn:
+        conn.execute(
+            "update agent_execution_requests set state='reporting' where execution_id=%s",
+            (fixture.execution_id,),
+        )
+
+    with job_db._connect_read() as conn:
+        states = read_reporting_lease_states(conn, [fixture.job["id"]], datetime.now(UTC))
+    assert len(states) == 1
+    assert states[0].reporting_active
+    assert not states[0].reporting_owned
+    assert fixture.broker.claimed_payload(fixture.execution_id, "worker-spool") is None
+    assert (
+        fixture.broker.mark_done(
+            fixture.execution_id, "worker-spool", fixture.lease_id, {"status": "completed"}
+        )
+        is None
+    )
+    assert (
+        refresh_artifact_uploads(
+            fixture.broker,
+            fixture.service.object_store,
+            execution_id=fixture.execution_id,
+            worker_id="worker-spool",
+            lease_id=fixture.lease_id,
+            worker_protocol_version=10,
+        )
+        is None
+    )
+    verdict = batch_heartbeat(
+        fixture.broker,
+        "worker-spool",
+        [{"execution_id": fixture.execution_id, "lease_id": fixture.lease_id}],
+    )
+    assert verdict["lost"] == [fixture.execution_id]
+    if expires_seconds < 0:
+        assert fixture.broker.sweep_expired_claims() == []
+
+    with pytest.raises(JobOperationError) as outcome:
+        fixture.service.rerun(fixture.job["workspace_id"], fixture.job["id"], "write_script")
+
+    assert outcome.value.reason_code == "busy"
+    request = _request(job_db, fixture.execution_id)
+    assert request["state"] == "reporting"
+    with job_db._connect_read() as conn:
+        lease = conn.execute(
+            "select status, node_run_id from executor_leases where id=%s",
+            (fixture.lease_id,),
+        ).fetchone()
+        runs = conn.execute(
+            "select id, status from node_runs where id in (%s, %s)",
+            (fixture.run_id, other_run["id"]),
+        ).fetchall()
+        request_run_id = conn.execute(
+            "select node_run_id from agent_execution_requests where execution_id=%s",
+            (fixture.execution_id,),
+        ).fetchone()
+    assert lease["status"] == "active"
+    assert int(lease["node_run_id"]) == int(fixture.run_id)
+    assert int(request_run_id["node_run_id"]) == int(other_run["id"])
+    assert {int(run["id"]): run["status"] for run in runs} == {
+        int(fixture.run_id): "running",
+        int(other_run["id"]): "running",
+    }
+    assert int(job_db.get_job(fixture.job["id"])["execution_generation"]) == int(
+        fixture.job["execution_generation"]
+    )
+    assert job_db.get_job_node(fixture.job["id"], "write_script")["status"] == "running"

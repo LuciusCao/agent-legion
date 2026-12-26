@@ -56,7 +56,9 @@ def sweep_expired_claims(broker: AgentExecutionBroker) -> list[str]:
             "select r.*, hashtext('job-mutation:' || r.job_id)::int as job_lock_key"
             " from agent_execution_requests r"
             " where r.state in ('claimed', 'reporting') and r.heartbeat_at<%s"
-            " and exists (select 1 from executor_leases l where l.id = r.lease_id)"
+            " and exists (select 1 from executor_leases l where l.id = r.lease_id"
+            " and l.execution_id=r.execution_id and l.job_id=r.job_id and l.node_key=r.node_key"
+            " and l.node_run_id=r.node_run_id and l.execution_generation=r.execution_generation)"
             " order by heartbeat_at, execution_id limit %s",
             (cutoff, SWEEP_BATCH_LIMIT),
         ).fetchall()
@@ -76,11 +78,10 @@ def sweep_expired_claims(broker: AgentExecutionBroker) -> list[str]:
         for job_id in dict.fromkeys(str(r["job_id"]) for r in ordered):
             conn.execute("select pg_advisory_xact_lock(hashtext(%s))", (f"job-mutation:{job_id}",))
         ordered = lock_current_candidates(conn, ordered, cutoff)
-        rows = ordered
         # #566: expired claims on a Worker whose control plane is still
         # fresh are deferred (bounded), not expired — heartbeat starvation
         # is not Worker death.
-        deferral = HeartbeatDeferral(conn, broker.lease_ttl_seconds, rows)
+        deferral = HeartbeatDeferral(conn, broker.lease_ttl_seconds, ordered)
         generations, lease_status = batch_reads(conn, ordered)
         for row in ordered:
             lease_id = row["lease_id"]
@@ -204,7 +205,7 @@ def sweep_expired_claims(broker: AgentExecutionBroker) -> list[str]:
     # the done-rate gauge must not undercount exactly when workers are lost
     # en masse (independent-review P2 on #367). Deferred rows (#566) are
     # neither requeued nor done — the execution still lives.
-    done = len(rows) - len(requeued) - deferred
+    done = len(ordered) - len(requeued) - deferred
     if done > 0:
         profile.note_execution_done(done)
     return requeued

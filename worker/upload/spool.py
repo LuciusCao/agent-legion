@@ -29,9 +29,11 @@ def task_bytes(task: UploadTask) -> int:
         return 0
     total = 0
     for name in task.expected_outputs:
+        if not isinstance(name, str) or not name:
+            raise ValueError("invalid artifact output name in spool marker")
         relative = PurePosixPath(name)
         if relative.is_absolute() or ".." in relative.parts:
-            continue
+            raise ValueError("unsafe artifact output path in spool marker")
         try:
             total += (task.execution_dir / "job" / relative).stat().st_size
         except FileNotFoundError:
@@ -55,14 +57,19 @@ def rebuild_bytes(work_root: Path) -> tuple[dict[str, int], set[str]]:
             if not marker.is_file():
                 continue
             payload = json.loads(marker.read_text(encoding="utf-8"))
-            outputs = payload.get("expected_outputs", [])
+            outputs = payload.get("expected_outputs")
             if not isinstance(outputs, list):
+                uncertain.add(child.name)
                 continue
             total = 0
             for value in outputs:
-                relative = PurePosixPath(str(value))
+                if not isinstance(value, str) or not value:
+                    uncertain.add(child.name)
+                    break
+                relative = PurePosixPath(value)
                 if relative.is_absolute() or ".." in relative.parts:
-                    continue
+                    uncertain.add(child.name)
+                    break
                 try:
                     total += (child / "job" / relative).stat().st_size
                 except FileNotFoundError:
