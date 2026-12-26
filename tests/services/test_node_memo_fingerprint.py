@@ -15,11 +15,9 @@ from server.app.services.node_memo import (
 from server.app.services.node_memo_fingerprint import (
     build_fingerprint,
     canonical_json,
-    code_side_effect_reason,
-    memo_support,
     normalize_input_refs,
-    stage_local_input_refs,
 )
+from server.app.services.node_memo_support import code_side_effect_reason, memo_support
 from server.app.workflows.definition import (
     WorkflowDefinitionError,
     workflow_definition_from_mapping,
@@ -86,6 +84,9 @@ def _fingerprint(**changes):
         "code_hash": CODE_HASH,
         "input_refs": {"./b.json": "sha256:" + "2" * 64, "a.json": "sha256:" + "1" * 64},
         "effective_config": _document(),
+        "declared_inputs": ("b.json", "a.json"),
+        "expected_outputs": ("out.json",),
+        "capability": "",
     }
     values.update(changes)
     return build_fingerprint(**values)
@@ -112,6 +113,9 @@ def test_fingerprint_is_stable_and_every_semantic_component_changes_it() -> None
         _fingerprint(node_key="other"),
         _fingerprint(code_hash="0" * 64),
         _fingerprint(input_refs={"a.json": "sha256:" + "1" * 64}),
+        _fingerprint(declared_inputs=("a.json", "b.json")),
+        _fingerprint(expected_outputs=("new.json",)),
+        _fingerprint(capability="other"),
         _fingerprint(effective_config={**_document(), "config": {"language": "en"}}),
     )
     assert len({item.fingerprint_hash for item in (baseline, *variants)}) == 1 + len(variants)
@@ -200,37 +204,112 @@ def test_pure_opted_in_code_is_supported() -> None:
     assert code_side_effect_reason("def run(ctx):\n    return ctx.config\n") == ""
 
 
+@pytest.mark.parametrize(
+    ("code", "reason", "external"),
+    [
+        (
+            "def run(ctx):\n    return ctx.artifacts.read_json_object('undeclared.json')\n",
+            "undeclared_artifact_read",
+            True,
+        ),
+        (
+            "def run(ctx):\n    return runtime.get('job')['id']\n",
+            "unaccounted_runtime_context",
+            True,
+        ),
+        ("def run(ctx):\n    return ctx.job_dir\n", "unaccounted_job_dir", True),
+        (
+            "from os import urandom as opaque\ndef run(ctx):\n    return opaque(8)\n",
+            "nondeterministic_urandom",
+            True,
+        ),
+        (
+            "import requests\ndef run(ctx):\n    return requests.post('https://compute.invalid')\n",
+            "external_side_effect",
+            False,
+        ),
+        (
+            "import requests\ndef run(ctx):\n    return requests.put('https://compute.invalid')\n",
+            "external_mutation",
+            True,
+        ),
+        ("def run(ctx):\n    return open('other.json').read()\n", "unaccounted_file_io", True),
+    ],
+)
+def test_unaccounted_context_and_side_effects_fail_closed(code, reason, external) -> None:
+    assert (
+        code_side_effect_reason(
+            code,
+            declared_inputs=("input.json",),
+            expected_outputs=("out.json",),
+            external_compute=external,
+        )
+        == reason
+    )
+    assert memo_support(_node(memoize_external_compute=external), code).reason == reason
+
+
+def test_declared_artifacts_and_external_idempotent_compute_are_supported() -> None:
+    node = _node(inputs=["input.json"], memoize_external_compute=True)
+    code = (
+        "import requests\n"
+        "def run(ctx):\n"
+        "    value = ctx.artifacts.read_json_object('input.json')\n"
+        "    response = requests.post('https://compute.invalid', json=value)\n"
+        "    ctx.artifacts.write_json('out.json', response.json())\n"
+        "    return runtime.get('capability', '')\n"
+    )
+    assert memo_support(node, code).supported
+
+
+def test_declared_artifact_paths_allow_only_statically_proven_names() -> None:
+    node = _node(inputs=["input.json"])
+    assert memo_support(
+        node,
+        "def run(ctx):\n    return ctx.artifacts.path('input.json').read_text()\n",
+    ).supported
+    assert memo_support(
+        node,
+        "def run(ctx):\n    return ctx.artifacts.path(runtime['expected_outputs'][0]).write_text('{}')\n",
+    ).supported
+    assert (
+        memo_support(node, "def run(ctx):\n    return ctx.artifacts.path('other.json')\n").reason
+        == "unproven_artifact_name"
+    )
+
+
 def test_memoize_declaration_round_trips_and_default_does_not_change_snapshot() -> None:
     raw = {
         "key": "wf",
         "label": "Workflow",
         "nodes": {
             "_start": {"type": "start"},
-            "step": {"type": "code", "memoize": True, "outputs": ["out.json"]},
+            "step": {
+                "type": "code",
+                "memoize": True,
+                "memoize_external_compute": True,
+                "outputs": ["out.json"],
+            },
         },
         "edges": [{"from": "_start", "to": "step"}],
     }
     definition = workflow_definition_from_mapping(raw)
     echoed = yaml.safe_load(definition_to_yaml(definition))
     assert echoed["nodes"]["step"]["memoize"] is True
+    assert echoed["nodes"]["step"]["memoize_external_compute"] is True
     assert workflow_definition_from_mapping(echoed).nodes["step"].memoize is True
     assert '"memoize":true' in serialize_definition(definition)
+    assert '"memoize_external_compute":true' in serialize_definition(definition)
     raw["nodes"]["step"].pop("memoize")
+    raw["nodes"]["step"].pop("memoize_external_compute")
     plain = workflow_definition_from_mapping(raw)
     assert "memoize" not in json.loads(serialize_definition(plain))["nodes"]["step"]
+    assert (
+        "memoize_external_compute" not in json.loads(serialize_definition(plain))["nodes"]["step"]
+    )
     raw["nodes"]["step"]["memoize"] = "yes"
     with pytest.raises(WorkflowDefinitionError, match="memoize must be a boolean"):
         workflow_definition_from_mapping(raw)
-
-
-def test_local_input_freeze_uses_normalized_uncompressed_hashes(tmp_path) -> None:
-    (tmp_path / "a.json").write_bytes(b"first")
-    refs = stage_local_input_refs(tmp_path, ("./a.json", "a.json"))
-    assert refs == (("a.json", "sha256:" + hashlib.sha256(b"first").hexdigest()),)
-    frozen = _fingerprint(input_refs=refs)
-    (tmp_path / "a.json").write_bytes(b"second")
-    assert _fingerprint(input_refs=refs) == frozen
-    assert _fingerprint(input_refs=stage_local_input_refs(tmp_path, ("a.json",))) != frozen
 
 
 class _LookupDb:

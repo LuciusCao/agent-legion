@@ -16,13 +16,21 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet
 
 from server.app.db.dialect import ConnectSource
 from server.app.db.rowmap import iso_optional
 from server.app.db.transaction import read_connection, write_transaction
+from server.app.services.node_memo_vault import (
+    VersionedSecrets,
+    resolve_versioned_secrets,
+    versioned_secret_names,
+)
+from server.app.services.node_memo_vault import (
+    collect_vault_plaintexts as collect_vault_plaintexts,
+)
 
 _MAX_NAME_LENGTH = 128
 
@@ -104,7 +112,7 @@ class VaultService:
         self,
         database_dsn: ConnectSource,
         settings_config: dict[str, Any] | None = None,
-        memo: dict[tuple[str, str], str | None] | None = None,
+        memo: dict[Any, Any] | None = None,
     ) -> None:
         self._dsn = database_dsn
         self._settings_config = settings_config
@@ -140,36 +148,34 @@ class VaultService:
             self._memo.pop((workspace_id, name), None)
         return _metadata(row)
 
+    def get_versioned(self, workspace_id: str, name: str) -> VersionedSecrets:
+        """Return one secret's plaintext and revision from the same row."""
+        key = (workspace_id, name)
+        if self._memo is not None and key in self._memo:
+            return cast("VersionedSecrets", self._memo[key])
+        with read_connection(self._dsn) as conn:
+            row = conn.execute(
+                "select name, ciphertext, revision from workspace_secrets where workspace_id=%s and name=%s",
+                (workspace_id, name),
+            ).fetchone()
+        if row is None:
+            resolved = VersionedSecrets({name: None}, {})
+        else:
+            resolved = resolve_versioned_secrets(
+                {name: {"secret_ref": name}}, [row], self._settings_config
+            )
+        if self._memo is not None:
+            self._memo[key] = resolved
+        return resolved
+
     def get(self, workspace_id: str, name: str) -> str | None:
         """Return the decrypted plaintext, or None when the entry is missing.
 
         Callers must keep the plaintext in memory only: never persist it and
         never include it in an API response.
         """
-        if self._memo is not None and (workspace_id, name) in self._memo:
-            return self._memo[(workspace_id, name)]
-        with read_connection(self._dsn) as conn:
-            row = conn.execute(
-                "select ciphertext from workspace_secrets where workspace_id=%s and name=%s",
-                (workspace_id, name),
-            ).fetchone()
-        if row is None:
-            if self._memo is not None:
-                self._memo[(workspace_id, name)] = None
-            return None
-        try:
-            plaintext = (
-                _fernet(self._settings_config)
-                .decrypt(str(row["ciphertext"]).encode("utf-8"))
-                .decode("utf-8")
-            )
-        except InvalidToken as exc:
-            raise VaultError(
-                f"vault secret {name!r} cannot be decrypted with the configured master key"
-            ) from exc
-        if self._memo is not None:
-            self._memo[(workspace_id, name)] = plaintext
-        return plaintext
+        value = self.get_versioned(workspace_id, name).values[name]
+        return str(value) if value is not None else None
 
     def delete(self, workspace_id: str, name: str) -> None:
         with write_transaction(self._dsn) as conn:
@@ -199,6 +205,37 @@ class VaultService:
             ).fetchall()
         return [_metadata(row) for row in rows]
 
+    def resolve_secret_refs_versioned(
+        self, config: dict[str, Any], workspace_id: str
+    ) -> VersionedSecrets:
+        """Resolve plaintext and revisions from one database row snapshot."""
+        resolved = dict(config)
+        revisions: dict[str, str] = {}
+        for key, value in config.items():
+            if not isinstance(value, dict) or "secret_ref" not in value:
+                continue
+            name = str(value["secret_ref"])
+            secret = self.get_versioned(workspace_id, name)
+            if secret.values[name] is None:
+                raise VaultError(f"vault secret {name!r} not found for workspace {workspace_id!r}")
+            resolved[key] = secret.values[name]
+            revisions[name] = secret.revisions[name]
+        return VersionedSecrets(resolved, revisions)
+
+    @staticmethod
+    def resolve_secret_refs_versioned_tx(
+        conn: Any, config: dict[str, Any], workspace_id: str, settings_config: dict[str, Any] | None
+    ) -> VersionedSecrets:
+        from server.app.jobs.queries.node_memo_execution import NodeMemoExecutionQueriesMixin
+
+        names = versioned_secret_names(config)
+        if not names:
+            return VersionedSecrets(dict(config), {})
+        rows = NodeMemoExecutionQueriesMixin.read_workspace_secret_versions_tx(
+            conn, workspace_id, names
+        )
+        return resolve_versioned_secrets(config, rows, settings_config)
+
     def resolve_secret_refs(self, config: dict[str, Any], workspace_id: str) -> dict[str, Any]:
         """Return a copy with ``{"secret_ref": name}`` values replaced by plaintext.
 
@@ -216,20 +253,3 @@ class VaultService:
                 raise VaultError(f"vault secret {name!r} not found for workspace {workspace_id!r}")
             resolved[key] = plaintext
         return resolved
-
-
-def collect_vault_plaintexts(vault: VaultService, workspace_id: str) -> list[str]:
-    """Decrypted vault values of a workspace, for log redaction only.
-
-    Returns an empty list when the vault is unreadable (e.g. no master key):
-    redaction must never break log reading.
-    """
-    try:
-        values = []
-        for entry in vault.list(workspace_id):
-            plaintext = vault.get(workspace_id, str(entry["name"]))
-            if plaintext:
-                values.append(plaintext)
-        return values
-    except VaultError:
-        return []

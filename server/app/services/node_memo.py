@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -22,7 +22,6 @@ from server.app.services.node_memo_fingerprint import (
     MEMO_AUDIT_VERSION,
     NodeMemoFingerprint,
     canonical_json,
-    stage_local_input_refs,
 )
 from server.app.services.runtime_reserved_config import TIMEOUT_KEY
 from server.app.services.workflow_revision_format import definition_from_job_snapshot
@@ -43,17 +42,6 @@ def _properties(schema: Mapping[str, Any]) -> Mapping[str, Any]:
 
 def _is_secret(prop: Any) -> bool:
     return isinstance(prop, Mapping) and bool(prop.get("secret") or prop.get("secret_ref"))
-
-
-def _secret_names(schema: Mapping[str, Any], config: Mapping[str, Any]) -> list[str]:
-    properties = _properties(schema)
-    names: set[str] = set()
-    for key, value in config.items():
-        if key == TIMEOUT_KEY or not _is_secret(properties.get(key)):
-            continue
-        if isinstance(value, Mapping) and set(value) == {"secret_ref"}:
-            names.add(str(value["secret_ref"]))
-    return sorted(names)
 
 
 def _connection_key(schema: Mapping[str, Any], config: Mapping[str, Any]) -> str:
@@ -77,6 +65,9 @@ def _revision(revisions: Mapping[str, Any], name: str) -> str:
 
 
 def _connection_document(identity: Mapping[str, Any], key: str) -> dict[str, Any]:
+    prepared = identity.get("versioned_connection")
+    if prepared is not None:
+        return dict(prepared)
     row = identity.get("connection")
     if not isinstance(row, Mapping):
         raise MemoConfigError("connection_identity_missing")
@@ -151,44 +142,6 @@ def build_effective_config_document(
     return {"config": document, "connection": connection}
 
 
-def _freeze_node_memo_audit(
-    *,
-    node: Any,
-    config_schema: Mapping[str, Any],
-    effective_config: Mapping[str, Any],
-    workspace_id: str,
-    read_identity: Callable[[], Mapping[str, Any]],
-) -> dict[str, Any]:
-    if not getattr(node, "memoize", False):
-        return {}
-    try:
-        document = build_effective_config_document(config_schema, effective_config, read_identity())
-        return {
-            "version": MEMO_AUDIT_VERSION,
-            "supported": True,
-            "reason": "",
-            "effective_config": document,
-        }
-    except MemoConfigError as exc:
-        return {"version": MEMO_AUDIT_VERSION, "supported": False, "reason": exc.reason}
-    except Exception:
-        # #204 broad-except audit: this optional audit performs DB and adapter
-        # reads before execution. Any failure means execution identity cannot
-        # be proven, so the node continues with memo store disabled. The full
-        # traceback is logged; no config or secret value enters the audit.
-        logger.warning(
-            "node memo identity audit unavailable for workspace %s node %s",
-            workspace_id,
-            getattr(node, "key", ""),
-            exc_info=True,
-        )
-        return {
-            "version": MEMO_AUDIT_VERSION,
-            "supported": False,
-            "reason": "identity_unavailable",
-        }
-
-
 def freeze_node_memo_audit(
     job_db: Any,
     *,
@@ -197,41 +150,17 @@ def freeze_node_memo_audit(
     effective_config: Mapping[str, Any],
     workspace_id: str,
 ) -> dict[str, Any]:
-    """Freeze the local pre-vault dispatch identity without a nested checkout."""
-    return _freeze_node_memo_audit(
-        node=node,
-        config_schema=config_schema,
-        effective_config=effective_config,
-        workspace_id=workspace_id,
-        read_identity=lambda: job_db.read_node_memo_identity(
-            workspace_id,
-            _secret_names(config_schema, effective_config),
-            _connection_key(config_schema, effective_config),
-        ),
-    )
+    """Compatibility projection of the unified versioned execution resolution."""
+    from server.app.services.node_memo_config import resolve_versioned_node_config
 
-
-def freeze_node_memo_audit_tx(
-    conn: Any,
-    *,
-    node: Any,
-    config_schema: Mapping[str, Any],
-    effective_config: Mapping[str, Any],
-    workspace_id: str,
-) -> dict[str, Any]:
-    """Ride the remote claim transaction for the same execution-time identity."""
-    return _freeze_node_memo_audit(
+    return resolve_versioned_node_config(
+        job_db,
+        None,
         node=node,
-        config_schema=config_schema,
-        effective_config=effective_config,
+        config_schema=dict(config_schema),
+        effective_config=dict(effective_config),
         workspace_id=workspace_id,
-        read_identity=lambda: NodeMemoExecutionQueriesMixin.read_node_memo_identity_tx(
-            conn,
-            workspace_id,
-            _secret_names(config_schema, effective_config),
-            _connection_key(config_schema, effective_config),
-        ),
-    )
+    ).audit
 
 
 def attach_node_memo_audit(snapshot_json: str, audit: Mapping[str, Any]) -> str:
@@ -247,7 +176,7 @@ def attach_node_memo_audit(snapshot_json: str, audit: Mapping[str, Any]) -> str:
 def attach_remote_node_memo_audit(
     conn: Any,
     selected: Mapping[str, Any],
-    manifest: Mapping[str, Any],
+    manifest: dict[str, Any],
     kind: str,
     snapshot_json: str,
 ) -> str:
@@ -264,8 +193,11 @@ def attach_remote_node_memo_audit(
         NodeMemoExecutionQueriesMixin.read_node_memo_run_pins_tx(conn, str(selected["job_id"]))
     ):
         return snapshot_json
-    audit = freeze_node_memo_audit_tx(
-        conn,
+    from server.app.services.node_memo_config import resolve_versioned_node_config
+
+    prepared = resolve_versioned_node_config(
+        conn.database_dsn,
+        None,
         node=memo_node,
         config_schema=manifest.get("config_schema") or {},
         effective_config={
@@ -273,8 +205,11 @@ def attach_remote_node_memo_audit(
             **(manifest.get("secret_config") or {}),
         },
         workspace_id=str(selected["workspace_id"]),
+        conn=conn,
     )
-    return attach_node_memo_audit(snapshot_json, audit)
+    # Memory-only handoff to the response; DB manifest and logs never see it.
+    manifest["_memo_execution_resolution"] = prepared
+    return attach_node_memo_audit(snapshot_json, prepared.audit)
 
 
 def frozen_node_memo_config(snapshot_json: str) -> tuple[bool, str, Mapping[str, Any]]:
@@ -308,25 +243,6 @@ def quality_replay_pins(frozen_pins_json: Any) -> bool:
     except json.JSONDecodeError:
         return True
     return not isinstance(pins, dict) or "quality_replay" in pins
-
-
-def local_execution_input_refs(context: Any, job_db: Any) -> tuple[tuple[str, str], ...]:
-    """Freeze local inputs only for an eligible, non-replay execution attempt."""
-    if job_db is None or memo_node_from_job(context.job, str(context.node_key)) is None:
-        return ()
-    try:
-        run_id = str(context.job.get("run_id") or "")
-        if run_id:
-            run = job_db.get_run(run_id)
-            if run is None or quality_replay_pins(run.get("frozen_pins_json")):
-                return ()
-        return stage_local_input_refs(context.job_dir, context.inputs)
-    except Exception:
-        # #204 broad-except audit: optional pre-execution metadata reads cover
-        # DB and filesystem failures. The real executor remains authoritative
-        # for missing inputs; an unproven memo identity simply disables store.
-        logger.warning("local node memo input freeze unavailable", exc_info=True)
-        return ()
 
 
 @dataclass(frozen=True)

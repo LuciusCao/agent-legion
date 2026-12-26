@@ -89,7 +89,15 @@ class ConnectionTokenService:
             return cached
         return self._refresh_token(key)
 
-    def _refresh_token(self, key: str) -> str:
+    def runtime_config_resolved(self, prepared: Any) -> dict[str, Any]:
+        """Use only the prepared public config/credentials; never re-resolve them."""
+        cached = self._read_valid(prepared.key)
+        token = (
+            cached if cached is not None else self._refresh_token(prepared.key, prepared=prepared)
+        )
+        return {**prepared.public_config, "token": token}
+
+    def _refresh_token(self, key: str, *, prepared: Any | None = None) -> str:
         """Single-flight refresh: one credential exchange per connection.
 
         The advisory lock serializes refreshers of the same connection; the
@@ -128,7 +136,14 @@ class ConnectionTokenService:
             # Resolve config/secrets after taking the lock: resolving before
             # it would let a caller that queued behind a concurrent admin
             # update exchange the already-replaced credentials.
-            adapter, config, secrets = self._connections._resolved(key)
+            if prepared is None:
+                adapter, config, secrets = self._connections._resolved(key)
+            else:
+                adapter, config, secrets = (
+                    prepared.adapter,
+                    prepared.public_config,
+                    prepared.secrets,
+                )
             try:
                 acquired = adapter.authenticate(config, secrets)
             except ConnectionAdapterError as exc:

@@ -16,9 +16,9 @@ from server.app.services.node_memo import (
 from server.app.services.node_memo_fingerprint import (
     build_fingerprint,
     declared_input_names,
-    memo_support,
     normalize_input_refs,
 )
+from server.app.services.node_memo_support import memo_support
 
 logger = logging.getLogger(__name__)
 _SAVEPOINT = "node_memo_store"
@@ -75,6 +75,9 @@ def _store(conn: Any, lease: Any, node_run: Any, result: Any, node: Any) -> None
         code_hash=code_hash,
         input_refs=result.node_memo_input_refs,
         effective_config=effective_config,
+        declared_inputs=node.inputs,
+        expected_outputs=node.outputs,
+        capability=node.capability,
     )
     objects = NodeMemoExecutionQueriesMixin.list_node_memo_authority_objects_tx(
         conn, job_id, node_key, list(expected_outputs)

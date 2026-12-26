@@ -463,12 +463,19 @@ vacuum/compact/fstrim 或执行生产维护。
 ### 4.9 节点结果 memo P1a（#1697）
 
 显式 `memoize: true` 的非分片 code 节点在真实执行成功后可写入精确 memo。指纹 v1 绑定 workspace/node、
-不可变 `code_hash`、dispatch 冻结的 normalized input refs 与解压后 SHA-256、有效配置及公开连接身份；
-canonical JSON 键排序、数组顺序、浮点与空值语义稳定，只有 `timeout_seconds` 不入键。本地 pre-vault dispatch
-和远端 Worker claim 将同一份 `_node_memo` 审计冻结到 `node_runs.config_snapshot_json`，secret 仅包含
-`secret_ref + revision UUID`，finish 不重读最新 revision 或漂移输入，也不保存明文/ciphertext/短效 token。
-quality replay、Agent、分片、RMW、material/shared_resources、零输出和可识别的非确定性/未计入上下文形态
-一律 fail-closed。
+capability、不可变 `code_hash`、**保序的** input/output 声明、不可变输入 refs 与解压后 SHA-256、有效配置及
+公开连接身份；canonical JSON 键排序、数组顺序、浮点与空值语义稳定，只有 `timeout_seconds` 不入键。
+一次版本化解析同时提供执行明文、workspace/instance revision 和公开 connection identity；本地 per-pass
+缓存完整结果，远端 single/batch claim 以 memory-only prepared 交给 response，response 不再读最新值。
+`node_runs.config_snapshot_json` 只保存安全 `_node_memo` 审计，secret 仅包含 `secret_ref + revision UUID`，
+不保存明文/ciphertext/短效 token。
+
+本地输入以一次性 copy+hash 写入私有不可变目录，沙箱与上传实际读取该目录，成功输出经既有 staged moves
+回写原 job_dir；finish 只使用这批 refs，绝不重读漂移原路径或最新 secret revision。支持判定采用保守构造
+allowlist：仅声明 input 读取、声明 output 写入和已入键配置可静态证明时放行。目标外部计算另需显式
+`memoize_external_compute: true`，仅可识别的幂等 GET/POST 可支持，其他 mutation/未知构造仍 unsupported。
+quality replay、Agent、分片、RMW、material/shared_resources、零输出和未计入上下文/非确定性形态一律
+fail-closed。
 
 只有 completed、输出校验完成、声明输出被精确证明且全部一次性 `.v` authority rows/size/hash 就绪并属于
 当前 node run 启动后的写入时，`finish_lease` 才在同一 job-mutation 事务内复用

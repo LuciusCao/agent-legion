@@ -10,7 +10,7 @@ from server.app.workflows.node_config_schema import (
     load_node_config,
     load_node_config_schema,
 )
-from server.app.workflows.node_memo import load_node_memoize
+from server.app.workflows.node_memo import load_node_memo_fields
 from server.app.workflows.node_terminal import load_node_terminal as _load_terminal
 from server.app.workflows.schema import (
     WorkflowCondition,
@@ -207,6 +207,7 @@ def _load_nodes(raw_nodes: dict[str, Any]) -> dict[str, WorkflowNode]:
             raise WorkflowDefinitionError(f"Node {node_key}.tools is only valid on an agent node")
 
         inputs = _string_list(raw_node.get("inputs"), "inputs", node_key)
+        memo_fields = load_node_memo_fields(raw_node, node_key)
         node = WorkflowNode(
             key=node_key,
             label=node_label,
@@ -214,7 +215,6 @@ def _load_nodes(raw_nodes: dict[str, Any]) -> dict[str, WorkflowNode]:
             after=_string_list(raw_node.get("after"), "after", node_key),
             inputs=inputs,
             outputs=_string_list(raw_node.get("outputs"), "outputs", node_key),
-            memoize=load_node_memoize(raw_node, node_key),
             terminal=_load_terminal(raw_node, node_key),
             execution=load_node_execution(raw_node, node_key),
             config=load_node_config(raw_node, node_key),
@@ -230,6 +230,8 @@ def _load_nodes(raw_nodes: dict[str, Any]) -> dict[str, WorkflowNode]:
             node_type=node_type,
             accepted_item_types=accepted_item_types,
             text_input=text_input,
+            memoize=memo_fields["memoize"],
+            memoize_external_compute=memo_fields["memoize_external_compute"],
         )
         # #933: self-contained profile fields (execution.runtime,
         # requires_labels) are agent-only and the runtime must be known.

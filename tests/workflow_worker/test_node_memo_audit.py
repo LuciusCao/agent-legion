@@ -7,9 +7,14 @@ from types import SimpleNamespace
 
 from cryptography.fernet import Fernet
 
-from server.app.agent_broker import AgentExecutionBroker
+from server.app.agent_broker import AgentExecutionBroker, AgentExecutionRequest
+from server.app.agent_broker.claim_batch import claim_batch
 from server.app.agent_broker.claim_promote import promote_claim
-from server.app.agent_broker.code_manifest_config import split_manifest_config
+from server.app.agent_broker.code_manifest_config import (
+    resolve_code_manifest_config,
+    split_manifest_config,
+)
+from server.app.agent_control.registry import AgentWorkerRegistry
 from server.app.jobs import JobQueries
 from server.app.services.connections import ConnectionService
 from server.app.services.node_config import dispatch_config_resolution
@@ -191,12 +196,156 @@ def test_local_and_remote_claim_freeze_identical_secret_safe_execution_identity(
     vault = VaultService(job_db, {})
     previous = local_document["config"]["api_token"]["revision"]
     vault.set(workspace_id, "node:memo:step:api_token", "rotated-plaintext")
-    _, rotated_snapshot = resolve_dispatch_node_config(
+    stale_resolved, stale_snapshot = resolve_dispatch_node_config(
+        worker, node, workspace_id, workspace_id, workspace, run_payload
+    )
+    _, _, stale_document = frozen_node_memo_config(stale_snapshot)
+    assert stale_resolved["api_token"] == "workspace-plaintext"
+    assert stale_document["config"]["api_token"]["revision"] == previous
+    worker.state.secret_memo.clear()
+    rotated_resolved, rotated_snapshot = resolve_dispatch_node_config(
         worker, node, workspace_id, workspace_id, workspace, run_payload
     )
     _, _, rotated_document = frozen_node_memo_config(rotated_snapshot)
+    assert rotated_resolved["api_token"] == "rotated-plaintext"
     assert rotated_document["config"]["api_token"]["revision"] != previous
     assert frozen_node_memo_config(remote_snapshot)[2] == local_document
     assert "rotated-plaintext" not in rotated_snapshot
+
+    vault.set(workspace_id, "node:memo:step:api_token", "response-rotated")
+    ConnectionService(job_db, {}).update(
+        "cms", config={"base_url": "https://service.invalid", "token": "response-rotated"}
+    )
+
+    def latest_values_must_not_be_read(*args, **kwargs):
+        raise AssertionError("response resolved latest config instead of the claim preparation")
+
+    monkeypatch.setattr(VaultService, "resolve_secret_refs", latest_values_must_not_be_read)
+    monkeypatch.setattr(ConnectionService, "_resolved", latest_values_must_not_be_read)
+    response = resolve_code_manifest_config(manifest, job_db, {})
+    assert response["config"]["api_token"] == "workspace-plaintext"
+    assert response["config"]["connection_config"]["token"] == "connection-plaintext"
+    assert "_memo_execution_resolution" not in response
+    assert "secret_config" not in response
+    assert frozen_node_memo_config(remote_snapshot)[2] == local_document
     with job_db.read() as conn:
         assert conn.execute("select 1 from executor_leases where id=%s", (lease_id,)).fetchone()
+
+
+def test_batch_claim_prepares_independent_execution_configs(
+    job_db: JobQueries, tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("AGENT_LEGION_VAULT_MASTER_KEY", Fernet.generate_key().decode())
+    workspaces = ("memo-batch-a", "memo-batch-b")
+    plaintexts = {"memo-batch-a": "secret-a", "memo-batch-b": "secret-b"}
+    for index, workspace_id in enumerate(workspaces):
+        if index == 0:
+            _seed(job_db, workspace_id)
+        else:
+            with job_db.write() as conn:
+                conn.execute(
+                    "insert into workspaces(id, name) values (%s, 'Memo')", (workspace_id,)
+                )
+        VaultService(job_db, {}).set(
+            workspace_id, "node:memo:step:api_token", plaintexts[workspace_id]
+        )
+    broker = AgentExecutionBroker(job_db, data_dir=tmp_path, job_db=job_db)
+    for workspace_id in workspaces:
+        definition = _definition(workspace_id)
+        node = definition.nodes["step"]
+        schema = merge_reserved_execution_schema(node.config_schema)
+        run_payload = {"node_config": {"step": dict(node.config)}}
+        unresolved, _ = dispatch_config_resolution(
+            schema,
+            node,
+            workspace_id,
+            {"id": workspace_id},
+            run_payload,
+            node_config_reserved_defaults(node.config),
+            decide=False,
+        )
+        config, secret_config = split_manifest_config(schema, unresolved)
+        job_id = f"job-{workspace_id}"
+        with job_db.write() as conn:
+            conn.execute(
+                "insert into jobs(id, workspace_id, source_type, source_id,"
+                " workflow_definition_snapshot_json, frozen_config_json)"
+                " values (%s, %s, 'test', %s, %s, %s)",
+                (
+                    job_id,
+                    workspace_id,
+                    job_id,
+                    serialize_definition(definition),
+                    json.dumps(run_payload["node_config"]),
+                ),
+            )
+            conn.execute("insert into job_nodes(job_id, node_key) values (%s, 'step')", (job_id,))
+        execution_id = broker.enqueue(
+            AgentExecutionRequest(
+                workspace_id=workspace_id,
+                job_id=job_id,
+                workflow_key=workspace_id,
+                node_key="step",
+                agent_id="",
+                agent_definition_hash="0" * 64,
+                manifest={
+                    "kind": "code",
+                    "workspace_id": workspace_id,
+                    "job_id": job_id,
+                    "node_key": "step",
+                    "code_hash": "0" * 64,
+                    "log_path": f"logs/{job_id}.log",
+                    "config_schema": schema,
+                    "config": config,
+                    "secret_config": secret_config,
+                    "expected_outputs": ["out.json"],
+                },
+                kind="code",
+            )
+        )
+        assert execution_id is not None
+    AgentWorkerRegistry(job_db.dsn_identity).issue_token(
+        worker_id="worker",
+        name="worker",
+        runtimes=["pi"],
+        capabilities=["step"],
+        max_concurrency=1,
+        max_code_concurrency=2,
+        protocol_version=2,
+    )
+    revisions = {
+        workspace_id: VaultService(job_db, {}).get_revision(
+            workspace_id, "node:memo:step:api_token"
+        )
+        for workspace_id in workspaces
+    }
+
+    claims = claim_batch(broker, "worker", None, None, limit=2)
+    assert len(claims) == 2
+    for workspace_id in workspaces:
+        VaultService(job_db, {}).set(
+            workspace_id, "node:memo:step:api_token", f"rotated-{workspace_id}"
+        )
+    ConnectionService(job_db, {}).update(
+        "cms", config={"base_url": "https://service.invalid", "token": "rotated"}
+    )
+
+    def latest_values_must_not_be_read(*args, **kwargs):
+        raise AssertionError("batch response resolved latest config")
+
+    monkeypatch.setattr(VaultService, "resolve_secret_refs", latest_values_must_not_be_read)
+    monkeypatch.setattr(ConnectionService, "_resolved", latest_values_must_not_be_read)
+    for claim in claims:
+        response = resolve_code_manifest_config(claim.manifest, job_db, {})
+        workspace_id = claim.workspace_id
+        assert response["config"]["api_token"] == plaintexts[workspace_id]
+        assert response["config"]["connection_config"]["token"] == "connection-plaintext"
+        assert "_memo_execution_resolution" not in response
+        with job_db.read() as conn:
+            row = conn.execute(
+                "select config_snapshot_json from node_runs where job_id=%s",
+                (claim.job_id,),
+            ).fetchone()
+        supported, _, document = frozen_node_memo_config(row["config_snapshot_json"])
+        assert supported
+        assert document["config"]["api_token"]["revision"] == revisions[workspace_id]
