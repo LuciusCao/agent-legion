@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { PackageHistoryDialog } from '../PackageHistoryDialog'
 import {
   deleteWorkspacePackage,
@@ -11,6 +11,7 @@ import {
   fetchAllReleasePackageItems,
   fetchAllReleasePackageJobs,
   fetchReleasePackage,
+  type ReleasePackage,
 } from '../../api/releasePackages'
 import { triggerDownload } from '../../lib/download'
 import { TestQueryProvider } from '../../testing/testQueryClient'
@@ -45,12 +46,26 @@ const failedJob = makeReleasePackageJob({
   message: '源 artifact 不可用',
 })
 
-function renderDialog() {
-  return render(
+function dialogElement(open: boolean) {
+  return (
     <TestQueryProvider>
-      <PackageHistoryDialog open onClose={vi.fn()} workspaceId="ws1" />
+      <PackageHistoryDialog open={open} onClose={vi.fn()} workspaceId="ws1" />
     </TestQueryProvider>
   )
+}
+
+function renderDialog() {
+  return render(dialogElement(true))
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise
+    reject = rejectPromise
+  })
+  return { promise, resolve, reject }
 }
 
 async function openDetail() {
@@ -90,6 +105,10 @@ beforeEach(() => {
   })
   vi.mocked(deleteWorkspacePackage).mockResolvedValue({ deleted: true })
   vi.mocked(triggerDownload).mockResolvedValue(undefined)
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 describe('immutable package lifecycle permissions and locking', () => {
@@ -279,7 +298,7 @@ describe('immutable package deletion', () => {
     fireEvent.click(confirm)
     fireEvent.click(confirm)
 
-    expect(deleteWorkspacePackage).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(deleteWorkspacePackage).toHaveBeenCalledTimes(1))
     expect(screen.getByRole('button', { name: '取消' })).toBeDisabled()
     expect(
       screen.getByRole('heading', { name: '确认删除发布包' })
@@ -290,4 +309,73 @@ describe('immutable package deletion', () => {
     expect(screen.getByText('暂无打包记录')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '包历史' })).toHaveFocus()
   })
+
+  it.each(['success', '404'] as const)(
+    'ignores a late delete-close %s after parent close and reopen',
+    async (outcome) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      const building = makeReleasePackage({
+        locked: 0,
+        status: 'building',
+        package_status: 'building',
+      })
+      const slowClose = deferred<ReleasePackage>()
+      const closeStarted = deferred<void>()
+      let removed = false
+      let closePending = false
+      vi.mocked(fetchWorkspacePackages).mockImplementation(async () => ({
+        packages: removed ? [] : [makePackageSummary({ kind: 'immutable' })],
+        next_cursor: null,
+      }))
+      vi.mocked(fetchReleasePackage).mockImplementation(async () => {
+        if (closePending) {
+          closeStarted.resolve()
+          return slowClose.promise
+        }
+        return building
+      })
+      const view = renderDialog()
+      await openDetail()
+      fireEvent.click(screen.getByRole('button', { name: '删除' }))
+      const confirmation = await screen.findByRole('dialog', {
+        name: '确认删除发布包',
+      })
+      removed = true
+      await act(async () => vi.advanceTimersByTime(2000))
+      await waitFor(() =>
+        expect(
+          document.getElementById('package-history-title-text')
+        ).toHaveTextContent('包历史')
+      )
+
+      closePending = true
+      fireEvent.click(screen.getByRole('button', { name: '取消' }))
+      await closeStarted.promise
+      await waitFor(() => expect(confirmation).not.toBeInTheDocument())
+      closePending = false
+      removed = false
+      view.rerender(dialogElement(false))
+      view.rerender(dialogElement(true))
+      expect(
+        await screen.findByRole('dialog', { name: '发布包 #7' })
+      ).toBeInTheDocument()
+      const rename = screen.getByRole('button', { name: '重命名' })
+      act(() => rename.focus())
+      expect(rename).toHaveFocus()
+
+      await act(async () => {
+        if (outcome === 'success') {
+          slowClose.resolve(building)
+        } else {
+          slowClose.reject(
+            Object.assign(new Error('late 404'), { status: 404 })
+          )
+        }
+        await slowClose.promise.catch(() => {})
+      })
+
+      expect(rename).toHaveFocus()
+      expect(deleteWorkspacePackage).not.toHaveBeenCalled()
+    }
+  )
 })

@@ -1,7 +1,5 @@
-import { useRef } from 'react'
 import { useJobStore } from '../stores/jobStore'
-import { useUiStore } from '../stores/uiStore'
-import { createReleasePackage, type PackageAttempt } from './packageCreation'
+import { usePackageCreationRequest } from '../components/packages/usePackageCreationRequest'
 import type { UpgradeMode } from '../types/jobTypes'
 
 export function useWorkspacePackageActions(workspaceId: string | undefined) {
@@ -10,14 +8,7 @@ export function useWorkspacePackageActions(workspaceId: string | undefined) {
   const batchUpgradeWorkflow = useJobStore(
     (state) => state.batchUpgradeWorkflow
   )
-  const setPackageDialogOpen = useUiStore(
-    (state) => state.setWorkspacePackageDialogOpen
-  )
-  const packageAttempt = useRef<PackageAttempt | null>(null)
-  const handlePackage = () =>
-    createReleasePackage(workspaceId, packageAttempt, batchPackage, () =>
-      setPackageDialogOpen(true)
-    )
+  const handlePackage = usePackageCreationRequest(workspaceId, batchPackage)
 
   const handleClearPacked = async () => {
     if (!workspaceId) return

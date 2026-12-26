@@ -13,6 +13,8 @@ import {
 import styles from '../PackageHistoryDialog.module.css'
 import releaseStyles from './ReleasePackages.module.css'
 import lifecycleStyles from './ReleasePackageLifecycle.module.css'
+import identityStyles from './PackageIdentity.module.css'
+import { PackageIdCopyButton } from './PackageIdCopyButton'
 
 export function ReleasePackageRow({
   package: pkg,
@@ -37,6 +39,9 @@ export function ReleasePackageRow({
   const lockLabel = pkg.locked ? '解锁' : '锁定'
   return (
     <div className={lifecycleStyles.releaseRow}>
+      <div className={identityStyles.idCell}>
+        <PackageIdCopyButton packageId={pkg.id} />
+      </div>
       <button
         id={releasePackageActionId('list', 'open', pkg.id)}
         type="button"
@@ -46,8 +51,8 @@ export function ReleasePackageRow({
       >
         <span className={styles.itemInfo}>
           <span className={releaseStyles.titleLine}>
-            <span className={styles.itemName}>
-              {pkg.name || `发布包 #${pkg.id}`}
+            <span className={identityStyles.packageName}>
+              {pkg.name || '未命名'}
             </span>
             <Chip size="small" label="不可变发布包" />
             <Chip

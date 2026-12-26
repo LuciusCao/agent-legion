@@ -3,6 +3,7 @@ import type { ApprovalBatchKind } from '../../api/jobApprovalApi'
 import type { NodeCatalog } from '../../lib/nodeCatalog'
 import type { FailureCategory } from '../../types/failureTypes'
 import type { WorkflowNodesByKey } from '../JobRerunDialog'
+import type { PackageCreationResult } from '../../hooks/packageCreation'
 import type { FailureCategoryContext } from '../JobRerunDialog/useFailureCategories'
 import { JobActionBarActions } from './JobActionBarActions'
 import { JobActionBarBatchHeader } from './JobActionBarBatchHeader'
@@ -50,7 +51,9 @@ export type JobActionBarProps = {
   ) => void
   onRunTo?: (targetKey: string, startKey?: string) => void | Promise<void>
   onContinue?: () => void | Promise<void>
-  onPackage: () => void | Promise<void>
+  onPackage: (
+    name?: string
+  ) => PackageCreationResult | void | Promise<PackageCreationResult | void>
   onClearPacked?: () => void | Promise<void>
   onDelete: () => void | Promise<void>
   onPause?: () => void | Promise<void>

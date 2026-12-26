@@ -14,6 +14,7 @@ import {
 import {
   confirmPackageShareTarget,
   fetchPackageShare,
+  fetchPackageShareTargets,
   shareReleasePackage,
   type PackageShare,
 } from '../api/packageShares'
@@ -46,6 +47,7 @@ vi.mock('../api/packageShares', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/packageShares')>()),
   confirmPackageShareTarget: vi.fn(),
   fetchPackageShare: vi.fn(),
+  fetchPackageShareTargets: vi.fn(),
   shareReleasePackage: vi.fn(),
 }))
 vi.mock('../lib/download', () => ({ triggerDownload: vi.fn() }))
@@ -86,6 +88,7 @@ beforeEach(() => {
   vi.mocked(fetchReleasePackage).mockResolvedValue(makeReleasePackage())
   vi.mocked(fetchAllReleasePackageJobs).mockResolvedValue([])
   vi.mocked(fetchAllReleasePackageItems).mockResolvedValue([])
+  vi.mocked(fetchPackageShareTargets).mockResolvedValue({ targets: [] })
   vi.mocked(triggerDownload).mockResolvedValue(undefined)
   vi.mocked(confirmPackageShareTarget).mockResolvedValue({
     jobCount: 1,

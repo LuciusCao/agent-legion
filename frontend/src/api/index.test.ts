@@ -585,6 +585,22 @@ describe('workspace packages api', () => {
     )
   })
 
+  it('passes package search and keyset pagination through the query string', async () => {
+    const fetchMock = mockFetchJson({ packages: [], next_cursor: null })
+    global.fetch = fetchMock
+
+    await fetchWorkspacePackages('workspace/one', {
+      q: '#0007',
+      limit: 20,
+      cursor: 'next value',
+    })
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/workspaces/workspace%2Fone/packages?q=%230007&limit=20&cursor=next+value',
+      expect.any(Object)
+    )
+  })
+
   it('patches workspace packages', async () => {
     const fetchMock = mockFetchJson({ id: 34 })
     global.fetch = fetchMock

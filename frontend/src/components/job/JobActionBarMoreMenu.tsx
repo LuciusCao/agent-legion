@@ -5,6 +5,7 @@ import type { JobActionBarProps } from './JobActionBar'
 import type { JobActionDisabled } from '../jobActionEligibility'
 import { canUpgradeJob } from '../canUpgradeJob'
 import { JobUpgradeWorkflowDialogs } from './JobActionBarUpgrade'
+import { useCreateReleasePackageDialog } from '../packages/useCreateReleasePackageDialog'
 import styles from './JobActionBarBatch.module.css'
 
 type JobActionBarMoreMenuProps = {
@@ -42,6 +43,10 @@ export function JobActionBarMoreMenu({
 }: JobActionBarMoreMenuProps) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const [upgradeOpen, setUpgradeOpen] = useState(false)
+  const packageCreation = useCreateReleasePackageDialog({
+    count: allMatching ? allMatchingCount : selectedCount,
+    onPackage,
+  })
   const open = anchor !== null
   const close = () => setAnchor(null)
   const empty = allMatching
@@ -106,7 +111,7 @@ export function JobActionBarMoreMenu({
           disabled={disabled.package}
           onClick={() => {
             close()
-            void onPackage()
+            packageCreation.open()
           }}
         >
           <ListItemText primary="打包" />
@@ -137,6 +142,7 @@ export function JobActionBarMoreMenu({
           />
         </MenuItem>
       </Menu>
+      {packageCreation.element}
       <JobUpgradeWorkflowDialogs
         open={upgradeOpen}
         allMatching={allMatching}

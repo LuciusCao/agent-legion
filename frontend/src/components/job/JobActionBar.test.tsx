@@ -195,6 +195,7 @@ describe('JobActionBar', () => {
       screen.getByText('打包').click()
     })
     expect(onPackage).toHaveBeenCalledTimes(1)
+    expect(onPackage).toHaveBeenCalledWith()
   })
 
   it('clears packed status for selected packed jobs', async () => {

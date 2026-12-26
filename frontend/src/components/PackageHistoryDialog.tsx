@@ -8,21 +8,20 @@ import {
   DialogTitle,
   useMediaQuery,
 } from '@mui/material'
-import type { ReleasePackage } from '../api/releasePackages'
-import type { PackageShare } from '../api/packageShares'
 import { toErrorMessage } from '../lib/queryError'
 import { useWorkspaceAccess } from '../features/sharedResources/useWorkspaceAccess'
 import { ReleasePackageDetails } from './packages/ReleasePackageDetails'
 import { PackageHistoryList } from './packages/PackageHistoryList'
-import {
-  SharePackageDialog,
-  shareSessionKey,
-} from './packages/SharePackageDialog'
-import { isReleasePackageTerminal } from './packages/releasePackageState'
+import { PackageShareDialogHost } from './packages/PackageShareDialogHost'
+import { hasPendingReleasePackage } from './packages/packageDetailRefresh'
 import { useReleasePackageLifecycle } from './packages/useReleasePackageLifecycle'
-import { ReleasePackageLifecycleFeedback } from './packages/ReleasePackageLifecycleFeedback'
+import { PackageHistoryFeedback } from './packages/PackageHistoryFeedback'
 import { DeleteReleasePackageDialog } from './packages/DeleteReleasePackageDialog'
 import { usePackageHistoryEntries } from './packages/usePackageHistoryEntries'
+import { usePackageRename } from './packages/usePackageRename'
+import { usePackageOpenNavigation } from './packages/usePackageOpenNavigation'
+import { usePackageSelectedDetail } from './packages/usePackageSelectedDetail'
+import { PackageHistoryTitle } from './packages/PackageHistoryTitle'
 import styles from './PackageHistoryDialog.module.css'
 import releaseStyles from './packages/ReleasePackages.module.css'
 
@@ -35,111 +34,112 @@ interface Props {
 export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
   const compact = useMediaQuery('(max-width:600px)')
   const access = useWorkspaceAccess(workspaceId, open)
-  const { entries, setEntries, refreshing, loadError, load } =
+  const { entries, setEntries, refreshing, loadError, load, search } =
     usePackageHistoryEntries(workspaceId)
   const [selectedId, setSelectedId] = useState<number | null>(null)
-  const [sharePackage, setSharePackage] = useState<ReleasePackage | null>(null)
-  const [receipts, setReceipts] = useState<Record<string, PackageShare>>({})
-
+  const [sharePackageId, setSharePackageId] = useState<number | null>(null)
+  const detail = usePackageSelectedDetail({
+    open,
+    workspaceId,
+    selectedId,
+    setSelectedId,
+    entries,
+    reload: load,
+  })
   const {
     pending,
     notice,
     deleteTarget,
     deleteError,
     runAction,
+    runResolvedAction,
     requestDelete,
     confirmDelete,
     closeDelete,
-    openPackage,
+    clearNotice,
     backToList,
   } = useReleasePackageLifecycle({
     workspaceId,
     canEdit: access.canEdit,
-    entries,
+    onPackagePatched: (id, patch) => detail.updateSelectedDetail(id, patch),
+    ...detail.lifecycle,
     setEntries,
     selectedId,
     setSelectedId,
     reload: load,
   })
 
+  const renamePackage = usePackageRename({
+    workspaceId,
+    setEntries,
+    reload: load,
+    onUpdated: (id, name) => detail.updateSelectedDetail(id, { name }),
+  })
+  const { navigationFeedback, openPackage } = usePackageOpenNavigation({
+    open,
+    workspaceId,
+    entries,
+    selectedId,
+    setSelectedId,
+    pending: pending !== null,
+    activeQuery: search.activeQuery,
+    loadingMore: search.loadingMore,
+    clearNotice,
+    ...detail.navigation,
+  })
+
   useEffect(() => {
     if (!open) return
-    const timer = window.setTimeout(() => void load(), 0)
+    const timer = window.setTimeout(() => void load(true), 0)
     return () => window.clearTimeout(timer)
   }, [load, open])
 
-  const hasPendingPackage = entries.some(
-    (entry) =>
-      entry.detail?.kind === 'immutable' &&
-      !isReleasePackageTerminal(entry.detail)
-  )
+  const hasPendingPackage = hasPendingReleasePackage(entries)
   useEffect(() => {
     if (!open || !hasPendingPackage || pending) return
     const timer = window.setInterval(() => void load(), 2000)
     return () => window.clearInterval(timer)
   }, [hasPendingPackage, load, open, pending])
 
-  const selectedEntry = entries.find(
-    (entry) =>
-      entry.detail?.id === selectedId && entry.detail.kind === 'immutable'
-  )
-  const selected = selectedEntry?.detail
+  const selected = detail.selectedPackage
 
   return (
     <>
       <Dialog
         open={open}
-        aria-labelledby="package-history-title"
+        aria-labelledby="package-history-title-text"
         onClose={pending ? undefined : onClose}
         maxWidth={selected ? 'lg' : 'md'}
         fullWidth
         fullScreen={compact}
       >
         <DialogTitle id="package-history-title" tabIndex={-1}>
-          {selected ? `发布包 #${selected.id}` : '包历史'}
+          <PackageHistoryTitle selected={selected} />
         </DialogTitle>
         <DialogContent className={releaseStyles.dialogContent}>
-          {refreshing && entries.length > 0 && (
-            <p className={releaseStyles.status} role="status">
-              正在刷新包状态；慢响应期间保留当前结果…
-            </p>
-          )}
-          {loadError !== null && (
-            <Alert
-              severity="error"
-              action={
-                <Button color="inherit" onClick={() => void load()}>
-                  重试
-                </Button>
-              }
-            >
-              包历史加载失败：{toErrorMessage(loadError)}
-            </Alert>
-          )}
-          {access.isViewer && (
-            <Alert severity="info" sx={{ mb: 2 }}>
-              来源只读成员可下载和分享不可变包；锁定、解锁、删除与失败项重试不可用。
-            </Alert>
-          )}
-          <ReleasePackageLifecycleFeedback
+          <PackageHistoryFeedback
+            workspaceId={workspaceId}
+            entries={entries}
+            refreshing={refreshing}
+            loadError={loadError}
+            onLoad={detail.refreshSelectedPackage}
+            isViewer={access.isViewer}
+            showCreation={!selected}
+            onOpenPackage={openPackage}
             pending={pending}
             notice={notice}
-            onRetry={(action) => {
-              const pkg = entries.find(
-                (entry) => entry.detail?.id === action.packageId
-              )?.detail
-              if (pkg) void runAction(action.action, pkg)
-            }}
+            runResolvedAction={runResolvedAction}
           />
+          {navigationFeedback}
           {selected ? (
             <>
               <Button onClick={backToList} sx={{ mb: 2 }}>
                 返回包历史
               </Button>
-              {selectedEntry?.error && (
+              {detail.selectedEntryError && (
                 <Alert severity="warning" sx={{ mb: 2 }}>
                   本次包详情刷新失败，当前显示上次有效快照：
-                  {toErrorMessage(selectedEntry.error)}
+                  {toErrorMessage(detail.selectedEntryError)}
                 </Alert>
               )}
               <ReleasePackageDetails
@@ -147,9 +147,10 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
                 package={selected}
                 canEdit={access.canEdit}
                 pending={pending}
-                onShare={() => setSharePackage(selected)}
+                onShare={() => setSharePackageId(selected.id)}
                 onAction={(action) => void runAction(action, selected)}
                 onDelete={() => requestDelete(selected)}
+                onRename={renamePackage}
               />
             </>
           ) : (
@@ -159,15 +160,20 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
                   正在加载包历史与真实包类型…
                 </div>
               )}
-              {!refreshing && entries.length === 0 && !loadError && (
-                <div className={styles.empty}>暂无打包记录</div>
-              )}
-              {entries.length > 0 && (
+              {!refreshing &&
+                entries.length === 0 &&
+                !loadError &&
+                !search.activeQuery && (
+                  <div className={styles.empty}>暂无打包记录</div>
+                )}
+              {(entries.length > 0 || search.activeQuery) && (
                 <PackageHistoryList
                   entries={entries}
                   canEdit={access.canEdit}
                   workspaceId={workspaceId}
-                  onRetry={() => void load()}
+                  search={search}
+                  onRename={renamePackage}
+                  onRetry={detail.refreshSelectedPackage}
                   onOpen={openPackage}
                   pending={pending}
                   onReleaseAction={(pkg, action) => void runAction(action, pkg)}
@@ -199,7 +205,7 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
         </DialogContent>
         <DialogActions>
           <Button
-            onClick={() => void load()}
+            onClick={detail.refreshSelectedPackage}
             disabled={refreshing || pending !== null}
           >
             {refreshing ? '正在刷新…' : '刷新'}
@@ -218,20 +224,12 @@ export function PackageHistoryDialog({ open, onClose, workspaceId }: Props) {
           onConfirm={confirmDelete}
         />
       )}
-      {sharePackage?.kind === 'immutable' && (
-        <SharePackageDialog
-          workspaceId={workspaceId}
-          package={sharePackage}
-          receipts={receipts}
-          onReceipt={(targetWorkspaceId, share) =>
-            setReceipts((current) => ({
-              ...current,
-              [shareSessionKey(sharePackage.id, targetWorkspaceId)]: share,
-            }))
-          }
-          onClose={() => setSharePackage(null)}
-        />
-      )}
+      <PackageShareDialogHost
+        workspaceId={workspaceId}
+        packageId={sharePackageId}
+        entries={detail.shareEntries}
+        onClose={() => setSharePackageId(null)}
+      />
     </>
   )
 }

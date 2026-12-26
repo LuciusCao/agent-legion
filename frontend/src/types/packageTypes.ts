@@ -1,4 +1,4 @@
-import type { components } from '../generated/api'
+import type { components, operations } from '../generated/api'
 
 type ApiSchemas = components['schemas']
 
@@ -9,3 +9,6 @@ export type WorkspacePackageUpdateResponse =
 export type WorkspacePackageDeleteResponse =
   ApiSchemas['WorkspacePackageDeleteResponse']
 export type WorkspacePackagesResponse = ApiSchemas['WorkspacePackagesResponse']
+export type WorkspacePackagesQuery = NonNullable<
+  operations['list_workspace_packages_api_workspaces__workspace_id__packages_get']['parameters']['query']
+>

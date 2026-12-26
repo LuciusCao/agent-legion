@@ -101,6 +101,46 @@ describe('useWorkspacePackageActions', () => {
     })
   })
 
+  it('includes the normalized name in the attempt fingerprint and preserves explicit blank', async () => {
+    vi.mocked(packageJobs).mockRejectedValue(new Error('connection lost'))
+    const { result } = renderHook(() => useWorkspacePackageActions('ws1'))
+
+    await expect(result.current.handlePackage('  同名  ')).rejects.toThrow()
+    const firstKey = vi.mocked(packageJobs).mock.calls[0][2]?.idempotencyKey
+    expect(vi.mocked(packageJobs).mock.calls[0][2]?.name).toBe('同名')
+    await expect(result.current.handlePackage('同名')).rejects.toThrow()
+    expect(vi.mocked(packageJobs).mock.calls[1][2]?.idempotencyKey).toBe(
+      firstKey
+    )
+    await expect(result.current.handlePackage('改名')).rejects.toThrow()
+    expect(vi.mocked(packageJobs).mock.calls[2][2]?.idempotencyKey).not.toBe(
+      firstKey
+    )
+    await expect(result.current.handlePackage('  \u3000 ')).rejects.toThrow()
+    expect(vi.mocked(packageJobs).mock.calls[3][2]?.name).toBe('')
+    await expect(result.current.handlePackage('')).rejects.toThrow()
+    expect(vi.mocked(packageJobs).mock.calls[4][2]).not.toHaveProperty('name')
+  })
+
+  it('shares one in-flight request across duplicate calls', async () => {
+    let resolvePackage: ((value: typeof success) => void) | undefined
+    vi.mocked(packageJobs).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolvePackage = resolve
+      })
+    )
+    const { result } = renderHook(() => useWorkspacePackageActions('ws1'))
+    const first = result.current.handlePackage('并发')
+    const second = result.current.handlePackage('并发')
+    expect(second).toBe(first)
+    await act(async () => {
+      resolvePackage?.(success)
+      await first
+    })
+    expect(packageJobs).toHaveBeenCalledOnce()
+    expect(useUiStore.getState().workspacePackageDialogOpen).toBe(true)
+  })
+
   it('fails closed when the current release manifest cannot be read', async () => {
     vi.mocked(fetchWorkspaceReleaseManifest).mockRejectedValue(
       Object.assign(new Error('denied'), { status: 403 })

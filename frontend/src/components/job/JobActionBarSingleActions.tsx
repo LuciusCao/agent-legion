@@ -40,7 +40,7 @@ export function JobActionBarSingleActions({
       )}
       <Button
         variant="outlined"
-        onClick={onPackage}
+        onClick={() => void onPackage()}
         disabled={disabled.package}
       >
         打包

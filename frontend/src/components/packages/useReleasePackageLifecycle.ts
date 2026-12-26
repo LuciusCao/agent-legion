@@ -19,11 +19,18 @@ import { toErrorMessage } from '../../lib/queryError'
 import { notifyJobBatchAccepted } from '../../stores/taskCenterStore'
 import type { PackageHistoryEntry } from './PackageHistoryList'
 import {
+  canRequestPackageDelete,
+  focusPackageAction,
+  patchPackageLock,
+  resolveImmutablePackage,
+  runResolvedPackageAction as runResolved,
+} from './usePackageSelectedDetail'
+import {
   canDownloadReleasePackage,
   isLockedDeleteError,
-  releasePackageActionId,
   releasePackageActionLabels,
   type ReleasePackageLifecycleAction,
+  type PackageOpenOrigin,
   type ReleasePackageNotice,
   type ReleasePackagePendingAction,
   type ReleasePackageRetryableAction,
@@ -36,6 +43,7 @@ type FocusRequest = {
   action?: {
     action: ReleasePackageLifecycleAction | 'open'
     packageId: number
+    origin?: PackageOpenOrigin
   }
 }
 
@@ -46,7 +54,11 @@ function focusElement(id: string) {
 export function useReleasePackageLifecycle({
   workspaceId,
   canEdit,
-  entries,
+  onPackagePatched,
+  resolvePackage,
+  openOriginRef,
+  open,
+  openRef,
   setEntries,
   selectedId,
   setSelectedId,
@@ -54,31 +66,37 @@ export function useReleasePackageLifecycle({
 }: {
   workspaceId: string
   canEdit: boolean
-  entries: PackageHistoryEntry[]
+  onPackagePatched?: (id: number, patch: { locked?: number }) => void
+  resolvePackage: (id: number) => Promise<ReleasePackage>
+  openOriginRef: { current: PackageOpenOrigin }
+  open: boolean
+  openRef: { current: boolean }
   setEntries: Dispatch<SetStateAction<PackageHistoryEntry[]>>
   selectedId: number | null
   setSelectedId: (id: number | null) => void
-  reload: (force?: boolean) => Promise<PackageHistoryEntry[] | null>
+  reload: (
+    force?: boolean,
+    queryOverride?: string
+  ) => Promise<PackageHistoryEntry[] | null>
 }) {
   const [pending, setPending] = useState<ReleasePackagePendingAction | null>(
     null
   )
   const [notice, setNotice] = useState<ReleasePackageNotice | null>(null)
-  const [deleteTargetId, setDeleteTargetId] = useState<number | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<ReleasePackage | null>(null)
   const [deleteError, setDeleteError] = useState('')
   const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null)
   const pendingRef = useRef<ReleasePackagePendingAction | null>(null)
   const selectedIdRef = useRef(selectedId)
-  const entriesRef = useRef(entries)
   const canEditRef = useRef(canEdit)
   const retryKeysRef = useRef(new Map<number, string>())
   const focusTokenRef = useRef(0)
-  const deleteOriginIdRef = useRef<number | null>(null)
+  const deleteCloseGeneration = useRef(0)
   useLayoutEffect(() => {
+    if (!open) deleteCloseGeneration.current += 1
     selectedIdRef.current = selectedId
-    entriesRef.current = entries
     canEditRef.current = canEdit
-  }, [canEdit, entries, selectedId])
+  }, [canEdit, open, selectedId])
 
   const requestFocus = useCallback(
     (
@@ -93,6 +111,8 @@ export function useReleasePackageLifecycle({
     },
     []
   )
+
+  const clearNotice = useCallback(() => setNotice(null), [])
 
   const start = useCallback((action: ReleasePackagePendingAction) => {
     pendingRef.current = action
@@ -120,8 +140,10 @@ export function useReleasePackageLifecycle({
               : entry.detail,
         }))
       )
+      setDeleteTarget((current) => patchPackageLock(current, id, locked))
+      onPackagePatched?.(id, { locked: locked ? 1 : 0 })
     },
-    [setEntries]
+    [onPackagePatched, setEntries]
   )
 
   const actionError = useCallback(
@@ -149,9 +171,6 @@ export function useReleasePackageLifecycle({
       if (action === 'lock' && pkg.locked) return
       if (action === 'unlock' && !pkg.locked) return
       const pendingAction = { action, packageId: pkg.id }
-      const previousIds = new Set(
-        entriesRef.current.map((entry) => entry.summary.id)
-      )
       if (action === 'retry' && !retryKeysRef.current.has(pkg.id)) {
         retryKeysRef.current.set(pkg.id, newSubmissionKey())
       }
@@ -192,17 +211,15 @@ export function useReleasePackageLifecycle({
           if (isJobBatchAccepted(result)) {
             notifyJobBatchAccepted(workspaceId, result.operation)
           }
-          const refreshed = await reload(true)
+          const refreshed = await reload(true, '')
           const reportedId = isJobBatchAccepted(result)
-            ? null
+            ? (result.operation.package_id ?? null)
             : (result.package_id ?? null)
           const candidates = (refreshed ?? []).filter(
             (entry) =>
               entry.detail?.kind === 'immutable' &&
-              (reportedId !== null
-                ? entry.detail.id === reportedId
-                : entry.detail.retry_of_package_id === pkg.id &&
-                  !previousIds.has(entry.detail.id))
+              reportedId !== null &&
+              entry.detail.id === reportedId
           )
           const created = candidates.length === 1 ? candidates[0].detail : null
           if (!created) {
@@ -222,6 +239,7 @@ export function useReleasePackageLifecycle({
             retry: null,
           })
           if (selectedIdRef.current === pkg.id) {
+            openOriginRef.current = 'list'
             selectedIdRef.current = created.id
             setSelectedId(created.id)
             requestFocus('detail')
@@ -238,6 +256,7 @@ export function useReleasePackageLifecycle({
     [
       actionError,
       finish,
+      openOriginRef,
       patchPackage,
       reload,
       requestFocus,
@@ -247,48 +266,53 @@ export function useReleasePackageLifecycle({
     ]
   )
 
+  async function runResolvedAction(
+    action: ReleasePackageRetryablePendingAction
+  ) {
+    if (pendingRef.current) return
+    await runResolved(action, resolvePackage, runAction, actionError)
+  }
+
   const requestDelete = useCallback((pkg: ReleasePackage) => {
-    if (
-      pendingRef.current ||
-      !canEditRef.current ||
-      pkg.kind !== 'immutable' ||
-      pkg.locked
-    ) {
+    if (!canRequestPackageDelete(pkg, canEditRef.current, pendingRef.current)) {
       return
     }
+    deleteCloseGeneration.current += 1
     setDeleteError('')
-    deleteOriginIdRef.current = pkg.id
-    setDeleteTargetId(pkg.id)
+    setDeleteTarget(pkg)
   }, [])
 
   const confirmDelete = useCallback(async () => {
-    const id = deleteTargetId
-    const pkg = entriesRef.current.find(
-      (entry) => entry.detail?.id === id && entry.detail.kind === 'immutable'
-    )?.detail
-    if (!pkg || pendingRef.current || !canEditRef.current || pkg.locked) return
-    const pendingAction = { action: 'delete' as const, packageId: pkg.id }
-    start(pendingAction)
+    const id = deleteTarget?.id
+    if (id === undefined || pendingRef.current || !canEditRef.current) return
+    deleteCloseGeneration.current += 1
+    start({ action: 'delete', packageId: id })
     setDeleteError('')
     try {
-      await deleteWorkspacePackage(workspaceId, pkg.id)
+      const pkg = await resolveImmutablePackage(resolvePackage, id)
+      if (pkg.locked) {
+        patchPackage(id, true)
+        setDeleteError(`删除失败：发布包 #${id} 已锁定，未删除任何内容。`)
+        return
+      }
+      await deleteWorkspacePackage(workspaceId, id)
       setEntries((current) =>
-        current.filter((entry) => entry.summary.id !== pkg.id)
+        current.filter((entry) => entry.summary.id !== id)
       )
-      if (selectedIdRef.current === pkg.id) {
+      if (selectedIdRef.current === id) {
         selectedIdRef.current = null
         setSelectedId(null)
       }
       setNotice({
         severity: 'success',
-        message: `发布包 #${pkg.id} 已删除。源 Jobs 与其他 Workspace 已接收的 Share 材料未受影响。`,
+        message: `发布包 #${id} 已删除。源 Jobs 与其他 Workspace 已接收的 Share 材料未受影响。`,
         retry: null,
       })
-      setDeleteTargetId(null)
+      setDeleteTarget(null)
       requestFocus('history')
     } catch (error) {
       if (isLockedDeleteError(error)) {
-        patchPackage(pkg.id, true)
+        patchPackage(id, true)
         setDeleteError(
           '删除失败：Package is locked（400）。另一成员已先锁定此包；后端在删除时重新校验，未删除任何内容。关闭后可解锁再重试。'
         )
@@ -301,43 +325,38 @@ export function useReleasePackageLifecycle({
       finish()
     }
   }, [
-    deleteTargetId,
+    deleteTarget,
     finish,
     patchPackage,
     requestFocus,
+    resolvePackage,
     setEntries,
     setSelectedId,
     start,
     workspaceId,
   ])
 
-  const closeDelete = useCallback(() => {
-    if (pendingRef.current) return
-    const id = deleteOriginIdRef.current
-    const pkg = entriesRef.current.find(
-      (entry) => entry.detail?.id === id
-    )?.detail
-    setDeleteTargetId(null)
-    if (id === null) {
-      requestFocus('history')
-    } else {
+  const closeDelete = useCallback(async () => {
+    const request = ++deleteCloseGeneration.current
+    const id = deleteTarget?.id
+    const selectedAtClose = selectedIdRef.current
+    if (pendingRef.current || id === undefined) return
+    setDeleteTarget(null)
+    setDeleteError('')
+    const isCurrent = () =>
+      request === deleteCloseGeneration.current &&
+      selectedIdRef.current === selectedAtClose
+    try {
+      const pkg = await resolveImmutablePackage(resolvePackage, id)
+      if (!isCurrent() || !openRef.current) return
       requestFocus('action', {
-        action: pkg?.locked ? 'unlock' : 'delete',
+        action: pkg.locked ? 'unlock' : 'delete',
         packageId: id,
       })
+    } catch {
+      if (isCurrent() && openRef.current) requestFocus('history')
     }
-  }, [requestFocus])
-
-  const openPackage = useCallback(
-    (id: number) => {
-      if (pendingRef.current) return
-      selectedIdRef.current = id
-      setSelectedId(id)
-      setNotice(null)
-      requestFocus('detail')
-    },
-    [requestFocus, setSelectedId]
-  )
+  }, [deleteTarget, openRef, requestFocus, resolvePackage])
 
   const backToList = useCallback(() => {
     const previousId = selectedIdRef.current
@@ -348,10 +367,14 @@ export function useReleasePackageLifecycle({
     } else {
       setNotice(null)
       if (previousId !== null) {
-        requestFocus('action', { action: 'open', packageId: previousId })
+        requestFocus('action', {
+          action: 'open',
+          packageId: previousId,
+          origin: openOriginRef.current,
+        })
       }
     }
-  }, [requestFocus, setSelectedId])
+  }, [openOriginRef, requestFocus, setSelectedId])
 
   useLayoutEffect(() => {
     if (pending && pending.action !== 'delete') {
@@ -372,27 +395,21 @@ export function useReleasePackageLifecycle({
     } else if (focusRequest.kind === 'history') {
       focusElement('package-history-title')
     } else if (focusRequest.action) {
-      const { action, packageId } = focusRequest.action
-      const origin = selectedIdRef.current === packageId ? 'detail' : 'list'
-      focusElement(releasePackageActionId(origin, action, packageId))
+      focusPackageAction(focusRequest.action, selectedIdRef.current)
     }
   }, [focusRequest])
-
-  const deleteTarget = entries.find(
-    (entry) =>
-      entry.detail?.id === deleteTargetId && entry.detail.kind === 'immutable'
-  )?.detail
 
   return {
     pending,
     notice,
-    deleteTarget: deleteTarget ?? null,
+    deleteTarget,
     deleteError,
     runAction,
+    runResolvedAction,
     requestDelete,
     confirmDelete,
     closeDelete,
-    openPackage,
+    clearNotice,
     backToList,
   }
 }

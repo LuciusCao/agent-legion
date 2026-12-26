@@ -5,19 +5,26 @@ import { useJobStore } from '../stores/jobStore'
 import type { JobState } from '../stores/job/state'
 import { useUiStore } from '../stores/uiStore'
 import { toErrorMessage } from '../lib/queryError'
+import { packageNameForCreation } from '../components/packages/packageName'
 
 export type PackageAttempt = {
   fingerprint: string
   idempotencyKey: string
 }
 
+export type PackageCreationResult = Awaited<
+  ReturnType<JobState['batchPackage']>
+>
+
 export async function createReleasePackage(
   workspaceId: string | undefined,
   attempt: { current: PackageAttempt | null },
   batchPackage: JobState['batchPackage'],
-  onCreated: () => void
+  onCreated: (result: PackageCreationResult) => void,
+  name?: string
 ) {
   if (!workspaceId) return
+  const creationName = packageNameForCreation(name)
   let manifest
   try {
     manifest = await fetchWorkspaceReleaseManifest(workspaceId)
@@ -34,6 +41,8 @@ export async function createReleasePackage(
     target,
     manifestHash: manifest.manifest_hash,
     manifestRevision: manifest.revision,
+    name:
+      creationName === undefined ? { default: true } : { value: creationName },
   })
   if (attempt.current?.fingerprint !== fingerprint) {
     attempt.current = {
@@ -41,11 +50,13 @@ export async function createReleasePackage(
       idempotencyKey: newSubmissionKey(),
     }
   }
-  await batchPackage(workspaceId, {
+  const result = await batchPackage(workspaceId, {
     idempotencyKey: attempt.current.idempotencyKey,
     expectedReleaseManifestHash: manifest.manifest_hash,
     expectedReleaseManifestRevision: manifest.revision,
+    ...(creationName !== undefined ? { name: creationName } : {}),
   })
   attempt.current = null
-  onCreated()
+  onCreated(result)
+  return result
 }

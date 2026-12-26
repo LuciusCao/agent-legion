@@ -113,14 +113,16 @@ test('两个源 Jobs 展开为六个目标 Jobs，冻结 hash、params、来源�
     await expect(row).toBeVisible({ timeout: 30_000 })
     await row.getByRole('checkbox').check()
   }
+  await page.getByRole('button', { name: '更多', exact: true }).click()
+  await page.getByRole('menuitem', { name: '打包', exact: true }).click()
+  const createPackageDialog = page.getByRole('dialog', { name: '批量打包' })
   const [packageResponse] = await Promise.all([
     page.waitForResponse(
       (response) =>
         response.url().includes(`/api/workspaces/${sourceId}/jobs/package`) &&
         response.request().method() === 'POST'
     ),
-    page.getByRole('button', { name: '更多', exact: true }).click(),
-    page.getByRole('menuitem', { name: '打包', exact: true }).click(),
+    createPackageDialog.getByRole('button', { name: '创建发布包' }).click(),
   ])
   expect(packageResponse.ok()).toBeTruthy()
   const packageResult =

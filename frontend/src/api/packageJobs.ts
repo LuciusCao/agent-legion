@@ -1,3 +1,4 @@
+import type { components } from '../generated/api'
 import { api } from './core'
 import { BULK_REQUEST_TIMEOUT } from './requestTimeout'
 import { targetBody, type BatchJobTarget } from './batchTarget'
@@ -8,6 +9,7 @@ export type PackageJobsOptions = {
   idempotencyKey?: string
   expectedReleaseManifestHash?: string
   expectedReleaseManifestRevision?: number
+  name?: components['schemas']['WorkspacePackageRequest']['name']
 }
 
 export async function packageJobs(
@@ -36,6 +38,7 @@ export async function packageJobs(
                 options.expectedReleaseManifestRevision,
             }
           : {}),
+        ...(options?.name !== undefined ? { name: options.name } : {}),
       }),
       timeoutMs: BULK_REQUEST_TIMEOUT,
     }

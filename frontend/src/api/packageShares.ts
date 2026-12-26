@@ -6,6 +6,13 @@ type ApiSchemas = components['schemas']
 
 export type PackageShare = ApiSchemas['PackageShareReceipt']
 export type PackageShareResponse = ApiSchemas['PackageShareResponse']
+export type PackageShareTarget = ApiSchemas['PackageShareTargetRecord']
+export type PackageShareTargetsResponse =
+  ApiSchemas['PackageShareTargetsResponse']
+export type PackageShareLifecycleOperation =
+  ApiSchemas['PackageShareLifecycleOperationRecord']
+export type PackageShareLifecycleOperationResponse =
+  ApiSchemas['PackageShareLifecycleOperationResponse']
 export type MaterialBundleResponse = ApiSchemas['MaterialBundleResponse']
 
 export type PackageShareTargetConfirmation = {
@@ -22,6 +29,12 @@ export class PackageShareTargetMissingError extends Error {
 
 const endpoint = (workspaceId: string, packageId: number) =>
   `/api/workspaces/${encodeURIComponent(workspaceId)}/packages/${packageId}/shares`
+
+export {
+  confirmPackageShareRevokeOperation,
+  createPackageShareRevokeOperation,
+  fetchPackageShareTargets,
+} from '../components/packages/packageShareLifecycleApi'
 
 export function shareReleasePackage(
   workspaceId: string,
