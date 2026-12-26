@@ -282,8 +282,9 @@ job，所有计划和批次健康证明先备妥。
 每 job 独立进入既有 `lease_guarded_mutation` / rerun 事务，复查 active lease、running nodes，并在锁内重读
 代次、执行控制、定义、完整节点状态和当下 live 面。计划守卫逐钉比对同名完整行集，按名 retire 后先核对实际
 RETURNING 的 node/key 集合，再在 COMMIT 前依次 try 获取 `artifact-manifest:<job_id>` 与既有
-`implementation-publication:<workspace>`。无 lease `record_remote_many` 在写事务首句按 job_id 排序去重
-获取前者；direct upload 则在 authority 锁内获取前者，发布路径本来即持后者。任一锁被活跃写持有即 `stale_plan`；两锁内最终重读预期提交后
+`implementation-publication:<workspace>`。无 lease `record_remote_many` 走 manifest-first，在写事务首句按
+job_id 排序去重获取前者；direct upload 走 artifact-authority → PUT → `_register_row_tx`，由后者在登记前获取
+前者，发布路径本来即持后者。任一锁被活跃写持有即 `stale_plan`；两锁内最终重读预期提交后
 投影（generation+1、seed pending、其余闭包 stale、目标名零行）以及 active definition/live 面，任何漂移同样回滚。
 此后不再写 DB，COMMIT 是唯一后续动作。锁前已提交写入由最终重读发现，活跃写使 try 失败，最终锁后的写入只能
 在 COMMIT 后合法登记。锁序为 job-mutation → artifact-manifest → implementation-publication；普通 rerun 和默认
