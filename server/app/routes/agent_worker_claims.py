@@ -23,6 +23,10 @@ from server.app.routes.agent_worker_claim_contracts import (
 from server.app.routes.agent_worker_claim_response import build_batch_claim_response
 from server.app.routes.agent_worker_heartbeat import register_heartbeat_route
 from server.app.settings import Settings
+from server.app.storage.storage_backpressure import (
+    STORAGE_BACKPRESSURE,
+    StorageBackpressureError,
+)
 
 
 def create_agent_worker_claim_router(
@@ -56,6 +60,12 @@ def create_agent_worker_claim_router(
                 code_limit=payload.code_limit,
                 declared_node_limits=payload.node_concurrency_limits,
             )
+        except StorageBackpressureError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=STORAGE_BACKPRESSURE,
+                headers={"Retry-After": str(exc.retry_after_seconds)},
+            ) from exc
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return build_batch_claim_response(broker, settings, job_artifact_objects, worker, claims)

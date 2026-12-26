@@ -478,56 +478,78 @@ node_code 发布流版本化。用户提交条目时不选 connector。
 与沙箱 allow-read）。
 
 
-## 8. 宿主存储只读指标（#1696 P1）
+## 8. 宿主存储观测与条件式准入（#1696 P1/P2）
 
 ### 8.1 边界与数据流
 
-P1 只回答「对象存储所在的真实宿主是否接近写满」，不执行回收，也不参与任务准入。
-数据流为：
+P1 提供宿主真实可用空间、Docker Desktop 虚拟磁盘物理分配和对象存储卷的只读观测；P2
+只在显式配置水位后，用同一宿主样本暂停新高存储工作。默认配置不读取准入样本、不改变
+既有领取行为。数据流为：
 
 1. `scripts/remote/host_storage_metrics.py` 在 macOS Docker Desktop 宿主机上只读
    `statvfs` 与 `Docker.raw` 的 `lstat`，按 `st_blocks * 512` 计算物理分配字节；
 2. agent 用封闭 JSON schema 原子写唯一一份样本，Compose 只把样本目录只读挂载进
-   Host，不挂载整个宿主 home；
-3. `StorageMetricsService` 仅在 Compose 声明容器运行时后采 Host 容器 `statvfs`，并读取 SeaweedFS master
-   `GET /vol/status`，按当前 bucket 过滤卷并去除拓扑名称；
-4. admin-only `GET /api/ops/storage` 经 allowlist response model 返回汇总。
+   Host，不挂载整个宿主 home；Worker 默认读取 `work_root/host-metrics/sample.json`；
+3. `StorageMetricsService` 仅在 Compose 声明容器运行时后采 Host 容器 `statvfs`，并读取
+   SeaweedFS master `GET /vol/status`，按当前 bucket 过滤卷并去除拓扑名称；
+4. admin-only `GET /api/ops/storage` 经 allowlist response model 返回汇总，并调用实际准入使用的
+   同一 per-data_dir `HostStorageBackpressure` 实例；
+5. 显式配置 warning/hard/resume 后，`HostStorageBackpressure` 统一守住 remote broker
+   单条/批量 claim 与本地 code pool，Worker 的宿主/spool 合成门在 `drain_budget` 前压零
+   新 claim 预算和 declared capacity。remote 返回可重试 `503 storage_backpressure`，本地
+   lease 保持 queued。
 
-该链路没有 Docker CLI、vacuum、compact、fstrim、对象删除、Worker claim 或 workspace
-调度调用。`storage_guard_state=hard` 仍然只是只读告警状态；P2 才能决定是否以及怎样
-接硬背压。
+该观测/准入链路不执行 Docker CLI、vacuum、compact、fstrim 或对象删除，也不改变保留策略。
+在途执行、heartbeat、finish/result、既有上传和恢复补传不经过准入 guard；`claim_enabled`
+不是存储开关。容器内 `df` 只保留既有 spool 辅助语义，永远不能替代宿主样本。
 
 ### 8.2 适用环境矩阵
 
-| 部署形态 | 宿主 / Docker.raw | 容器对照值 | SeaweedFS 卷 | guard |
-|---|---|---|---|---|
-| 本地对象存储 + 已识别 Docker Desktop | 新鲜原生样本 | Compose Host 有；原生 Host `null` | SeaweedFS 时有 | 水位状态机 |
-| 本地对象存储 + `HOST_STORAGE_PROFILE=off` 或非 Docker 样本 | `null` | Compose Host 有；原生 Host `null` | SeaweedFS 时有 | `not_applicable` |
-| 本地对象存储 + 样本缺失或无法识别（`auto`） | `null` | Compose Host 有；原生 Host `null` | SeaweedFS 时有 | `unknown`，只观察 |
-| 显式 `docker-desktop` 但样本缺失/失败 | `null` | Compose Host 有；原生 Host `null` | SeaweedFS 时有 | `unavailable` |
-| 外部 SeaweedFS（显式 master URL） | `null` | `null` | 有 | `not_applicable` |
-| 其他外部 S3 / AWS S3 | `null` | `null` | `null` | `not_applicable`，`collector_up=null` |
-| 未配置 bucket | `null` | `null` | `null` | `not_applicable` |
+| 部署形态 / 样本序列 | 宿主 / Docker.raw | 容器对照值 | SeaweedFS 卷 | 默认观测 | 显式阈值后的准入 |
+|---|---|---|---|---|---|
+| 本地对象存储 + 已识别 Docker Desktop 新鲜样本 | 原生样本 | Compose Host 有；原生 Host `null` | SeaweedFS 时有 | 水位状态机 | hard 暂停；resume 恢复 |
+| 本地 + `HOST_STORAGE_PROFILE=off` 或启动即非 Docker `unsupported` | `null` | 同上 | 同上 | `not_applicable` | 不适用 |
+| 本地 + 样本缺失或无法识别（`auto`） | `null` | 同上 | 同上 | `unknown` | fail-closed |
+| 显式 `docker-desktop` 但样本缺失/失败 | `null` | 同上 | 同上 | `unavailable` | fail-closed |
+| 已识别 Docker Desktop 后退化为 `unsupported` | `null` | 同上 | 同上 | `unavailable` + collector 不健康 + 告警 | 保持阻断，fresh resume 才放行 |
+| 外部 SeaweedFS（显式 master URL） | `null` | `null` | 有 | `not_applicable` | 不适用 |
+| 其他外部 S3 / AWS S3 | `null` | `null` | `null` | `not_applicable`，`collector_up=null` | 不适用 |
+| 未配置 bucket | `null` | `null` | `null` | `not_applicable` | 不适用 |
 
-容器内 VM 余量永远不会替代宿主余量。外部 S3 即使碰巧存在本机 Docker 样本，也不会
-把该样本归因给远端对象存储。只有明确本地 endpoint 才允许宿主归因；不能识别的自定义
-网络形态安全降级为 `unknown`，需要维护者显式确认配置。
+外部 S3 即使碰巧存在本机 Docker 样本，也不会把该样本归因给远端对象存储。只有明确本地
+endpoint 才允许 Host 宿主归因。Worker 的本机 spool/宿主保护不推断远端对象存储归属；不需要
+该保护的部署必须显式使用 `HOST_STORAGE_PROFILE=off`。
 
-### 8.3 样本健康与水位语义
+### 8.3 样本身份、健康与水位语义
 
 - agent 采样失败会写 `collector_up=false` 且所有宿主指标为 `null`；写进程消失则保留的
   最后样本按 `sampled_at` 逐渐过期。失败样本不得携带上一轮的旧字节充当新读数。
 - `sample_age_seconds >= AGENT_LEGION_STORAGE_SAMPLE_STALE_AFTER_SECONDS` 即 stale，
   等号也算过期；未来时间戳同样不作为新鲜样本。stale 响应可保留最后样本字节供诊断，
-  但 guard 只报 `stale`，不根据旧值进入 warning/hard。
+  但不根据旧值进入 warning/hard。
+- 每份语法有效且已识别的 Docker Desktop 样本都会 arm 宿主身份，与 fresh、`collector_up`
+  或指标是否齐全无关。指标缺失不抹掉身份，但 `metrics_complete=false` 时按 `unavailable`
+  处理，不能用部分字节判定水位。因此 healthy/stale/down/future/incomplete-metric →
+  `unsupported` 都不能回到 `not_applicable`；准入继续阻断并锁存 resume 恢复条件，ops 同步展示 `unavailable`、
+  `collector_up=false`、`host_collector_up=false` 和 `host_collector_unavailable` 告警。
+- ops 观测读取也推进实际准入的同一滞回实例，而不是另建只读状态机：`observe` 在同一锁内读取
+  当前样本并分类，原子返回匹配的 reading/decision，不接收外部 supplied reading，因此延迟的旧
+  高水位不能覆盖后续 hard。无论先 claim 还是先 GET，首份 50 都进入 hard，120 仍保持 hard，
+  达到 150 才恢复。只有 SeaweedFS HTTP 采集结果按 TTL 缓存；guard 判定、宿主样本与容器对照
+  每次都重新读取，避免缓存掩盖恢复或退化。
 - warning/hard/resume 三项 env 必须同时配置且满足 `hard < warning <= resume`，全部留空
-  表示 normal 观察。`available <= hard` 为 hard，`available <= warning` 至少为 warning。
-- hard 状态有滞回：未达到 resume 前保持 hard；达到 resume（含等号）退出 hard。若
+  表示 normal 观察且不启用硬门。`available <= hard` 为 hard，`available <= warning` 至少
+  为 warning。hard 未达到 resume 前保持；达到 resume（含等号）退出。若
   `resume == warning`，等号处转为 warning 而不是 normal；normal 要求 `available > warning`。
-- stale/unavailable 不抹掉内部水位滞回历史，下一份新鲜样本从之前的水位继续判定。
+- stale/unavailable 不抹掉内部水位滞回历史；身份退化后，即使退化前不是 hard，也只有
+  符合原 resume 水位的新鲜恢复样本才能重新放行。启动即为 `unsupported` 的非 Docker
+  部署不伪造这段身份历史。
 - `collector_up` 是所有适用采集源健康且新鲜的合取；各源另有
   `host_collector_up/container_collector_up/seaweedfs_collector_up`。完全没有适用源时为
   `null`，不伪造健康或故障。
+- Worker 启动 `clean_work_root` 与周期 `sweep_stale_executions` 都保留 `host-metrics/`
+  及其必要父目录；真实原子写临时文件与 `sample.json` 不与清理竞争。该豁免不改变
+  execution-dir、pending-upload、materials cache 或 symlink 清理规则。
 
 ### 8.4 公共输出与安全
 
@@ -537,15 +559,26 @@ deleted_bytes/compact_revision`；副本分别报告，不把多副本物理字�
 
 master URL 只接受无 userinfo/query/fragment 的 HTTP(S) 根地址；响应读取有时间和字节
 上限，JSON 结构或任一目标卷指标非法时整份卷样本失败，不返回看似有效的部分值。API 由
-`require_admin` 鉴权，响应模型做最后一层字段 allowlist。
+`require_admin` 鉴权，响应模型做最后一层字段 allowlist。`503` 背压响应只暴露
+`storage_backpressure` 与 `Retry-After`，不暴露样本路径或原始异常。
 
 ### 8.5 Quality Impact
 
-纯单元与路由测试覆盖宿主低容器高、上述适用环境矩阵、warning/hard/resume 等号、stale
-等号、滞回恢复、样本/容器/master 读取失败、 malformed JSON、非 Docker、外部 S3、日志与
-API 脱敏、admin/member/anonymous 权限和缓存。故障注入与人工 mutation 必须证明测试能
-抓住物理块换算、stale 等号、宿主优先于容器及 allowlist 回归；只跑绿不作为高风险面
-验收。P1 不改数据库、执行写面、前端 UI 或手写 transport 类型。
+测试锚点包括 `tests/services/test_host_storage_metrics.py`（原生采样与样本 schema）、
+`tests/services/test_ops_storage_metrics.py`（ops snapshot 序列）、
+`tests/services/test_storage_backpressure.py`（Host 准入）、
+`tests/workers/test_worker_storage_backpressure.py`（Worker 准入与真实清理）、
+`tests/routes/test_agent_worker_batch_claim.py`（remote/local PostgreSQL 双入口及在途完成）、
+`tests/routes/test_ops_storage.py`（权限与公共契约）和
+`tests/workers/test_agent_worker_client_protocol.py`（可重试 503 分类）。
+
+覆盖宿主低容器高、上述适用环境矩阵、warning/hard/resume/stale 等号、恢复抖动、
+healthy/stale/down/future/incomplete-metric → `unsupported` → 149 仍阻断 → 150 恢复、
+claim-first/ops-first 的 50 → 120 → 150 状态一致性、延迟 GET 不倒退新 hard 的受控并发、ops 退级告警、
+启动/超龄/原子写入清理竞争、并发 remote/local claim、零预算无 HTTP claim，以及
+heartbeat/finish/upload 继续。故障注入与人工 mutation 必须证明：去掉身份 armed、去掉任一
+清理豁免、移除 ops 退级告警或破坏阈值等号都会让对应测试失败；只跑绿不作为高风险面
+验收。P1/P2 不改数据库、执行写面、前端 UI 或手写 transport 类型，不执行生产维护。
 
 ## 9. 单卷 vacuum 维护工具（#1696 P4）
 

@@ -12,6 +12,7 @@ from server.app.configuration.storage_metrics import StorageMetricsConfig
 from server.app.services.ops_metrics.storage import StorageMetricsService
 from server.app.services.ops_metrics.storage_guard import StorageGuard
 from server.app.storage.host_metrics import HostStorageSample, write_host_sample
+from server.app.storage.storage_backpressure import HostStorageBackpressure
 
 pytestmark = pytest.mark.no_db
 _NOW = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
@@ -90,14 +91,16 @@ def _service(
         "AGENT_LEGION_HOST_RUNTIME": "docker",
         **(env or {}),
     }
+    storage_config = config or _config(tmp_path)
     return StorageMetricsService(
         SimpleNamespace(data_dir=tmp_path / "container"),
-        config=config or _config(tmp_path),
+        config=storage_config,
         env=environment,
         now=lambda: _NOW,
         statvfs=statvfs or (lambda _: SimpleNamespace(f_bavail=1024, f_frsize=1024)),
         fetch_json=fetch_json or (lambda _: _STATUS),
         cache_ttl_seconds=cache_ttl_seconds,
+        backpressure=HostStorageBackpressure(storage_config, env=environment, now=lambda: _NOW),
     )
 
 
@@ -237,6 +240,82 @@ def test_non_docker_sample_keeps_only_applicable_sources(tmp_path: Path) -> None
     assert result["host_collector_up"] is None
     assert result["container_filesystem_available_bytes"] == 1024 * 1024
     assert result["collector_up"] is True
+
+
+@pytest.mark.parametrize("phase", ["healthy", "stale", "down"])
+def test_recognized_host_degradation_stays_unavailable_until_resume(
+    tmp_path: Path, phase: str
+) -> None:
+    if phase == "healthy":
+        _sample(tmp_path, available=50)
+    elif phase == "stale":
+        _sample(tmp_path, available=50, age=30)
+    else:
+        _sample(tmp_path, available=None, up=False)
+    service = _service(tmp_path)
+    initial = service.snapshot()
+    assert initial["deployment"] == "docker_desktop"
+    assert (
+        initial["storage_guard_state"]
+        == {
+            "healthy": "hard",
+            "stale": "stale",
+            "down": "unavailable",
+        }[phase]
+    )
+
+    _sample(tmp_path, available=None, up=False, profile="unsupported")
+    degraded = service.snapshot()
+    assert degraded["deployment"] == "docker_desktop"
+    assert degraded["storage_guard_state"] == "unavailable"
+    assert degraded["host_metrics_applicable"] is True
+    assert degraded["collector_up"] is False
+    assert degraded["host_collector_up"] is False
+    assert degraded["alerts"] == [{"kind": "host_collector_unavailable", "severity": "warning"}]
+
+    _sample(tmp_path, available=149)
+    assert service.snapshot()["storage_guard_state"] == "hard"
+    _sample(tmp_path, available=150)
+    resumed = service.snapshot()
+    assert resumed["storage_guard_state"] == "normal"
+    assert resumed["collector_up"] is True
+    assert resumed["alerts"] == []
+
+
+@pytest.mark.parametrize(
+    "metric",
+    [
+        "host_filesystem_available_bytes",
+        "docker_disk_image_allocated_bytes",
+        "docker_disk_image_logical_bytes",
+    ],
+)
+def test_incomplete_metric_identity_stays_unavailable_until_resume(
+    tmp_path: Path, metric: str
+) -> None:
+    value = HostStorageSample("docker_desktop", True, _NOW, 50, 2048, 4096).to_dict()
+    value[metric] = None
+    (tmp_path / "sample.json").write_text(json.dumps(value))
+    service = _service(tmp_path)
+    initial = service.snapshot()
+
+    _sample(tmp_path, available=None, up=False, profile="unsupported")
+    degraded = service.snapshot()
+    assert degraded["deployment"] == "docker_desktop"
+    assert degraded["storage_guard_state"] == "unavailable"
+    assert degraded["host_metrics_applicable"] is True
+    assert degraded["collector_up"] is False
+    assert degraded["host_collector_up"] is False
+    assert degraded["alerts"] == [{"kind": "host_collector_unavailable", "severity": "warning"}]
+
+    _sample(tmp_path, available=149)
+    assert service.snapshot()["storage_guard_state"] == "hard"
+    _sample(tmp_path, available=150)
+    resumed = service.snapshot()
+    assert resumed["storage_guard_state"] == "normal"
+    assert resumed["collector_up"] is True
+    assert resumed["alerts"] == []
+    assert initial["storage_guard_state"] == "unavailable"
 
 
 def test_external_seaweed_collects_volumes_without_host_attribution(tmp_path: Path) -> None:

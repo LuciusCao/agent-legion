@@ -2,7 +2,7 @@
 
 Split out of ``worker/executor.py`` (file-budget ceiling): executor keeps the
 claim loop, this module owns how the two pools' budgets derive from effective
-capacity, active executions, upload backpressure, and the #534 cross-pool
+capacity, active executions, upload/host-storage backpressure, and the #534 cross-pool
 deferral. ``pass_budget`` mutates its ``pool_deferred`` argument (liftoff of
 a suppressed pool when its unsuppressed avail turns positive) — the executor
 passes the same set on every pass and is the only writer of ``add``; the
@@ -27,6 +27,7 @@ def pass_budget(
     upload_depth: int,
     backlog: int | None,
     artifact_spool_blocked: bool = False,
+    host_storage_blocked: bool = False,
 ) -> tuple[dict[str, int], dict[str, int]]:
     """One claim pass's per-pool budget + capacity declaration (#534).
 
@@ -53,7 +54,8 @@ def pass_budget(
     code_base = max(0, code_target - code_active) if claim_enabled else 0
     agent_avail = claim_availability(agent_base, upload_depth, effective, backlog)
     code_avail = claim_availability(code_base, upload_depth, max(code_target, 1), backlog)
-    if artifact_spool_blocked:
+    storage_blocked = artifact_spool_blocked or host_storage_blocked
+    if storage_blocked:
         agent_avail = code_avail = 0
     if agent_avail > 0:
         pool_deferred.discard("agent")
@@ -66,11 +68,7 @@ def pass_budget(
     # （如热更瞬间 base 恢复）也不放开该池的本地预算。
     budget = {"agent": 0 if agent_held else agent_avail, "code": 0 if code_held else code_avail}
     declared = {
-        "agent": min(agent_active, agent_target)
-        if agent_held or artifact_spool_blocked
-        else agent_target,
-        "code": min(code_active, code_target)
-        if code_held or artifact_spool_blocked
-        else code_target,
+        "agent": min(agent_active, agent_target) if agent_held or storage_blocked else agent_target,
+        "code": min(code_active, code_target) if code_held or storage_blocked else code_target,
     }
     return budget, declared

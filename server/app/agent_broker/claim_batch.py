@@ -111,7 +111,9 @@ def claim_batch(
     from server.app.agent_broker.worker_events import note_claim_outcome
     from server.app.events.aggregator import record_job_update
     from server.app.services.runtime_profile import profile
+    from server.app.storage.storage_backpressure import get_storage_backpressure
 
+    get_storage_backpressure(broker.data_dir).require_new_work()
     timer = profile.claim_timer()
     claims: list[AgentClaim] = []
     try:

@@ -590,12 +590,12 @@ collection 卷；bucket 已删但卷残留时重跑同一命令会列出残留�
 列出待收尾的孤儿派生 bucket）。
 
 
-## 7. 宿主水位只读观测（#1696 P1）
+## 7. 宿主水位观测与背压（#1696 P1/P2）
 
 容器内 `df` 看到的是 Docker Desktop VM 的内部余量，不能证明宿主文件系统仍有空间。
 P1 提供 admin-only `GET /api/ops/storage`，同时返回宿主可用字节、Compose Host 的容器对照值、
 `Docker.raw` 物理分配字节（`st_blocks * 512`）、SeaweedFS 卷
-`Size/DeletedByteCount/CompactRevision`、采集健康和只读水位告警。字段语义与适用环境
+`Size/DeletedByteCount/CompactRevision`、采集健康和水位告警/准入状态。字段语义与适用环境
 矩阵见 [architecture/materials-and-runs.md](architecture/materials-and-runs.md)。原生 Host 直接运行
 uvicorn 时，`container_filesystem_available_bytes` 与 `container_collector_up` 均为 `null`：
 本机 `data_dir` 的读数属于宿主文件系统，不能冒充 Docker VM 对照值。只有 Compose Host
@@ -629,24 +629,50 @@ Web UI。
   显式配置 `AGENT_LEGION_SEAWEEDFS_MASTER_URL` 后采卷；URL 不得携带凭据、query、路径或
   签名参数。RustFS/其他外部 S3 不伪造 SeaweedFS 卷指标。
 
-### 7.2 配置只读告警水位
+### 7.2 配置告警与硬背压水位
 
-以下 env 仅在 Host 侧读取，单位为字节；三项必须同时配置，且满足
+以下 env 在 Host 与 Worker 进程中分别读取，单位为字节；三项必须同时配置，且满足
 `hard < warning <= resume`：
 
 - `AGENT_LEGION_STORAGE_WARNING_AVAILABLE_BYTES`
 - `AGENT_LEGION_STORAGE_HARD_AVAILABLE_BYTES`
 - `AGENT_LEGION_STORAGE_RESUME_AVAILABLE_BYTES`
 
-全部留空时 `storage_guard_state=normal`，只观察不告警。`available <= warning` 触发
-warning，`available <= hard` 触发 hard；hard 达到 resume（含等号）后退出，避免在水位
-附近抖动。`AGENT_LEGION_STORAGE_SAMPLE_STALE_AFTER_SECONDS` 默认 120，样本年龄达到该值
-（含等号）即报 stale，不根据旧字节判新水位。告警变化写 Host 日志，外部告警系统可轮询
-只读 API 的 `alerts`；日志和响应均不含完整宿主路径、凭据或签名 URL。
+全部留空时保持兼容：宿主水位只观察、不新增宿主硬门，既有 spool 规则不变。
+`available <= warning` 触发 warning，
+`available <= hard` 触发 hard；hard 达到 resume（含等号）后退出，避免在水位附近抖动。
+`AGENT_LEGION_STORAGE_SAMPLE_STALE_AFTER_SECONDS` 默认 120 秒，必须是有限正数；样本年龄
+达到该值（含等号）即报 stale，不根据旧字节判新水位。告警变化写 Host 日志，外部告警系统
+可轮询只读 API 的 `alerts`；日志和响应均不含完整宿主路径、凭据或签名 URL。
 
-**P1 的 hard 不会暂停 Worker claim、Host code pool、在途任务或上传。** 硬背压属于后续
-P2。看到宿主低容器高时先检查原生 agent 和样本新鲜度，再按维护者批准的维护流程处理；
-本功能本身不会自动回收卷或虚拟磁盘。
+在本地对象存储上显式配置三项水位后，新工作必须由新鲜的宿主样本证明可放行。低水位以及
+缺失、畸形、collector down、未来时间、stale、NaN/Inf 样本均 fail-closed；已识别 Docker
+Desktop 后退化为 `unsupported` 也按采集失效处理；healthy/stale/down/future/incomplete-metric
+任一已识别序列退化后都必须等待符合原 resume 水位的新鲜样本，不能以 fresh warning 样本提前解除。
+封闭 JSON 中身份明确但指标不完整的样本仍保留 Docker 身份并判 `unavailable`，不以部分字节
+判定水位；开放/非法 JSON、非法 profile、身份或时间戳仍不 arm。容器内 `df` 即使充足也不能
+替代宿主样本。
+`auto` 下无法识别部署时同样 fail-closed；外部 S3、`AGENT_LEGION_HOST_STORAGE_PROFILE=off`，
+以及 `auto` 下从启动起即为 `unsupported` 的非 Docker Desktop 部署不适用该硬门。
+
+| 通道 | hard 或无效宿主样本时的行为 | 恢复 |
+|---|---|---|
+| 远程 Worker claim | `503`、`detail=storage_backpressure`，带 `Retry-After`；任务保持 queued，旧 Worker 走既有瞬态退避，新 Worker 识别同名可重试错误 | fresh 样本达到 resume 后，下一次轮询自动领取 |
+| Host 本地 code pool | 单条/批量 lease 均不创建，候选保持 queued，下一拍重试 | 同一共享 guard 达到 resume 后自动放行 |
+| Worker 本地预算 | 新 claim/drain 预算为零，declared capacity 压到当前活跃数，不发新 claim 请求 | 同一滞回恢复；spool 与宿主门任一仍闭合则继续暂停 |
+
+`claim_enabled` 只是原有领取开关与展示字段，不承担存储硬门。在途执行、heartbeat、
+finish/result、既有产物上传和重启恢复补传不经过该 guard，低水位只暂停新高存储工作。
+Worker 默认读取 `work_root/host-metrics/sample.json`，可用
+`AGENT_LEGION_HOST_STORAGE_SAMPLE_FILE` 指向只读挂载的脱敏样本；容器 Worker 需要由部署方
+用 override 挂入同一份样本，不能用容器文件系统读数代替。无需新增 UI，继续复用
+`GET /api/ops/storage` 的宿主指标与 `storage_guard_state`。该 GET 与准入共用 per-data_dir
+滞回实例，`observe` 在同一锁内读取当前样本并分类、原子返回 reading/decision，延迟的旧高水位
+不能覆盖后续 hard。观测读取也会推进状态：首读 50 即 hard，120 仍 hard，150 才恢复；只有
+SeaweedFS HTTP 采集缓存，guard 判定不缓存。
+
+本功能不自动回收卷或虚拟磁盘，不执行 vacuum/compact/fstrim，也不改变保留策略。看到宿主
+低容器高时先检查原生采集器和样本新鲜度，再按维护者批准的维护流程处理。
 
 ## 8. 单卷 vacuum 维护（#1696 P4）
 

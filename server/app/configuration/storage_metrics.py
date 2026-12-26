@@ -1,4 +1,4 @@
-"""Env-only configuration for read-only host storage observation (#1696 P1)."""
+"""Env-only configuration for host storage observation and admission (#1696 P1/P2)."""
 
 from __future__ import annotations
 

@@ -27,6 +27,7 @@ class TransferControls:
     heartbeat_interval_seconds: float = 15.0
     artifact_spool_max_bytes: int = DEFAULT_ARTIFACT_SPOOL_MAX_BYTES
     artifact_spool_min_free_bytes: int = DEFAULT_ARTIFACT_SPOOL_MIN_FREE_BYTES
+    host_storage: Any = None
 
 
 def _bounded_int(config: dict[str, Any], key: str, default: int, max_value: int) -> int:
