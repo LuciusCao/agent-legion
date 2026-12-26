@@ -18,9 +18,12 @@ def _walk(plan: Any):
         for item in plan:
             yield from _walk(item)
     elif isinstance(plan, dict):
-        yield plan
-        for key in ("Plans", "InitPlan", "SubPlan"):
-            yield from _walk(plan.get(key))
+        if "Plan" in plan:
+            yield from _walk(plan["Plan"])
+        else:
+            yield plan
+            for key in ("Plans", "InitPlan", "SubPlan"):
+                yield from _walk(plan.get(key))
 
 
 def _seed_scan_history(conn: Any) -> None:
@@ -49,6 +52,24 @@ def _seed_scan_history(conn: Any) -> None:
         " select id, 'producer', 'nested/input.bin', 'jobs/explain-ws/' || id || '/input.bin', 1,"
         " encode(sha256(convert_to(id, 'UTF8')), 'hex') from (" + ids + ") source"
     )
+    conn.execute(
+        "insert into artifacts(hash, size)"
+        " select encode(sha256(convert_to('recent-1-extra-' || g, 'UTF8')), 'hex'), 1"
+        " from generate_series(1, 5000) g"
+    )
+    conn.execute(
+        "insert into artifact_refs(job_id, node_key, name, hash)"
+        " select 'recent-1', 'consumer', 'extra-' || g || '.bin',"
+        " encode(sha256(convert_to('recent-1-extra-' || g, 'UTF8')), 'hex')"
+        " from generate_series(1, 5000) g"
+    )
+    conn.execute(
+        "insert into job_artifacts(job_id, node_key, name, storage_key, size_bytes, content_hash)"
+        " select 'recent-1', 'producer', 'extra-' || g || '.bin',"
+        " 'jobs/explain-ws/recent-1/extra-' || g || '.bin', 1,"
+        " encode(sha256(convert_to('recent-1-extra-' || g, 'UTF8')), 'hex')"
+        " from generate_series(1, 5000) g"
+    )
     conn.execute("analyze")
 
 
@@ -71,6 +92,7 @@ def _scan_params(limit: int) -> tuple[Any, ...]:
         "",
         "",
         limit,
+        limit,
     )
 
 
@@ -90,9 +112,28 @@ def test_candidate_plan_is_index_driven_and_scales_with_batch_not_history(job_db
     assert plans.keys() == {1, 4}
     for limit, plan in plans.items():
         nodes = list(_walk(plan))
-        assert not [node for node in nodes if node.get("Node Type") == "Seq Scan"]
-        actual_rows = [int(node.get("Actual Rows", 0)) for node in nodes]
-        assert max(actual_rows) <= limit, (limit, max(actual_rows), plan)
+        sequential = [
+            (
+                node.get("Relation Name"),
+                node.get("Actual Rows"),
+                node.get("Actual Loops"),
+            )
+            for node in nodes
+            if node.get("Node Type") == "Seq Scan"
+            and node.get("Relation Name") in {"jobs", "artifact_refs", "job_artifacts"}
+        ]
+        assert not sequential, sequential
+        over_budget = [
+            (
+                node.get("Node Type"),
+                node.get("Relation Name"),
+                node.get("Actual Rows"),
+                node.get("Actual Loops"),
+            )
+            for node in nodes
+            if int(node.get("Actual Rows", 0)) > limit + 1
+        ]
+        assert not over_budget, (limit, over_budget)
         rendered = str(plan)
         assert "idx_jobs_completed_updated_at_id" in rendered
         assert "idx_job_artifacts_job_name_uploaded" in rendered

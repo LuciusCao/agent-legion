@@ -192,8 +192,9 @@ Worker prepare 复用同一内容寻址缓存和 ETag 通道，物化后才替�
 CAS 并冻结 `sha256:<digest>`；本机制不追求正常路径零 CAS 写入，只解除完成后的长期常驻。
 扫描每轮最多处理 200 个候选，仅看 `jobs.updated_at` 位于最近 1 天且已过 600 秒 grace 的
 completed job，不提供历史 refs 批清入口。schema v125 以 completed jobs 复合索引驱动
-recent-job keyset，先限制 jobs/refs 页，再计算 latest/divergent/RMW；大量历史数据下的
-rolled-back EXPLAIN 禁止 Seq Scan 且行数随 batch 而非全历史增长。最后扫描的 ref 持久化在
+recent-job keyset，先限制 jobs 页、per-job lateral refs 与全局 refs 页，再计算
+latest/divergent/RMW；大量历史数据与单 job 多 refs 下的 rolled-back EXPLAIN 检查根
+Plan 的 jobs/artifact_refs 节点，禁止 Seq Scan 且行数随 batch 而非全历史或单 job refs 增长。最后扫描的 ref 持久化在
 `global_settings`，eligible、ineligible 与 HEAD 失败行都推进，只有空页完成整个 cycle 后
 才重置，避免永久失败项饿死后续候选。释放/保留矩阵如下：
 
