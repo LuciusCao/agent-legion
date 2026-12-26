@@ -1,8 +1,9 @@
 """Recent-job keyset scanning for redundant CAS ref release (#1695 R1).
 
-Both LIMITs happen before latest-manifest and anti-join evaluation. The page
-also carries ineligible rows so its last scanned ref can advance a durable
-cursor; only a genuinely empty page completes (and later resets) the cycle.
+Jobs, per-job lateral refs and the global ref page are limited before
+latest-manifest and anti-join evaluation. The page also carries ineligible rows
+so its last scanned ref can advance a durable cursor; only a genuinely empty
+page completes (and later resets) the cycle.
 """
 
 from __future__ import annotations
@@ -34,12 +35,14 @@ with recent_jobs as materialized (
 scanned_refs as materialized (
     select r.job_id, r.node_key, r.name, r.hash, j.updated_at as job_updated_at
     from recent_jobs j
-    join artifact_refs r on r.job_id=j.id
-    where (
-        %s = false
-        or j.id <> %s
-        or (r.node_key, r.name) > (%s, %s)
-    )
+    join lateral (
+        select ar.job_id, ar.node_key, ar.name, ar.hash
+        from artifact_refs ar
+        where ar.job_id=j.id
+        and (%s = false or j.id <> %s or (ar.node_key, ar.name) > (%s, %s))
+        order by ar.node_key, ar.name
+        limit %s
+    ) r on true
     order by j.updated_at, j.id, r.node_key, r.name
     limit %s
 )
@@ -123,6 +126,7 @@ class ArtifactRefReleaseScanQueriesMixin(ConnectionQueriesMixin):
                     str(cursor.get("job_id", "")),
                     str(cursor.get("node_key", "")),
                     str(cursor.get("name", "")),
+                    bounded_limit,
                     bounded_limit,
                 ),
             ).fetchall()
