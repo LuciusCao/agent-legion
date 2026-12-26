@@ -493,33 +493,49 @@ manifest 按 legacy 消耗规则兜底：Worker 按排序后键序物化、同�
 对口径：行 `content_hash` 恒为未压缩内容 sha256（gzip 行同，#338），
 与 dispatch CAS digest 同基准，直接可比。
 
-### 2.12 节点 memo 持久化基础（#1697，schema v126）
+### 2.12 节点 memo 持久化与 P1a 成功 store（#1697，schema v126）
 
-本切片只提供后续执行核心的持久化协议。`node_memo_entries` 以 `(workspace_id, node_key,
-fingerprint_version, fingerprint_hash)` 检索，但不对 fingerprint 设唯一约束：同一 fingerprint 可以保留
-多个来源，刷新写入新 entry，旧 entry 独立失效或淘汰。代码、输入和有效配置只保存 SHA-256 身份；secret
-由 vault 的 `secret_ref + revision UUID` 表示，revision 每次 set 都随机更换，delete/recreate 不会复活旧
-身份。数据库不保存携带 secret 的 fingerprint payload。
+`node_memo_entries` 以 `(workspace_id, node_key, fingerprint_version, fingerprint_hash)` 检索，但不对
+fingerprint 设唯一约束：同一 fingerprint 可以保留多个来源，刷新写入新 entry，旧 entry 独立失效或淘汰。
+代码、输入和有效配置只保存 SHA-256 身份；secret 由 vault 的 `secret_ref + revision UUID` 表示，revision
+每次 set 都随机更换，delete/recreate 不会复活旧身份。数据库不保存携带 secret 的 fingerprint payload。
 
-`create_node_memo_entry_tx` 可在后续 finish 的同一事务内复用。它在任何写入前依次锁定并复核 source
-job 的当前 execution generation、completed source node run 和当前 `job_artifacts` 行；来源必须是同一
-workspace/job 下带内容 hash 的一次性 `.v` 对象，且至少有一个输出。source job/run id 仅作审计来源，
-不让 memo 随 source job 删除而级联消失。对象引用通过复合外键归属于同 workspace 的 entry。
+P1a 只接显式 `memoize: true` 的非分片 code 节点。指纹 v1 固定包含 workspace、node、不可变代码的精确
+`code_hash`、dispatch 冻结的 normalized input names 与解压后 SHA-256 refs、有效配置和公开连接身份。
+canonical JSON 对对象键排序、保留数组顺序、拒绝 NaN/Infinity，并区分 null/bool/int/float；仅剔除
+`timeout_seconds`，其他 runtime_mutable 业务值与 `sandbox_network` 都入键。本地 pre-vault dispatch 与远端
+Worker claim 用同一个 builder 把 `_node_memo` 写进 `node_runs.config_snapshot_json`：secret 只带
+`secret_ref + revision UUID`，公开 connection config 与 instance secret revision 同样入键，短效 token、
+明文和 ciphertext 均不进入审计。finish 只消费这份执行时冻结身份，绝不读取最新 secret revision，也不在
+成功前另读漂移输入。quality replay 完全绕过；Agent、分片、RMW、material/shared_resources、零输出以及
+可识别的时间/随机/未计入 job/run 上下文和外部可变副作用形态 fail-closed。显式 opt-in 同时是作者对外部
+服务调用无可变业务副作用的声明。
+
+store 位于 `finish_lease` 既有 job-mutation 事务内，直连与 finish batch 共用同一臂，不另开连接或事务。
+只有 `completed`、输出校验完成、声明输出集合被 `produced_artifacts` 精确证明、全部一次性 `.v` authority
+rows/size/hash 就绪且 `uploaded_at` 不早于本次 node run 启动时才调用 `create_node_memo_entry_tx`。失败、取消、超时、stale generation、输出校验失败、
+authority 不完整及 pending spool 均不写。`create_node_memo_entry_tx` 再依次锁定并复核 source job 的当前
+execution generation、completed source node run 和当前 `job_artifacts` 行；source job/run id 仅作审计来源，
+不让 memo 随 source job 删除而级联消失。整个 preparation + entry/refs 写入由 `SAVEPOINT node_memo_store`
+隔离，任何 store 异常回滚该 savepoint，不留下半条 entry/ref，也不翻转已经成功的节点。
 
 active 且未释放的 `node_memo_object_refs` 注册进共享 `OBJECT_REFERENCE_ROOTS`。来源删除先提交则创建
 复核失败；创建先提交则来源 owner cleanup 和 S3 GC 的 fresh revalidate 看到 memo root。失效/淘汰在
 一个事务内关闭 entry 并释放 refs，不直接删除源字节；后续既有有界 GC 处理失去全部根的对象。
 
-后续执行核心的 MVP 只接显式 opt-in 的非分片 code 节点精确 `content_hash`；quality replay 完全绕过，
-Agent、分片、RMW、零输出以及时间/随机/外部可变副作用形态 fail-closed。命中时从不可变源复制到目标
-job 的新一次性 `.v` key 并流式验 hash，只允许实例 S3 HEAD/GET/CopyObject，不派 Worker、不启动沙箱、
-不发起业务外部 HTTP。上述命中与写入编排不属于本切片。
+P1a 另提供供后续 hit 复用的确定 miss/defer 判定与 `memo_cache_miss`、`memo_cache_defer`、
+`memo_cache_unsupported`、`memo_cache_store`、`memo_cache_store_failed` 事件元数据。它不查询后恢复产物，
+不跳过 Worker/沙箱，不实现 force、缓存管理 API/UI 或历史 backfill。后续命中才从不可变源复制到目标 job
+的新一次性 `.v` key 并流式验 hash，只允许实例 S3 HEAD/GET/CopyObject，不派 Worker、不启动沙箱、不发起
+业务外部 HTTP；自动保留期 sweeper 同样留给后续切片。
 
-Quality Impact：迁移测试覆盖 fresh、v123→v125→v126 升级、历史 secret 不解密 backfill、重启幂等与失败回滚；facade
-测试覆盖多来源、跨 workspace、零输出/legacy key fail-closed 和约束；真实 PostgreSQL 阻塞测试覆盖
-source delete/supersede 两侧；roots 状态矩阵、逐根移除 mutation、1000-key EXPLAIN 与 GC 删除面覆盖
-存活和释放。当前没有执行态、产物字节或清单运行写面，故不登记 EXEC-GENERATION-002；调度读写、命中
-复制、UI/API、自动保留期 sweeper 均留给后续切片。
+Quality Impact：迁移/facade/roots 继续覆盖 fresh、升级、多来源、跨 workspace、约束、source delete/supersede、
+1000-key EXPLAIN 与 GC 删除面；新增纯测试覆盖 canonical 稳定矩阵和全部资格形态，真实 PostgreSQL 覆盖
+成功 store、authority 门槛、失败/取消/spool、输出证明不足、quality replay、stale generation、重复 finish、
+finish/rerun 锁序、savepoint 回滚和 GC root 释放；本地/远端一致性用例证明 secret/connection revision 相同
+则审计相同、轮换则指纹变化且旧审计不被重写，明文/ciphertext 不落库。有效 mutation 去掉 secret revision
+或 authority 门槛必须让对应测试失败。finish 复用 EXEC-GENERATION-002 已登记的 `finish_lease` 写面，注册表
+备注标明同事务 `create_node_memo_entry_tx`，没有第二套执行写面。
 
 ## 3. 对抗审查 checklist
 

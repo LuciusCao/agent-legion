@@ -1251,7 +1251,7 @@ invariants:
         gate: full
 
   - id: EXEC-NODE-MEMO-001
-    statement: "Schema v126 implements only the #1697 persistence foundation. node_memo_entries is workspace-scoped and stores fingerprint version plus code/input/effective-config SHA-256 identities and source execution provenance, never secret plaintext or a secret-bearing fingerprint payload; multiple sources may coexist for one fingerprint. Creation locks and rechecks the source job generation, completed node run and current manifest rows and accepts only nonempty sets of immutable per-write .v objects with exact size/hash identity before inserting entry and refs atomically. Source job/run ids remain audit provenance without cascading the memo's lifetime. Active, unreleased node_memo_object_refs are a registered ObjectReferenceRoots permanent root shared by scans and every fresh physical-deletion revalidation; invalidation/eviction closes the entry and releases its refs in one transaction without deleting source bytes, leaving later bounded GC to reclaim them. This slice has no scheduler integration, cache-management API, UI, automatic retention sweeper or EXEC-GENERATION-002 runtime write surface."
+    statement: "Schema v126 plus the #1697 P1a execution slice provides workspace-scoped, versioned exact code-result memo storage. Only nodes explicitly declaring memoize: true are considered, and only non-sharded code with declared outputs, no RMW/material/shared-resource/unaccounted job/run context and no statically recognizable time/random/external mutable side effects qualifies; quality replay bypasses all memo work. Fingerprint v1 binds workspace, node, exact immutable code_hash, dispatch-stage normalized input names and uncompressed SHA-256 refs, and canonical effective config. Canonical JSON sorts object keys, preserves array order, rejects non-finite numbers and distinguishes null/bool/int/float; only timeout_seconds is excluded, while runtime_mutable business values and sandbox_network remain keyed. Local pre-vault dispatch and remote Worker claim write the same _node_memo audit onto node_runs.config_snapshot_json: public connection config plus secret_ref and random workspace/instance revision UUIDs only, never plaintext, ciphertext or short-lived tokens; finish consumes only that frozen identity and never rereads latest secret revisions or drifting input bytes. A completed finish may create an entry only after output validation, exact produced-output proof and every immutable .v authority row/hash are ready with uploaded_at at or after the current node run's start, inside the existing finish_lease job-mutation transaction through create_node_memo_entry_tx; failed/cancelled/timed-out/stale-generation and pending-spool outcomes never store. Store runs in a SAVEPOINT so any preparation/insert failure removes partial entry/refs without flipping the successful node. Multiple sources may coexist for one fingerprint; creation locks and rechecks source generation, completed run and manifest rows. Active, unreleased refs remain a registered ObjectReferenceRoots permanent root shared by every fresh physical-deletion revalidation; invalidation/eviction releases refs in one transaction without deleting source bytes. P1a provides deterministic miss/defer and structured event metadata only: no hit/artifact restore, Worker/sandbox skipping, force API, cache-management UI/API, historical backfill or automatic retention sweeper."
     owner: workspace-executor
     risk: high
     evidence:
@@ -1278,6 +1278,18 @@ invariants:
         gate: quick
       - kind: integration
         target: tests/services/test_object_reference_delete_surfaces.py
+        gate: quick
+      - kind: contract
+        target: tests/services/test_node_memo_fingerprint.py
+        gate: quick
+      - kind: integration
+        target: tests/executors/test_node_memo_store.py
+        gate: quick
+      - kind: integration
+        target: tests/workflow_worker/test_node_memo_audit.py
+        gate: quick
+      - kind: integration
+        target: tests/services/test_result_commit_batcher.py
         gate: quick
 
   - id: SECURITY-EXTERNAL-CONNECTION-001

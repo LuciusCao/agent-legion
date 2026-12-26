@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from server.app.agent_broker.claim_paths import claim_log_path
 from server.app.agent_broker.claim_scan import ClaimRacedError
+from server.app.services.node_memo import attach_remote_node_memo_audit
 from server.app.services.runtime_profile import profile
 from server.app.services.runtime_reserved_config import manifest_run_audit_json
 
@@ -58,6 +59,9 @@ def promote_claim(
     # (CONFIG-MANIFEST-001), so this is safe to persist. #691: the manifest
     # handed in carries the claim's timeout decision (value + source).
     config_snapshot_json = manifest_run_audit_json(manifest)
+    config_snapshot_json = attach_remote_node_memo_audit(
+        conn, selected, manifest, kind, config_snapshot_json
+    )
     # Implementation identity mirror (schema v85, #645): the scan's
     # ``select r.*`` carries the request row's agent_definition_hash
     # (enqueue-time resolution); persisting it here gives node_runs the same

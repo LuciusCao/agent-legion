@@ -67,6 +67,8 @@ def definition_to_yaml(definition: WorkflowDefinition) -> str:
         raw_node["after"] = node.after
         raw_node["inputs"] = node.inputs
         raw_node["outputs"] = node.outputs
+        if node.memoize:
+            raw_node["memoize"] = True
         if node.terminal is not None:
             raw_node["terminal"] = {"outcome": node.terminal.outcome}
         # #458: the fan-out/fan-in declarations must echo or the studio's
