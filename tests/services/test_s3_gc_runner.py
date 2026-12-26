@@ -38,7 +38,11 @@ def _lister(entries):
 
 @contextmanager
 def _authority_guard(keys: list[str]):
-    yield set(keys)
+    yield None, set(keys)
+
+
+def _tx(revalidate):
+    return lambda _conn, keys: revalidate(keys)
 
 
 class _Storage:
@@ -142,6 +146,7 @@ def test_page_and_delete_batch_bounds_and_validation() -> None:
         client=storage,
         bucket="bucket",
         revalidate=lambda keys: fresh_batches.append(len(keys)) or set(),
+        revalidate_tx=_tx(lambda keys: fresh_batches.append(len(keys)) or set()),
         now=NOW,
         page_size=3,
         delete_batch_size=2,
@@ -172,6 +177,7 @@ def test_default_page_and_delete_batches_never_exceed_one_thousand() -> None:
         client=storage,
         bucket="bucket",
         revalidate=lambda keys: fresh_batches.append(len(keys)) or set(),
+        revalidate_tx=_tx(lambda keys: fresh_batches.append(len(keys)) or set()),
         now=NOW,
     )
 
@@ -222,6 +228,7 @@ def test_apply_independently_rescans_instead_of_accepting_a_stale_report() -> No
         client=storage,
         bucket="bucket",
         revalidate=lambda keys: known.intersection(keys),
+        revalidate_tx=_tx(lambda keys: known.intersection(keys)),
         now=NOW,
     )
 
@@ -249,6 +256,7 @@ def test_reference_added_after_scan_is_saved_by_fresh_revalidate(lane: str) -> N
         client=storage,
         bucket="bucket",
         revalidate=fresh,
+        revalidate_tx=_tx(fresh),
         now=NOW,
     )
 
@@ -274,6 +282,7 @@ def test_revalidate_failure_withholds_the_whole_batch_with_redacted_logs(caplog)
             client=storage,
             bucket="bucket",
             revalidate=fail,
+            revalidate_tx=_tx(fail),
             now=NOW,
         )
 
@@ -298,6 +307,7 @@ def test_authority_guard_is_required_and_partial_lock_defers_unlocked_keys() -> 
         client=storage,
         bucket="bucket",
         revalidate=lambda keys: set(),
+        revalidate_tx=_tx(lambda keys: set()),
         now=NOW,
     )
     assert storage.batches == []
@@ -306,7 +316,7 @@ def test_authority_guard_is_required_and_partial_lock_defers_unlocked_keys() -> 
 
     @contextmanager
     def partial_guard(keys: list[str]):
-        yield {first}
+        yield None, {first}
 
     storage = _Storage()
     partial = run_gc(
@@ -317,6 +327,7 @@ def test_authority_guard_is_required_and_partial_lock_defers_unlocked_keys() -> 
         client=storage,
         bucket="bucket",
         revalidate=lambda keys: set(),
+        revalidate_tx=_tx(lambda keys: set()),
         now=NOW,
     )
     assert storage.deleted == [first]
@@ -345,6 +356,7 @@ def test_delete_time_rechecks_authority_grammar_and_cutoff(monkeypatch) -> None:
         client=storage,
         bucket="bucket",
         revalidate=lambda keys: set(),
+        revalidate_tx=_tx(lambda keys: set()),
         now=NOW,
     )
 
@@ -361,6 +373,7 @@ def test_delete_time_rechecks_authority_grammar_and_cutoff(monkeypatch) -> None:
         client=storage,
         bucket="bucket",
         revalidate=lambda keys: set(),
+        revalidate_tx=_tx(lambda keys: set()),
         now=NOW,
         clock=lambda: NOW - timedelta(hours=47),
     )
@@ -389,6 +402,7 @@ def test_delete_time_rechecks_material_grammar_and_age_floor(monkeypatch) -> Non
         client=storage,
         bucket="bucket",
         revalidate=lambda keys: set(),
+        revalidate_tx=_tx(lambda keys: set()),
         now=NOW,
     )
 
@@ -406,6 +420,7 @@ def test_delete_time_rechecks_material_grammar_and_age_floor(monkeypatch) -> Non
         client=storage,
         bucket="bucket",
         revalidate=lambda keys: set(),
+        revalidate_tx=_tx(lambda keys: set()),
         now=NOW,
         clock=lambda: NOW - timedelta(hours=47.5),
     )
@@ -429,6 +444,7 @@ def test_per_key_delete_errors_leave_orphans_and_jsonl_is_atomic(tmp_path: Path,
             client=storage,
             bucket="bucket",
             revalidate=lambda keys: set(),
+            revalidate_tx=_tx(lambda keys: set()),
             now=NOW,
             reporter=reporter,
         )

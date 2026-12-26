@@ -55,6 +55,7 @@ def _apply(
         client=storage,
         bucket="bucket",
         revalidate=job_db.existing_object_storage_keys,
+        revalidate_tx=job_db.existing_object_storage_keys_tx,
         authority_guard=job_db.authority_delete_guard,
     )
 

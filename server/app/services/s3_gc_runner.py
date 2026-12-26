@@ -7,6 +7,7 @@ import math
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, ExitStack
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from server.app.services.s3_gc_report import (
     AtomicJsonlReport,
@@ -43,7 +44,8 @@ from server.app.services.s3_material_gc import (
 
 logger = logging.getLogger(__name__)
 
-AuthorityGuard = Callable[[list[str]], AbstractContextManager[set[str]]]
+ConnRevalidate = Callable[[Any, list[str]], set[str]]
+AuthorityGuard = Callable[[list[str]], AbstractContextManager[tuple[Any, set[str]]]]
 
 
 def run_gc(
@@ -56,6 +58,7 @@ def run_gc(
     client: BatchDeleter | None = None,
     bucket: str | None = None,
     revalidate: KeyExistence | None = None,
+    revalidate_tx: ConnRevalidate | None = None,
     authority_guard: AuthorityGuard | None = None,
     now: datetime | None = None,
     clock: Callable[[], datetime] | None = None,
@@ -89,6 +92,7 @@ def run_gc(
                     client=client,
                     bucket=bucket,
                     revalidate=revalidate,
+                    revalidate_tx=revalidate_tx,
                     authority_guard=authority_guard,
                     grace_hours=grace_hours,
                     staging_grace_hours=staging_grace_hours,
@@ -212,6 +216,7 @@ def _apply_candidates(
     client: BatchDeleter,
     bucket: str,
     revalidate: KeyExistence,
+    revalidate_tx: ConnRevalidate | None,
     authority_guard: AuthorityGuard | None,
     grace_hours: float,
     staging_grace_hours: float,
@@ -229,6 +234,7 @@ def _apply_candidates(
                 client=client,
                 bucket=bucket,
                 revalidate=revalidate,
+                revalidate_tx=revalidate_tx,
                 authority_guard=authority_guard,
                 grace_hours=grace_hours,
                 staging_grace_hours=staging_grace_hours,
@@ -245,6 +251,7 @@ def _apply_batch(
     client: BatchDeleter,
     bucket: str,
     revalidate: KeyExistence,
+    revalidate_tx: ConnRevalidate | None,
     authority_guard: AuthorityGuard | None,
     grace_hours: float,
     staging_grace_hours: float,
@@ -274,9 +281,14 @@ def _apply_batch(
         if authority_guard is None:
             _record_guard_error(eligible, "AuthorityGuardRequired", summary, reporter)
             return
+        if revalidate_tx is None:
+            _record_guard_error(eligible, "AuthorityConnectionRequired", summary, reporter)
+            return
         with ExitStack() as stack:
             try:
-                locked = stack.enter_context(authority_guard([entry.key for entry in eligible]))
+                guard_conn, locked = stack.enter_context(
+                    authority_guard([entry.key for entry in eligible])
+                )
             except Exception as exc:
                 # #204 broad-except audit: failure before guard acquisition authorizes no deletion;
                 # all candidates remain for a later scan and only exception type/count/hash is logged.
@@ -296,7 +308,7 @@ def _apply_batch(
                     locked_entries,
                     client=client,
                     bucket=bucket,
-                    revalidate=revalidate,
+                    revalidate=lambda keys: revalidate_tx(guard_conn, keys),
                     summary=summary,
                     reporter=reporter,
                 )

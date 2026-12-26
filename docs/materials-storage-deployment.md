@@ -355,7 +355,8 @@ EOF
     固定 lane/reason 摘要，不缓存全量 roots 或候选报告。默认 dry-run 零 DeleteObject，只报
     对象数与估算 S3 字节；`--apply` 另需本次进程环境中的 `AGENT_LEGION_S3_GC_CONFIRM`
     精确等于当前 bucket（`.env` 自动载入值不算确认），authority 删除批还须持有对应
-    `artifact-authority` 锁，锁争用仅 defer。每批删除前必须 fresh revalidate、删除动作复核文法与 cutoff，缺少反查整批扣下，失败
+    `artifact-authority` 锁，锁争用仅 defer，guard 内全部 fresh roots probe 复用锁连接（pool size 1 不嵌套取连）。
+    每批删除前必须 fresh revalidate、删除动作复核文法与 cutoff，缺少反查整批扣下，失败
     留作下轮孤儿，幂等可重跑。旧 JSONL 不能作为 apply 输入或删除授权。**材料删除批（#1314）**：材料根前缀
     孤儿只有同时过三道门才删除——①单次使用 key 文法（`v2g{代次}` +
     `m_{material_id}`，#1279，`s3_jobs_gc.material_key_single_use`）；

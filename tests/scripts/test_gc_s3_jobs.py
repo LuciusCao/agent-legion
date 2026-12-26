@@ -141,13 +141,17 @@ class JobQueries:
         known = set(json.loads(raw))
         return {key for key in storage_keys if key in known}
 
+    def existing_object_storage_keys_tx(self, conn, storage_keys):
+        assert conn is self
+        return self.existing_object_storage_keys(storage_keys)
+
     @contextmanager
     def authority_delete_guard(self, storage_keys):
         raw = os.environ.get("STUB_GUARD_LOCKED_JSON")
         locked = set(storage_keys) if raw is None else set(json.loads(raw))
         with open(os.environ["STUB_LOG"], "a") as fh:
             fh.write(f"authority_guard n={len(storage_keys)} locked={len(locked)}\\n")
-        yield locked.intersection(storage_keys)
+        yield self, locked.intersection(storage_keys)
 """
 
 

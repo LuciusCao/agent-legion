@@ -1695,6 +1695,7 @@
     "server/app/jobs/queries/material_legacy_etag.py": 52,
     "server/app/jobs/queries/material_locked_rereads.py": 25,
     "server/app/jobs/queries/material_repair.py": 47,
+    "server/app/jobs/queries/object_reference_queries.py": 34,
     "server/app/jobs/queries/object_reference_roots.py": 177,
     "server/app/jobs/queries/package_share_lifecycle.py": 331,
     "server/app/jobs/queries/package_share_run_pins.py": 432,

@@ -368,7 +368,8 @@ dry-run 报告不是常驻 sweeper，也不作为跨轮删除授权；自动保�
 
 删除安全按三个交错点验收：扫描后新增的永久/派生/活跃 staging 根由当前批 fresh revalidate 救下；
 revalidate→delete 之间，authority 由 direct write 与 GC 共享的 `artifact-authority:<key>` 批锁封闭
-（分别覆盖 PUT→登记与 fresh revalidate→DeleteObjects，争用 key 仅 defer）；派生源由 §4.8 的源行锁、
+（分别覆盖 PUT→登记与 fresh revalidate→DeleteObjects，争用 key 仅 defer），fresh roots probe 复用 guard
+连接，pool size 1 不嵌套取连；派生源由 §4.8 的源行锁、
 不可复用 material/package key 与单次使用 staging execution/lease 身份封闭合法引用创建窗口。删除动作
 本身再次核验文法与当时 cutoff，随后才执行批删。
 派生源与活跃 staging 的判定始终来自 fresh roots，不信任扫描缓存。revalidate 失败不删当前批，S3 逐键
@@ -393,7 +394,8 @@ vacuum/compact/fstrim 或执行生产维护。
 - `tests/services/test_s3_gc_runner_postgres.py` 与 `test_object_reference_delete_surfaces.py`：真实 PostgreSQL
   下全 roots 保护、临时根释放后回收、扫描后新增 release/活跃 staging 根的 fresh revalidate 竞态；
   `test_s3_gc_authority_races.py` 以双端 backend pid 阻塞证据覆盖 direct writer 持锁→GC defer、GC 持锁
-  删除→direct PUT 等待后安全重建两个方向。
+  删除→direct PUT 等待后安全重建两个方向；pool size 1 连续批次复用 guard 连接、零 PoolTimeout，fresh
+  probe 失败仍零删除。
   `test_state_matrix.py` 继续逐格覆盖全状态并逐根移除 mutation，`test_explain.py` 固定真实 1000-key 计划。
   高风险清理由 fresh reviewer 独立对抗复验。
 

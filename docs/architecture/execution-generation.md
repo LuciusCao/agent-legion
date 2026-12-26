@@ -110,7 +110,7 @@ brick。现行语义：决策写在 `job-mutation` 锁下只做状态守卫—�
 | 层级 | 锁域 | 持有者 |
 | --- | --- | --- |
 | 1（最外） | 池级锁：`code-pool` / `agent-ws:<workspace_id>` / `agent-worker:<worker_id>` | claim 与批路径（批的 code-pool 在写事务首句集中决策，#1149）；`workspace_node_limits` 配置写（#1149，共享 code-pool，先于任何 limit 行写）；mutation 侧**永不取** |
-| 1.5 | `artifact-authority:<key>` | promote 事务首句（多 key 升序），串行化产物字节面的备份/copy/登记/恢复；无 lease direct upload 同样在 PUT 前取并持到登记提交；S3 GC 对候选批按 key 升序 try-lock 并持到 fresh revalidate + DeleteObjects 完成；mutation 侧不取，与池锁无共持 |
+| 1.5 | `artifact-authority:<key>` | promote 事务首句（多 key 升序），串行化产物字节面的备份/copy/登记/恢复；无 lease direct upload 同样在 PUT 前取并持到登记提交；S3 GC 对候选批按 key 升序 try-lock 并持到 fresh revalidate + DeleteObjects 完成，全部 fresh roots probe 复用 guard 连接（pool size 1 不嵌套取连）；mutation 侧不取，与池锁无共持 |
 | 2 | `job-mutation:<job_id>` | mutation 侧首句；所有执行态写面在池锁之后（或无池锁直接）取；job 创建（`create_job` / `create_jobs_bulk` 每个 chunk）事务首句、先于 mkdir 与任何行锁（#1083） |
 | 2.5 | `artifact-manifest:<job_id>` | 无 lease `record_remote_many` 走 manifest-first（写事务首句，按 job_id 排序去重）；direct upload 在 authority 锁内通过 `_register_row_tx` 登记前获取；recovery 最终 try-lock（见 §4 第 18 条） |
 | 3 | `implementation-publication:<workspace_id>` | upgrade guard 事务（无条件，先于 active revision 重读）；发布侧共享（见 2.9）；recovery 最终 try-lock |

@@ -40,6 +40,7 @@ def _run(storage: _BatchStorage, entries: list[ObjectEntry], job_db, *, apply: b
         client=storage,
         bucket="bucket",
         revalidate=job_db.existing_object_storage_keys,
+        revalidate_tx=job_db.existing_object_storage_keys_tx,
         authority_guard=job_db.authority_delete_guard,
     )
 
@@ -123,6 +124,7 @@ def test_release_source_created_after_scan_is_saved_by_fresh_revalidate(job_db) 
         client=storage,
         bucket="bucket",
         revalidate=fresh,
+        revalidate_tx=lambda _conn, keys: fresh(keys),
         authority_guard=job_db.authority_delete_guard,
     )
 
@@ -154,6 +156,7 @@ def test_active_staging_created_after_scan_is_saved_by_fresh_revalidate(job_db) 
         client=storage,
         bucket="bucket",
         revalidate=fresh,
+        revalidate_tx=lambda _conn, keys: fresh(keys),
         authority_guard=job_db.authority_delete_guard,
     )
 

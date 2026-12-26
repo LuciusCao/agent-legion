@@ -2,15 +2,12 @@ from __future__ import annotations
 
 from collections.abc import Collection
 
-from server.app.jobs.queries.artifact_key_gc import (
-    load_all_object_storage_keys,
-    load_existing_object_storage_keys,
-)
-from server.app.jobs.queries.artifact_reconcile import ArtifactReconcileQueriesMixin
+from server.app.jobs.queries.artifact_key_gc import load_all_object_storage_keys
+from server.app.jobs.queries.object_reference_queries import ObjectReferenceQueriesMixin
 
 
 # #714: the reconciler's batched reads ride this mixin's facade slot.
-class JobArtifactKeyQueriesMixin(ArtifactReconcileQueriesMixin):
+class JobArtifactKeyQueriesMixin(ObjectReferenceQueriesMixin):
     def job_artifact_manifest_names_for_nodes(
         self, job_id: str, node_keys: Collection[str]
     ) -> set[tuple[str, str]]:
@@ -51,20 +48,3 @@ class JobArtifactKeyQueriesMixin(ArtifactReconcileQueriesMixin):
         """
         with self._connect_read() as conn:
             return load_all_object_storage_keys(conn)
-
-    def scan_object_storage_keys(self, storage_keys: list[str]) -> set[str]:
-        """Bounded candidate-only probe shared by every registered scan root."""
-        return self.existing_object_storage_keys(storage_keys)
-
-    def existing_object_storage_keys(
-        self, storage_keys: list[str], *, ignored_material_ids: tuple[str, ...] = ()
-    ) -> set[str]:
-        """Fresh candidate-batch revalidation across permanent and temporary roots.
-
-        ``ignored_material_ids`` lets an owner delete ignore only its own material
-        row; copying shared-resource sources and every other root remain active.
-        """
-        if not storage_keys:
-            return set()
-        with self._connect_read() as conn:
-            return load_existing_object_storage_keys(conn, storage_keys, ignored_material_ids)

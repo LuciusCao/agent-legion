@@ -71,7 +71,9 @@ def _sweep_protected_names(
 
 
 class SweepGuardQueriesMixin(ConnectionQueriesMixin):
-    def authority_delete_guard(self, storage_keys: list[str]) -> AbstractContextManager[set[str]]:
+    def authority_delete_guard(
+        self, storage_keys: list[str]
+    ) -> AbstractContextManager[tuple[DatabaseConnection, set[str]]]:
         return authority_delete_guard_batch(self._path, storage_keys)
 
     def sweep_delete_guard(
@@ -86,8 +88,8 @@ class SweepGuardQueriesMixin(ConnectionQueriesMixin):
 @contextmanager
 def authority_delete_guard_batch(
     path: ConnectSource, storage_keys: list[str]
-) -> Iterator[set[str]]:
-    """Hold every acquired authority lock through the caller's revalidate/delete walk."""
+) -> Iterator[tuple[DatabaseConnection, set[str]]]:
+    """Yield the lock-holding connection and locked keys through revalidate/delete."""
     with write_transaction(path) as conn:
         locked: set[str] = set()
         for storage_key in sorted(set(storage_keys)):
@@ -97,11 +99,11 @@ def authority_delete_guard_batch(
             ).fetchone()
             if got and got["pg_try_advisory_xact_lock"]:
                 locked.add(storage_key)
-        yield locked
+        yield conn, locked
 
 
 @contextmanager
 def authority_delete_guard(path: ConnectSource, storage_key: str) -> Iterator[bool]:
     """Compatibility wrapper for one best-effort authority deletion lock."""
-    with authority_delete_guard_batch(path, [storage_key]) as locked:
+    with authority_delete_guard_batch(path, [storage_key]) as (_, locked):
         yield storage_key in locked
