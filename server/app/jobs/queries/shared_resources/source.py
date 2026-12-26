@@ -1,4 +1,4 @@
-"""Source snapshots and locked publication rechecks for shared resources."""
+"""Source snapshots and locked intent/publication rechecks for shared resources."""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ def load_source_snapshot_tx(
     *,
     for_publication: bool = False,
 ) -> dict[str, Any] | None:
-    """Read one material/bundle snapshot, optionally locking it for publication.
+    """Read one material/bundle snapshot, optionally locking it for intent/publication.
 
     Paths enter their canonical form here so initial intent and publication
     recheck compare the same identity. ``FOR KEY SHARE`` serializes the final

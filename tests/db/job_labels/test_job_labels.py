@@ -51,9 +51,9 @@ def _association_count(job_db) -> int:
 
 
 def test_v121_job_labels_schema_has_minimal_identity_and_indexes(job_db) -> None:
-    assert SCHEMA_VERSION == 123
-    assert MIGRATIONS[-1].version == 123
-    assert MIGRATIONS[-1].name == "job_label_catalog"
+    assert SCHEMA_VERSION == 124
+    assert MIGRATIONS[-1].version == 124
+    assert MIGRATIONS[-1].name == "object_reference_roots"
     assert any(
         migration.version == 121 and migration.name == "job_labels" for migration in MIGRATIONS
     )

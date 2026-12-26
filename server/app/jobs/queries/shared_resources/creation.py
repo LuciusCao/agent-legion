@@ -6,6 +6,7 @@ import json
 import uuid
 from typing import Any
 
+from server.app.services.job_errors import ConflictError
 from server.app.services.shared_resources.keys import resource_file_key
 
 from .source import source_matches_intent_tx
@@ -83,8 +84,16 @@ def _insert_version_and_files_tx(
     source_snapshot: dict[str, Any],
     created_by: str,
 ) -> dict[str, Any]:
-    version_id = uuid.uuid4().hex
     source_json = json.dumps(source_snapshot, sort_keys=True, separators=(",", ":"))
+    source_probe = {
+        "source_workspace_id": source_snapshot["source_workspace_id"],
+        "source_type": source_snapshot["source_type"],
+        "source_id": source_snapshot["source_id"],
+        "source_snapshot_json": source_json,
+    }
+    if not source_matches_intent_tx(conn, source_probe):
+        raise ConflictError("Shared resource source changed during creation; retry the request")
+    version_id = uuid.uuid4().hex
     conn.execute(
         "insert into shared_resource_versions("
         " id, resource_id, version, status, source_type, source_id, source_workspace_id,"
@@ -229,6 +238,8 @@ def restart_version_attempt_tx(conn: Any, version_id: str) -> dict[str, Any] | N
         return None
     if str(version["status"]) == "ready":
         return version_with_files_tx(conn, version_id)
+    if not source_matches_intent_tx(conn, dict(version)):
+        raise ConflictError("Shared resource source changed before retry; retry the request")
     generation = int(version["copy_generation"]) + 1
     changed = conn.execute(
         "update shared_resource_versions set status='copying', copy_generation=%s,"

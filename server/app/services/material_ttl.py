@@ -13,12 +13,12 @@ mirroring ``JobArtifactMaintenanceThread``'s loop discipline:
   short grace window whose job-input reference count is zero (same
   ``input_json`` check as ``delete()``) and which no bundle manifest
   references (same ``material_bundle_members`` guard as ``delete()``,
-  #156): the row deletes first, the S3 object after the commit, so a
+  #156) and no active derived-copy root: the row deletes first, the S3 object after the commit, so a
   network hang during object deletion never pins a write transaction (the
   FS/DB ordering discipline of ``cleanup_sweep.py``); an object-delete
-  failure leaves an orphan for the bucket lifecycle rule.
+  failure leaves an orphan for the registered-root GC.
 
-Each material is its own small transaction; a bucket lifecycle rule stays
+Each material is its own small transaction; the registered-root GC stays
 the backstop for orphans (deployment doc).
 """
 
@@ -33,6 +33,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from server.app.db.dialect import ConnectSource
 from server.app.db.transaction import read_connection, write_transaction
 from server.app.services.instance_settings_store import InstanceSettingsStore
+from server.app.services.s3_material_delete import material_delete_blocked
 from server.app.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -106,7 +107,7 @@ def collect_expired_materials(
     (row still expired, still unreferenced, still unbundled) and the row
     delete happen in one short transaction; the S3 object delete runs AFTER
     that transaction commits — an object-delete failure leaves an orphaned
-    object for the bucket lifecycle rule, never a write transaction held
+    object for the registered-root GC, never a write transaction held
     across a network call (the FS/DB ordering discipline of
     ``cleanup_sweep.py``).
     """
@@ -123,7 +124,7 @@ def collect_expired_materials(
         try:
             with write_transaction(database_dsn) as conn:
                 row = conn.execute(
-                    "select storage_key from materials where id=%s and status='expired' for update",
+                    "select id, storage_key from materials where id=%s and status='expired' for update",
                     (material_id,),
                 ).fetchone()
                 if row is None:
@@ -146,10 +147,12 @@ def collect_expired_materials(
                 if member_of is not None:
                     continue
                 storage_key = str(row["storage_key"])
+                if material_delete_blocked(database_dsn, conn, row):
+                    continue
                 conn.execute("delete from materials where id=%s", (material_id,))
             # Committed: remove the object outside any transaction. Failure
-            # here is an orphan the bucket lifecycle rule reaps (deployment
-            # doc); the row is already gone so the next pass won't retry.
+            # here is an orphan for the registered-root GC (deployment doc);
+            # the row is already gone so the next pass won't retry.
             try:
                 storage.delete_object(storage_key)
             except (ClientError, BotoCoreError):
@@ -158,7 +161,7 @@ def collect_expired_materials(
                 # documented accepted residue (module docstring) — warning
                 # and moving on keeps the sweep alive for the other rows.
                 logger.warning(
-                    "materials TTL sweep: orphaned object %s (bucket lifecycle will reap it)",
+                    "materials TTL sweep: orphaned object %s (registered-root GC will reap it)",
                     storage_key,
                     exc_info=True,
                 )

@@ -11,7 +11,7 @@ jobs 两条道的判定与删除在 ``s3_jobs_gc``（其 ``apply_gc`` 不删
 - 准入三道门：①``material_key_single_use``（#1279 单次使用文法，可复用 key
   的先查后删关不死窗口——旧文法只报告）；②对象年龄过
   ``max(--grace-hours, MATERIAL_MIN_GRACE_HOURS)``，删除动作处按当时时钟
-  复核；③每批删除前新鲜反查无行（无反查整道不删）。
+  复核；③每批删除前新鲜反查全部注册根无引用（无反查整道不删）。
 - 承重墙是写端「行先于对象」协议：presign/重试/repair 在行锁内派生 key 并
   提交后才签 URL；inline 与 demo seed 经 ``material_object_publish`` 先落
   uploading intent 行再 PUT——反查「无行」即该 key 此后永不再被引用（id 不
@@ -80,8 +80,8 @@ def scan_material_root_orphans(
 ) -> list[ObjectEntry]:
     """材料根前缀的孤儿扫描（#1269 格子③，与 jobs/ 前缀同手法）。
 
-    列举根前缀并排除两个 jobs 前缀后，DB（job_artifacts ∪ materials）无行且
-    超 ``--grace-hours`` 即孤儿候选（门禁见 ``partition_material_orphans``）。
+    列举根前缀并排除两个 jobs 前缀后，全部注册根无引用且超
+    ``--grace-hours`` 即孤儿候选（门禁见 ``partition_material_orphans``）。
     判定按 KEY_PAGE_SIZE 分页推进、只累计孤儿（#1287）：全量对象清单不驻留
     内存；页内判定复用 ``s3_jobs_gc.orphans_in_page``。
     """
@@ -152,7 +152,7 @@ def apply_material_gc(
     """删除材料道（门禁钉在删除动作本身：手工构造的列表同样受约束）。
 
     无 ``revalidate`` → 整道不删；每批删除前按 ``clock()`` 复核单次使用文法
-    与年龄下限，再新鲜反查，只删此刻仍无行的 key。
+    与年龄下限，再新鲜反查，只删此刻仍无注册根引用的 key。
     """
     result = MaterialApplyResult()
     if revalidate is None:

@@ -599,22 +599,23 @@ materials 行引用；key 由新 uuid（material_id）或行锁内单调递增�
 | 备份恢复（aws s3 cp/sync） | 运维 | 模型外：恢复纪律见 backup-restore-runbook |
 
 **GC 判定入口**：`scripts/gc-s3-jobs.py` → `s3_material_gc.collect_gc_report`（`scan_orphans`
-两个 jobs 前缀 + `scan_material_root_orphans` 根前缀，扫描期用一次性载入的 key 集合；撞名
-前缀里的材料形态 key 分流进材料候选；`partition_material_orphans` 三分为进删除批 / 暂缓 /
+两个 jobs 前缀 + `scan_material_root_orphans` 根前缀，扫描期按候选批查询 `OBJECT_REFERENCE_ROOTS`；
+撞名前缀里的材料形态 key 分流进材料候选；`partition_material_orphans` 三分为进删除批 / 暂缓 /
 旧文法只报告）→ `--apply` 才执行 `s3_jobs_gc.apply_gc`（jobs 两条道，**不删任何材料形态
 key**）与 `s3_material_gc.apply_material_gc`（材料道）；dry-run 只报告。材料道三道门：
 ①单次使用文法；②对象年龄过 `max(--grace-hours, MATERIAL_MIN_GRACE_HOURS=1h)`，删除动作处
 按当时时钟复核；③每批删除前新鲜反查（无反查整道不删）。门禁钉在删除函数本身，手工构造的
 列表同样受约束。
-其余删除入口：`MaterialsService.delete`（行锁内先删对象后删行）、TTL 回收（先删行后删
-对象）、chokepoint 补偿（先删 intent 行后删对象）、bucket lifecycle（运维，按年龄）。
+其余删除入口：`MaterialsService.delete`（行锁内复核派生源、先删对象后删行）、TTL 回收（复核后
+先删行后删对象）、chokepoint 补偿（先删 intent 行后删对象）、bucket lifecycle（运维，按年龄；
+不得覆盖 DB 根与 rollback 豁免，现行部署纪律见 materials-storage-deployment.md）。
 
 **交错决策表**（写者处于某状态时 GC 走到扫描 Sc / 反查 Rv / 删除 Dl；`--grace-hours 0`）：
 
 | 写者状态 | 对象 | 引用 K 的行 | GC 结论 | 判定 |
 | --- | --- | --- | --- | --- |
 | chokepoint：intent 已提交、未 PUT | 无 | intent | 无可删 | 安全 |
-| chokepoint：PUT 后、发布前（含卡住远超 1h） | 有 | intent | Sc 若缓存早于 intent 可判候选；Rv 见 intent 救下 | 安全（故障注入用例） |
+| chokepoint：PUT 后、发布前（含卡住远超 1h） | 有 | intent | Sc 若候选反查早于 intent 可判候选；Rv 见 intent 救下 | 安全（故障注入用例） |
 | chokepoint：发布事务提交中 | 有 | intent 或 ready（同事务换手） | Rv 只读已提交状态，二者必居其一 | 安全 |
 | chokepoint：复用 ready 胜者 / skip / 失败补偿删行后 | 有 | 无 | 可删 | 安全：K 的 id 不复用，永不再被引用 |
 | chokepoint：intent 被用户删除（删除 API 连对象一起删） | 可能被迟到 PUT 重建 | 无 | 可删 | 安全：发布 CAS 拒绝，不会有 ready 行指向 K |

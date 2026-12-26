@@ -22,11 +22,11 @@ schema v107 建立六张表：
 创建流程：
 
 1. 锁外读取来源快照。每个 material 必须 ready 且有 `object_etag`；声明 SHA256 缺失时，按 ETag 条件 GET 流式补算并复核 size。
-2. 在短事务中写入资源、`copying` 版本、全部文件 intent、owner grant 和显式 v1 selection。对象 I/O 开始前，目标 key 已被数据库行引用。
+2. 在短事务中对源 material/bundle 成员取 `FOR KEY SHARE`，逐项复核锁外快照仍一致后，写入资源、`copying` 版本、全部文件 intent、owner grant 和显式 v1 selection。源删除先提交则 intent 失败，intent 先提交则源删除看到 copying 临时根；对象 I/O 开始前，目标 key 已被数据库行引用。
 3. 锁外调用 M40 唯一复制原语 `copy_objects_verified`：条件复制、目标 HEAD、条件 GET、逐文件 raw SHA256/size 全量核验。service 另对 helper 返回的 source/destination/hash/size 与 intent 逐项比对。
 4. 在短事务中锁定版本、复核复制代次，并以 `FOR KEY SHARE` 重查 material/bundle 来源身份；全部一致才把版本发布为 `ready`。
 
-任何文件失败、源缺失、ETag 漂移、目标 hash/size 不符、来源在复制后变化或代次冲突都不能发布。`copying/failed` 版本与尚无 ready 版本的资源对所有读取 API 不可见。失败重试沿用同一 `idempotency_key` 和稳定资源 ID，但推进 `copy_generation` 并使用全新 key；并发旧请求不能覆盖新尝试。幂等键绑定请求 fingerprint，换名称、来源或资源重用同一键返回 409。
+任何文件失败、源缺失、ETag 漂移、目标 hash/size 不符、来源在复制后变化或代次冲突都不能发布。`copying/failed` 版本与尚无 ready 版本的资源对所有读取 API 不可见。失败重试沿用同一 `idempotency_key` 和稳定资源 ID，在 `failed → copying` 前再次以源行锁复核快照，随后推进 `copy_generation` 并使用全新 key；并发旧请求不能覆盖新尝试。幂等键绑定请求 fingerprint，换名称、来源或资源重用同一键返回 409。
 
 Share 在授权时把当时最高 ready 版本写成目标的初始显式 selection；之后创建新版本不会改变它。这不是 `latest`：系统没有 latest 存储、API 或运行时解析。
 
@@ -83,7 +83,7 @@ revoke 不修改 selection、版本、对象或既有 job pin，只停止新任�
 
 版本删除是逻辑删除：先以 `FOR UPDATE` 锁定 resource 行、与 owner tombstone 串行，再锁版本行并统计所有 workspace 的 selection、`shared_resource_job_pins` 与已冻结 run spec，任一引用存在即 409；零引用时仅设置 `deleted_at`，响应明确 `physical_objects_deleted: false`。job 创建事务使用 `insert_job_pin_tx` 写 pin，该 helper 对版本取 `FOR KEY SHARE`，与删除守卫串行化；feeder/dispatch 不得回读当前 selection 或 latest。
 
-`shared-resources/` 前缀从材料根孤儿扫描中排除，文件 key 同时并入 `artifact_key_gc` 的全局 DB 引用集。首版不自动物理删除已发布对象或失败残留，后续人工回收必须另做零引用复核与故障恢复，不能直接把该前缀加入材料删除道。
+`shared-resources/` 前缀从材料根孤儿扫描中排除，文件 target key 是 `OBJECT_REFERENCE_ROOTS` 的永久根；version=`copying` 时的 `source_storage_key` 同时注册为临时根，统一保护扫描、材料 delete/TTL 与其他直接删除面，ready/failed 后释放。首版不自动物理删除已发布对象或失败残留，后续人工回收必须另做零引用复核与故障恢复，不能直接把该前缀加入材料删除道。
 
 ## Quality Impact
 

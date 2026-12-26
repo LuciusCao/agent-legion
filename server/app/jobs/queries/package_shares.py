@@ -38,6 +38,21 @@ def _require_shareable_package(package: dict[str, Any] | None) -> None:
         raise ConflictError("Only a ready immutable package can be shared")
 
 
+def lock_shareable_package_tx(
+    conn: Any, workspace_id: str, package_id: int, package_manifest_hash: str
+) -> dict[str, Any]:
+    """Hold the source package until the copying root commits, or reject its removal."""
+    row = conn.execute(
+        "select status, kind, package_manifest_hash from workspace_packages"
+        " where workspace_id=%s and id=%s and package_manifest_hash=%s for share",
+        (workspace_id, package_id, package_manifest_hash),
+    ).fetchone()
+    package = _one(row)
+    _require_shareable_package(package)
+    assert package is not None
+    return package
+
+
 class PackageShareQueries:
     """All package-share SQL, with connections supplied by JobQueries only."""
 
@@ -157,16 +172,12 @@ class PackageShareQueries:
                 share["target_id"] = str(existing["target_id"])
                 share["target_generation"] = int(existing["target_generation"])
             require_share_target_active(target, share)
-            package = conn.execute(
-                "select status, kind, package_manifest_hash from workspace_packages"
-                " where workspace_id=%s and id=%s and package_manifest_hash=%s",
-                (
-                    share["source_workspace_id"],
-                    share["source_package_id"],
-                    share["package_manifest_hash"],
-                ),
-            ).fetchone()
-            _require_shareable_package(_one(package))
+            lock_shareable_package_tx(
+                conn,
+                str(share["source_workspace_id"]),
+                int(share["source_package_id"]),
+                str(share["package_manifest_hash"]),
+            )
 
             if existing is None:
                 conn.execute(

@@ -33,6 +33,7 @@ from server.app.services.material_key_validation import (
     verify_stored_object,
 )
 from server.app.services.material_ttl import mark_ready
+from server.app.services.s3_material_delete import MaterialInUseError, material_delete_key
 from server.app.storage import IF_NONE_MATCH_STAR, ObjectStorage, is_precondition_failed
 
 _PRESIGN_EXPIRY_SECONDS = 3600
@@ -46,10 +47,6 @@ class MaterialStorageUnavailableError(JobServiceError):
 
 class MaterialVerificationError(JobServiceError):
     """Stored object does not match the declared size/hash (routes map to 422)."""
-
-
-class MaterialInUseError(JobServiceError):
-    """Material is still referenced by a job input (routes map to 409)."""
 
 
 def _record(row: dict[str, Any]) -> dict[str, Any]:
@@ -202,7 +199,7 @@ class MaterialsService:
                     # upload generation — every URL issued for earlier
                     # generations (and every legacy key written before the
                     # #1119 validation, P2) points at a dead key; leftover
-                    # objects are orphaned to the bucket lifecycle rule. The
+                    # objects are orphaned to the registered-root GC. The
                     # new key is derived INSIDE the locked UPDATE from the
                     # row's own increment (R5 P1-a): a concurrent retry blocked
                     # on the row lock re-evaluates against the newest committed
@@ -415,5 +412,5 @@ class MaterialsService:
                 raise MaterialInUseError(f"Material is a member of bundle {member_of['bundle_id']}")
             # 先删对象再删行（保持既有顺序）：对象删除失败则事务回滚、行仍在
             # 可重试；行已删而对象残留才是不可恢复方向。
-            storage.delete_object(str(row["storage_key"]))
+            storage.delete_object(material_delete_key(self._connect_source, conn, row))
             conn.execute("delete from materials where id=%s", (material_id,))
