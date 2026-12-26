@@ -7,6 +7,7 @@ import argparse
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -133,10 +134,15 @@ def _validate_args(args: argparse.Namespace, confirmations: dict[str, str | None
         raise VacuumError("invalid maintenance environment identity")
     if not _BUCKET.fullmatch(args.bucket) or ".." in args.bucket:
         raise VacuumError("invalid bucket identity")
-    if args.host_stale_seconds <= 0 or args.command_timeout_seconds <= 0:
-        raise VacuumError("timeouts must be positive")
-    if args.post_revalidation_seconds < 0:
-        raise VacuumError("post-revalidation timeout must be nonnegative")
+    timing = (args.host_stale_seconds, args.command_timeout_seconds, args.post_revalidation_seconds)
+    if not all(math.isfinite(value) for value in timing):
+        raise VacuumError("invalid maintenance timing parameters")
+    if (
+        args.host_stale_seconds <= 0
+        or args.command_timeout_seconds <= 0
+        or args.post_revalidation_seconds < 0
+    ):
+        raise VacuumError("invalid maintenance timing parameters")
     if args.inflight_growth_bytes < 0 or args.safety_reserve_bytes <= 0:
         raise VacuumError("inflight growth must be nonnegative and safety reserve positive")
     if args.apply and confirmations != {
@@ -156,6 +162,8 @@ def _read_target(master_url: str, collection: str, volume_id: int):
 
 
 def _fresh_host_available(path: Path, stale_after_seconds: float) -> int:
+    if not math.isfinite(stale_after_seconds) or stale_after_seconds <= 0:
+        raise VacuumError("fresh host APFS sample is unavailable")
     try:
         sample = read_host_sample(path)
     except (OSError, HostSampleError):
@@ -165,6 +173,7 @@ def _fresh_host_available(path: Path, stale_after_seconds: float) -> int:
         sample.profile != "docker_desktop"
         or not sample.collector_up
         or sample.host_filesystem_available_bytes is None
+        or not math.isfinite(age)
         or age < 0
         or age >= stale_after_seconds
     ):
@@ -202,10 +211,13 @@ class _LazyCanary:
         nonce = uuid.uuid4().hex
         key = f".agent-legion-maintenance/seaweedfs-vacuum/{phase}-{nonce}"
         payload = hashlib.sha256(nonce.encode("ascii")).digest() * 2
+        created = False
+        cleanup_failed = False
         try:
             put_object_create_only(
                 self._client, bucket=self._settings.bucket, key=key, payload=payload
             )
+            created = True
             response = self._client.get_object(Bucket=self._settings.bucket, Key=key)
             body = response["Body"]
             try:
@@ -217,12 +229,11 @@ class _LazyCanary:
         except Exception:
             raise VacuumError(f"{phase}-vacuum S3 canary failed") from None
         finally:
-            try:
-                self._client.delete_object(Bucket=self._settings.bucket, Key=key)
-            except Exception:
-                cleanup_failed = True
-            else:
-                cleanup_failed = False
+            if created:
+                try:
+                    self._client.delete_object(Bucket=self._settings.bucket, Key=key)
+                except Exception:
+                    cleanup_failed = True
         if cleanup_failed:
             raise VacuumError(f"{phase}-vacuum S3 canary cleanup failed")
 

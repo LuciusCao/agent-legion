@@ -147,6 +147,40 @@ def test_existing_vacuum_state_rejects_before_host_read() -> None:
     assert host_calls == []
 
 
+def test_vm_available_exactly_equal_to_required_free_is_accepted() -> None:
+    target = read_volume_target("http://m", "bucket", 7, fetch=lambda _: _status(_volume()))
+    report = build_preflight(
+        target_reader=lambda: target,
+        file_reader=lambda: _files(vm_available_bytes=2260),
+        host_available_reader=lambda: 100_000,
+        inflight_growth_allowance_bytes=220,
+        safety_reserve_bytes=1000,
+    )
+    assert report.required_free_bytes == 2260
+    assert report.files.vm_available_bytes == 2260
+
+
+@pytest.mark.parametrize("disk_type", [0, False, [], {}])
+def test_falsey_non_string_disk_type_is_rejected(disk_type: object) -> None:
+    status = _status(_volume() | {"DiskType": disk_type})
+    with pytest.raises(VacuumError, match="disk type"):
+        read_volume_target("http://m", "bucket", 7, fetch=lambda _: status)
+
+
+@pytest.mark.parametrize("disk_type", [None, ""])
+def test_none_and_empty_disk_type_use_protocol_default(disk_type: object) -> None:
+    status = _status(_volume() | {"DiskType": disk_type})
+    target = read_volume_target("http://m", "bucket", 7, fetch=lambda _: status)
+    assert target.disk_type == "hdd"
+
+
+def test_missing_disk_type_uses_protocol_default() -> None:
+    volume = _volume()
+    del volume["DiskType"]
+    target = read_volume_target("http://m", "bucket", 7, fetch=lambda _: _status(volume))
+    assert target.disk_type == "hdd"
+
+
 @pytest.mark.parametrize(("growth", "reserve"), [(-1, 1), (0, 0), (0, -1)])
 def test_budget_configuration_is_mandatory(growth: int, reserve: int) -> None:
     with pytest.raises(VacuumError):

@@ -671,6 +671,7 @@ required_free = actual_dat_bytes + actual_idx_bytes + inflight_growth_allowance 
 `.dat/.idx` 字节来自容器 `stat`，不是逻辑 ContentSize；VM 和宿主可用字节都必须大于或等于预算。
 `DeletedByteCount` 只是垃圾估算，不能抵扣预算。宿主不足时即使容器读数充足也失败。样本缺失、
 非 Docker Desktop、采集失败、年龄达到 `--host-stale-seconds`（默认 120）或未来时间都按不可用拒绝。
+所有浮点超时还必须通过 `math.isfinite` 与范围检查，NaN/Inf 不会绕过样本新鲜度或形成无界后置等待。
 发现 `.cpd/.cpx/.cpc/.cpldb` 也拒绝，由维护者先确认既有 vacuum/崩溃恢复状态。
 
 默认 preflight 不创建锁文件、不写 S3、不取 SeaweedFS lock、不调用 vacuum，更不会调用 `/vol/vacuum`
@@ -699,7 +700,8 @@ uv run python scripts/remote/seaweedfs_volume_vacuum.py \
 
 同一实例的所有维护操作必须使用同一 `--lock-file`，工具以非阻塞宿主 `flock` 保证一次只有一个
 ID 进入 apply；锁争用在 canary/shell 前失败。锁内重新预算并执行随机 create-only S3 canary
-PUT→GET 逐字节比对→DELETE，再复核身份/revision 和双侧容量，最后在同一个 `weed shell` 会话执行
+PUT→GET 逐字节比对→DELETE；仅 PUT 明确成功才清理本次创建，PUT 前提失败或 ack 不明都保留对象，
+不会误删预置同名对象。随后复核身份/revision 和双侧容量，最后在同一个 `weed shell` 会话执行
 `lock → volume.vacuum -collection=<bucket> -volumeId=<id> -garbageThreshold=0 → unlock`。
 零阈值要求这次显式操作真正重写一次，不能用低垃圾估算静默跳过。
 
@@ -725,5 +727,7 @@ uv run python scripts/e2e/seaweedfs_volume_vacuum.py
 ```
 
 验收包含默认 preflight 零 vacuum、空间不足零 vacuum、已有 `.cpd` 拒绝后恢复、真实单卷 apply、
-并发 S3 写、revision +1、canary 清理及原对象逐字节一致性。该脚本不进默认 CI，也不能替代生产
+revision +1、canary 清理及原对象逐字节一致性。写重叠由 `seaweedfs_vacuum_overlap.py` 的 `.cpd`
+屏障证明：屏障出现后发起写请求，返回后屏障仍存在才输出 `vacuum_write_overlap=true`，否则验收失败。
+该脚本不进默认 CI，也不能替代生产
 维护窗口的另行授权与 fresh 独立对抗 review。

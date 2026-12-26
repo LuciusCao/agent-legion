@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from server.app.storage.seaweedfs_revalidation import revalidate_target
 from server.app.storage.seaweedfs_volume import (
     AvailableBytesReader,
     FileReader,
@@ -91,7 +93,12 @@ class VolumeVacuum:
         self._host_available_reader = host_available_reader
         self._growth = inflight_growth_allowance_bytes
         self._reserve = safety_reserve_bytes
-        if post_revalidation_timeout_seconds < 0 or poll_interval_seconds <= 0:
+        if (
+            not math.isfinite(post_revalidation_timeout_seconds)
+            or not math.isfinite(poll_interval_seconds)
+            or post_revalidation_timeout_seconds < 0
+            or poll_interval_seconds <= 0
+        ):
             raise VacuumError("post-revalidation timing is invalid")
         self._canary = canary
         self._vacuum_command = vacuum_command
@@ -146,31 +153,15 @@ class VolumeVacuum:
         )
 
     def _read_after_target(self, before: VolumeTarget, errors: list[str]) -> VolumeTarget | None:
-        deadline = self._monotonic() + self._post_timeout
-        last_target: VolumeTarget | None = None
-        while True:
-            try:
-                target = self._target_reader()
-            except VacuumError:
-                target = None
-            if target is not None:
-                last_target = target
-                if target.identity != before.identity:
-                    errors.append("post-vacuum target identity changed")
-                    return target
-                if target.compact_revision == before.compact_revision + 1:
-                    return target
-                if target.compact_revision != before.compact_revision:
-                    errors.append("CompactRevision did not increase exactly once")
-                    return target
-            remaining = deadline - self._monotonic()
-            if remaining <= 0:
-                if last_target is None:
-                    errors.append("post-vacuum target revalidation failed")
-                else:
-                    errors.append("CompactRevision did not increase exactly once")
-                return last_target
-            self._sleep(min(self._poll_interval, remaining))
+        return revalidate_target(
+            before,
+            errors,
+            target_reader=self._target_reader,
+            timeout_seconds=self._post_timeout,
+            poll_interval_seconds=self._poll_interval,
+            monotonic=self._monotonic,
+            sleep=self._sleep,
+        )
 
     def _read_after_files(self, errors: list[str]) -> VolumeFileState | None:
         try:
