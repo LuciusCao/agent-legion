@@ -195,7 +195,7 @@ manifest 与本地文件异常不经过该分类器：
 
 | 边界与故障 | 既有短重试后分类 | 当前交付语义 |
 | --- | --- | --- |
-| Worker PUT：连接失败、连接/读写超时（含 requests `ChunkedEncodingError` 响应体截断）、502/503/504 | `DirectUploadUnavailable` | 保留既有 legacy CAS（`/api/artifacts`，deprecated）换轨及体积预检 |
+| Worker PUT：连接失败、连接/读写超时（含 requests `ChunkedEncodingError` 响应体截断）、502/503/504 | `DirectUploadUnavailable` | 保留原 execution_dir 为持久 spool，经 heartbeat 刷新同一 key 的 presigned 规格并受控退避补传；不换 CAS、不重算、不 finish |
 | Worker PUT：500/408/425/429 | 非白名单 `DirectUploadError` | 只跑有界短重试，耗尽后诚实判败，零 CAS 上传 |
 | Worker PUT：401/403/404/412/413/416、其他确定性 4xx、畸形 spec | 立即 `DirectUploadError` | 不换轨、不无限重试，诚实判败且零 CAS 上传 |
 | Host HEAD/GET/copy：连接失败、连接/读写超时（含 botocore `ResponseStreamingError`）、502/503/504 | `RemoteArtifactUnavailable` | `/result` 返回 503；不执行 lease finish / `mark_done`，Worker 以既有续租重报交付同一 execution |
@@ -205,6 +205,22 @@ manifest 与本地文件异常不经过该分类器：
 
 本地 ENOSPC/EACCES 不属于对象存储不可用。健康 remote 输出仍只登记对象存储清单，不登记输出 CAS
 ref；legacy 无 `artifact_uploads` 与混合 ref 形态继续走原通道。
+
+Worker 结果 spool 复用 execution_dir 与既有 `upload_pending.json`（v2），不新增 Host DB spool 或字节
+回传协议。marker 持久化 job/workspace/node/execution/lease/generation，以及每个产物的 name/key/size/
+SHA-256/spooled_at/attempt/uploaded；presigned URL 永不落盘。v1 marker 不猜测对象身份，继续走 legacy
+通道。协议 v10 在既有 single heartbeat 上增加可选 `artifact_uploads` 刷新：Host 在续租后重读同一 active
+row 并复核精确 lease，按持久 manifest 重建相同 staging key；Worker 拒绝 name/key 漂移。常规 batch
+heartbeat 与 supervisor relay 不携带 URL，上传退避时的按需 single 请求把响应直接交给 spool 所在进程。
+
+PUT 成功即先持久化 ref，再生成最终 result 并重报；崩溃于 PUT 后、report 前只重做传输，promote 后、
+finish 前重报仍走既有 lease/generation CAS，finish 后迟到 409 清理本 attempt spool。authority finish
+成功前节点不完成，因此下游不会越过暂存屏障。启动先按 marker 与实际产物重建本机字节账，再开放
+claim；`artifact_spool_max_bytes`（默认 4 × 64 MiB = 256 MiB）与
+`artifact_spool_min_free_bytes`（默认 64 MiB，0 = 关闭低水位检查）达水位时上传继续、新 claim
+及其 declared capacity 暂停。已 claim 工作仍可能形成有界在途超冲，水位不是文件系统硬配额。
+本期 spool 等待时 active reporting lease 使 rerun/run-to/upgrade 保持既有 `busy`；严格 spool-aware
+mutation 归后续 Build C。Worker 长期离线时 Host 无法代传仅存在于该 Worker execution_dir 的字节。
 
 节点 `inputs` 按 job 级产物名消费，生产者不必是显式直接父节点。A→B→Agent 中，只要 A 声明了所需
 output，Agent 声明同名 input，B 就无需为转发而重复声明或复制 A 的产物；简洁 YAML 见

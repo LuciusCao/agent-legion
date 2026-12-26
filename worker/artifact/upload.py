@@ -9,10 +9,10 @@ every ref before applying it (server/app/agent_control/completion.py).
 
 The URL arrives over the authenticated claim channel, so no SSRF guard
 applies (same rule as the material download in ``worker.material_fetch``).
-Retry and fallback semantics are table-driven in ``upload_errors``: connection
+Retry and spool semantics are table-driven in ``upload_errors``: connection
 failures/timeouts and 502/503/504 are unavailable after bounded retries;
 500/408/425/429 only receive those bounded retries; deterministic 4xx and
-malformed specs fail fast. Only the unavailable class may switch to legacy CAS.
+malformed specs fail fast. Only the unavailable class enters persistent spool.
 
 #338: a ``.gz``-suffixed spec asks for gzip-compressed PUT bytes (helpers in
 ``worker.artifact.gzip``); the reported ``content_hash`` stays the sha256 of
@@ -21,14 +21,15 @@ the uncompressed bytes.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any
 
 import requests
 
 from worker._retry import StopSignal, run_with_retry
 from worker.artifact.download import describe_transfer_error
+from worker.artifact.upload_attempt import put_stream as _put_stream
 from worker.artifact.upload_errors import (
     NETWORK_UNAVAILABLE_ERRORS,
     DirectUploadError,
@@ -38,7 +39,6 @@ from worker.artifact.upload_errors import (
 )
 from worker.artifact.upload_local import open_local_payload, prepare_local_upload
 
-_PUT_TIMEOUT_SECONDS = 120
 _RETRY_BASE_SECONDS = 1.0
 _RETRY_MAX_ATTEMPTS = 3
 _TRANSIENT_ERRORS = NETWORK_UNAVAILABLE_ERRORS
@@ -53,28 +53,20 @@ class _TransientUploadError(RuntimeError):
         self.status_code = status_code
 
 
-def _put_stream(url: str, stream: BinaryIO, size_bytes: int) -> int:
-    """PUT one open stream to the presigned URL; returns the status code.
-
-    Module-level seam: tests monkeypatch this instead of touching the
-    network. The stream is re-opened by the caller on every retry.
-    """
-    response = requests.put(url, data=stream, timeout=_PUT_TIMEOUT_SECONDS)
-    response.close()
-    return response.status_code
-
-
 def upload_artifact_direct(
-    path: Path, spec: Mapping[str, Any], *, stop: StopSignal | None = None
+    path: Path,
+    spec: Mapping[str, Any],
+    *,
+    stop: StopSignal | None = None,
+    on_prepared: Callable[[str, int], None] | None = None,
 ) -> dict[str, Any] | None:
     """Stream one artifact to its presigned PUT URL; returns the result ref.
 
     ``spec`` is the manifest's ``artifact_uploads[name]`` block
     (``storage_key`` + ``url``). The returned dict is the new-form
     ``output_artifacts`` value. None = stopped mid-retry (the pending marker
-    stays and the next startup falls back to the legacy channel, since the
-    presigned spec is never persisted). A ``.gz`` spec (#338) PUTs compressed
-    bytes and reports the compressed ``size_bytes``.
+    stays and the next startup refreshes the URL-free persisted spec). A ``.gz``
+    spec (#338) PUTs compressed bytes and reports the compressed ``size_bytes``.
     """
     if not isinstance(spec, Mapping):
         # Host bug / 协议错配是确定性拒绝，不换轨写 CAS。
@@ -88,6 +80,8 @@ def upload_artifact_direct(
     if stop is not None and stop.is_set():
         return None
     content_hash, payload, size_bytes = prepare_local_upload(path, storage_key)
+    if on_prepared is not None:
+        on_prepared(content_hash, size_bytes)
 
     def attempt() -> bool:
         if stop is not None and stop.is_set():

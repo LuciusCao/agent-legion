@@ -51,6 +51,7 @@ from worker.execution.pending import refuse_if_pending_upload
 from worker.material_fetch import materialize_claim_material
 from worker.process_lifecycle import AGENT_PGID_FILENAME, terminate
 from worker.resource_fetch import child_resource_ids, materialize_claim_shared_resources
+from worker.upload.identity import claim_task_identity
 from worker.upload.queue import UploadTask
 
 if TYPE_CHECKING:
@@ -410,6 +411,7 @@ def execute_code(
             node_key=str(claim["node_key"]),
             status_fields=status_fields,
             kind="process",
+            **claim_task_identity(claim),
             exec_kind="code",
             exit_code=exit_code,
             expected_outputs=tuple(str(name) for name in manifest.get("expected_outputs", [])),
@@ -417,7 +419,7 @@ def execute_code(
             code_result=outcome,
             # #160 D12：直传 S3 的上传规格（空 = 旧 CAS 通道）。
             artifact_uploads=dict(manifest.get("artifact_uploads") or {}),
-            # #755 codex P1：换轨预检的 Host 实际上限（0 = 未下发）。
+            # Host 下发的结果归档上限（0 = 未下发）。
             max_archive_bytes=int(manifest.get("max_archive_bytes") or 0),
         )
     finally:

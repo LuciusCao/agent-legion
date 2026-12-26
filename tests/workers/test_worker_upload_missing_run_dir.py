@@ -587,7 +587,7 @@ def test_stderr_anchor_permission_error_still_fails(
     ("exit_code", "status", "error"),
     [(0, "completed", ""), (7, "failed", "Agent process exited 7")],
 )
-def test_direct_fallback_after_cleanup_reuses_scanned_verdict(
+def test_direct_spool_recovery_after_cleanup_reuses_scanned_verdict(
     tmp_path: Path,
     evidence_root: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -598,10 +598,16 @@ def test_direct_fallback_after_cleanup_reuses_scanned_verdict(
     from worker.artifact.upload import DirectUploadUnavailable
     from worker.upload import queue as upload_queue
 
-    def failing_direct(_path: Path, _spec: object, **_kwargs: object) -> str:
-        raise DirectUploadUnavailable("presigned PUT unavailable")
+    attempts = 0
 
-    monkeypatch.setattr(upload_queue, "upload_artifact_direct", failing_direct)
+    def recovering_direct(_path: Path, _spec: object, **_kwargs: object) -> dict:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise DirectUploadUnavailable("presigned PUT unavailable")
+        return {"storage_key": "jobs-staging/x", "size_bytes": 2, "content_hash": "a" * 64}
+
+    monkeypatch.setattr(upload_queue, "upload_artifact_direct", recovering_direct)
     work_root = tmp_path / "work"
     _execution_dir(work_root)
     run_dir = work_root / "exec-1" / "job" / "runs" / "node_a" / "worker"
@@ -623,6 +629,7 @@ def test_direct_fallback_after_cleanup_reuses_scanned_verdict(
     task = _task(work_root, exit_code=exit_code)
     task.artifact_uploads = {"output.json": {"storage_key": "jobs-staging/x", "url": "http://x"}}
     client = _ArchiveClient()
+    client.refresh_artifact_uploads = lambda execution_id, lease_id: (200, task.artifact_uploads)
     queue = _queue(client)
     queue.submit(task)
     queue.shutdown()
@@ -632,20 +639,26 @@ def test_direct_fallback_after_cleanup_reuses_scanned_verdict(
     assert report["status"] == status
     assert report["exit_code"] == exit_code
     assert report["error_message"] == error
-    assert set(report["output_artifacts"]) == {"output.json"}
-    assert list(client.uploads.values()) == [b"{}"]
+    assert report["output_artifacts"]["output.json"]["storage_key"] == "jobs-staging/x"
+    assert client.uploads == {}
 
 
-def test_direct_fallback_preserves_recovered_evidence_directory(
+def test_direct_spool_recovery_preserves_recovered_evidence_directory(
     tmp_path: Path, evidence_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from worker.artifact.upload import DirectUploadUnavailable
     from worker.upload import queue as upload_queue
 
-    def failing_direct(_path: Path, _spec: object, **_kwargs: object) -> str:
-        raise DirectUploadUnavailable("presigned PUT unavailable")
+    attempts = 0
 
-    monkeypatch.setattr(upload_queue, "upload_artifact_direct", failing_direct)
+    def recovering_direct(_path: Path, _spec: object, **_kwargs: object) -> dict:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise DirectUploadUnavailable("presigned PUT unavailable")
+        return {"storage_key": "jobs-staging/x", "size_bytes": 2, "content_hash": "a" * 64}
+
+    monkeypatch.setattr(upload_queue, "upload_artifact_direct", recovering_direct)
     work_root = tmp_path / "work"
     _execution_dir(work_root)
     _write_emergency(
@@ -660,19 +673,20 @@ def test_direct_fallback_preserves_recovered_evidence_directory(
     task = _task(work_root, exit_code=0)
     task.artifact_uploads = {"output.json": {"storage_key": "jobs-staging/x", "url": "http://x"}}
     client = _ArchiveClient()
+    client.refresh_artifact_uploads = lambda execution_id, lease_id: (200, task.artifact_uploads)
     queue = _queue(client)
     queue.submit(task)
     queue.shutdown()
 
     assert client.reports[0]["status"] == "completed"
-    assert set(client.reports[0]["output_artifacts"]) == {"output.json"}
+    assert client.reports[0]["output_artifacts"]["output.json"]["storage_key"] == "jobs-staging/x"
+    assert client.uploads == {}
     assert [event["type"] for event in _archive_events(client)] == [
         "agent_start",
         "message_end",
         "outputs_validation",
         "agent_end",
     ]
-    assert list(client.uploads.values()) == [b"{}"]
     with tarfile.open(fileobj=io.BytesIO(client.archives[0])) as tar:
         member = tar.extractfile("runs/node_a/worker/agent-stderr.log")
         assert member is not None

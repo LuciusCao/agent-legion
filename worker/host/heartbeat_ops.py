@@ -3,7 +3,9 @@
 
 The single-execution beat (protocol v2 body) and the per-Worker batch beat
 (protocol v5) live together here: both are lease-renewal control calls. The
-batch method's 404/405 contract (None = the Host predates the endpoint) is
+single beat also accepts the protocol-v10 optional artifact-spec refresh used
+by upload spools; URLs stay in that response and never enter relay snapshots.
+The batch method's 404/405 contract (None = the Host predates the endpoint) is
 what the coordinator's mixed-fleet fallback keys on.
 """
 
@@ -54,6 +56,25 @@ class HeartbeatOperations:
                     str(value) for value in json.loads(body).get("cancelled_execution_ids", [])
                 ]
         return status, cancelled
+
+    def refresh_artifact_uploads(
+        self, execution_id: str, lease_id: str, timeout: float | None = None
+    ) -> tuple[int, dict[str, dict[str, str]]]:
+        status, body = self.request(  # type: ignore[attr-defined]
+            "POST",
+            f"/api/agent-executions/{execution_id}/heartbeat",
+            data=json.dumps({"artifact_uploads": True}).encode(),
+            headers={"Content-Type": "application/json", "X-Agent-Lease-Id": lease_id},
+            timeout=timeout,
+        )
+        if status != 200:
+            return status, {}
+        try:
+            parsed = json.loads(body)
+            specs = parsed.get("artifact_uploads", {})
+            return status, dict(specs) if isinstance(specs, dict) else {}
+        except (ValueError, TypeError, AttributeError):
+            return status, {}
 
     def heartbeat_batch(
         self,

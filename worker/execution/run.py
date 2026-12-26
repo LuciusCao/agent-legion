@@ -29,6 +29,7 @@ from worker.execution.reactor import spawn_agent_pump
 from worker.host.client import Client
 from worker.process_lifecycle import AGENT_PGID_FILENAME, terminate
 from worker.status import ExecutionStatusReporter
+from worker.upload.identity import claim_task_identity
 from worker.upload.queue import (
     MAX_ERROR_MESSAGE_CHARS,
     PendingUploadExists,
@@ -166,6 +167,7 @@ def run_execution(
         # agent 进程组记录：executor 被 SIGKILL 时 supervisor 按此 killpg 兜底。
         pgid_record = execution_dir / AGENT_PGID_FILENAME
         status_fields = events.status_fields(claim, run_dir, exec_kind)
+        task_identity = claim_task_identity(claim)
         ownership_lost = threading.Event()
         heartbeat = start_lease_heartbeat(
             client,
@@ -213,6 +215,7 @@ def run_execution(
                     execution_dir=execution_dir,
                     node_key=node_key,
                     status_fields=status_fields,
+                    **task_identity,
                     kind="prebuilt",
                     prebuilt_metadata={
                         "status": "cancelled",
@@ -273,6 +276,7 @@ def run_execution(
                         execution_dir=execution_dir,
                         node_key=node_key,
                         status_fields=status_fields,
+                        **task_identity,
                         kind="process",
                         exit_code=exit_code,
                         expected_outputs=tuple(
@@ -281,7 +285,7 @@ def run_execution(
                         command=tuple(command),
                         # #160 D12：直传 S3 的上传规格（空 = 旧 CAS 通道）。
                         artifact_uploads=dict(manifest.get("artifact_uploads") or {}),
-                        # #755 codex P1：换轨预检的 Host 实际上限（0 = 未下发）。
+                        # Host 下发的结果归档上限（0 = 未下发）。
                         max_archive_bytes=int(manifest.get("max_archive_bytes") or 0),
                     )
                 # else: lease lost mid-run — the Host owns the outcome; nothing
@@ -320,6 +324,7 @@ def run_execution(
                 execution_dir=execution_dir,
                 node_key=node_key,
                 status_fields=status_fields,
+                **task_identity,
                 kind="prebuilt",
                 prebuilt_metadata={
                     "status": "failed",

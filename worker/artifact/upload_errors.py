@@ -2,8 +2,8 @@
 
 Only connection failures, connection/read/write timeouts (including requests'
 ``ChunkedEncodingError`` for truncated response bodies) and HTTP 502/503/504
-are storage-unavailable failures eligible for the existing legacy-channel
-fallback. HTTP 500, 408, 425 and 429 receive the same bounded attempts but are
+are storage-unavailable failures eligible for the persistent Worker spool.
+HTTP 500, 408, 425 and 429 receive the same bounded attempts but are
 terminal on exhaustion. Deterministic 4xx and malformed specs are terminal
 immediately. Local filesystem errors never enter this classification.
 """
@@ -29,7 +29,7 @@ class DirectUploadError(RuntimeError):
 
 
 class DirectUploadUnavailable(DirectUploadError):
-    """Exhausted storage outage eligible for the existing legacy-channel fallback."""
+    """Exhausted storage outage eligible for persistent spool retry."""
 
 
 def should_retry_status(status: int) -> bool:

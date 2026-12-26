@@ -64,6 +64,10 @@ Version history:
   memory-only presigned descriptor and the Worker materializes the exact frozen
   hash/size into its content-addressed cache. Pre-v9 Workers would ignore the
   declaration and run without the material, so these claims stay queued for them.
+- 10 (ARTIFACT_UPLOAD_REFRESH_PROTOCOL_VERSION, #1695): an upload spool may ask
+  the existing single heartbeat for a freshly presigned copy of the same
+  execution-bound artifact upload specs. URLs exist only in the response and
+  Worker memory; marker v2 persists identity, keys, hashes and attempts instead.
 
 Field-level deprecations ride without a version bump while the wire shape is
 unchanged; a deprecated field's removal rides without one too once no
@@ -106,7 +110,8 @@ HEARTBEAT_BATCH_PROTOCOL_VERSION = 5
 MATERIAL_ETAG_PROTOCOL_VERSION = 6
 SHARED_RESOURCE_PROTOCOL_VERSION = 7
 AGENT_MATERIAL_PROTOCOL_VERSION = 9
+ARTIFACT_UPLOAD_REFRESH_PROTOCOL_VERSION = 10
 
 # The protocol version this software declares at registration. Equals the
 # latest feature version above.
-PROTOCOL_VERSION = AGENT_MATERIAL_PROTOCOL_VERSION
+PROTOCOL_VERSION = ARTIFACT_UPLOAD_REFRESH_PROTOCOL_VERSION
