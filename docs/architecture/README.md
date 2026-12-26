@@ -65,7 +65,7 @@ agent nodes → velites / Pi CLI → skills (local in-place git, pins in DB skil
 | Studio Agent 跨 workspace 只读访问与定向创作 | [studio-agent-cross-workspace-access.md](studio-agent-cross-workspace-access.md) | 显式 target 发现、workflow/config/skill/node/job 只读工具、pending 创作写入、实时 membership 鉴权与 IDOR/脱敏边界（#1569/#1636） |
 | Studio chat 会话运行时 | [studio-chat-session-runtime.md](studio-chat-session-runtime.md) | 服务层 create/resume/Home 切换准入、在途启动排空与 shutdown 清理（STUDIO-RUNTIME-001/STUDIO-HOME-001）；会话层 Kimi 后台任务回执、空闲接续、自发回合与入站排队（#772/#806/#938/#972/#1029） |
 | 节点 SDK / code 执行 | [node-sdk-and-worker-execution.md](node-sdk-and-worker-execution.md) | code 节点执行链（Host / Worker 两入口）、运行时契约、节点 SDK API、Worker code 协议、节点代码体积上限配置 |
-| 材料与 runs | [materials-and-runs.md](materials-and-runs.md) | 条目 / 材料 / bundle / text / run 输入模型、start 入口契约、对象存储与物化缓存、产物版本 key 与直连 URL 固定（#853） |
+| 材料与 runs | [materials-and-runs.md](materials-and-runs.md) | 条目 / 材料 / bundle / text / run 输入模型、start 入口契约、对象存储与物化缓存、产物版本 key 与直连 URL 固定（#853）、宿主水位只读观测（#1696 P1） |
 | 共享资源库 | [shared-resources.md](shared-resources.md) | 跨 workspace 共享资源与不可变版本、单份对象、指定授权、显式版本选择 CAS、精确 pin、逻辑删除与 GC 保护（#1553） |
 | Runs 异步模式 | [runs-async-mode.md](runs-async-mode.md) | runs 异步受理（202 + 句柄 + 轮询）：run_batches 状态行、items feeder、水位滴灌与盲重试语义（#1117） |
 | 批量操作异步化 | [batch-ops-async.md](batch-ops-async.md) | 批量 job 端点大选择入队（202 + 句柄）：job_batch_operations 状态行 + 结果子表、逐 job 语义保持、重放护栏（#946） |

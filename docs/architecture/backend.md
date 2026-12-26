@@ -199,6 +199,7 @@ server/app/
 | GET | `/workspaces/{workspace_id}/materials/{material_id}` | `get_material` | routes/materials.py |
 | DELETE | `/workspaces/{workspace_id}/materials/{material_id}` | `delete_material` | routes/materials.py |
 | GET | `/metrics/overview` | `get_metrics_overview` | routes/metrics.py |
+| GET | `/ops/storage` | `get_ops_storage` | routes/ops_storage.py |
 | POST | `/workspaces/{workspace_id}/jobs/clear-packed` | `clear_workspace_jobs_packed_status` | routes/package_clear_packed.py |
 | GET | `/workspaces/{workspace_id}/packages/{package_id:int}/share-targets` | `list_package_share_targets` | routes/package_share_lifecycle.py |
 | POST | `/workspaces/{workspace_id}/packages/{package_id:int}/share-targets/{target_workspace_id}/revoke-operations` | `create_package_share_revoke_operation` | routes/package_share_lifecycle.py |
@@ -580,6 +581,9 @@ server/app/
 | RecentHourTokenSummary | BaseModel | input_tokens: int, output_tokens: int, cache_read_tokens: int, total_tokens: ... | app/routes/metrics_summary_contracts.py |
 | RecentHourRunSummary | BaseModel | completed: int, failed: int, duration_p50_seconds: float | None, duration_p95... | app/routes/metrics_summary_contracts.py |
 | OpsMetricsSummary | BaseModel | online_workers: int | None, active_executions: int | None, recent_hour_tokens... | app/routes/metrics_summary_contracts.py |
+| StorageAlert | BaseModel | kind: str, severity: Literal['info', 'warning', 'critical'] | app/routes/ops_storage_contracts.py |
+| SeaweedVolumeMetrics | BaseModel | volume_id: int, replica: int, size_bytes: int, deleted_bytes: int, compact_re... | app/routes/ops_storage_contracts.py |
+| OpsStorageResponse | BaseModel | deployment: str, storage_backend: str, host_metrics_applicable: bool, collect... | app/routes/ops_storage_contracts.py |
 | WorkspacePackageRetryRequest | BaseModel | idempotency_key: str | None | app/routes/package_contracts.py |
 | WorkspacePackageResultResponse | BaseModel | job_id: str, status: Literal['succeeded', 'failed'], reason_code: str | None,... | app/routes/package_contracts.py |
 | WorkspacePackageResponse | BaseModel | results: list[WorkspacePackageResultResponse], succeeded_count: int, failed_c... | app/routes/package_contracts.py |

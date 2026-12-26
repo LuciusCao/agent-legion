@@ -1,5 +1,12 @@
 exemptions:
 - check: architecture.file_budget
+  path: server/app/routes/assembly.py
+  reason: '#1696 P1 adds only the focused ops_storage import and one secured registration to the existing composition root. The pre-change file already consumed its growth allowance; split the route assembly or move this registration into a focused route group by the removal anchor.'
+  owner: storage
+  remove_when: docs/architecture/materials-and-runs.md
+  ceiling: 188
+  expires: 2027-03-31
+- check: architecture.file_budget
   path: worker/executor_log.py
   reason: '#510 grew this module by the events split: events_log_path anchoring, the is_structured_event
     sniff (containment-shaped after review R1 — a prefix check dropped the forensic events),

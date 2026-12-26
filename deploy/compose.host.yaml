@@ -160,9 +160,24 @@ services:
       # 的凭据齐备性由 scripts/local-s3-decide.sh 在 prod-up 入口 fail-fast。
       AGENT_LEGION_S3_ACCESS_KEY: ${AGENT_LEGION_S3_ACCESS_KEY:-}
       AGENT_LEGION_S3_SECRET_KEY: ${AGENT_LEGION_S3_SECRET_KEY:-}
+      AGENT_LEGION_LOCAL_S3: ${AGENT_LEGION_LOCAL_S3:-auto}
+      AGENT_LEGION_LOCAL_S3_BACKEND: ${AGENT_LEGION_LOCAL_S3_BACKEND:-seaweedfs}
+      AGENT_LEGION_SEAWEEDFS_MASTER_URL: ${AGENT_LEGION_SEAWEEDFS_MASTER_URL:-}
+      AGENT_LEGION_HOST_STORAGE_PROFILE: ${AGENT_LEGION_HOST_STORAGE_PROFILE:-auto}
+      # 仅容器内 Host 可把 data_dir 的 statvfs 当作 Docker VM 对照值。
+      AGENT_LEGION_HOST_RUNTIME: docker
+      AGENT_LEGION_HOST_STORAGE_SAMPLE_FILE: /run/agent-legion-host-metrics/sample.json
+      AGENT_LEGION_STORAGE_SAMPLE_STALE_AFTER_SECONDS: ${AGENT_LEGION_STORAGE_SAMPLE_STALE_AFTER_SECONDS:-120}
+      AGENT_LEGION_STORAGE_WARNING_AVAILABLE_BYTES: ${AGENT_LEGION_STORAGE_WARNING_AVAILABLE_BYTES:-}
+      AGENT_LEGION_STORAGE_HARD_AVAILABLE_BYTES: ${AGENT_LEGION_STORAGE_HARD_AVAILABLE_BYTES:-}
+      AGENT_LEGION_STORAGE_RESUME_AVAILABLE_BYTES: ${AGENT_LEGION_STORAGE_RESUME_AVAILABLE_BYTES:-}
     secrets: [postgres_pgpass, vault_master_key]
     volumes:
       - host-data:/var/lib/agent-legion
+      - type: bind
+        source: ${AGENT_LEGION_HOST_METRICS_DIR:-../data/host-metrics}
+        target: /run/agent-legion-host-metrics
+        read_only: true
       - ${AGENT_SKILLS_DIR:-../skills}:/root/.agents/skills:ro
     # 网络双挂（issue #489）：postgres/seaweedfs/rustfs 留在默认网络，
     # worker 只挂专用 worker-ctrl 网络（隔离理由见 worker 服务注释）——
