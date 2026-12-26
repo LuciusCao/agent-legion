@@ -58,6 +58,7 @@ def commit_rerun(
             job_id,
             service._now(),
             reject_running_nodes=True,
+            revoke_reporting_nodes=set(affected),
         ) as conn:
             for seed in seed_nodes:
                 raise_if_failed_upstream_in_tx(

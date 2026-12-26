@@ -236,7 +236,7 @@ Worker 结果 spool 复用 execution_dir 与既有 `upload_pending.json`（v2）
 回传协议。marker 持久化 job/workspace/node/execution/lease/generation，以及每个产物的 name/key/size/
 SHA-256/spooled_at/attempt/uploaded；presigned URL 永不落盘。v1 marker 不猜测对象身份，继续走 legacy
 通道。协议 v10 在既有 single heartbeat 上增加可选 `artifact_uploads` 刷新：Host 在续租后重读同一 active
-row 并复核精确 lease，按持久 manifest 重建相同 staging key；Worker 拒绝 name/key 漂移。常规 batch
+row 并复核精确 lease 与 request/lease/job 三代次一致，按持久 manifest 重建相同 staging key；Worker 拒绝 name/key 漂移。常规 batch
 heartbeat 与 supervisor relay 不携带 URL，上传退避时的按需 single 请求把响应直接交给 spool 所在进程。
 每个 direct 任务开始消费首个待传产物时先刷新，避免长期排队后首次 PUT 使用过期 claim URL；已上传的恢复产物不重复刷新或 PUT。
 恢复与在线任务在 submit 入队时即幂等注册或复用心跳，bulk 槽外 pending lease 同样续租，bulk 不重复注册或覆盖 ownership stop；submit 失败与终态均按 lease 清理。spool 退避使用 CombinedStop，ownership loss 立即返回 lost 并释放目录 handoff，shutdown 仍按 aborted 保留 marker。
@@ -246,14 +246,20 @@ Host 回滚出现 200 无刷新块、204、404 或 405 时，Worker 保持 persi
 被 prune 后由 Host 重跑计算。spool 字节账目仅允许真实 `FileNotFoundError` 减账；PermissionError 或其他
 OSError 保留旧账并进入不确定背压，启动重建同样不得放行 claim，直到后续成功 stat 证明实际大小。
 
-PUT 成功即先持久化 ref，再生成最终 result 并重报；崩溃于 PUT 后、report 前只重做传输，promote 后、
+PUT 成功且 ownership 仍有效才持久化 ref，再生成最终 result 并重报；PUT 返回时发现 lost 直接终止，不写 uploaded ref。崩溃于 PUT 后、report 前只重做传输，promote 后、
 finish 前重报仍走既有 lease/generation CAS，finish 后迟到 409 清理本 attempt spool。authority finish
 成功前节点不完成，因此下游不会越过暂存屏障。启动先按 marker 与实际产物重建本机字节账，再开放
 claim；`artifact_spool_max_bytes`（默认 4 × 64 MiB = 256 MiB）与
 `artifact_spool_min_free_bytes`（默认 64 MiB，0 = 关闭低水位检查）达水位时上传继续、新 claim
 及其 declared capacity 暂停。已 claim 工作仍可能形成有界在途超冲，水位不是文件系统硬配额。
-本期 spool 等待时 active reporting lease 使 rerun/run-to/upgrade 保持既有 `busy`；严格 spool-aware
-mutation 归后续 Build C。Worker 长期离线时 Host 无法代传仅存在于该 Worker execution_dir 的字节。
+Build C 允许显式 rerun 在 `job-mutation` 事务内按重置闭包撤销精确 execution/lease/generation 的
+active reporting ownership（含已过 TTL 的 active 行），请求取消、lease 释放、历史 run 收尾与
+generation bump 原子提交；claimed、闭包外或身份不明的工作继续 `busy`。batch heartbeat 对 `done`
+返回 settled、对 `cancelled` 返回 lost，退避中的旧 spool 因而及时 ownership lost。新 attempt 接管前
+复核 v2 marker 全身份与 artifact key，旧延迟清理不得误删新 lease。pause 与 feeder-only run-batch
+cancel 不撤销有效 reporting spool，run-to/upgrade 也不接 rerun 的例外。Worker 长期离线时 Host 无法
+代传仅存在于该 Worker execution_dir 的字节；正常 S3 恢复仍只补传、不重算。完整交错矩阵见
+[execution-generation.md §2.8](execution-generation.md#28-产物字节与清单平面统一-promotion-协议)。
 
 节点 `inputs` 按 job 级产物名消费，生产者不必是显式直接父节点。A→B→Agent 中，只要 A 声明了所需
 output，Agent 声明同名 input，B 就无需为转发而重复声明或复制 A 的产物；简洁 YAML 见

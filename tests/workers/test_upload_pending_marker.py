@@ -124,8 +124,8 @@ def test_marker_without_max_archive_bytes_defaults_to_zero(tmp_path: Path) -> No
     assert restored.max_archive_bytes_restored is True
 
 
-def test_restore_discards_truncated_marker(tmp_path: Path) -> None:
-    """崩溃截断的 marker（合法 JSON 前缀）必须被丢弃，不得重放半截任务。"""
+def test_restore_preserves_truncated_marker_without_replaying(tmp_path: Path) -> None:
+    """截断 marker 不重放也不无身份删除，保留字节供人工恢复。"""
     work_root = tmp_path / "work"
     (work_root / "exec-1").mkdir(parents=True)
     complete = json.dumps(_task(work_root).to_json(), ensure_ascii=False)
@@ -137,4 +137,4 @@ def test_restore_discards_truncated_marker(tmp_path: Path) -> None:
     assert queue.restore(work_root) == 0
     queue.shutdown()
 
-    assert not (work_root / "exec-1").exists()
+    assert (work_root / "exec-1" / PENDING_FILENAME).is_file()

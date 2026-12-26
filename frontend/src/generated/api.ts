@@ -5344,13 +5344,13 @@ export interface components {
      * @description Per-execution verdict of a batch heartbeat.
      *
      *     ``renewed``/``lost`` partition the request items; ``lost`` carries the
-     *     409 family (unknown id, swept lease, foreign worker) so the Worker can
-     *     prune those leases locally instead of retrying them forever.
-     *     ``settled`` (#590) carries the completion followup — the execution is in
-     *     a terminal state on the Host and the Worker's snapshot entry is merely
-     *     stale; the Worker prunes it quietly (no ownership_lost, no event: the
-     *     Host emits ``execution.heartbeat_rejected`` only for the ``lost``
-     *     family). The cancel body mirrors the single heartbeat's protocol-v2
+     *     409 family (cancelled, unknown id, swept lease, foreign worker) so the
+     *     Worker can stop those leases instead of retrying them forever.
+     *     ``settled`` (#590) carries the completion followup for a done execution;
+     *     the Worker prunes it quietly. Cancelled executions stay in ``lost`` so
+     *     pending-spool ownership loss wakes their backoff (the Host emits
+     *     ``execution.heartbeat_rejected`` only for the ``lost`` family). The
+     *     cancel body mirrors the single heartbeat's protocol-v2
      *     shape: batch beats carry the same explicit cancellation list for this
      *     Worker's claimed code executions.
      */

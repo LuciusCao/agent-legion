@@ -406,9 +406,17 @@ mixed-fleet compatibility and upgrade order.
   pending cleanup, while socket/remote errors stay outside that local boundary.
   Startup rebuilds retained bytes before claims; `artifact_spool_max_bytes`
   (default 256 MiB) and `artifact_spool_min_free_bytes` (default 64 MiB)
-  pause new claims and declared capacity while uploads continue. Rerun during
-  a spool wait remains `busy` in this phase, and a long-offline Worker's local
-  bytes cannot be forwarded by the Host. The full matrix lives in
+  pause new claims and declared capacity while uploads continue. Explicit rerun
+  revokes only the reset closure's exact reporting execution/lease/generation in
+  the same job-mutation transaction, including expired active reporting rows;
+  claimed or out-of-scope work remains `busy`. Batch heartbeats classify `done`
+  as settled but `cancelled` as lost so spool backoff wakes promptly. Late PUT
+  registration and finish remain generation/lease fenced, and a successful PUT
+  whose ownership is already lost never becomes an uploaded ref or report.
+  Restart takeover revalidates the complete v2 marker identity and artifact
+  specs; delayed old cleanup cannot remove a new lease's directory. Pause and
+  feeder-only run-batch cancellation preserve valid reporting spools, and a
+  long-offline Worker's local bytes cannot be forwarded by the Host. The full matrix lives in
   [materials-and-runs.md §4.4](architecture/materials-and-runs.md#44-job-产物exec-artifact-store-001--exec-artifact-worker-001).
 - **Result metadata v2 (#843, Host side and Worker side since v0.7.19).**
   When a report carries `X-Agent-Result-Format: 2`, the metadata JSON
@@ -648,7 +656,7 @@ the two sides by `execution_id` / `worker_id`.
 | `claim.rejected` | Host | Stock present but this worker was not admitted — see the reason codes below; when every pool is at its cap the scan never runs and the live pool state is the evidence (`capacity_full`/`code_capacity_full` synthesized from it) |
 | `execution.started` | Host | Reserved name in the event namespace (the claim→run start is covered by `claim.granted` + Worker-side `execution.claimed`) |
 | `execution.finished` | Host | Terminal commit: `outcome` (`completed`/`failed`/… or `rejected` with `reason: not_owned`), `exit_code`, `wall_seconds` (claim → committed result; `null` when the post-commit read failed), 携带 `agent_stderr_tail` 的结果（崩溃/超时）另带 `stderr_tail_excerpt`（保留 tail 的末 200 字符——tail 保尾是因崩溃栈在流末尾） — committed outcomes are DEBUG rhythm, `outcome=rejected` is INFO (the last Host-side clue of that execution) |
-| `execution.heartbeat_rejected` | Host | Heartbeat refused: `reason: not_owned` or `lease_not_active` — the worker must stop beating. 完成态收尾（done/cancelled 执行的迟到心跳）不产生本事件：Host 在 beat 事务内分类后随 batch 响应的 `settled` 通道返回，Worker 静默摘除该租约（#590） |
+| `execution.heartbeat_rejected` | Host | Heartbeat refused: `reason: not_owned` or `lease_not_active` — the worker must stop beating. 只有 done 执行的迟到心跳按完成 followup 静默进 `settled`；cancelled 是 ownership 撤销，继续进 `lost` 并产生本事件，用来唤醒 pending-spool 退避（#590/#1695） |
 | `execution.lease_expired` | Host | The sweeper deleted an expired lease: `attempt`, `requeue_limit` (will it rerun here?) |
 | `deferring expired agent lease`（WARNING 日志行，非事件；`server.app.agent_broker.heartbeat_deferral`） | Host | #566 一期止血：claim 已越过 TTL 但 worker 控制面仍新鲜（claim 轮询在触活 `last_seen_at`）——执行面心跳饿死 ≠ worker 死亡，本次不删租约不重排，execution 续命等心跳恢复自愈；同一 execution 每跨一个 TTL 桶打一条。含义：该 worker 过载到心跳线程抢不到 GIL。心跳静默超过 2×TTL 后照常过期（此时才产生 `execution.lease_expired`）；它打断的是「过期 → 重排队 → 立即重 claim → 负载更高 → 再过期」的死亡螺旋放大器。盲区已于二期闭合：claim 循环虽只在领取预算为正时发 claim，但同循环的状态同步（`get_self`，每 `heartbeat_interval_seconds` 一拍）只要主循环存活就持续触活 `last_seen_at`；主循环整体饿死（executor 进程饱和）由 supervisor 进程内的租约心跳 relay（`worker/heartbeat_relay.py`）兜底——relay 按 executor 落的 `lease_snapshot.json` 发拍，同样触活 `last_seen_at`，让本延期在纯饱和场景也能生效 |
 | `worker.lease_reclaim_burst`（WARNING 单行 JSON，`server.app.agent_broker.lease_reclaim_audit`，默认级别可见） | Host | #681：一次清扫里同一 worker 被收回的租约数达到阈值（10）时按 worker 打一条，不再只散落在逐条 `execution.lease_expired` 里：`reclaimed`（本次收回数）及其按实际分支的拆分：`requeued`（重排待重跑）、`requeue_limit_exceeded`（当前代次且超过重排上限、直接判败）、`cancelled`（旧代次请求被代次重置取消，或节点已终态）；`deferred`（同一 worker 本次因控制面新鲜被 #566 延期的数）、`worker_last_seen_at`（该 worker 最后一次任意已认证交互）、`sample_execution_ids`（抽样，便于 grep 对齐）。`worker_last_seen_at` 与收回时刻同样陈旧 = 整机失联（executor 被杀/网络断）；之后若该 worker 在线却长时间无 `claim.granted`，先查 worker 侧 `claim_enabled`（控制台「在线·未领取」） |

@@ -54,7 +54,15 @@ rework）多方并发读写。突变操作会重置执行现场（节点状态�
 per-job advisory 锁 `pg_advisory_xact_lock(hashtext('job-mutation:' || job_id))`，
 随后复查 active lease / running 节点（`JobMutationConflict(busy)` 拒绝）。突变
 侧只取本锁、**不取任何池级锁**。bump 恰好一次，fold 进突变自身的 jobs UPDATE
-（`returning execution_generation`），重置/重建的 `job_nodes` 行盖同一戳：
+（`returning execution_generation`），重置/重建的 `job_nodes` 行盖同一戳。
+
+显式 rerun 的唯一 reporting 例外由 `agent_broker/reporting_spool.py` 在同一锁事务内先处理：
+仅重置闭包内、request/lease/node_run 的 execution+generation 全部精确对应的 reporting ownership
+可撤销；request 取消、lease 释放、历史 run 转 cancelled 与后续 bump/节点重置同事务提交或回滚。
+claimed、闭包外 reporting、身份漂移或无精确 reporting owner 的 running 行继续 `busy`。过期但
+仍 active 的 reporting 也必须撤销，否则旧请求会继续占每节点唯一 active-request 槽。run-to /
+upgrade / delete 不接这条例外；pause 与 run-batch cancel 只暂停新 dispatch / feeder，不撤销
+仍有权的 reporting spool。
 
 | 入口 | bump 点 | 说明 |
 | --- | --- | --- |
@@ -150,6 +158,8 @@ executor_leases 全序是两个独立维度，不能用 finish 调用顺序代�
 | 批量 heartbeat | 不取 | 按 execution_id 排序 | 同一 execution_id 顺序逐项续期 | 不新增；靠共享锁序消除本环 |
 | `finish_many` | 先按全局 `(hashtext, job_id)` 序集中预取 | 不在本事务触碰 | 随后按 execution_id 排序集中 `FOR UPDATE`，再按 job 序执行 finish | 保留既有有界幂等重试 |
 | 单条 finish / heartbeat | 单 job / 不取 | 单请求 / 不触碰 | 单 lease，不构成多项 AB-BA | 保留各自既有语义 |
+| rerun reporting-spool 撤销 | 首句持有 | 撤销时按 execution_id 排序 | request → lease → node_run，与 heartbeat 的请求→lease 序一致 | 身份或 rowcount 变化即整事务回滚并返回 busy |
+| agent expired-claim sweep | 无锁候选扫描后按全局批序集中预取 | 全部 job 锁后按 execution_id 排序 `FOR UPDATE SKIP LOCKED`，重读 state/heartbeat/lease | 行锁内复核后才处理 | 候选消失即跳过；不再持请求行等待 job-mutation |
 | `mark_done` | 不取 | finish 提交后的独立事务 | 不触碰 | 批臂保留既有有界幂等重试 |
 
 #1449 的修复前环是批量 heartbeat 与 `finish_many` 各持一张 lease、再交叉
@@ -295,12 +305,26 @@ copy 前先做无锁预检再走共享序列；本地上传由 `JobArtifactObjec
 lease 臂把字节写到 per-invocation staging key 后走同一 primitive，循环中途落地的
 reset 既登记不进去也污染不了 authority 对象。
 
-Worker 持有的结果 spool（#1695 Build B）不增加写面：产物仍在原 execution_dir，heartbeat 只重建
-同一 execution staging key 的内存态 presigned 规格，补传仍经 `remote_artifact_promote` 与上述
-lease/generation CAS。marker v2 的 generation 仅作恢复账目，绝不替代 Host 闸内判定；authority
-finish 前节点不完成，finish 后迟到 409 才清理本地 spool。等待期间 lease 保持 reporting，
-rerun/run-to/upgrade 因既有 active-lease 检查返回 `busy`；严格 spool-aware mutation 属于后续
-Build C。Worker 长期离线时 Host 没有其本地字节，不能代传。
+Worker 持有的结果 spool（#1695 Build B/C）不增加字节回传写面：产物仍在原 execution_dir，
+heartbeat 只重建同一 execution staging key 的内存态 presigned 规格，补传仍经
+`remote_artifact_promote` 与上述 lease/generation CAS。marker v2 的 generation 仅作恢复账目，
+绝不替代 Host 闸内判定；authority finish 前节点不完成，finish 后迟到 409 才清理本地 spool。
+
+Build C 的身份与交错矩阵如下。Host 的 ownership 真相是 active reporting request + 精确 lease；
+Worker 的持久身份是 marker v2 的 execution/lease/generation，二者缺一不可。Worker 长期离线时
+Host 没有其本地字节，不能代传，也不能把“对象存储里或许已有副本”当成完成依据。
+
+| 交错 | 必须收敛的结局 |
+| --- | --- |
+| rerun × 刷新 / PUT | rerun 在 `job-mutation` 内撤销精确 reporting owner；刷新另核 request/lease/job 三代次，旧代次不能再取得规格。已在途 PUT 只能残留 execution staging 对象，登记仍过共享 promote 的 lease/generation 闸，不能注册到新代次；Worker 在 PUT 返回后、写 uploaded ref 前再查 ownership lost |
+| rerun × report / finish | finish 先取锁则旧结果完整提交，rerun 随后退役旧清单并重置；rerun 先取锁则 lease 已释放、request 已取消，旧 finish/mark_done 失败，不能翻转或关闭新代次。两种顺序最终都只有新代次 pending 现场 |
+| request cancel / lease lost × 退避 | batch heartbeat 仅把 `done` 归为 settled；`cancelled` 与 queued/未知/错 lease 一样是 lost，触发 `ownership_lost` 并立即唤醒 CombinedStop。网络错误与离线不产生 lost，唯一字节继续留在 Worker |
+| 崩溃重启 × 新 attempt | 恢复任务先经 heartbeat 重新判活。新 claim 接管同目录前同时复核 lease+generation、v2 的 job/workspace/node/execution 与 artifact key；不明、漂移或更新代次的 marker fail-closed 保留。旧任务的延迟清理遇到新 lease marker/owner 时不得删除 |
+| pause / run-batch cancel × reporting | 只停止新 dispatch / feeder，不进入 reporting 撤销集合；有效 lease 继续补传。claimed code 仍走既有 cancelled_execution_ids，不把该集合扩成 Job cancel |
+| 过期 reporting × 重派 | 过期时间不是 ownership 证明。显式 rerun 仍按精确身份撤销 active reporting 并释放唯一请求槽；新 attempt 只能在新代次 enqueue/claim CAS 通过后开始，不重复旧业务计算 |
+
+正常 S3 恢复不改变上述语义：没有显式 rerun 或既有 execution 所有权撤销时，原 execution 持续
+补传，绝不重算 Agent/code。quality replay 的隔离副本与精确 pin 不经过这条 rerun 撤销路径。
 
 **Worker 结果归档的本地文件平面**：`AgentCompletionHandler.finish` 把归档只解包
 到 job_dir 内的 staging 目录（校验/分片读/镜像都读该视图，镜像同样携带

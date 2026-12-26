@@ -11,10 +11,12 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from server.app.services.job_operation_error import JobOperationError
+from server.app.services.job_rerun.ownership import rerun_ownership_error
 from server.app.services.job_rerun.upstream_guard import (
     failed_upstream_node_keys,
     upstream_failed_error,
 )
+from server.app.services.job_reset_closure import rerun_reset_closure
 from server.app.services.workflow_definitions import require_workspace_active_definition
 from server.app.services.workflow_revision_format import definition_from_job_snapshot
 from server.app.workflows.start_node import START_NODE_TYPE
@@ -69,29 +71,18 @@ def check_rerun_eligibility(
             f"Node {actual_node_key} not found for job",
         )
 
-    if service.lease_repo.has_active_for_node(job_id, actual_node_key, service._now()):
-        return JobOperationError(
-            job_id,
-            "rerun",
-            "skipped",
-            actual_node_key,
-            "busy",
-            "Node has an active executor lease",
-        )
-
-    if service._job_has_running_nodes(job_id):
-        return JobOperationError(
-            job_id,
-            "rerun",
-            "skipped",
-            actual_node_key,
-            "busy",
-            "Job has running nodes",
-        )
-
-    failed_upstream = failed_upstream_node_keys(
-        definition, service.job_db.list_job_nodes(job_id), actual_node_key
+    nodes = service.job_db.list_job_nodes(job_id)
+    ownership_error = rerun_ownership_error(
+        job_id,
+        actual_node_key,
+        rerun_reset_closure(definition, {actual_node_key}),
+        nodes,
+        service.lease_repo.reporting_lease_states_for_jobs([job_id], service._now()),
     )
+    if ownership_error is not None:
+        return ownership_error
+
+    failed_upstream = failed_upstream_node_keys(definition, nodes, actual_node_key)
     if failed_upstream:
         return upstream_failed_error(job_id, actual_node_key, failed_upstream)
     return None
