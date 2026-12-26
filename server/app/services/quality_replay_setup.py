@@ -13,11 +13,11 @@ with their traceback and leave no replay row behind (BOUNDARY-DATA-001: the
 from __future__ import annotations
 
 import logging
-import shutil
 from typing import TYPE_CHECKING, Any
 
 from server.app.jobs.job_state_mutations import prepare_replay_copy
 from server.app.services.artifact_store import ArtifactStore
+from server.app.services.job_artifact_raw_inputs import copy_frozen_inputs
 from server.app.services.job_errors import InvalidOperationError, JobServiceError
 from server.app.services.material_cache import input_document
 from server.app.services.node_config_batch import frozen_node_config, run_frozen_payload
@@ -42,12 +42,11 @@ class QualityReplaySetup:
     """Builds and compensates a replay's copy job (no routing/validation)."""
 
     def __init__(
-        self,
-        job_db: JobQueries,
-        artifact_store: ArtifactStore | None,
+        self, job_db: JobQueries, artifact_store: ArtifactStore | None, object_store: Any = None
     ) -> None:
         self.job_db = job_db
         self.artifact_store = artifact_store
+        self.object_store = object_store
 
     def build_copy_job(
         self,
@@ -230,16 +229,18 @@ class QualityReplaySetup:
     def _copy_frozen_inputs(
         self, job: dict[str, Any], copy_job: dict[str, Any], node: WorkflowNode
     ) -> None:
-        source_dir = resolve_job_dir(job, self.job_db.jobs_dir)
-        target_dir = resolve_job_dir(copy_job, self.job_db.jobs_dir)
-        missing = [name for name in node.inputs if not (source_dir / name).is_file()]
+        missing = copy_frozen_inputs(
+            self.object_store,
+            job_id=str(job["id"]),
+            source_dir=resolve_job_dir(job, self.job_db.jobs_dir),
+            target_dir=resolve_job_dir(copy_job, self.job_db.jobs_dir),
+            inputs=tuple(node.inputs),
+        )
         if missing:
             raise InvalidOperationError(
                 "frozen inputs are missing from the original job directory: "
                 + ", ".join(sorted(missing))
             )
-        for name in node.inputs:
-            shutil.copy2(source_dir / name, target_dir / name)
 
     def _copy_artifact_refs(
         self, job_id: str, copy_job_id: str, definition: WorkflowDefinition, node_key: str

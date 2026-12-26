@@ -188,6 +188,25 @@ Worker prepare 复用同一内容寻址缓存和 ETag 通道，物化后才替�
 - 读路径：本地缓存命中直读、缺失回退对象存储；quality artifact_contents 刻意 manifest-first，
   直接读对象存储持久化记录。
 
+#1695 的冗余 CAS ref 释放由同一 maintenance 线程增量执行。dispatch 仍在每次执行前写入
+CAS 并冻结 `sha256:<digest>`；本机制不追求正常路径零 CAS 写入，只解除完成后的长期常驻。
+扫描每轮最多处理 200 个候选，仅看 `jobs.updated_at` 位于最近 1 天且已过 600 秒 grace 的
+completed job，不提供历史 refs 批清入口。释放/保留矩阵如下：
+
+| 状态 | 决策 | 复核与证据 |
+| --- | --- | --- |
+| 无 active lease、无 queued/claimed/reporting request；latest 同名清单 `content_hash == ref.hash`；同名无其他 hash；非 RMW；HEAD 存在且 stored size 相符 | 仅删除该 `artifact_refs` 行 | raw 与 `.gz` 共用未压缩 digest；`.gz` HEAD 比压缩存储 size |
+| 非 completed、grace 内、active lease/request | 保留 | 在途输入身份不变 |
+| 无清单、latest hash 不符、任一同名行有其他 hash、同节点存在同名清单（RMW/producer-owned） | 保留 | legacy、不可唯一回源与 RMW 不换身份 |
+| HEAD 缺失、size 不符或调用失败 | 保留 | 无 authority 可证即不释放 |
+| HEAD 后 ref 被改写、manifest 换 key、job 获得 lease、并发出现 RMW | 保留 | 先在共享 `job-mutation → artifact-manifest` 锁序等待在途提交，最终单条条件 DELETE 重查 `(job,node,name,hash)`、key/size/hash 与全部生命周期条件 |
+| 最近 1 天窗口外的历史 refs | 保留 | 不做历史批清；重复扫描与并发释放由条件 DELETE 幂等收敛 |
+
+释放不修改 `job_artifacts`、不删除 authority 对象，也不直接 unlink CAS blob；物理回收仍由既有
+零引用 + grace orphan GC 独占。safe nested 相对路径经 managed root 防逃逸解析回源，raw/gzip
+均复核未压缩 content hash；quality replay 用现有注入的 `object_store` 回源缺失的冻结输入后
+再复制到隔离副本，因此缓存淘汰与 ref 释放不改变重放输入。
+
 Worker/Host 存储错误按异常类型与结构化 HTTP 状态分类（`worker/artifact/upload_errors.py`、
 `server/app/agent_broker/remote_artifact_errors.py`），不从错误字符串猜测。Host 分类只运行在
 `remote_artifact_storage` 的 HEAD/GET/流式读取/CopyObject 调用内，DB commit、promote 编排、lease、
@@ -216,8 +235,8 @@ ready gate 仍按显式入边选择、input 文件与生产者状态判定；本
 同名多生产者仍共用一个名称：普通 input 屏障等待非自身生产者到达 `completed` / `not_applicable`；
 hydration 需要清单恢复时选择 `(uploaded_at, node_key)` 决胜的 latest 行，dispatch 则冻结当时 job_dir
 中的实际字节。`inputs` 不指定精确 `node+output`，需要区分来源时应使用不同产物名。条件分支仍按现有
-`when` / `not_applicable` 语义参与调度，跨层 input 本身不会激活未选中的分支；quality replay 仍从原
-job 复制其冻结输入到隔离 copy job，不新增按历史 attempt 固定生产者的语义。
+`when` / `not_applicable` 语义参与调度，跨层 input 本身不会激活未选中的分支；quality replay 在原
+job 本地缓存缺失时先按清单回源，再复制其冻结输入到隔离 copy job，不新增按历史 attempt 固定生产者的语义。
 
 ### 4.5 产物 key 布局与直连 URL 版本固定（#853）
 

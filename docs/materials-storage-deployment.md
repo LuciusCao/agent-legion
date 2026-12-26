@@ -317,6 +317,14 @@ EOF
 
 ## 4. 运维
 
+- **本地 CAS ref 生命周期（#1695）**：`sweeper_enabled` 单副本的 job artifact
+  maintenance 会增量释放已完成 job 的冗余 dispatch-input refs。普通 dispatch 仍写
+  CAS；释放要求最近 1 天窗口、600 秒 grace、无 active lease/request、同名清单
+  hash 全一致、非 RMW 且 authority HEAD 可证，并在共享锁序后的条件 DELETE 前重查 ref/key。
+  窗口外历史 refs 不批清，legacy/RMW/hash 分叉/HEAD 失败均保留；不要用手工 SQL
+  批量清 refs。释放不改 `job_artifacts` 或 authority 对象，blob 物理回收仍只走
+  既有零引用 + grace orphan GC（`scripts/gc_artifacts.py` 默认 dry-run）。safe
+  nested raw/gzip 输入可从 authority 回源，quality replay 同样支持本地缓存缺失。
 - **TTL**：材料过期由实例设置 `materials_ttl_days`（admin 全局设置 →
   实例设置，或 `PUT /api/admin/instance-settings`）治理，非负整数天，
   默认 `0` = 关闭。开启后：`complete` 标记 `ready` 时按当前 TTL 写

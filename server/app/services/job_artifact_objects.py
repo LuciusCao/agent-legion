@@ -373,6 +373,17 @@ class JobArtifactObjectStore:
             ).fetchall()
         return {str(row["storage_key"]) for row in rows}
 
+    def authority_head_matches(self, row: dict[str, Any]) -> bool:
+        """HEAD-proof for redundant CAS release: exact object presence + stored size.
+
+        ``content_hash`` always uses uncompressed semantics, including ``.gz``;
+        HEAD therefore compares only ``size_bytes``, which is the stored size.
+        """
+        if self.storage is None:
+            return False
+        head = self.storage.head_object(str(row["storage_key"]))
+        return head is not None and head.size_bytes == int(row["size_bytes"])
+
     def open_stream(self, row: dict[str, Any]) -> BinaryIO:
         """Content-byte stream: ``.gz`` objects decode transparently (#338);
         use ``open_object_stream`` for the stored bytes as-is."""

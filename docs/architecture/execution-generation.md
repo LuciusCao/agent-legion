@@ -427,7 +427,8 @@ running/completed 的名跳过），不误删新代次写回的新字节（codex
 一个节点执行的**输入身份**（哪个 digest 的字节）有且只有一个解析点：
 **dispatch**。`stage_agent_inputs`（`agent_broker/agent_artifacts.py`，
 agent 与 code 两条 dispatch 都调）把 Worker 将消费的 input 字节 put 进
-CAS、按 (job,node) 持 ref 防 GC（job 存活期间 blob 不可回收），并把
+CAS、按 (job,node) 持 ref 防执行期 GC（完成后仅 #1695 全条件冗余 ref
+release 可释放，物理回收仍走零引用 + grace），并把
 `sha256:<digest>` 冻结进 DB manifest 的 `input_artifacts`。此后所有环
 节只允许**等价 transport 变换**（同一 digest 换传输形态），不允许
 **重解析**（按当下可变状态——`job_artifacts` 当下行、job_dir 现状字
@@ -472,7 +473,7 @@ worker 端 `sha256_file` 下载后校验；claim 升级前行 `content_hash` 与
 | Host 校验 CAS-first（`_validation_view_inputs.resolve_input_source`） | transport 消费 | 合法 | 按冻结 ref 开 blob，ref 来自 DB manifest（claim 注入 memory-only 不落库） |
 | 校验 job_dir 回落（无 ref） | 重解析 | 仅 legacy 豁免：服务 #833 前无冻结 ref 的 manifest，随旧 job 耗尽归零 | 新 manifest 必有冻结 ref；暴露面与 #833 前校验直读 job_dir 一致 |
 | 校验 job_dir 回落（有 ref 但 blob 缺失） | 重解析 | 合法（fail-open 降级） | GC 竞态/陈旧 ref 的残余面，与 legacy 同一暴露面，validator 自判缺失 |
-| hydration（job_dir 缓存回填） | 重解析 | 合法（不决定执行身份） | 只服务可淘汰的 job_dir 本地缓存（EXEC-ARTIFACT-STORE-001），执行身份仍由 manifest ref 决定 |
+| hydration（job_dir 缓存回填） | 重解析 | 合法（不决定执行身份） | 只服务可淘汰的 job_dir 本地缓存（EXEC-ARTIFACT-STORE-001），执行身份仍由 manifest ref 决定；safe nested raw/gzip 回源不改变 digest，quality replay 先回源冻结输入再由副本 dispatch 重新冻结 |
 | 产物读端点 / UI 读 | 当下行读 | 合法（#508 文档化语义） | 读最新是展示语义，不参与执行与校验 |
 
 新增任何读 input 字节的路径先过判定准则：digest 来自 dispatch 冻结

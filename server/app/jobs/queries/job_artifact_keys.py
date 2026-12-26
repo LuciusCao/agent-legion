@@ -3,11 +3,12 @@ from __future__ import annotations
 from collections.abc import Collection
 
 from server.app.jobs.queries.artifact_key_gc import load_all_object_storage_keys
+from server.app.jobs.queries.artifact_ref_release import ArtifactRefReleaseQueriesMixin
 from server.app.jobs.queries.object_reference_queries import ObjectReferenceQueriesMixin
 
 
 # #714: the reconciler's batched reads ride this mixin's facade slot.
-class JobArtifactKeyQueriesMixin(ObjectReferenceQueriesMixin):
+class JobArtifactKeyQueriesMixin(ObjectReferenceQueriesMixin, ArtifactRefReleaseQueriesMixin):
     def job_artifact_manifest_names_for_nodes(
         self, job_id: str, node_keys: Collection[str]
     ) -> set[tuple[str, str]]:
