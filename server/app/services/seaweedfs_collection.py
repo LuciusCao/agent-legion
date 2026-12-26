@@ -32,7 +32,7 @@ def is_local_object_storage(endpoint_url: str, env: Mapping[str, str]) -> bool:
 def resolve_master_url(endpoint_url: str, env: Mapping[str, str]) -> str | None:
     explicit = env.get(MASTER_URL_ENV, "").strip()
     if explicit:
-        return _master_url(explicit)
+        return normalize_master_url(explicit)
     if env.get("AGENT_LEGION_LOCAL_S3_BACKEND", "seaweedfs").strip() not in ("", "seaweedfs"):
         return None
     parts = _endpoint_parts(endpoint_url)
@@ -50,10 +50,10 @@ def collect_seaweedfs_volumes(
     master_url: str,
     collection: str,
     *,
-    fetch: FetchJson = lambda url: _fetch_json(url),
+    fetch: FetchJson = lambda url: fetch_master_json(url),
 ) -> list[dict[str, int]]:
     try:
-        status = fetch(f"{_master_url(master_url)}/vol/status")
+        status = fetch(f"{normalize_master_url(master_url)}/vol/status")
         volumes_node = _optional_mapping(_mapping(status, "status").get("Volumes"), "Volumes")
         data_centers = _optional_mapping(
             _mapping(volumes_node, "Volumes").get("DataCenters"), "DataCenters"
@@ -88,7 +88,7 @@ def collect_seaweedfs_volumes(
         raise SeaweedCollectionError("SeaweedFS status read failed") from None
 
 
-def _fetch_json(url: str) -> Any:
+def fetch_master_json(url: str) -> Any:
     try:
         with urllib.request.urlopen(url, timeout=HTTP_TIMEOUT_SECONDS) as response:
             payload = response.read(MAX_STATUS_BYTES + 1)
@@ -119,7 +119,7 @@ def _endpoint_parts(value: str) -> SplitResult | None:
         return None
 
 
-def _master_url(value: str) -> str:
+def normalize_master_url(value: str) -> str:
     parts = _endpoint_parts(value)
     if parts is None or parts[2] not in {"", "/"}:
         raise SeaweedCollectionError("invalid SeaweedFS master URL")
