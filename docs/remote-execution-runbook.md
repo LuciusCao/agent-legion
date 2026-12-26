@@ -365,6 +365,24 @@ mixed-fleet compatibility and upgrade order.
   marker, abandons the attempt, exits via the status-sync auth path
   (supervisor restart → re-registration) and redelivers after
   re-registration if the lease still belongs to it.
+- **Direct-artifact storage failures (#1695).** Presigned PUT connection
+  failures/timeouts, including requests `ChunkedEncodingError` for truncated
+  response bodies, and 502/503/504 retain the existing bounded-retry then
+  legacy-CAS fallback. HTTP 500/408/425/429 receive bounded retries only;
+  401/403/404/412/413/416, other deterministic 4xx and malformed specs fail
+  fast without a CAS write. During Host HEAD/GET/copy, the same
+  connection/timeout/502/503/504 whitelist answers `/result` with 503 before
+  lease finish and `mark_done`; the Worker keeps the result and uses its
+  existing heartbeat/backoff report loop while the lease remains owned.
+  Hash/size/name/spec failures and non-whitelist statuses keep the existing
+  failed-result behavior. Host classification runs only inside actual
+  HEAD/GET/stream/CopyObject calls, including botocore `ResponseStreamingError`
+  for mid-stream connection resets; DB commit/ack and promote/local failures
+  never enter the remote 503 path. Worker hash/stat/payload-open/read EACCES
+  and ENOSPC produce one sanitized failed report with zero CAS and terminal
+  pending cleanup, while socket/remote errors stay outside that local boundary.
+  The full matrix lives in
+  [materials-and-runs.md §4.4](architecture/materials-and-runs.md#44-job-产物exec-artifact-store-001--exec-artifact-worker-001).
 - **Result metadata v2 (#843, Host side and Worker side since v0.7.19).**
   When a report carries `X-Agent-Result-Format: 2`, the metadata JSON
   arrives as the reserved result-archive member `result.json` (first

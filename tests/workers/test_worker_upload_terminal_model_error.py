@@ -239,10 +239,10 @@ def test_terminal_error_consistency_handles_long_text(tmp_path: Path) -> None:
 def test_direct_upload_fallback_reuses_online_terminal_attribution(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from worker.artifact.upload import DirectUploadError
+    from worker.artifact.upload import DirectUploadUnavailable
 
     def failing_direct(_path: Path, _spec: object, **_kwargs: object) -> str:
-        raise DirectUploadError("4xx: presigned PUT rejected")
+        raise DirectUploadUnavailable("presigned PUT unavailable")
 
     monkeypatch.setattr(upload_queue, "upload_artifact_direct", failing_direct)
     work_root = tmp_path / "work"

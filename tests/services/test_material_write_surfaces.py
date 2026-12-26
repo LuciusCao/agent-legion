@@ -13,8 +13,9 @@ test_material_gc_write_protocol.py 的交错用例），而不是绕过协议。
 
 产物侧 ``put_stream`` 由 scripts/architecture/execution_write_surfaces.py
 另行治理（jobs/ 前缀）；``copy_object`` 同时在这里钉住既有 artifact
-promote/restore、跨 workspace 共享的 verified-copy primitive 及既有
-seed-from-prod 跨 bucket 运维通道，禁止业务 service 自行散写。
+promote/restore、仅委托同一通道的 remote result per-call 代理、跨 workspace
+共享的 verified-copy primitive 及既有 seed-from-prod 跨 bucket 运维通道，
+禁止业务 service 自行散写。
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ _ALLOWED = {
     "copy_object": {
         "server/app/executors/_artifact_promotion.py",
         "server/app/executors/_artifact_restore.py",
+        "server/app/agent_broker/remote_artifact_storage.py",
         "server/app/services/verified_object_copy.py",
         "scripts/seed_from_prod_objects.py",
     },

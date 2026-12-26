@@ -1,6 +1,6 @@
 """直传 → 归档内嵌换轨的体积闸门（#755 codex P1 / P2-1）。
 
-DirectUploadError 回退臂在清规格重跑 prepare 之前先过换轨预检：内嵌总量超
+DirectUploadUnavailable 回退臂在清规格重跑 prepare 之前先过换轨预检：内嵌总量超
 「Host 实际上限 − 有效余量」时不换轨——重内嵌只会把大产出人群送进 Host
 413 → 丢结果 → 租约过期全量重跑（每轮同样 413）。有效余量是上限的函数
 （embed_safety_margin，#755 codex P2-1：小上限是合法配置，固定余量与可

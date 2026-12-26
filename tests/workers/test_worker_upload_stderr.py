@@ -139,10 +139,10 @@ def test_direct_upload_fallback_keeps_stderr_attribution(
     """review P1 复现：首趟 prepare（tail 落盘 + 压缩 rewrite）→ 直传失败回落
     → 二趟 prepare 重跑。修复前第二趟扫的是已压缩的 events.jsonl，tail 为空、
     归因全丢；修复后 agent-stderr.log 是幂等锚点，二趟从文件读回。"""
-    from worker.artifact.upload import DirectUploadError
+    from worker.artifact.upload import DirectUploadUnavailable
 
     def failing_direct(_path: Path, _spec: object, **_kw: object) -> str:
-        raise DirectUploadError("4xx: presigned PUT rejected")
+        raise DirectUploadUnavailable("presigned PUT unavailable")
 
     monkeypatch.setattr(upload_queue, "upload_artifact_direct", failing_direct)
     work_root = tmp_path / "work"

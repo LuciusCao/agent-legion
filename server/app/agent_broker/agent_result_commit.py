@@ -18,6 +18,7 @@ from server.app.agent_broker.agent_result_commit_effects import (
     note_committed_result,
 )
 from server.app.agent_broker.lease_reclaim_audit import reject_result
+from server.app.agent_broker.remote_artifact_errors import RemoteArtifactUnavailable
 from server.app.agent_broker.result_output_manifest import (
     enrich_outcome_from_archived_manifest,
 )
@@ -74,16 +75,21 @@ def commit_agent_result(
         # then closes the request (bound to lease_id in SQL). A crash
         # between the two leaves a claimed request whose lease is no
         # longer active, which the sweeper closes instead of requeueing.
-        finished = completion.finish(  # fmt: skip
-            lease_id=lease_id,
-            worker_id=worker_id,
-            job_id=str(payload["job_id"]),
-            node_key=str(payload["node_key"]),
-            manifest=payload["manifest"],
-            outcome=outcome,
-            archive_name=archive_name,
-            stage_timer=stage_timer,
-        )
+        try:
+            finished = completion.finish(  # fmt: skip
+                lease_id=lease_id,
+                worker_id=worker_id,
+                job_id=str(payload["job_id"]),
+                node_key=str(payload["node_key"]),
+                manifest=payload["manifest"],
+                outcome=outcome,
+                archive_name=archive_name,
+                stage_timer=stage_timer,
+            )
+        except RemoteArtifactUnavailable as exc:
+            # No lease finish/mark_done ran: the Worker's existing heartbeat +
+            # report retry barrier can deliver the same execution after S3 recovers.
+            raise HTTPException(503, "Agent artifact storage is temporarily unavailable") from exc
         if not finished:
             detail = "execution lease is no longer active"
             raise reject_result(*audit, stage="finish", detail=detail, payload=payload)

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from worker.artifact.upload import DirectUploadError
+from worker.artifact.upload import DirectUploadUnavailable
 from worker.execution import run as execution_run
 from worker.execution.ownership import write_owner_marker
 from worker.status import ExecutionStatusReporter
@@ -104,7 +104,7 @@ def test_direct_failure_does_not_prepare_fallback_after_lease_loss(
 
     def lose_then_fail(*args: object, **kwargs: object) -> dict | None:
         task.ownership_lost.set()
-        raise DirectUploadError("HTTP 503")
+        raise DirectUploadUnavailable("HTTP 503")
 
     monkeypatch.setattr(upload_queue, "prepare_or_failed", counted_prepare)
     monkeypatch.setattr(upload_queue, "upload_artifact_direct", lose_then_fail)

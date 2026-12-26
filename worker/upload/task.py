@@ -139,7 +139,7 @@ class UploadTask:
         每个产出都有上传规格才走直传 S3 通道；否则整体回落旧通道（CAS POST +
         tar 内嵌）。归档是否内嵌产物（upload_prepare / code_runner 的
         prepare_result）与上传通道（_bulk_transfer）必须用同一判定，否则产物
-        既不在 tar 里也没直传。注意 DirectUploadError 的回落路径会把
+        既不在 tar 里也没直传。注意 DirectUploadUnavailable 的回落路径会把
         artifact_uploads 清空再重取判定，本方法天然随之变 False。"""
         return bool(self.artifact_uploads) and all(
             name in self.artifact_uploads for name in outputs

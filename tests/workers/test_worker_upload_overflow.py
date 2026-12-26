@@ -3,7 +3,7 @@
 
 #843 PR-2 起结果头降级链（ResultHeaderOverflow → embed
 result-output-artifacts.json → 重报）整体退役：产物清单留在 result.json 里，
-本文件只钉 DirectUploadError 的换轨预检（embed_precheck）与 bulk 车道终点
+本文件只钉 DirectUploadUnavailable 的换轨预检（embed_precheck）与 bulk 车道终点
 finalize 的大小门（超限诚实判败）；共享桩/工具见
 tests/workers/upload_queue_testlib.py。
 """
@@ -27,15 +27,15 @@ from tests.workers.upload_queue_testlib import (
 from worker.upload import queue as upload_queue
 from worker.upload.queue import UploadTask
 
-# -- #755 codex P1：DirectUploadError 换轨预检（上限来自 claim 下发） --
+# -- #755 codex P1：DirectUploadUnavailable 换轨预检（上限来自 claim 下发） --
 
 
 def _direct_upload_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    """直传通道终态失败（DirectUploadError）→ 触发队列的换轨判定。"""
-    from worker.artifact.upload import DirectUploadError
+    """直传通道终态失败（DirectUploadUnavailable）→ 触发队列的换轨判定。"""
+    from worker.artifact.upload import DirectUploadUnavailable
 
     def direct_upload_fails(path: Path, spec: object, **_kw: object) -> dict:
-        raise DirectUploadError("HTTP 403")
+        raise DirectUploadUnavailable("HTTP 503")
 
     monkeypatch.setattr(upload_queue, "upload_artifact_direct", direct_upload_fails)
 

@@ -25,7 +25,7 @@ import pytest
 
 from shared.code_contract import RESULT_METADATA_MEMBER
 from worker._atomic import atomic_write
-from worker.artifact.upload import DirectUploadError
+from worker.artifact.upload import DirectUploadUnavailable
 from worker.execution.heartbeat import start_lease_heartbeat
 from worker.execution.heartbeat_batch import BatchHeartbeatRegistry, batch_heartbeat_loop
 from worker.execution.ownership import OWNER_FILENAME, write_owner_marker
@@ -683,26 +683,26 @@ def test_mid_bulk_condemnation_stops_remaining_artifacts(
 def test_mid_bulk_condemnation_stops_fallback_prepare(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#644 codex4 P1（回落 prepare 分支）：直传 4xx 回落重跑 prepare 前/
+    """#644 codex4 P1（回落 prepare 分支）：直传不可用回落重跑 prepare 前/
     重跑后判死——回落循环的每轮迭代都要重验，判死即中止，不再 CAS 上传。
-    钉的是 DirectUploadError 分支里 prepare_or_failed 重跑之后的第二轮循
+    钉的是 DirectUploadUnavailable 分支里 prepare_or_failed 重跑之后的第二轮循
     环迭代（prepare 会压缩改写新 attempt 的 events.jsonl）。"""
     monkeypatch.setattr(upload_queue, "_RETRY_BASE_SECONDS", 0.02)
     work_root = tmp_path / "work"
     _execution_dir(work_root)
     write_owner_marker(work_root / "exec-1", {"execution_id": "exec-1", "lease_id": "lease-new"})
 
-    # 直传首战即 403：DirectUploadError → 回落分支重跑 prepare（判死必须在
+    # 直传首战即 503：DirectUploadUnavailable → 回落分支重跑 prepare（判死必须在
     # 这次 prepare 之后、CAS 上传之前拦下）。
     def raise_terminal(*args: object, **kwargs: object) -> dict | None:
-        raise DirectUploadError("HTTP 403")
+        raise DirectUploadUnavailable("HTTP 503")
 
     monkeypatch.setattr("worker.upload.queue.upload_artifact_direct", raise_terminal)
     client = _MidBulkLostClient()
     registry = BatchHeartbeatRegistry()
     queue = _queue(client, registry=registry)
 
-    # 两个产出：直传双双 403 → 回落 prepare 重跑 → 循环第二轮的 artifact1
+    # 两个产出：直传双双 503 → 回落 prepare 重跑 → 循环第二轮的 artifact1
     # CAS park（证明重跑已发生）；判死后 artifact2 不得再上传。
     task = _task(
         work_root,
@@ -715,7 +715,7 @@ def test_mid_bulk_condemnation_stops_fallback_prepare(
     (work_root / "exec-1" / "job" / "second.json").write_text("{}", encoding="utf-8")
     queue.submit(task)  # arm 时刻 registry 干净：入口检查通过
     assert client.upload_entered.wait(10), "the fallback CAS upload never started"
-    # 回落 prepare 已重跑（第一轮直传 403）；CAS 上传在途时重 claim 覆盖。
+    # 回落 prepare 已重跑（第一轮直传 503）；CAS 上传在途时重 claim 覆盖。
     registry.register("exec-1", "lease-new", threading.Event())
     client.release_upload.set()
 

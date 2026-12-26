@@ -31,7 +31,9 @@ import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from server.app.agent_broker.remote_artifact_errors import RemoteArtifactUnavailable
 from server.app.agent_broker.remote_artifact_promote import promote_all
+from server.app.agent_broker.remote_artifact_storage import remote_result_store
 from server.app.agent_broker.remote_artifact_support import (
     DEFAULT_SPOT_CHECK_PERCENT,
     download_remote_artifact,
@@ -113,6 +115,7 @@ def apply_remote_artifact_refs(
     if not execution_id:
         return set(remote), "Agent Worker result is missing its execution id"
     percent = DEFAULT_SPOT_CHECK_PERCENT if spot_check_percent is None else spot_check_percent
+    object_store = remote_result_store(object_store)
     try:
         # Phase 1: verify EVERY ref (staging layout bound to this execution,
         # size ceiling, HEAD size) before anything is copied, downloaded, or
@@ -190,17 +193,15 @@ def apply_remote_artifact_refs(
             lease_id,
         ):
             return set(remote), "execution lease is no longer active"
+    except RemoteArtifactUnavailable:
+        # Only the per-call storage proxy raises this class. DB commit, lease,
+        # manifest and local-file failures never cross that classification boundary.
+        raise
     except Exception as exc:
         # #204 broad-except audit: deliberate whole-batch containment. The
-        # guarded block's outcome space is mixed by design — Worker-report
-        # validation failures (ValueError from verify_remote / hash checks,
-        # on untrusted input), storage-layer errors (botocore surface, not a
-        # business-exception family), AND unexpected programming errors all
-        # must convert into a failed ExecutionResult instead of propagating:
-        # this runs inside the completion handler's finish(), where an
-        # escape would kill the lease finish path. No partial state escapes
-        # (verify-everything-then-apply + promote_all's rollback), and the
-        # message embeds the exception so the failure lands on the node row
-        # for the operator.
+        # outcome space mixes Worker-report validation, DB/promote/local and
+        # programming errors, all of which keep the existing failed-result
+        # semantics. verify-then-apply and promote_all rollback prevent
+        # partial state; remote storage unavailability is handled above.
         return set(remote), f"failed to apply Worker artifact uploads: {exc}"
     return set(remote), None
