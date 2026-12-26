@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -26,7 +27,8 @@ def _walk(plan: Any):
                 yield from _walk(plan.get(key))
 
 
-def _seed_scan_history(conn: Any) -> None:
+def _seed_scan_history(conn: Any) -> datetime:
+    scan_started_at = datetime.now(UTC)
     conn.execute("insert into workspaces(id, name) values ('explain-ws', 'explain')")
     ids = (
         "select 'hist-' || g as id from generate_series(1, 5000) g"
@@ -71,14 +73,15 @@ def _seed_scan_history(conn: Any) -> None:
         " from generate_series(1, 5000) g"
     )
     conn.execute("analyze")
+    return scan_started_at
 
 
-def _scan_params(limit: int) -> tuple[Any, ...]:
+def _scan_params(limit: int, scan_started_at: datetime) -> tuple[Any, ...]:
     epoch = "1970-01-01T00:00:00+00:00"
     return (
-        epoch,
+        scan_started_at,
         1,
-        epoch,
+        scan_started_at,
         0,
         False,
         "",
@@ -101,10 +104,11 @@ def _scan_params(limit: int) -> tuple[Any, ...]:
 def test_candidate_plan_is_index_driven_and_scales_with_batch_not_history(job_db) -> None:
     plans: dict[int, Any] = {}
     with pytest.raises(_Rollback), job_db.write() as conn:
-        _seed_scan_history(conn)
+        scan_started_at = _seed_scan_history(conn)
         for limit in (1, 4):
             row = conn.execute(
-                "explain (analyze, format json) " + _SCAN_SQL, _scan_params(limit)
+                "explain (analyze, format json) " + _SCAN_SQL,
+                _scan_params(limit, scan_started_at),
             ).fetchone()
             plans[limit] = row["QUERY PLAN"]
         raise _Rollback
@@ -125,6 +129,14 @@ def test_candidate_plan_is_index_driven_and_scales_with_batch_not_history(job_db
             and node.get("Relation Name") in {"jobs", "artifact_refs", "job_artifacts"}
         ]
         assert not sequential, sequential
+        assert int(plan[0]["Plan"]["Actual Rows"]) > 0
+        scanned_ref_nodes = [
+            node
+            for node in nodes
+            if node.get("Node Type") == "CTE Scan" and node.get("CTE Name") == "scanned_refs"
+        ]
+        assert scanned_ref_nodes
+        assert all(int(node["Actual Rows"]) > 0 for node in scanned_ref_nodes)
         over_budget = [
             (
                 node.get("Node Type"),
