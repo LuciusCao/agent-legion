@@ -1785,6 +1785,21 @@ invariants:
         target: tests/routes/test_ops_storage.py
         gate: quick
 
+  - id: SECURITY-STORAGE-VACUUM-001
+    statement: "Single-volume SeaweedFS vacuum (#1696 P4) is preflight-first and restricted to an unambiguous local all-in-one target: exactly one master location for the configured bucket/collection/volume ID with node/disk/Size/CompactRevision evidence, loopback master/S3 endpoints proven by docker port to publish from that same container, no remote tier, no duplicate/multi-location ID, and no existing compact temporary state. Actual container dat+idx bytes plus explicit inflight growth and positive safety reserve must fit both fresh VM /data and host APFS availability (DeletedByteCount is only a garbage estimate); missing/stale evidence or either shortage rejects before lock files, S3 canaries, or weed writes. Apply requires exact invoking-process environment/bucket/volume confirmations, global nonblocking host flock serialization, fresh repeated preflights and S3 read/write canaries, one weed-shell lock→single-ID vacuum→unlock session, then unchanged identity, exactly one CompactRevision increment, no temporary files and a post-canary. Exit codes and estimated/deleted bytes never prove host reclamation; Docker.raw maintenance and production execution need separate authorization."
+    owner: storage
+    risk: high
+    evidence:
+      - kind: contract
+        target: tests/services/test_seaweedfs_volume_preflight.py
+        gate: quick
+      - kind: failure_injection
+        target: tests/services/test_seaweedfs_vacuum_apply.py
+        gate: quick
+      - kind: integration
+        target: tests/scripts/test_seaweedfs_volume_vacuum.py
+        gate: quick
+
   - id: MATERIAL-INLINE-OWNERSHIP-001
     statement: "Inline text publication may insert new ready materials or reuse existing ready identities, but must never update, revive, or redirect an existing material row. Non-ready hash conflicts reject the whole batch with 409; row age is not proof of presign expiry. Reused identities and status are revalidated under row locks in the publication transaction. Cleanup only targets request-owned object keys and must verify current references before deletion. Browser presign/PUT/complete and TTL retain ownership of their existing rows."
     owner: workspace-executor
