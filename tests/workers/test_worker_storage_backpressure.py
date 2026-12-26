@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
-from concurrent.futures import Future
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,9 +12,12 @@ from unittest.mock import Mock
 
 import pytest
 
+from server.app.storage.host_metrics import HostStorageSample, read_host_sample, write_host_sample
 from worker.claim_batch import ClaimRunContext, drain_budget
+from worker.cleanup import clean_work_root
 from worker.host.storage import HostStorageConfig, HostStorageGuard
 from worker.spool_controls import pass_budget_with_spool
+from worker.stale_sweep import sweep_stale_executions
 from worker.transfer_controls import TransferControls, load_transfer_controls
 
 pytestmark = pytest.mark.no_db
@@ -127,13 +132,68 @@ def test_worker_unsupported_profile_does_not_fabricate_host_gate(tmp_path: Path)
     assert not HostStorageGuard(_config(tmp_path), now=lambda: _NOW).blocked()
 
 
-def test_worker_unsupported_identity_change_fails_closed_after_valid_sample(tmp_path: Path) -> None:
+@pytest.mark.parametrize("cleanup_kind", ["startup", "stale"])
+def test_cleanup_preserves_host_metrics_and_prunes_execution_dirs(
+    tmp_path: Path, cleanup_kind: str
+) -> None:
+    work_root = tmp_path / "work"
+    sample_path = work_root / "host-metrics" / "sample.json"
+    sample = HostStorageSample("docker_desktop", True, _NOW, 100, 2048, 4096)
+    write_host_sample(sample_path, sample)
+    execution_dir = work_root / "execution-old"
+    execution_dir.mkdir(parents=True)
+    (execution_dir / "events.jsonl").write_text("old")
+
+    if cleanup_kind == "startup":
+        clean_work_root(work_root)
+    else:
+        for path in [work_root, *work_root.rglob("*")]:
+            os.utime(path, (0, 0), follow_symlinks=False)
+        sweep_stale_executions(work_root, max_age_seconds=0, now=1_000_000)
+
+    assert sample_path.parent.is_dir()
+    assert read_host_sample(sample_path) == sample
+    assert not execution_dir.exists()
+
+
+def test_host_metrics_atomic_writes_survive_cleanup_races(tmp_path: Path) -> None:
+    work_root = tmp_path / "work"
+    sample_path = work_root / "host-metrics" / "sample.json"
+    write_host_sample(sample_path, HostStorageSample("docker_desktop", True, _NOW, 0, 1, 2))
+
+    for available in range(1, 11):
+        sample = HostStorageSample("docker_desktop", True, _NOW, available, 2048, 4096)
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            futures = [
+                pool.submit(clean_work_root, work_root),
+                pool.submit(sweep_stale_executions, work_root, 0, now=time.time() + 100),
+                pool.submit(write_host_sample, sample_path, sample),
+            ]
+            for future in futures:
+                future.result()
+        assert sample_path.parent.is_dir()
+        assert read_host_sample(sample_path) == sample
+
+
+@pytest.mark.parametrize("phase", ["healthy", "stale", "down", "future"])
+def test_worker_unsupported_identity_change_fails_closed_after_valid_sample(
+    tmp_path: Path, phase: str
+) -> None:
     guard = HostStorageGuard(_config(tmp_path), now=lambda: _NOW)
-    _sample(tmp_path, 500)
-    assert not guard.blocked()
+    if phase == "healthy":
+        _sample(tmp_path, 50)
+    elif phase == "stale":
+        _sample(tmp_path, 50, age=30)
+    elif phase == "down":
+        _sample(tmp_path, None, up=False)
+    else:
+        _sample(tmp_path, 500, age=-1)
+    assert guard.blocked()
     _sample(tmp_path, None, up=False, profile="unsupported")
     assert guard.blocked()
-    _sample(tmp_path, 500)
+    _sample(tmp_path, 149)
+    assert guard.blocked()
+    _sample(tmp_path, 150)
     assert not guard.blocked()
 
 

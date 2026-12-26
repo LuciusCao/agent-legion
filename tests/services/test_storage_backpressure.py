@@ -134,9 +134,19 @@ def test_non_applicable_storage_does_not_inherit_host_gate(tmp_path: Path, mode:
     assert _guard(tmp_path, config=config, env=env).new_work_allowed()
 
 
-def test_unsupported_identity_change_fails_closed_after_valid_sample(tmp_path: Path) -> None:
+@pytest.mark.parametrize("phase", ["healthy", "stale", "down", "future"])
+def test_unsupported_identity_change_fails_closed_after_valid_sample(
+    tmp_path: Path, phase: str
+) -> None:
     guard = _guard(tmp_path)
-    _sample(tmp_path, 50)
+    if phase == "healthy":
+        _sample(tmp_path, 50)
+    elif phase == "stale":
+        _sample(tmp_path, 50, age=30)
+    elif phase == "down":
+        _sample(tmp_path, None, up=False)
+    else:
+        _sample(tmp_path, 500, age=-1)
     assert not guard.new_work_allowed()
     _sample(tmp_path, None, up=False, profile="unsupported")
     assert not guard.new_work_allowed()

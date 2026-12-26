@@ -647,7 +647,9 @@ Web UI。
 
 在本地对象存储上显式配置三项水位后，新工作必须由新鲜的宿主样本证明可放行。低水位以及
 缺失、畸形、collector down、未来时间、stale、NaN/Inf 样本均 fail-closed；已识别 Docker
-Desktop 后退化为 `unsupported` 也按采集失效处理。容器内 `df` 即使充足也不能替代宿主样本。
+Desktop 后退化为 `unsupported` 也按采集失效处理；healthy/stale/down/future 任一已识别序列
+退化后都必须等待符合原 resume 水位的新鲜样本，不能以 fresh warning 样本提前解除。容器内
+`df` 即使充足也不能替代宿主样本。
 `auto` 下无法识别部署时同样 fail-closed；外部 S3、`AGENT_LEGION_HOST_STORAGE_PROFILE=off`，
 以及 `auto` 下从启动起即为 `unsupported` 的非 Docker Desktop 部署不适用该硬门。
 

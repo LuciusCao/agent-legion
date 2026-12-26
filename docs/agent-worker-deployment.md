@@ -400,7 +400,8 @@ env（字节，三项必须同时设置）以及 `AGENT_LEGION_STORAGE_SAMPLE_ST
 
 Worker 默认读取 `work_root/host-metrics/sample.json`；原生 Worker 可让宿主采集器写入该位置，
 容器 Worker 用 override 将同一份脱敏样本只读挂载后通过
-`AGENT_LEGION_HOST_STORAGE_SAMPLE_FILE` 指向它。宿主低水位或样本缺失/stale/畸形时，新
+`AGENT_LEGION_HOST_STORAGE_SAMPLE_FILE` 指向它。启动 `clean_work_root` 与周期 stale sweep 都保留
+`host-metrics/` 及其原子写入父目录，不会重启自删样本。宿主低水位或样本缺失/stale/畸形时，新
 claim 预算和 declared capacity 在 `drain_budget` 前压零；`artifact_spool_min_free_bytes`
 的容器 `df` 读数即使充足也不能放行。达到 resume 后自动恢复。既有 heartbeat、在途执行、
 上传与恢复补传继续，Host 同时用同一水位守住 remote claim 和本地 code pool，不能把
