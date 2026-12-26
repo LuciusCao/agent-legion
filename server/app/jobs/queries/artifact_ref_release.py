@@ -1,11 +1,10 @@
-"""Bounded candidates and atomic revalidation for redundant CAS ref release (#1695).
+"""Atomic revalidation for redundant CAS ref release (#1695).
 
-Only recently completed jobs inside the incremental maintenance window are
-eligible. The latest same-name authority row must carry the dispatch-frozen
-uncompressed digest, every same-name row must agree on that digest, and a
-same-node manifest row keeps the slot classified as RMW/legacy producer-owned.
-The final DELETE repeats every predicate plus the exact HEAD-verified object
-identity, so a candidate snapshot can never authorize a later state.
+The sibling scan module produces recent-job keyset pages. The latest same-name
+authority row must carry the dispatch-frozen uncompressed digest, every
+same-name row must agree on that digest, and a same-node manifest row keeps
+the slot classified as RMW/legacy producer-owned. The final DELETE repeats
+every predicate plus the exact HEAD-verified object identity under shared locks.
 """
 
 from __future__ import annotations
@@ -14,7 +13,7 @@ from typing import Any
 
 from server.app.executors._lease_control import lock_job_mutation_and_read_generation
 from server.app.jobs.queries.artifact_manifest_lock import lock_artifact_manifest_jobs
-from server.app.jobs.queries.connection import ConnectionQueriesMixin
+from server.app.jobs.queries.artifact_ref_release_scan import ArtifactRefReleaseScanQueriesMixin
 
 _LATEST_AUTHORITY = """
     select ja.node_key as authority_node_key, ja.storage_key, ja.size_bytes,
@@ -50,24 +49,7 @@ _ELIGIBLE = """
 """
 
 
-class ArtifactRefReleaseQueriesMixin(ConnectionQueriesMixin):
-    def list_redundant_cas_ref_candidates(
-        self, *, window_days: int, grace_seconds: float, limit: int
-    ) -> list[dict[str, Any]]:
-        """Return at most ``limit`` refs eligible for an external HEAD proof."""
-        bounded_limit = max(1, min(int(limit), 1000))
-        with self._connect_read() as conn:
-            rows = conn.execute(
-                "select r.job_id, r.node_key, r.name, r.hash, a.*"
-                " from artifact_refs r"
-                " join jobs j on j.id=r.job_id"
-                f" join lateral ({_LATEST_AUTHORITY}) a on true"
-                f" where {_ELIGIBLE}"
-                " order by j.updated_at, r.job_id, r.node_key, r.name limit %s",
-                (max(1, int(window_days)), max(0.0, float(grace_seconds)), bounded_limit),
-            ).fetchall()
-        return [dict(row) for row in rows]
-
+class ArtifactRefReleaseQueriesMixin(ArtifactRefReleaseScanQueriesMixin):
     def delete_redundant_cas_ref_after_head(
         self,
         candidate: dict[str, Any],

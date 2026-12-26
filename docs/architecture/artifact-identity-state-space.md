@@ -26,9 +26,10 @@ RELATED: [execution-generation.md](execution-generation.md) §2.11
 
 全部执行结束后，#1695 的维护扫描只在 completed、过 grace、无 active
 lease/request、同名清单 hash 全一致、非 RMW 且 authority HEAD 可证时释放冗余
-ref；条件 DELETE 在共享 `job-mutation → artifact-manifest` 锁序后复核同一 ref 与
-authority key。它不产生新的身份解析点：
-后续 rerun/replay 先从 authority 回源缓存，再由自己的 dispatch 重新冻结。
+ref；recent-job 索引 keyset 与持久游标保证失败项也推进、空页完成 cycle 才重置；
+条件 DELETE 在共享 `job-mutation → artifact-manifest` 锁序后复核同一 ref 与 authority key。
+它不产生新的身份解析点：后续 rerun 回源 job_dir 缓存，replay 直接回源隔离 target，
+再由各自的 dispatch 重新冻结。
 
 ## 2. 八变异轴与威胁模型
 
