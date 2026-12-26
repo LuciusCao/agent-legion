@@ -57,12 +57,14 @@ per-job advisory 锁 `pg_advisory_xact_lock(hashtext('job-mutation:' || job_id))
 （`returning execution_generation`），重置/重建的 `job_nodes` 行盖同一戳。
 
 显式 rerun 的唯一 reporting 例外由 `agent_broker/reporting_spool.py` 在同一锁事务内先处理：
-仅重置闭包内、request/lease/node_run 的 execution+generation 全部精确对应且
-`request.node_run_id == lease.node_run_id` 的 reporting ownership 可撤销；request 取消、lease 释放、
-历史 run 转 cancelled 与后续 bump/节点重置同事务提交或回滚。claimed、闭包外 reporting、身份漂移或
-无精确 reporting owner 的 running 行继续 `busy`；闭包内任一 active reporting 身份不匹配（含过期
-active）也先 `busy`，绝不靠 `reporting_owned=false` 放行。身份相符但过期的 active reporting 必须撤销，
-否则旧请求会继续占每节点唯一 active-request 槽。run-to /
+active candidacy 先沿 `request.lease_id` 或 `request.execution_id` 发现，并按 request 或 lease
+两侧的 job/node 与重置闭包保守匹配；精确 join 不得再吞掉漂移候选。仅重置闭包内、
+request/lease/node_run 的 execution+generation 全部精确对应且 `request.node_run_id == lease.node_run_id`
+的 reporting ownership 可撤销；request 取消、lease 释放、历史 run 转 cancelled 与后续 bump/节点重置
+同事务提交或回滚。claimed、闭包外 reporting、身份漂移或无精确 reporting owner 的 running 行继续
+`busy`；闭包内任一 active reporting 身份不匹配（含过期 active）也先 `busy`，绝不靠
+`reporting_owned=false` 放行。身份相符但过期的 active reporting 必须撤销，否则旧请求会继续占每节点
+唯一 active-request 槽。run-to /
 upgrade / delete 不接这条例外；pause 与 run-batch cancel 只暂停新 dispatch / feeder，不撤销
 仍有权的 reporting spool。
 

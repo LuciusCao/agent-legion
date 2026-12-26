@@ -1,7 +1,9 @@
 """Reporting-result ownership shared by rerun mutations and lease reads.
 
-A reporting request owns the not-yet-committed result on its Worker. Rerun may
-revoke that ownership only inside its reset closure and only when request,
+A reporting request owns the not-yet-committed result on its Worker. Active
+candidacy is discovered through request.lease_id or request.execution_id and
+matched conservatively by request-or-lease job/node, before exact ownership is
+judged. Rerun may revoke only inside its reset closure and only when request,
 lease and node_run all name the same execution and generation, including
 request.node_run_id == lease.node_run_id. Claimed work, foreign identities and
 running rows without that exact reporting owner stay busy; an expired active
@@ -29,6 +31,8 @@ from server.app.db.rowmap import utc_datetime
 class ReportingLeaseState:
     job_id: str
     node_key: str
+    request_job_id: str
+    request_node_key: str
     execution_id: str
     lease_id: str
     node_run_id: int
@@ -51,23 +55,27 @@ def read_reporting_lease_states(
         """
         select l.job_id, l.node_key, l.execution_id, l.id as lease_id,
                l.node_run_id, l.execution_generation,
+               r.job_id as request_job_id, r.node_key as request_node_key,
                l.expires_at > %s as unexpired,
                r.state='reporting' as reporting_active,
                (r.state='reporting' and r.lease_id=l.id
-                and r.node_run_id=l.node_run_id
+                and r.execution_id=l.execution_id and r.job_id=l.job_id
+                and r.node_key=l.node_key and r.node_run_id=l.node_run_id
                 and r.execution_generation=l.execution_generation) as reporting_owned
-        from executor_leases l
-        left join agent_execution_requests r
-          on r.execution_id=l.execution_id and r.job_id=l.job_id and r.node_key=l.node_key
-        where l.job_id = any(%s) and l.status='active'
+        from agent_execution_requests r
+        join executor_leases l
+          on (l.id=r.lease_id or l.execution_id=r.execution_id) and l.status='active'
+        where (r.job_id = any(%s) or l.job_id = any(%s))
         order by l.job_id, l.execution_id, l.id
         """,
-        (utc_datetime(now), sorted(set(job_ids))),
+        (utc_datetime(now), sorted(set(job_ids)), sorted(set(job_ids))),
     ).fetchall()
     return [
         ReportingLeaseState(
             job_id=str(row["job_id"]),
             node_key=str(row["node_key"]),
+            request_job_id=str(row["request_job_id"]),
+            request_node_key=str(row["request_node_key"]),
             execution_id=str(row["execution_id"]),
             lease_id=str(row["lease_id"]),
             node_run_id=int(row["node_run_id"]),
@@ -130,7 +138,9 @@ def revoke_reporting_spools_for_rerun(
     """Revoke exactly the reset closure's reporting owners, or raise busy."""
     states = read_reporting_lease_states(conn, [job_id], now)
     if any(
-        state.reporting_active and state.node_key in node_keys and not state.reporting_owned
+        state.reporting_active
+        and (state.node_key in node_keys or state.request_node_key in node_keys)
+        and not state.reporting_owned
         for state in states
     ):
         raise ReportingSpoolConflict("Reporting spool identity drift inside rerun spool scope")

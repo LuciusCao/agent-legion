@@ -17,7 +17,11 @@ def rerun_ownership_error(
     current_generation: int | None = None,
 ) -> JobOperationError | None:
     for state in lease_states:
-        if state.reporting_active and state.node_key in affected and not state.reporting_owned:
+        if (
+            state.reporting_active
+            and (state.node_key in affected or state.request_node_key in affected)
+            and not state.reporting_owned
+        ):
             return JobOperationError(
                 job_id,
                 "rerun",
