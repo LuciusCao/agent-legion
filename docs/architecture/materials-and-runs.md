@@ -540,3 +540,90 @@ master URL 只接受无 userinfo/query/fragment 的 HTTP(S) 根地址；响应�
 API 脱敏、admin/member/anonymous 权限和缓存。故障注入与人工 mutation 必须证明测试能
 抓住物理块换算、stale 等号、宿主优先于容器及 allowlist 回归；只跑绿不作为高风险面
 验收。P1 不改数据库、执行写面、前端 UI 或手写 transport 类型。
+
+## 9. 单卷 vacuum 维护工具（#1696 P4）
+
+### 9.1 支持形态与目标身份
+
+`scripts/remote/seaweedfs_volume_vacuum.py` 是独立维护 CLI，不注册常驻任务，也不接 Worker/Host
+调度。当前支持形态刻意限定为 macOS Docker Desktop 中的本地 all-in-one SeaweedFS 4.45：目标在
+master 上只有一个位置，collection 与配置的 S3 bucket 完全相同，`.dat/.idx` 同在该容器的 `/data`
+（或显式 `--data-dir`）目录，且有新鲜 P1 原生宿主样本。master:9333 与 S3:8333 必须是 loopback HTTP，
+并经只读 `docker port` 证明实际连接 IP 与目标容器发布 IP 一致，端口相同不再作为充分条件。
+`localhost` 若解析为双栈，只有两个候选都由该容器明确发布才接受；仅单栈发布时要求改用对应字面量
+`127.0.0.1` 或 `[::1]`。`0.0.0.0/::` 通配发布、DNS 失败、非 loopback 结果和任何歧义都 fail-closed，
+不推断另一个本地实例也属于目标。同一 ID 出现在多个节点、
+磁盘或 collection、远端分层卷、缺失指标及任何不能唯一解析的目标都 fail-closed；不会把单 ID 请求扩成
+副本组操作。
+
+每次 preflight 都从指定 master 根地址的只读 `GET /vol/status` 重新读取 collection、volume ID、
+node、`DiskType/DiskId`、实际 `Size`、`DeletedByteCount`、`CompactRevision` 和只读/分层标志。
+工具没有 `/vol/vacuum` 调用，也不接受逗号分隔或多个 `--volume-id`。P1 的公共指标投影继续保持脱敏；
+维护 JSON 是留在受控终端的目标复核证据，包含明确 master/node/disk 身份但不包含凭据、签名 URL、
+宿主完整路径或 shell 原始输出。
+
+### 9.2 双向容量预算与默认零写 preflight
+
+master 的 `Size` 是心跳上报的实际 `.dat` 字节，volume server `/status` 的逻辑 `ContentSize` 不能替代它，
+而 master 不报告 `.idx` 字节。因此 CLI 另经固定参数的容器 `stat` 读取目标实际 `.dat/.idx`、
+`statvfs` 可用块和 `.cpd/.cpx/.cpc/.cpldb` 临时状态。预算固定为：
+
+```
+required_free = actual_dat_bytes + actual_idx_bytes + inflight_growth_allowance + safety_reserve
+```
+
+增长余量必须显式给出且非负，安全余量必须显式给出且为正；`DeletedByteCount` 只显示为垃圾估算，
+既不减少预算，也不证明可回收量。VM `/data` 与新鲜宿主 APFS 可用字节都必须大于或等于预算。任一侧
+缺失、样本失败/未来/过期、已有 vacuum 临时文件或空间不足都拒绝；宿主不足时即使 VM 读数充足也不放行。
+CLI、Docker 适配器和 core 构造器分别对全部浮点超时做 `math.isfinite` 与范围校验，NaN/Inf 在任何
+读取或副作用前失败，post-revalidation 不允许形成无界 deadline。
+
+默认模式只执行上述 docker port/master/stat/statvfs/宿主样本读取，不创建维护锁文件、不写 S3 canary、不取
+SeaweedFS lock，也不运行 vacuum。apply 在创建宿主锁文件前还先独立通过一次同样的 preflight，因而
+配置或容量拒绝没有 S3、weed 或锁文件副作用。每次 apply 都重新采集证据，旧 JSON 输出不是授权输入。
+
+### 9.3 显式 apply、外部串行与结果证据
+
+apply 要求本次调用进程环境中的三个值分别精确匹配命令行目标，`.env` 后载入值不算确认：
+
+- `AGENT_LEGION_SEAWEED_VACUUM_CONFIRM_ENVIRONMENT`
+- `AGENT_LEGION_SEAWEED_VACUUM_CONFIRM_BUCKET`
+- `AGENT_LEGION_SEAWEED_VACUUM_CONFIRM_VOLUME_ID`
+
+通过后使用宿主 `flock(LOCK_EX|LOCK_NB)` 对 `--lock-file` 全局串行，争用在 canary/shell 前失败；同一
+实例的维护者必须使用同一锁文件路径。锁内再次 preflight，执行唯一且 create-only 的随机 S3 canary
+PUT→GET 逐字节复核→DELETE；只有 PUT 明确返回成功才取得本次创建的清理所有权，PreconditionFailed
+或 ack 不明时保留对象且不调用 DELETE。随后第三次 preflight 复核目标身份与 `CompactRevision` 未变并重新预算。
+并发写造成的 `Size/DeletedByteCount` 变化不清零、不回填，而是以新实际文件字节重新计算预算。
+
+vacuum 只在同一个 `weed shell` 会话中执行 `lock` → 单 ID
+`volume.vacuum -collection=<bucket> -volumeId=<id> -garbageThreshold=0` → `unlock`。固定零阈值表示
+这次显式请求必须真正重写一次，避免低垃圾估算被静默跳过；它不进入预算。进程崩溃时 SeaweedFS
+管理锁依赖其租约过期恢复，工具不会用另一个无 token 会话强行 unlock，也不会自动重试 vacuum。
+
+shell 返回后，无论成功或失败都继续采集目标、文件、宿主读数并跑独立 post-canary。master 心跳可能
+落后于已提交文件交换，因此在 `--post-revalidation-seconds`（默认 30）有界窗口内等待 revision 信号，
+不固定长睡，也不把第一次 stale 读数当成空操作。成功必须同时满足：shell 无错误迹象、身份不变、
+`CompactRevision` 恰好增加 1、临时文件消失、post-canary 数据一致。
+仅有退出码 0 不够；并发写导致的 Size/DeletedByteCount 合理变化本身不构成失败。任何一项缺失都返回
+非零，先检查 master/临时文件和 S3，再由维护者决定恢复，不盲目重跑。报告中的前后宿主字节只作观测，
+`host_apfs_reclaimed=not_evaluated`；vacuum 成功、垃圾估算下降或 VM `df` 增加都不证明 APFS 已回收。
+P5 的 Docker.raw compact/fstrim/归还不在本工具内，首次生产维护窗口仍须单独授权。
+
+### 9.4 Quality Impact
+
+- `tests/services/test_seaweedfs_volume_preflight.py` 覆盖唯一身份、重复/多位置 ID、远端分层、DiskType
+  falsey 畸形、实际 dat+idx 预算、VM/host 等号、双侧不足、未配置和已有临时状态；
+  `test_seaweedfs_vacuum_apply.py` 覆盖 pre/post 身份、revision +2、post 临时文件残留、非有限 core 超时、
+  并发写、单卷失败、零退出码空操作和 post-canary 失败。
+- `tests/scripts/test_seaweedfs_volume_vacuum.py` 用真实 HTTP fake master 跑默认零写 CLI、精确三项确认、
+  `.env` 非授权、外部锁争用、单 ID shell 序列与 canary 清理；master/S3 跨栈地址、IPv6 规范化、
+  localhost 双栈、DNS 失败/歧义及 wildcard 发布均先于 master/canary 拒绝。NaN/Inf 与 30 天旧样本不能绕过，
+  PUT PreconditionFailed/ack 不明保留预置或未确认对象。故障注入须证明 revision/VM 等号/post identity/post
+  temp 等 guard 被破坏后测试确实失败。
+- `scripts/e2e/seaweedfs_volume_vacuum.py` 只在随机命名、动态回环端口、独立目录的 SeaweedFS 4.45
+  容器中构造 16 MiB 上限小卷，覆盖空间不足零 vacuum、已有 `.cpd` 拒绝后恢复、真实单 ID vacuum、
+  原对象逐字节一致性；`seaweedfs_vacuum_overlap.py` 在 `.cpd` 出现前后夹住一次真实写请求，返回后
+  `.cpd` 仍存在才记录 `vacuum_write_overlap=true`，否则验收失败。结束自动销毁；不接受现有容器或
+  master，不在 CI 默认运行。
+  高风险面另需 fresh 独立对抗 review。P4 不执行生产维护，也不执行 Docker.raw compact/fstrim。

@@ -645,3 +645,103 @@ warning，`available <= hard` 触发 hard；hard 达到 resume（含等号）后
 **P1 的 hard 不会暂停 Worker claim、Host code pool、在途任务或上传。** 硬背压属于后续
 P2。看到宿主低容器高时先检查原生 agent 和样本新鲜度，再按维护者批准的维护流程处理；
 本功能本身不会自动回收卷或虚拟磁盘。
+
+## 8. 单卷 vacuum 维护（#1696 P4）
+
+**落地本工具不等于授权生产执行。** 当前生产 SeaweedFS/Docker.raw 的首次 vacuum 维护窗口必须
+另行授权；Docker.raw compact、fstrim 和空间归还属于 P5，不在本节操作范围。工具只支持本地
+all-in-one SeaweedFS 4.45、目标 volume ID 在 master 上恰好一个位置、bucket 与 collection 同名、
+`.dat/.idx` 同目录及新鲜 P1 宿主样本。多位置/重复 ID、远端分层卷、缺指标或已有 vacuum 临时文件
+一律拒绝，不猜测目标。
+
+### 8.1 默认 preflight
+
+先按 §7.1 启动宿主采样，再从仓库根执行（占位符逐项替换，不使用逗号分隔或多个 volume ID）：
+
+```bash
+uv run python scripts/remote/seaweedfs_volume_vacuum.py \
+  --environment '<environment>' \
+  --bucket '<bucket>' \
+  --volume-id '<id>' \
+  --container '<seaweedfs-container>' \
+  --master-url 'http://127.0.0.1:9333' \
+  --host-sample 'data/host-metrics/sample.json' \
+  --inflight-growth-bytes '<expected-write-growth-plus-headroom>' \
+  --safety-reserve-bytes '<maintenance-safety-reserve>'
+```
+
+`--master-url` 可省略，此时按 P1 的本地 endpoint 规则推导。master:9333 与 S3:8333 必须使用
+loopback HTTP，工具先以只读 `docker port` 验证实际连接 IP 与 `--container` 发布 IP 一致，再读取任何卷证据；
+同端口但 IPv4/IPv6 跨栈会拒绝。`localhost` 双栈仅在两个候选都由目标容器发布时接受，仅单栈发布请按
+`docker port` 输出改用字面量 `127.0.0.1` 或 `[::1]`；`0.0.0.0/::` 通配发布需先改为显式 loopback 发布，
+DNS 失败/歧义同样拒绝。`--data-dir` 默认 `/data`，只用于目标容器内的实际文件与 VM `statvfs`
+读取。输出复核 master、collection、volume ID、node、disk type/id、
+`Size/DeletedByteCount/CompactRevision`，以及：
+
+```
+required_free = actual_dat_bytes + actual_idx_bytes + inflight_growth_allowance + safety_reserve
+```
+
+`.dat/.idx` 字节来自容器 `stat`，不是逻辑 ContentSize；VM 和宿主可用字节都必须大于或等于预算。
+`DeletedByteCount` 只是垃圾估算，不能抵扣预算。宿主不足时即使容器读数充足也失败。样本缺失、
+非 Docker Desktop、采集失败、年龄达到 `--host-stale-seconds`（默认 120）或未来时间都按不可用拒绝。
+所有浮点超时还必须通过 `math.isfinite` 与范围检查，NaN/Inf 不会绕过样本新鲜度或形成无界后置等待。
+发现 `.cpd/.cpx/.cpc/.cpldb` 也拒绝，由维护者先确认既有 vacuum/崩溃恢复状态。
+
+默认 preflight 不创建锁文件、不写 S3、不取 SeaweedFS lock、不调用 vacuum，更不会调用 `/vol/vacuum`
+全卷入口。每次 apply 都独立重读这些证据，不能把之前的 JSON 当授权。
+
+### 8.2 显式 apply 与串行约束
+
+确认 preflight 的精确目标后，在同一个维护命令的**调用进程环境**设置三项确认；写在 `.env` 里无效：
+
+```bash
+AGENT_LEGION_SEAWEED_VACUUM_CONFIRM_ENVIRONMENT='<environment>' \
+AGENT_LEGION_SEAWEED_VACUUM_CONFIRM_BUCKET='<bucket>' \
+AGENT_LEGION_SEAWEED_VACUUM_CONFIRM_VOLUME_ID='<id>' \
+uv run python scripts/remote/seaweedfs_volume_vacuum.py \
+  --environment '<environment>' \
+  --bucket '<bucket>' \
+  --volume-id '<id>' \
+  --container '<seaweedfs-container>' \
+  --master-url 'http://127.0.0.1:9333' \
+  --host-sample 'data/host-metrics/sample.json' \
+  --inflight-growth-bytes '<expected-write-growth-plus-headroom>' \
+  --safety-reserve-bytes '<maintenance-safety-reserve>' \
+  --lock-file 'data/maintenance/seaweedfs-vacuum.lock' \
+  --apply
+```
+
+同一实例的所有维护操作必须使用同一 `--lock-file`，工具以非阻塞宿主 `flock` 保证一次只有一个
+ID 进入 apply；锁争用在 canary/shell 前失败。锁内重新预算并执行随机 create-only S3 canary
+PUT→GET 逐字节比对→DELETE；仅 PUT 明确成功才清理本次创建，PUT 前提失败或 ack 不明都保留对象，
+不会误删预置同名对象。随后复核身份/revision 和双侧容量，最后在同一个 `weed shell` 会话执行
+`lock → volume.vacuum -collection=<bucket> -volumeId=<id> -garbageThreshold=0 → unlock`。
+零阈值要求这次显式操作真正重写一次，不能用低垃圾估算静默跳过。
+
+shell 返回后还会复核：身份不变、`CompactRevision` 恰好 +1、临时文件消失、宿主/文件读数可取得、
+post-canary 数据一致。master 心跳可落后于文件交换，`--post-revalidation-seconds`（默认 30）提供
+有界等待；真正空操作仍在窗口结束后失败。退出码 0 本身不是成功证据。并发写造成的 Size/DeletedByteCount 变化会保留在
+前后报告中，预算在动作前按最新实际 dat+idx 重算。任何一项不满足即非零退出，不自动重试；先检查
+master、临时状态和 S3，再按 SeaweedFS 恢复流程处理。不要手工删除带 `.cpc` 的提交中状态，也不要用
+另一个无 token 的 shell 强行 unlock；进程崩溃留下的管理锁等待其租约恢复。
+
+退出码：0 = preflight 通过或 apply 全部证据通过；1 = 检查、锁、canary、vacuum 或后置复核失败；
+2 = 三项 apply 确认缺失/不匹配。JSON 不含凭据、签名 URL、宿主完整路径或 shell 原始错误。
+`host_apfs_reclaimed` 固定为 `not_evaluated`：vacuum 成功、DeletedByteCount 下降或 VM 可用空间增加
+都不证明宿主 APFS 已回收，禁止据此继续 Docker.raw 操作。
+
+### 8.3 隔离小卷验收
+
+以下命令只创建随机命名的独立 SeaweedFS 4.45 容器、16 MiB 上限小卷、独立 bucket/目录和动态
+回环端口，完成后自动销毁；它不接受现有 master/container，不连接当前 compose stack：
+
+```bash
+uv run python scripts/e2e/seaweedfs_volume_vacuum.py
+```
+
+验收包含默认 preflight 零 vacuum、空间不足零 vacuum、已有 `.cpd` 拒绝后恢复、真实单卷 apply、
+revision +1、canary 清理及原对象逐字节一致性。写重叠由 `seaweedfs_vacuum_overlap.py` 的 `.cpd`
+屏障证明：屏障出现后发起写请求，返回后屏障仍存在才输出 `vacuum_write_overlap=true`，否则验收失败。
+该脚本不进默认 CI，也不能替代生产
+维护窗口的另行授权与 fresh 独立对抗 review。
