@@ -29,15 +29,19 @@ def _indexes(conn) -> set[str]:
 
 
 def test_v124_reference_root_indexes_fresh_and_rewind_upgrade(job_db) -> None:
-    assert SCHEMA_VERSION == 125
-    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (125, "artifact_ref_release")
+    assert SCHEMA_VERSION == 126
+    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (126, "node_memo_foundation")
     with job_db.read() as conn:
         assert _indexes(conn) == INDEXES
 
     with job_db.write() as conn:
         for index in sorted(INDEXES):
             conn.execute(f"drop index if exists {index}")
-        conn.execute("delete from schema_migrations where version>=124")
+        conn.execute("drop table if exists node_memo_object_refs")
+        conn.execute("drop table if exists node_memo_entries")
+        conn.execute("alter table workspace_secrets drop column if exists revision")
+        conn.execute("alter table instance_secrets drop column if exists revision")
+        conn.execute("delete from schema_migrations where version >= 124")
         assert _indexes(conn) == set()
 
     init_db(job_db.dsn_identity)
@@ -45,5 +49,11 @@ def test_v124_reference_root_indexes_fresh_and_rewind_upgrade(job_db) -> None:
 
     with job_db.read() as conn:
         assert _indexes(conn) == INDEXES
-        applied = conn.execute("select name from schema_migrations where version=124").fetchone()
-    assert applied is not None and applied["name"] == "object_reference_roots"
+        applied = conn.execute(
+            "select version, name from schema_migrations where version >= 124 order by version"
+        ).fetchall()
+    assert [(row["version"], row["name"]) for row in applied] == [
+        (124, "object_reference_roots"),
+        (125, "artifact_ref_release"),
+        (126, "node_memo_foundation"),
+    ]

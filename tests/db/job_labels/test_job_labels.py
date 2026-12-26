@@ -51,9 +51,9 @@ def _association_count(job_db) -> int:
 
 
 def test_v121_job_labels_schema_has_minimal_identity_and_indexes(job_db) -> None:
-    assert SCHEMA_VERSION == 125
-    assert MIGRATIONS[-1].version == 125
-    assert MIGRATIONS[-1].name == "artifact_ref_release"
+    assert SCHEMA_VERSION == 126
+    assert MIGRATIONS[-1].version == 126
+    assert MIGRATIONS[-1].name == "node_memo_foundation"
     assert any(
         migration.version == 121 and migration.name == "job_labels" for migration in MIGRATIONS
     )

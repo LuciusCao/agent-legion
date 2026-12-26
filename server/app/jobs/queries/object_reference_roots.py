@@ -8,9 +8,10 @@ State matrix for temporary roots:
 - remote staging: request ``queued|claimed|reporting``;
 - local staging: lease ``active`` (including an expired row awaiting the sweeper).
 
-Every other state releases the temporary reference. Owned target rows and all
-material rows (including failed/expired rows) are permanent roots until their
-own lifecycle removes them. Probes are the single registry used by scans and
+Every other state releases the temporary reference. Owned target rows, all
+material rows (including failed/expired rows), and memo refs whose entry is
+``active`` and ``released_at IS NULL`` are permanent roots until their own
+lifecycle removes or releases them. Probes are the single registry used by scans and
 fresh revalidation; adding a root requires its index, state-matrix and deletion
 family tests in the same change.
 """
@@ -23,6 +24,7 @@ from typing import Any, Literal
 
 from server.app.db.dialect import ConnectSource
 from server.app.db.transaction import read_connection
+from server.app.jobs.queries.node_memo import probe_node_memo_object_refs
 
 RootProbe = Callable[[Any, list[str], tuple[str, ...]], set[str]]
 
@@ -172,6 +174,9 @@ OBJECT_REFERENCE_ROOTS: tuple[ObjectReferenceRoot, ...] = (
         "agent_execution_requests.active_staging", "temporary", _request_active_staging
     ),
     ObjectReferenceRoot("executor_leases.active_staging", "temporary", _lease_active_staging),
+    ObjectReferenceRoot(
+        "node_memo_object_refs.active_storage_key", "permanent", probe_node_memo_object_refs
+    ),
 )
 
 

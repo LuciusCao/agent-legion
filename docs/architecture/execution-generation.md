@@ -493,6 +493,34 @@ manifest 按 legacy 消耗规则兜底：Worker 按排序后键序物化、同�
 对口径：行 `content_hash` 恒为未压缩内容 sha256（gzip 行同，#338），
 与 dispatch CAS digest 同基准，直接可比。
 
+### 2.12 节点 memo 持久化基础（#1697，schema v126）
+
+本切片只提供后续执行核心的持久化协议。`node_memo_entries` 以 `(workspace_id, node_key,
+fingerprint_version, fingerprint_hash)` 检索，但不对 fingerprint 设唯一约束：同一 fingerprint 可以保留
+多个来源，刷新写入新 entry，旧 entry 独立失效或淘汰。代码、输入和有效配置只保存 SHA-256 身份；secret
+由 vault 的 `secret_ref + revision UUID` 表示，revision 每次 set 都随机更换，delete/recreate 不会复活旧
+身份。数据库不保存携带 secret 的 fingerprint payload。
+
+`create_node_memo_entry_tx` 可在后续 finish 的同一事务内复用。它在任何写入前依次锁定并复核 source
+job 的当前 execution generation、completed source node run 和当前 `job_artifacts` 行；来源必须是同一
+workspace/job 下带内容 hash 的一次性 `.v` 对象，且至少有一个输出。source job/run id 仅作审计来源，
+不让 memo 随 source job 删除而级联消失。对象引用通过复合外键归属于同 workspace 的 entry。
+
+active 且未释放的 `node_memo_object_refs` 注册进共享 `OBJECT_REFERENCE_ROOTS`。来源删除先提交则创建
+复核失败；创建先提交则来源 owner cleanup 和 S3 GC 的 fresh revalidate 看到 memo root。失效/淘汰在
+一个事务内关闭 entry 并释放 refs，不直接删除源字节；后续既有有界 GC 处理失去全部根的对象。
+
+后续执行核心的 MVP 只接显式 opt-in 的非分片 code 节点精确 `content_hash`；quality replay 完全绕过，
+Agent、分片、RMW、零输出以及时间/随机/外部可变副作用形态 fail-closed。命中时从不可变源复制到目标
+job 的新一次性 `.v` key 并流式验 hash，只允许实例 S3 HEAD/GET/CopyObject，不派 Worker、不启动沙箱、
+不发起业务外部 HTTP。上述命中与写入编排不属于本切片。
+
+Quality Impact：迁移测试覆盖 fresh、v123→v125→v126 升级、历史 secret 不解密 backfill、重启幂等与失败回滚；facade
+测试覆盖多来源、跨 workspace、零输出/legacy key fail-closed 和约束；真实 PostgreSQL 阻塞测试覆盖
+source delete/supersede 两侧；roots 状态矩阵、逐根移除 mutation、1000-key EXPLAIN 与 GC 删除面覆盖
+存活和释放。当前没有执行态、产物字节或清单运行写面，故不登记 EXEC-GENERATION-002；调度读写、命中
+复制、UI/API、自动保留期 sweeper 均留给后续切片。
+
 ## 3. 对抗审查 checklist
 
 本协议经多轮对抗审查收敛；把发现过真实问题的三个切面固化为 checklist。审查

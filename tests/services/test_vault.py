@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from uuid import UUID
 
 import pytest
 from cryptography.fernet import Fernet
@@ -46,6 +47,8 @@ def test_set_get_round_trip(vault, job_db):
     assert metadata["name"] == "api-token"
     assert metadata["created_at"]
     assert metadata["updated_at"]
+    assert UUID(metadata["revision"])
+    assert vault.get_revision(workspace["id"], "api-token") == metadata["revision"]
     assert vault.get(workspace["id"], "api-token") == PLAINTEXT
 
 
@@ -56,6 +59,38 @@ def test_set_overwrites_existing(vault, job_db):
     vault.set(workspace["id"], "api-token", "first")
     vault.set(workspace["id"], "api-token", "second")
     assert vault.get(workspace["id"], "api-token") == "second"
+
+
+def test_revision_rotates_on_every_set_and_delete_recreate_aba(vault, job_db):
+    workspace = job_db.create_workspace(name="vault-revision-aba")
+    first = vault.set(workspace["id"], "api-token", "same-plaintext")
+    second = vault.set(workspace["id"], "api-token", "same-plaintext")
+    vault.delete(workspace["id"], "api-token")
+    recreated = vault.set(workspace["id"], "api-token", "same-plaintext")
+
+    revisions = {first["revision"], second["revision"], recreated["revision"]}
+    assert len(revisions) == 3
+    assert vault.get_revision(workspace["id"], "api-token") == recreated["revision"]
+    assert PLAINTEXT not in json.dumps([first, second, recreated])
+    assert "same-plaintext" not in json.dumps([first, second, recreated])
+
+
+def test_revision_lookup_is_workspace_scoped_and_needs_no_decryption(vault, job_db, monkeypatch):
+    first = job_db.create_workspace(name="vault-revision-a")
+    second = job_db.create_workspace(name="vault-revision-b")
+    first_meta = vault.set(first["id"], "shared-name", "first-value")
+    second_meta = vault.set(second["id"], "shared-name", "second-value")
+
+    assert vault.get_revision(first["id"], "shared-name") == first_meta["revision"]
+    assert vault.get_revision(second["id"], "shared-name") == second_meta["revision"]
+    assert first_meta["revision"] != second_meta["revision"]
+    assert vault.get_revision("missing-workspace", "shared-name") is None
+
+    def fail_decryption(_settings):
+        raise AssertionError("revision lookup must not initialize Fernet")
+
+    monkeypatch.setattr("server.app.services.vault._fernet", fail_decryption)
+    assert vault.get_revision(first["id"], "shared-name") == first_meta["revision"]
 
 
 def test_get_missing_returns_none(vault, job_db):
@@ -74,7 +109,8 @@ def test_list_returns_metadata_only(vault, job_db):
 
     assert [entry["name"] for entry in entries] == ["a-token", "b-token"]
     for entry in entries:
-        assert set(entry) == {"name", "created_at", "updated_at"}
+        assert set(entry) == {"name", "created_at", "updated_at", "revision"}
+        UUID(entry["revision"])
     assert PLAINTEXT not in json.dumps(entries)
     assert "value-a" not in json.dumps(entries)
 

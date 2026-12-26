@@ -14,6 +14,7 @@ from server.app.services.materials import MaterialInUseError, MaterialsService
 from server.app.services.release_package_objects import ReleasePackageObjectService
 from server.app.services.rerun_artifact_cleanup import delete_rerun_artifact_objects
 from server.app.services.s3_gc_runner import run_gc
+from tests.db.node_memo import memo_testlib as memo_seed
 from tests.db.object_reference_roots import roots_testlib as seed
 from tests.fakes.storage import FakeObjectStorage
 
@@ -93,6 +94,44 @@ def test_s3_apply_fresh_revalidate_covers_derived_and_active_staging_roots(job_d
     )
     assert set(storage.objects) == {protected_release, protected_staging}
     assert set(storage.deleted) == {orphan, terminal_staging}
+
+
+def test_s3_fresh_revalidate_covers_memo_root_and_eviction_releases_it(job_db) -> None:
+    with job_db.write() as conn:
+        run_id, objects = memo_seed.seed_source(conn)
+    entry = job_db.create_node_memo_entry(**memo_seed.entry_kwargs(run_id, objects))
+    key = objects[0]["storage_key"]
+    with job_db.write() as conn:
+        conn.execute("delete from jobs where id=%s", (memo_seed.JOB_ID,))
+    storage = _BatchStorage(objects={key: b"source"})
+    entries = [_entry(key)]
+
+    result = _apply(storage, entries, job_db, scan_key_exists=lambda keys: set())
+
+    assert result.stat("authority", "referenced", phase="apply").objects == 1
+    assert key in storage.objects
+    assert job_db.evict_node_memo_entry(memo_seed.WS, entry["id"])
+    result = _apply(storage, entries, job_db)
+    assert result.stat("authority", "deleted", phase="apply").objects == 1
+    assert key not in storage.objects
+
+
+def test_supersede_cleanup_defers_live_memo_source_until_ref_release(job_db) -> None:
+    with job_db.write() as conn:
+        run_id, objects = memo_seed.seed_source(conn)
+    entry = job_db.create_node_memo_entry(**memo_seed.entry_kwargs(run_id, objects))
+    key = objects[0]["storage_key"]
+    with job_db.write() as conn:
+        conn.execute("delete from job_artifacts where job_id=%s", (memo_seed.JOB_ID,))
+    storage = _BatchStorage(objects={key: b"source"})
+    store = JobArtifactObjectStore(job_db, storage)
+
+    discard_superseded_objects(store, [key], memo_seed.JOB_ID)
+    assert key in storage.objects
+
+    assert job_db.evict_node_memo_entry(memo_seed.WS, entry["id"])
+    discard_superseded_objects(store, [key], memo_seed.JOB_ID)
+    assert key not in storage.objects
 
 
 def test_rerun_and_supersede_cleanup_defer_only_live_derived_sources(job_db) -> None:

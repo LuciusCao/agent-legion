@@ -127,6 +127,23 @@ def _seed_index_pages(conn: Any, count: int = 10000) -> dict[str, str]:
         (seed.WS, seed.JOB_ID, run_id, count),
     )
     lease_key = seed.seed_lease_staging(conn)
+    conn.execute(
+        "insert into node_memo_entries("
+        " id, workspace_id, node_key, fingerprint_version, fingerprint_hash, code_hash,"
+        " input_hash, effective_config_hash, source_job_id, source_node_run_id,"
+        " source_execution_generation) values"
+        " ('memo-entry', %s, 'node', 1, repeat('a', 64), repeat('b', 64),"
+        " repeat('c', 64), repeat('d', 64), %s, 1, 0)",
+        (seed.WS, seed.JOB_ID),
+    )
+    conn.execute(
+        "insert into node_memo_object_refs("
+        " workspace_id, entry_id, name, storage_key, size_bytes, content_hash)"
+        " select %s, 'memo-entry', 'memo-' || g || '.json',"
+        " 'jobs/roots-ws/roots-job/.v/' || lpad(g::text, 32, '0') || '/memo.json',"
+        " 1, repeat('e', 64) from generate_series(1, %s) g",
+        (seed.WS, count),
+    )
     conn.execute("analyze")
     return {
         "job_artifacts.storage_key": "jobs/roots-ws/roots-job/.v/00000000000000000000000000000001/out.json",
@@ -138,6 +155,9 @@ def _seed_index_pages(conn: Any, count: int = 10000) -> dict[str, str]:
         "package_share_items.copying_source_storage_key": "release-packages/source/1",
         "agent_execution_requests.active_staging": key,
         "executor_leases.active_staging": lease_key,
+        "node_memo_object_refs.active_storage_key": (
+            "jobs/roots-ws/roots-job/.v/00000000000000000000000000000001/memo.json"
+        ),
     }
 
 

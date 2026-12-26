@@ -171,11 +171,28 @@ def seed_complete_root_set(conn: Any, *, release_source_key: str | None = None) 
         "package_share_items.copying_source_storage_key": (
             "release-packages/roots-ws/2/copying/raw"
         ),
+        "node_memo_object_refs.active_storage_key": (
+            "jobs/roots-ws/roots-job/.v/33333333333333333333333333333333/memo.json"
+        ),
     }
     conn.execute(
         "insert into job_artifacts(job_id, node_key, name, storage_key, size_bytes)"
         " values (%s, 'node', 'live.json', %s, 1)",
         (JOB_ID, keys["job_artifacts.storage_key"]),
+    )
+    conn.execute(
+        "insert into node_memo_entries("
+        " id, workspace_id, node_key, fingerprint_version, fingerprint_hash, code_hash,"
+        " input_hash, effective_config_hash, source_job_id, source_node_run_id,"
+        " source_execution_generation) values"
+        " ('memo-entry', %s, 'node', 1, %s, %s, %s, %s, %s, 1, 0)",
+        (WS, "a" * 64, "b" * 64, "c" * 64, "d" * 64, JOB_ID),
+    )
+    conn.execute(
+        "insert into node_memo_object_refs("
+        " workspace_id, entry_id, name, storage_key, size_bytes, content_hash)"
+        " values (%s, 'memo-entry', 'memo.json', %s, 1, %s)",
+        (WS, keys["node_memo_object_refs.active_storage_key"], "e" * 64),
     )
     conn.execute(
         "insert into materials(id, workspace_id, storage_key, status)"

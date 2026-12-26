@@ -16,9 +16,9 @@ from server.app.jobs.queries.job_batch_operations_listing import (  # M61
 )
 from server.app.jobs.queries.material_claim_gate import MaterialClaimGateQueriesMixin  # #1279
 from server.app.jobs.queries.material_repair import MaterialRepairQueriesMixin  # #1279
+from server.app.jobs.queries.node_memo import NodeMemoRunQueriesMixin  # #501/#1697
 from server.app.jobs.queries.run_batches import RunBatchQueriesMixin  # #1117
 from server.app.jobs.queries.run_batches_listing import RunBatchListingQueriesMixin  # #1157
-from server.app.jobs.queries.run_healing import RunHealingQueriesMixin  # #501
 from server.app.jobs.queries.token_usage_capture import TokenUsageCaptureQueriesMixin  # #1239
 from server.app.jobs.queries.workflow_draft_generation import WorkflowDraftGenerationQueriesMixin
 from server.app.jobs.queries.workflow_runtime_config import WorkflowRuntimeConfigQueriesMixin
@@ -29,7 +29,7 @@ class JobQueries(
     StudioChatDomainQueriesMixin,
     WorkspaceDomainQueriesMixin,
     RunDomainQueriesMixin,
-    RunHealingQueriesMixin,
+    NodeMemoRunQueriesMixin,
     WorkflowRevisionDomainQueriesMixin,
     # #1226: draft generation (the WorkspaceDomain group sits at its budget band).
     WorkflowDraftGenerationQueriesMixin,

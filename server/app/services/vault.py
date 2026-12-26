@@ -82,6 +82,15 @@ def _timestamp(value: Any) -> str:
     return rendered if rendered is not None else str(value)
 
 
+def _metadata(row: Any) -> dict[str, Any]:
+    return {
+        "name": str(row["name"]),
+        "created_at": _timestamp(row["created_at"]),
+        "updated_at": _timestamp(row["updated_at"]),
+        "revision": str(row["revision"]),
+    }
+
+
 class VaultService:
     """Fernet encryption plus workspace_secrets persistence in one boundary.
 
@@ -116,21 +125,20 @@ class VaultService:
             _fernet(self._settings_config).encrypt(plaintext.encode("utf-8")).decode("utf-8")
         )
         with write_transaction(self._dsn) as conn:
-            conn.execute(
+            row = conn.execute(
                 """
                 insert into workspace_secrets(workspace_id, name, ciphertext)
                 values (%s, %s, %s)
                 on conflict(workspace_id, name)
-                do update set ciphertext=excluded.ciphertext, updated_at=current_timestamp
+                do update set ciphertext=excluded.ciphertext, revision=excluded.revision,
+                  updated_at=current_timestamp
+                returning name, created_at, updated_at, revision
                 """,
                 (workspace_id, name, ciphertext),
-            )
+            ).fetchone()
         if self._memo is not None:
             self._memo.pop((workspace_id, name), None)
-        metadata = self.get_metadata(workspace_id, name)
-        if metadata is None:  # pragma: no cover - the upsert above just wrote it
-            raise VaultError(f"vault secret {name!r} was not persisted")
-        return metadata
+        return _metadata(row)
 
     def get(self, workspace_id: str, name: str) -> str | None:
         """Return the decrypted plaintext, or None when the entry is missing.
@@ -172,37 +180,24 @@ class VaultService:
         if self._memo is not None:
             self._memo.pop((workspace_id, name), None)
 
-    def get_metadata(self, workspace_id: str, name: str) -> dict[str, Any] | None:
+    def get_revision(self, workspace_id: str, name: str) -> str | None:
+        """Return only the opaque ABA-resistant identity for fingerprinting."""
         with read_connection(self._dsn) as conn:
             row = conn.execute(
-                "select name, created_at, updated_at from workspace_secrets"
-                " where workspace_id=%s and name=%s",
+                "select revision from workspace_secrets where workspace_id=%s and name=%s",
                 (workspace_id, name),
             ).fetchone()
-        if row is None:
-            return None
-        return {
-            "name": str(row["name"]),
-            "created_at": _timestamp(row["created_at"]),
-            "updated_at": _timestamp(row["updated_at"]),
-        }
+        return None if row is None else str(row["revision"])
 
     def list(self, workspace_id: str) -> list[dict[str, Any]]:
         """Names and metadata only — never ciphertext or plaintext."""
         with read_connection(self._dsn) as conn:
             rows = conn.execute(
-                "select name, created_at, updated_at from workspace_secrets"
+                "select name, created_at, updated_at, revision from workspace_secrets"
                 " where workspace_id=%s order by name",
                 (workspace_id,),
             ).fetchall()
-        return [
-            {
-                "name": str(row["name"]),
-                "created_at": _timestamp(row["created_at"]),
-                "updated_at": _timestamp(row["updated_at"]),
-            }
-            for row in rows
-        ]
+        return [_metadata(row) for row in rows]
 
     def resolve_secret_refs(self, config: dict[str, Any], workspace_id: str) -> dict[str, Any]:
         """Return a copy with ``{"secret_ref": name}`` values replaced by plaintext.

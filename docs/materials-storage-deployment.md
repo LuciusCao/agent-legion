@@ -279,12 +279,14 @@ EOF
 ### 3.3 启动后检查
 
 - 后端启动时在 PostgreSQL advisory 迁移锁下自动执行 schema 迁移；当前版本
-  以 `server/app/db/schema.py` 的 `SCHEMA_VERSION` 为准（目前 v125）——该数字由
+  以 `server/app/db/schema.py` 的 `SCHEMA_VERSION` 为准（目前 v126）——该数字由
   `scripts/architecture/docs_consistency.py` 与代码对账，迁移链在
   `server/app/db/migration_chain.py`（及其 `migration_chain_recent.py` /
-  `migration_chain_latest.py`）。v125 为冗余 CAS ref 释放补充 completed-job keyset
-  与 latest-name 清单索引；v124 为注册式对象引用根补充 job/material/shared target
-  与 release/shared/package-share source 的定向反查索引；request/lease staging 根走主键。
+  `migration_chain_latest.py`）。v126 增加 secret revision UUID、workspace 隔离的
+  node memo entry/refs 与未释放 memo 对象引用索引；v125 为冗余 CAS ref 释放补充
+  completed-job keyset 与 latest-name 清单索引；v124 为注册式对象引用根补充
+  job/material/shared target 与 release/shared/package-share source 的定向反查索引；
+  request/lease staging 根走主键。
   v123 新增 `job_label_catalog`，并为 `job_labels`
   增加可空 `label_id`、`(job_id, label_id)` 唯一约束与 `(label_id, job_id)` 索引；
   按 workspace 与精确名称回填稳定身份，保留原关联、名称、Job 与时间戳，不改旧筛选文本镜像。
@@ -400,7 +402,7 @@ EOF
     临时派生根，owner target 不阻断自身清理。派生源允许延迟删除以保正确性，临时根
     释放后恢复回收。合法 owner 的 staging finish、rollback
     正常结局和失败构建 compensation 不被全局根保护一刀切。完整状态矩阵与锁协议见
-    [architecture/materials-and-runs.md §4.8](architecture/materials-and-runs.md#48-注册式对象引用根与删除安全1696schema-v124)。
+    [architecture/materials-and-runs.md §4.8](architecture/materials-and-runs.md#48-注册式对象引用根与删除安全169516961697schema-v124v125v126)。
 
     先 dry-run 审阅，再在独立维护命令中显式确认 bucket：
 
