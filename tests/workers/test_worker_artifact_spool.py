@@ -172,6 +172,34 @@ def test_unavailable_records_hash_size_attempt_before_retry(tmp_path: Path) -> N
     assert record["uploaded"] is False
 
 
+def test_stale_claim_url_is_refreshed_before_first_put(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work_root = tmp_path / "work"
+    execution_dir = _execution_dir(work_root)
+    (execution_dir / "job" / "output.json").write_bytes(PAYLOAD)
+    expired_url = "https://s3.test/put/expired-claim-url?sig=expired"
+    client = RefreshClient()
+    queue = _queue(client)
+    urls = _fake_put(monkeypatch, [200])
+    task = _direct_task(work_root)
+    task.artifact_uploads = {"output.json": {**SPEC, "url": expired_url}}
+
+    queue.submit(task)
+    queue.shutdown()
+
+    assert client.refresh_calls == 1
+    assert len(urls) == 1
+    assert urls[0].startswith("https://s3.test/put/refreshed-1")
+    assert expired_url not in urls
+    assert client.uploads == {}
+    assert len(client.reports) == 1
+    assert client.reports[0]["status"] == "completed"
+    assert client.reports[0]["output_artifacts"] == {
+        "output.json": {"storage_key": KEY, "size_bytes": len(PAYLOAD), "content_hash": HASH}
+    }
+
+
 def test_unavailable_refreshes_same_key_and_recovers_without_cas(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -185,9 +213,9 @@ def test_unavailable_refreshes_same_key_and_recovers_without_cas(
     queue.submit(_direct_task(work_root))
     queue.shutdown()
 
-    assert client.refresh_calls == 1
-    assert urls[:3] == [SPEC["url"]] * 3
-    assert urls[3].startswith("https://s3.test/put/refreshed-1")
+    assert client.refresh_calls == 2
+    assert urls[:3] == ["https://s3.test/put/refreshed-1?sig=memory-only"] * 3
+    assert urls[3] == "https://s3.test/put/refreshed-2?sig=memory-only"
     assert client.uploads == {}
     assert len(client.reports) == 1
     assert client.reports[0]["status"] == "completed"
@@ -377,7 +405,7 @@ def test_refresh_unsupported_host_keeps_lease_alive_and_spool_waiting(
         ]
         _wait_for(lambda: len(client.batch_calls) >= 1)
         client.now += client.lease_ttl + 1
-        _wait_for(lambda: len(client.batch_calls) >= 2)
+        _wait_for(lambda: len(client.batch_calls) >= 2 and client.last_heartbeat == client.now)
         assert client.expire_stale_lease() is False
         assert client.requeued == []
         assert client.reports == []

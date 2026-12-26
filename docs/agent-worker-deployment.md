@@ -364,8 +364,9 @@ Worker 默认**直连出网**：service 入口会剥离启动 shell 继承的代
 
 对象存储连接失败、读写超时或 502/503/504 时，Worker 已完成的 Agent/code 计算不会重跑：产物留在
 `work_root/<execution_id>/job/`，`upload_pending.json` v2 记录执行身份、generation、每个产物的
-key/size/SHA-256/attempt，既有 heartbeat 按需刷新同一 key 的 presigned PUT 规格。URL 只存在内存，
-不落 marker、数据库或 relay 快照。authority finish 前节点保持未完成，恢复后自动补传；finish 已提交
+key/size/SHA-256/attempt，既有 heartbeat 按需刷新同一 key 的 presigned PUT 规格。开始消费首个待传产物时
+即刷新，避免长期排队后首次 PUT 使用过期 claim URL。URL 只存在内存，不落 marker、数据库或 relay 快照。
+authority finish 前节点保持未完成，恢复后自动补传；finish 已提交
 但 204 丢失时，迟到 409 会清理本地 spool。v1 marker 继续走 legacy 通道。
 
 控制台/API 的两个热字段控制本机容量：

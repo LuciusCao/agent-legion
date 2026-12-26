@@ -374,8 +374,9 @@ mixed-fleet compatibility and upgrade order.
   connection failures/timeouts, including requests `ChunkedEncodingError` for
   truncated response bodies, and 502/503/504 exhaust bounded retries into the
   Worker-owned persistent spool in the same execution dir. The upload loop
-  keeps the lease alive, refreshes the same staging spec through the existing
-  single heartbeat and retries with capped exponential backoff; it never
+  refreshes before the first pending PUT so a queued task cannot use an expired
+  claim URL, keeps the lease alive, refreshes the same staging spec through the
+  existing single heartbeat and retries with capped exponential backoff; it never
   switches these failures to CAS or reruns completed Agent/code computation.
   Marker v2 persists job/node/execution/lease/generation and per-artifact
   key/size/SHA-256/spooled_at/attempt, while presigned URLs remain memory-only;

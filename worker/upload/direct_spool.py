@@ -39,7 +39,7 @@ def transfer_prepared(
 
     direct = task.is_direct_upload(outputs)
     uploaded: dict[str, Any] = marker.completed_refs(task) if direct else {}
-    refresh = False
+    refresh = direct
     backoff = queue_module._RETRY_BASE_SECONDS
     for name in outputs:
         while name not in uploaded:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -312,6 +313,56 @@ def test_upload_max_concurrency_is_hot_updated_without_restart(tmp_path: Path) -
     assert response.json()["restarted"] is False
     assert response.json()["config"]["upload_max_concurrency"] == 12
     assert supervisor.restarts == 0
+
+
+def test_artifact_spool_watermarks_are_hot_updated_without_restart(tmp_path: Path) -> None:
+    from worker.hot_controls import DynamicControls, reload_controls
+    from worker.transfer_controls import load_transfer_controls
+
+    store = WorkerConfigStore(tmp_path / "state")
+    store.write(validate_config(_config()))
+    supervisor = FakeSupervisor(store)
+    running_status = {
+        "execution_id": "exec-running",
+        "node_key": "long_agent",
+        "phase": "running",
+    }
+    supervisor.status = lambda: {  # type: ignore[method-assign]
+        **FakeSupervisor.status(supervisor),
+        "running_executions_count": 1,
+        "current_executions": [running_status],
+    }
+    app = create_app(supervisor, tmp_path)
+
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        response = client.put(
+            "/api/config",
+            json={"artifact_spool_max_bytes": 123456, "artifact_spool_min_free_bytes": 4567},
+            headers=_auth(store),
+        )
+
+    assert response.status_code == 200
+    assert response.json()["restarted"] is False
+    assert response.json()["status"]["current_executions"] == [running_status]
+    assert supervisor.restarts == 0
+    previous = DynamicControls(
+        max_concurrency=3,
+        claim_enabled=True,
+        max_code_concurrency=0,
+        transfer=load_transfer_controls(store.path),
+        claim_batch_limit=32,
+        ramp=None,
+    )
+    updated, error = reload_controls(
+        store.path,
+        previous,
+        SimpleNamespace(set_max_concurrency=lambda value: None),
+        lambda message: None,
+    )
+    assert error is None
+    assert updated is not None
+    assert updated.transfer.artifact_spool_max_bytes == 123456
+    assert updated.transfer.artifact_spool_min_free_bytes == 4567
 
 
 def test_max_code_concurrency_is_hot_updated_without_restart(tmp_path: Path) -> None:
