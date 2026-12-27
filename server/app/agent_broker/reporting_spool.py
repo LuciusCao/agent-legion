@@ -88,7 +88,9 @@ def revoke_reporting_spools_for_rerun(
         and not state.reporting_owned
         for state in states
     ):
-        raise ReportingSpoolConflict("Reporting spool identity drift inside rerun spool scope")
+        raise ReportingSpoolConflict(
+            "Active reporting spool lease identity drift inside rerun spool scope"
+        )
     revoked = [state for state in states if state.reporting_owned and state.node_key in node_keys]
     revoked_ids = {state.lease_id for state in revoked}
     if any(state.unexpired and state.lease_id not in revoked_ids for state in states):
