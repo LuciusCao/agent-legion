@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -70,6 +71,44 @@ def test_orphan_inside_grace_window_is_kept(store) -> None:
 
     assert orphan_stats(store) == (0, 0)
     assert gc_orphans(store) == 0
+
+
+@pytest.mark.parametrize("reassert_live", [False, True], ids=["empty-catalog", "live-ref"])
+def test_empty_gc_scan_recovers_failed_purge_idempotently(
+    store, monkeypatch, reassert_live: bool
+) -> None:
+    payload = b"failed-purge-payload"
+    h = store.put(payload)
+    _age(store, h, store.gc_grace_seconds + 60)
+    real_unlink = Path.unlink
+    failed = False
+
+    def fail_private_purge(path, *args, **kwargs):
+        nonlocal failed
+        if not failed and path.parent == store.root / ".trash" and path.name.startswith(f"{h}."):
+            failed = True
+            raise OSError("simulated private purge failure")
+        return real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", fail_private_purge)
+    assert gc_orphans(store) == 1
+    assert failed
+    quarantined = list((store.root / ".trash").glob(f"{h}.*"))
+    assert len(quarantined) == 1
+    monkeypatch.undo()
+
+    if reassert_live:
+        _make_job("job-live-after-purge")
+        assert store.put(payload) == h
+        store.add_ref("job-live-after-purge", "node", "out", h)
+
+    assert gc_orphans(store) == 0
+    assert not quarantined[0].exists()
+    assert gc_orphans(store) == 0
+    if reassert_live:
+        assert store.open(h).read_bytes() == payload
+    else:
+        assert not (store.root / h[:2] / h).exists()
 
 
 def test_scan_paginates_without_skipping_rows(store, monkeypatch) -> None:

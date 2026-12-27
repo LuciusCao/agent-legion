@@ -19,6 +19,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 
 from server.app.db.transaction import read_connection
+from server.app.services.artifact_authority_cas import recover_quarantined_artifacts
 from server.app.services.artifact_store import ArtifactStore, _as_utc
 
 logger = logging.getLogger(__name__)
@@ -67,7 +68,8 @@ def orphan_stats(store: ArtifactStore, *, now: datetime | None = None) -> tuple[
 
 
 def gc_orphans(store: ArtifactStore) -> int:
-    """Reclaim every zero-reference blob past grace; returns the reclaimed count."""
+    """Recover private trash even with no candidates, then reclaim past-grace orphans."""
+    recover_quarantined_artifacts(store.root)
     reclaimed = 0
     for batch in _orphan_batches(store):
         reclaimed += store.delete_unreferenced([str(row["hash"]) for row in batch])
