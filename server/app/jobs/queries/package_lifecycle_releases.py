@@ -16,6 +16,10 @@ def refresh_package_lifecycle_receipts_tx(conn: Any, operation_ids: list[str]) -
     if not ids:
         return
     conn.execute(
+        "select id from package_lifecycle_operations where id=any(%s) order by id for update",
+        (ids,),
+    ).fetchall()
+    conn.execute(
         """
         update package_lifecycle_operations o
         set released_count=(select count(*) from package_lifecycle_object_releases r
