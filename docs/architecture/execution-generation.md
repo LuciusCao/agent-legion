@@ -335,10 +335,13 @@ heartbeat 只重建同一 lease staging key 的内存态 presigned 规格，补�
 legacy execution key→当前 lease key：先复制 upload spec 与 spool record 两张 map，
 全部名称/spec/ref 校验后统一应用；pending spec/record 迁移，已上传 ref/spec 保留
 legacy key，其他 drift 拒绝。新 Worker×旧 Host 继续 same-key，pre-M184 Worker×
-M184 Host 不受支持，因此该变更必须 Worker first；lease-key active staging
-未完成 drain 时必须 hold 回滚，不能让 pre-M184 Host 接管这些对象。legacy
-与迁移后的混合结果均可回传：legacy 强制 digest + ETag 条件 copy，copy-only
-412 走 503/重试，lease 保持 active。
+M184 Host 不受支持，因此该变更必须 Worker first；全部 Worker 为 M184 后，
+pending legacy spool 无需提前 drain 即可升 Host。在线服务禁止回滚到
+pre-M184；确需 legacy-only 灾难恢复时，先暂停全部 workspace 调度并禁用
+所有 Worker claims，完成受影响 lease-key 执行后仍不开放新 claim，先前滚到
+M184+ Host 与 Worker 再恢复 claims/调度——drain alone 不能让旧协议安全地
+重新签发共享 execution key。legacy 与迁移后的混合结果均可回传：legacy
+强制 digest + ETag 条件 copy，copy-only 412 走 503/重试，lease 保持 active。
 marker v2 的 generation 仅作恢复账目，绝不替代 Host 闸内判定；authority finish 前
 节点不完成，finish 后迟到 409 才清理本地 spool。
 

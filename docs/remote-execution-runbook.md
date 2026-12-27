@@ -248,7 +248,10 @@ mixed-fleet compatibility and upgrade order.
   | M184 Worker | Supported: same-key refresh/upload/result | Supported: exact pending migration; uploaded refs stay on old keys |
 
   Complete the Worker rollout before upgrading the Host so the unsupported
-  cell cannot occur. This exception does not change any other feature gate.
+  cell cannot occur. Once every Worker is M184, the Host upgrade may proceed
+  with pending legacy spool: no pre-upgrade drain is required; uploaded refs
+  stay on legacy keys while pending records migrate. This exception does not
+  change any other feature gate.
 
   **v5-only fleets and the material ETag gate (#1320).** A gate-hit job is
   unclaimable by pre-v6 Workers, so the Host's enqueue path checks the fleet
@@ -371,10 +374,13 @@ mixed-fleet compatibility and upgrade order.
   Host. A v9 source Worker requires a v9 Host and a material-capable velites
   binary; a v10 source Worker against a pre-M184 Host keeps legacy keys and
   migrates only after every Worker is upgraded and the M184 Host is enabled.
-  Roll back Host and Workers together from a matching full backup rather
-  than pointing old binaries at schema v112. For lease-key staging, hold that
-  rollback until the current Host has completed or drained the affected active
-  leases; never roll back to a Host that cannot verify the active lease keys.
+  A serving fleet must not roll back to pre-M184: draining current objects is
+  insufficient because the next claim would issue shared execution keys again.
+  If a legacy-only disaster restore is unavoidable, first pause every workspace
+  schedule and disable all Worker claims, complete the affected lease-key
+  executions, and keep all new claims disabled. Restore service by rolling
+  forward to M184+ Host and Workers before re-enabling claims and schedules;
+  do not open claims merely because the old staging has drained.
 - **Result header (#748, v1 legacy shape — workers before worker-v0.7.19).**
   `X-Agent-Result` carries raw UTF-8 bytes (CJK error summaries are
   non-ASCII header values). Every reverse proxy / load balancer / gateway
