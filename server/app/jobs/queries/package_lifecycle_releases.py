@@ -106,17 +106,18 @@ def _run_package_pin_referenced_tx(conn: Any, workspace_id: str, kind: str, iden
     )
 
 
-def _release_target_bundles_tx(conn: Any, row: dict[str, Any]) -> bool:
+def _release_target_bundles_tx(conn: Any, row: dict[str, Any]) -> tuple[bool, bool]:
     bundle_rows = conn.execute(
         """
         select distinct i.target_bundle_id from package_share_items i
         join package_shares s on s.id=i.share_id
-        where s.target_id=%s and s.target_generation=%s and i.target_bundle_id<>''
+        where s.target_id=%s and s.target_generation<=%s and i.target_bundle_id<>''
         order by i.target_bundle_id
         """,
         (row["target_id"], row["expected_generation"]),
     ).fetchall()
     changed = False
+    blocked = False
     for bundle_row in bundle_rows:
         bundle_id = str(bundle_row["target_bundle_id"])
         bundle = conn.execute(
@@ -152,7 +153,7 @@ def _release_target_bundles_tx(conn: Any, row: dict[str, Any]) -> bool:
             join package_shares s on s.id=i.share_id
             where i.target_bundle_id=%s and i.target_released_at is null
               and i.status in ('ready', 'reused')
-              and not (s.target_id=%s and s.target_generation=%s)
+              and not (s.target_id=%s and s.target_generation<=%s)
             limit 1
             """,
             (bundle_id, row["target_id"], row["expected_generation"]),
@@ -160,7 +161,9 @@ def _release_target_bundles_tx(conn: Any, row: dict[str, Any]) -> bool:
         if not run_pin and referenced is None and copying is None and other_share is None:
             conn.execute("delete from material_bundles where id=%s", (bundle_id,))
             changed = True
-    return changed
+        else:
+            blocked = True
+    return changed, blocked
 
 
 def _material_referenced_tx(conn: Any, row: dict[str, Any], material_id: str) -> bool:
@@ -209,7 +212,7 @@ def _material_referenced_tx(conn: Any, row: dict[str, Any], material_id: str) ->
                 i.status in ('ready', 'reused')
                 or (s.status='copying' and i.status='pending' and i.generation=s.generation)
               )
-              and not (s.target_id=%s and s.target_generation=%s)
+              and not (s.target_id=%s and s.target_generation<=%s)
             limit 1
             """,
             (material_id, row["target_id"], row["expected_generation"]),
@@ -234,14 +237,14 @@ def _release_target_tx(conn: Any, row: dict[str, Any], key: str) -> tuple[str, b
     ).fetchone()
     if target is None or int(target["generation"]) <= int(row["expected_generation"]):
         raise ConflictError("Package target generation no longer matches its delete operation")
-    changed = _release_target_bundles_tx(conn, row)
+    changed, bundle_pending = _release_target_bundles_tx(conn, row)
     changed = (
         bool(
             conn.execute(
                 """
             update package_share_items i set target_released_at=current_timestamp
             from package_shares s
-            where s.id=i.share_id and s.target_id=%s and s.target_generation=%s
+            where s.id=i.share_id and s.target_id=%s and s.target_generation<=%s
               and s.target_workspace_id=%s and i.target_storage_key=%s
               and i.target_released_at is null
             returning i.id
@@ -251,6 +254,8 @@ def _release_target_tx(conn: Any, row: dict[str, Any], key: str) -> tuple[str, b
         )
         or changed
     )
+    if bundle_pending and not row["owned"]:
+        return "pending", changed
     if not row["owned"]:
         return "released", True
     material_id = str(row["owner_id"])

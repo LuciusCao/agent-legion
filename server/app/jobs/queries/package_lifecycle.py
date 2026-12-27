@@ -262,7 +262,7 @@ def create_target_delete_operation(
                   bool_or(i.status='ready') as owned
                 from package_share_items i
                 join package_shares s on s.id=i.share_id
-                where s.target_id=%s and s.target_generation=%s
+                where s.target_id=%s and s.target_generation<=%s
                   and s.target_workspace_id=%s and i.target_storage_key<>''
                 group by i.target_storage_key
                 order by i.target_storage_key
@@ -319,7 +319,7 @@ class PackageLifecycleQueriesMixin(ConnectionQueriesMixin):
                 """
                 select storage_key from package_lifecycle_object_releases
                 where operation_id=%s and status<>'released'
-                order by storage_key limit %s
+                order by updated_at, storage_key limit %s
                 """,
                 (operation_id, _RELEASE_BATCH_LIMIT),
             ).fetchall()
