@@ -475,7 +475,9 @@ key-only 共享 `connection_tokens` cache，普通 token cache 路径保持原�
 字面量非 timeout 键投影，所有可观察 `timeout_seconds` 的构造均拒绝。JSON 只允许签名可证明的无 callback
 dumps/loads 与无 hook Encoder，default/cls/object_hook/parse_* 等均拒绝。`sorted`/`min`/`max` 的 key 仅接受
 缺省/None/经当前词法作用域证明未遮蔽的内建 `len`，其他回调无法证明即拒绝；`re.sub*` 仅接受字面量 repl，filter/map/reduce/lambda fail-closed。
-目标外部计算另需显式
+所有普通 pure-builtin 调用也要求相同的词法内建身份。连接配置仅允许已入键公开字段的静态投影，
+acquired token、secret/session/credential、未知键、mapping 整体、别名与动态/展开访问均拒绝，明文 token
+不进入 fingerprint、DB、audit 或日志。目标外部计算另需显式
 `memoize_external_compute: true`，还须在当前函数赋值流中静态证明 endpoint、payload 与幂等效果；动态 URL、
 未知 payload、urlopen 和其他 mutation/未知构造仍 unsupported。
 quality replay、Agent、分片、RMW、material/shared_resources、零输出和未计入上下文/非确定性形态一律
