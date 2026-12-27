@@ -3,6 +3,10 @@ from __future__ import annotations
 import pytest
 
 from server.app.services.node_memo_support import memo_support
+from server.app.services.node_memo_support_imports import (
+    PURE_MODULE_ATTRIBUTES,
+    PURE_MODULE_FUNCTIONS,
+)
 from server.app.workflows.schema import WorkflowNode
 
 pytestmark = pytest.mark.no_db
@@ -10,6 +14,33 @@ pytestmark = pytest.mark.no_db
 
 def _node() -> WorkflowNode:
     return WorkflowNode(key="step", label="Step", capability="", memoize=True, outputs=["out.json"])
+
+
+def test_re_compile_is_not_registered_as_an_exact_positive() -> None:
+    assert "re.compile" not in PURE_MODULE_FUNCTIONS
+    assert "re.compile" not in PURE_MODULE_ATTRIBUTES
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"),
+    [
+        (
+            "import re\ndef run(ctx):\n    return re.compile('a')\n",
+            "nondeterministic_compile",
+        ),
+        (
+            "from re import compile as compile_pattern\ndef run(ctx):\n    return compile_pattern('a')\n",
+            "nondeterministic_compile",
+        ),
+        (
+            "import re\ndef run(ctx):\n    compile_pattern = re.compile\n    return compile_pattern('a')\n",
+            "unsupported_attribute",
+        ),
+    ],
+    ids=["direct", "import-alias", "bound-alias"],
+)
+def test_re_compile_keeps_conservative_registry_and_guard_order(code: str, reason: str) -> None:
+    assert memo_support(_node(), code).reason == reason
 
 
 @pytest.mark.parametrize(

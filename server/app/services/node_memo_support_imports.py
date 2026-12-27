@@ -39,7 +39,6 @@ PURE_MODULE_FUNCTIONS = frozenset(
         "json.dumps",
         "json.loads",
         "math.sqrt",
-        "re.compile",
         "re.escape",
         "re.findall",
         "re.finditer",
