@@ -44,6 +44,7 @@ def code_side_effect_reason(
             *arguments,
             module_aliases=module.aliases,
             owners=module.owners,
+            shadowed=module.shadowed,
             scope=f"{function.name}:{function.lineno}",
         )
         reason = scanner.function(function)

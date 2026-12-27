@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 
 
-def _key_signature(item: ast.Call, method: str, aliases: dict[str, str]) -> str:
+def _key_signature(item: ast.Call, method: str, aliases: dict[str, str], shadowed: set[str]) -> str:
     if method == "sorted" and len(item.args) != 1:
         return "unsupported_call"
     if method in {"min", "max"} and not item.args:
@@ -18,7 +18,12 @@ def _key_signature(item: ast.Call, method: str, aliases: dict[str, str]) -> str:
     key = keys[0].value
     if isinstance(key, ast.Constant) and key.value is None:
         return ""
-    if isinstance(key, ast.Name) and key.id == "len" and key.id not in aliases:
+    if (
+        isinstance(key, ast.Name)
+        and key.id == "len"
+        and key.id not in aliases
+        and key.id not in shadowed
+    ):
         return ""
     return "unsupported_callback"
 
@@ -36,9 +41,11 @@ def _substitution_signature(item: ast.Call) -> str:
     return "unsupported_callback"
 
 
-def callback_call_reason(item: ast.Call, method: str, aliases: dict[str, str]) -> str | None:
+def callback_call_reason(
+    item: ast.Call, method: str, aliases: dict[str, str], shadowed: set[str]
+) -> str | None:
     if method in {"sorted", "min", "max"}:
-        return _key_signature(item, method, aliases)
+        return _key_signature(item, method, aliases, shadowed)
     if method in {"re.sub", "re.subn"}:
         return _substitution_signature(item)
     if method in {"filter", "map", "reduce", "functools.reduce"}:
