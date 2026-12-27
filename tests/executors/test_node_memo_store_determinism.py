@@ -1,55 +1,19 @@
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 
 import pytest
 
 from server.app.jobs import JobQueries
-from server.app.services.node_memo import build_effective_config_document
-from server.app.services.node_memo_fingerprint import build_fingerprint
 from tests.executors.node_memo_store_helpers import (
-    SCHEMA,
-    MemoCase,
-    _authority,
     _case,
     _counts,
     _entries,
-    _result,
+    _execute,
+    _fingerprint,
+    _finish,
 )
-from workspace_libs.code_loader import _load_run_from_source
-from workspace_libs.node_sdk import NodeContext
-
-
-def _execute(case: MemoCase, tmp_path: Path, code: str) -> bytes:
-    job_dir = tmp_path / "jobs" / case.workspace_id / case.job_id
-    job_dir.mkdir(parents=True, exist_ok=True)
-    runtime = {"node_config": dict(case.effective_config), "capability": case.node.capability}
-    context = NodeContext({"id": case.job_id}, job_dir, runtime)
-    run = _load_run_from_source(code)
-    run.__globals__["runtime"] = runtime
-    run(context)
-    return (job_dir / "out.json").read_bytes()
-
-
-def _finish(case: MemoCase, payload: bytes) -> None:
-    _authority(case, payload=payload)
-    assert case.repo.finish(case.claimed.lease_id, _result(case)) is True
-
-
-def _fingerprint(case: MemoCase, code: str, workspace_id: str | None = None) -> str:
-    document = build_effective_config_document(SCHEMA, case.effective_config, {})
-    return build_fingerprint(
-        workspace_id=workspace_id or case.workspace_id,
-        node_key="step",
-        code_hash=hashlib.sha256(code.encode()).hexdigest(),
-        input_refs=(),
-        effective_config=document,
-        declared_inputs=(),
-        expected_outputs=("out.json",),
-        capability="",
-    ).fingerprint_hash
 
 
 @pytest.mark.parametrize(

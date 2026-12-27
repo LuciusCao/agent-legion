@@ -2248,6 +2248,7 @@
     "server/app/services/node_memo_fingerprint.py": 137,
     "server/app/services/node_memo_support.py": 95,
     "server/app/services/node_memo_support_ast.py": 80,
+    "server/app/services/node_memo_support_callbacks.py": 47,
     "server/app/services/node_memo_support_config.py": 107,
     "server/app/services/node_memo_support_http.py": 71,
     "server/app/services/node_memo_support_io.py": 131,
