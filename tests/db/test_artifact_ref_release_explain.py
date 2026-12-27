@@ -72,7 +72,9 @@ def _seed_scan_history(conn: Any) -> datetime:
         " encode(sha256(convert_to('recent-1-extra-' || g, 'UTF8')), 'hex')"
         " from generate_series(1, 5000) g"
     )
-    conn.execute("analyze")
+    conn.execute(
+        "analyze jobs, artifact_refs, job_artifacts, executor_leases, agent_execution_requests"
+    )
     return scan_started_at
 
 

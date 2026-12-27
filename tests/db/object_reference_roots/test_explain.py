@@ -144,7 +144,11 @@ def _seed_index_pages(conn: Any, count: int = 10000) -> dict[str, str]:
         " 1, repeat('e', 64) from generate_series(1, %s) g",
         (seed.WS, count),
     )
-    conn.execute("analyze")
+    conn.execute(
+        "analyze job_artifacts, materials, release_package_items, workspace_packages, "
+        "shared_resource_files, shared_resource_versions, package_share_items, package_shares, "
+        "agent_execution_requests, executor_leases, node_memo_object_refs, node_memo_entries"
+    )
     return {
         "job_artifacts.storage_key": "jobs/roots-ws/roots-job/.v/00000000000000000000000000000001/out.json",
         "materials.storage_key": "roots-ws/hash/v2g0/m_1/out.json",
