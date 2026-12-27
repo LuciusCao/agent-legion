@@ -32,6 +32,26 @@ _ALLOWED_IMPORTS = frozenset(
         "workspace_libs",
     }
 )
+PURE_MODULE_ROOTS = frozenset({"json", "math", "re"})
+PURE_MODULE_FUNCTIONS = frozenset(
+    {
+        "json.JSONEncoder",
+        "json.dumps",
+        "json.loads",
+        "math.sqrt",
+        "re.compile",
+        "re.escape",
+        "re.findall",
+        "re.finditer",
+        "re.fullmatch",
+        "re.match",
+        "re.search",
+        "re.split",
+        "re.sub",
+        "re.subn",
+    }
+)
+PURE_MODULE_ATTRIBUTES = PURE_MODULE_FUNCTIONS | frozenset({"math.pi", "re.IGNORECASE"})
 
 
 def import_bindings_reason(

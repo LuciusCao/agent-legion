@@ -15,7 +15,12 @@ from server.app.services.node_memo_support_ast import (
 from server.app.services.node_memo_support_callbacks import callback_call_reason
 from server.app.services.node_memo_support_config import RUNTIME_ALLOW, config_access_kind
 from server.app.services.node_memo_support_connection import config_container_kind
-from server.app.services.node_memo_support_imports import import_bindings_reason
+from server.app.services.node_memo_support_imports import (
+    PURE_MODULE_ATTRIBUTES,
+    PURE_MODULE_FUNCTIONS,
+    PURE_MODULE_ROOTS,
+    import_bindings_reason,
+)
 from server.app.services.node_memo_support_json import SupportJson
 from server.app.services.node_memo_support_names import (
     decorator_reason,
@@ -76,7 +81,6 @@ _ARTIFACT_METHODS = frozenset(
         "write_bytes",
     }
 )
-_PURE_MODULES = frozenset({"json", "math", "re"})
 _SAFE_NAMES = frozenset({"Any", "NodeContext", "Self", "object", "str"})
 _PURE_BUILTINS = frozenset(
     {
@@ -471,8 +475,8 @@ class SupportScan(SupportJson):
                 "" if item.attr in {"content", "status_code", "text"} else "unsupported_attribute"
             )
         method = dotted(item, self.aliases)
-        if method.partition(".")[0] in _PURE_MODULES:
-            return ""
+        if method.partition(".")[0] in PURE_MODULE_ROOTS:
+            return "" if method in PURE_MODULE_ATTRIBUTES else "unsupported_attribute"
         return "unsupported_attribute"
 
     def call(self, item: ast.Call) -> str:
@@ -546,7 +550,9 @@ class SupportScan(SupportJson):
         callback_reason = callback_call_reason(item, method, self.aliases, self.shadowed)
         if callback_reason is not None:
             return callback_reason or self.arguments(item)
-        if root in _PURE_MODULES or method in _PURE_BUILTINS:
+        if root in PURE_MODULE_ROOTS:
+            return self.arguments(item) if method in PURE_MODULE_FUNCTIONS else "unsupported_call"
+        if method in _PURE_BUILTINS:
             return self.arguments(item)
         if isinstance(item.func, ast.Attribute) and operation in _PURE_METHODS:
             return self.expression(item.func.value) or self.arguments(item)
