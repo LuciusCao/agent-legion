@@ -97,13 +97,12 @@ def batch_heartbeat(
 
     Returns ``{'renewed': [...], 'lost': [...], 'settled': [...]}`` (execution
     ids). An item is lost when this Worker no longer owns the execution under
-    that exact lease AND it is not in a terminal state (unknown id, swept/
-    requeued lease, wrong worker) — the same 409 family the single heartbeat
-    reports, surfaced per item so the rest of the batch still renews.
-    ``settled`` (#590) carries the completion followup: the execution reached
-    a terminal state on the Host and the Worker's snapshot entry is merely
-    stale — the Worker prunes it quietly, and NO ``heartbeat_rejected`` event
-    fires (the event stream keeps meaning "investigate"). Duplicated
+    that exact lease (unknown id, swept/requeued lease, wrong worker, cancelled
+    request) — the same 409 family the single heartbeat reports, surfaced per
+    item so the rest of the batch still renews. ``settled`` (#590) is done-only:
+    the Host request is ``done`` and the Worker's snapshot entry is merely stale,
+    so the Worker prunes it quietly and NO ``heartbeat_rejected`` event fires
+    (the event stream keeps meaning "investigate"). Duplicated
     execution ids are collapsed to the last lease_id.
 
     Lock-order note (#5125358408 P1-B, #1449): this transaction locks THREE

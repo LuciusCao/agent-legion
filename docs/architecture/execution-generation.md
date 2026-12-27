@@ -62,10 +62,11 @@ per-job advisory 锁 `pg_advisory_xact_lock(hashtext('job-mutation:' || job_id))
 `request.lease_id` / `request.execution_id` 是可靠关联，共享非空 `node_run_id` 只用于发现不确定候选；
 两条连接标识同时漂移时仍可由 run 或仍在 running 的 lease-only 历史行发现。无可靠关联的 reporting
 request 即使 run settled 也保留显式 unmatched candidate；只有 request/lease/run/generation 全身份精确
-匹配的 released lease 且 run settled 才证明普通 result completion 交接并豁免。settled lease-only
-继续不阻塞；active exact 但 run settled 也不是可撤销 owner，preview/commit 均 busy。仅重置闭包内、
-request/lease/node_run 的 execution+generation 全部精确对应、run 仍 running 且
-`request.node_run_id == lease.node_run_id` 的 reporting ownership 可撤销；request
+匹配的 released lease 且 run settled 才证明普通 result completion 交接并豁免，run 身份明确包括
+`node_runs.job_id/node_key/execution_generation`，不只是 run id/status。settled lease-only 继续不阻塞；
+active exact 但 run settled 也不是可撤销 owner，preview/commit 均 busy。仅重置闭包内、request/lease/
+node_run 的 execution+generation 全部精确对应、run 仍 running 且 run 的 job/node/generation 也与
+request/lease 一致的 reporting ownership 可撤销；request
 取消、lease 释放、历史 run 转 cancelled 与后续 bump/节点重置同事务提交或回滚。claimed、闭包外
 reporting、身份漂移或无精确 reporting owner 的 running 行继续 `busy`；闭包内任一 active reporting
 身份不匹配（含过期 active）也先 `busy`，绝不靠 `reporting_owned=false` 放行。身份相符但过期的
@@ -75,7 +76,8 @@ upgrade / delete 不接这条例外；pause 与 run-batch cancel 只暂停新 di
 
 同一身份族在 artifact refresh、single/batch heartbeat、release-slot、result `claimed_payload` 与
 `mark_done` 的 request↔lease join 上都要求 execution/job/node/node_run/generation 相等；sweeper 的
-候选与锁内重读同样只在等式成立时清理，漂移行保守跳过。single/batch rerun precheck 先读 ownership
+候选扫描与锁内重读还要求 `node_runs.job_id/node_key/execution_generation` 与 request/lease 一致，
+只在全部等式成立时清理，run 字段漂移同样保守跳过。single/batch rerun precheck 先读 ownership
 候选、再读 `job_nodes`，使 finish 可在两次读之间提交，避免把旧 running 节点快照与完成后的空 owner
 误组合为 busy；commit 在 job-lock 内保持同样的判定顺序。`finish_lease` 仍以 lease 为完成写闸，其
 result 入口先经 `claimed_payload` 拒绝漂移，不改变既有完成语义。

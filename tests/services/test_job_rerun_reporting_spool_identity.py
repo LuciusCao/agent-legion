@@ -569,3 +569,66 @@ def test_reporting_candidate_truth_table(
         else:
             assert settled == before
     assert fixture.broker.sweep_expired_claims() == []
+
+
+def _inject_run_identity_drift(fixture, lease_state: str, field: str) -> Any:
+    job_db = fixture.service.job_db
+    unrelated = None
+    drift_value: Any = int(fixture.job["execution_generation"]) + 1
+    if field == "job_id":
+        unrelated = job_db.create_job(
+            workflow_key="education_video_problems_generation",
+            source_type="question",
+            source_id="Q-run-identity",
+            run_id=fixture.job["run_id"],
+            title="Run identity drift target",
+            node_keys=["write_script"],
+            workspace_id=fixture.job["workspace_id"],
+        )
+        drift_value = str(unrelated["id"])
+    elif field == "node_key":
+        drift_value = "review_script"
+    stale = fixture.service._now() - timedelta(minutes=10)
+    if lease_state == "released":
+        with write_transaction(job_db.dsn_identity) as conn:
+            verdict = finish_lease(conn, fixture.lease_id, ExecutionResult("completed", 0))
+        assert verdict.applied
+    with job_db.connect() as conn:
+        conn.execute(
+            "update executor_leases set expires_at=%s where id=%s",
+            (stale, fixture.lease_id),
+        )
+        conn.execute(
+            f"update node_runs set {field}=%s where id=%s",
+            (drift_value, fixture.run_id),
+        )
+        conn.execute(
+            "update agent_execution_requests set heartbeat_at=%s where execution_id=%s",
+            (stale, fixture.execution_id),
+        )
+        conn.execute(
+            "update agent_workers set last_seen_at=%s where worker_id='worker-spool'",
+            (stale,),
+        )
+    job_db.update_job_node(fixture.job["id"], "write_script", status="completed")
+    return unrelated
+
+
+@pytest.mark.parametrize("lease_state", ["active", "released"])
+@pytest.mark.parametrize("field", ["execution_generation", "node_key", "job_id"])
+def test_run_identity_drift_is_uncertain_and_busy_with_full_rollback(
+    job_db, settings, lease_state: str, field: str
+) -> None:
+    fixture = _reporting_fixture(job_db, settings)
+    unrelated = _inject_run_identity_drift(fixture, lease_state, field)
+    with job_db._connect_read() as conn:
+        states = read_reporting_lease_states(conn, [fixture.job["id"]], fixture.service._now())
+
+    assert any(
+        state.reporting_active and state.reporting_unmatched and not state.reporting_owned
+        for state in states
+    )
+    _assert_busy_with_full_rollback(fixture, fixture.execution_id)
+    assert _enqueue_current(fixture) is None
+    if unrelated is not None:
+        assert int(job_db.get_job(unrelated["id"])["execution_generation"]) == 0

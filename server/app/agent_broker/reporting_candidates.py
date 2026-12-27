@@ -5,10 +5,11 @@ scoped reporting requests. Reliable links use request.lease_id or
 request.execution_id; a shared non-NULL node_run_id only discovers an uncertain
 candidate. An unmatched reporting request remains an explicit candidate even
 when its run has settled; only an exactly matching released request/lease/run
-identity proves the ordinary result-completion handoff. A lease-only row with
-a settled run retains ordinary lease blocking, while an unresolved running run
-remains an uncertain candidate. Exact ownership is a separate layer requiring
-a running run and every request/lease/run identity and generation to match.
+identity, including the run's job/node/generation, proves ordinary completion.
+A lease-only row with a settled run retains ordinary lease blocking, while an
+unresolved running run remains an uncertain candidate. Exact ownership is a
+separate layer requiring a running run and every request/lease/run identity and
+generation to match.
 """
 
 from __future__ import annotations
@@ -50,8 +51,12 @@ def read_reporting_lease_states(
                    r.job_id as request_job_id, r.node_key as request_node_key,
                    r.execution_id as request_execution_id, r.lease_id as request_lease_id,
                    r.node_run_id as request_node_run_id,
-                   r.execution_generation as request_generation, r.state,
-                   nr.status as run_status
+                   r.execution_generation as request_generation, r.state, nr.status as run_status,
+                   nr.job_id as run_job_id, nr.node_key as run_node_key,
+                   nr.execution_generation as run_generation,
+                   (r.node_run_id=l.node_run_id and nr.job_id=l.job_id
+                    and nr.node_key=l.node_key
+                    and nr.execution_generation=l.execution_generation) as run_identity_matches
             from executor_leases l
             left join agent_execution_requests r
               on l.id=r.lease_id or l.execution_id=r.execution_id
@@ -64,8 +69,12 @@ def read_reporting_lease_states(
                    r.job_id as request_job_id, r.node_key as request_node_key,
                    r.execution_id as request_execution_id, r.lease_id as request_lease_id,
                    r.node_run_id as request_node_run_id,
-                   r.execution_generation as request_generation, r.state,
-                   nr.status as run_status
+                   r.execution_generation as request_generation, r.state, nr.status as run_status,
+                   nr.job_id as run_job_id, nr.node_key as run_node_key,
+                   nr.execution_generation as run_generation,
+                   (r.node_run_id=l.node_run_id and nr.job_id=l.job_id
+                    and nr.node_key=l.node_key
+                    and nr.execution_generation=l.execution_generation) as run_identity_matches
             from agent_execution_requests r
             left join executor_leases l
               on (l.id=r.lease_id or l.execution_id=r.execution_id
@@ -75,6 +84,9 @@ def read_reporting_lease_states(
             where r.state='reporting' and (r.job_id = any(%s) or l.job_id = any(%s))
               and (l.id is not null or nr.status='running' or not exists (
                 select 1 from executor_leases finished
+                join node_runs finished_run on finished_run.id=finished.node_run_id
+                  and finished_run.job_id=r.job_id and finished_run.node_key=r.node_key
+                  and finished_run.execution_generation=r.execution_generation
                 where finished.id=r.lease_id and finished.status='released'
                   and finished.execution_id=r.execution_id and finished.job_id=r.job_id
                   and finished.node_key=r.node_key and finished.node_run_id=r.node_run_id
@@ -94,14 +106,14 @@ def read_reporting_lease_states(
                coalesce(state='reporting'
                 or (state is null and run_status='running'), false) as reporting_active,
                coalesce((state='reporting' or (state is null and run_status='running'))
-                and (lease_id is null or (
+                and (lease_id is null or not coalesce(run_identity_matches, false) or (
                   (request_lease_id is null or request_lease_id<>lease_id)
                   and (request_execution_id is null or request_execution_id<>execution_id)
                 )), false) as reporting_unmatched,
                coalesce(state='reporting' and run_status='running'
                 and request_lease_id=lease_id
                 and request_execution_id=execution_id and request_job_id=job_id
-                and request_node_key=node_key and request_node_run_id=node_run_id
+                and request_node_key=node_key and run_identity_matches
                 and request_generation=execution_generation, false) as reporting_owned
         from candidates
         order by job_id, execution_id, lease_id
