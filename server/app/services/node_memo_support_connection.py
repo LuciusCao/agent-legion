@@ -8,9 +8,7 @@ from server.app.services.node_memo_support_ast import dotted, is_ctx, is_runtime
 from server.app.services.node_memo_support_io import SupportIO
 from server.app.services.runtime_reserved_config import TIMEOUT_KEY
 
-_PUBLIC_CONNECTION_FIELDS = frozenset(
-    {"base_url", "app_id", "login_url", "auth_url", "token_url", "client_params", "nonce"}
-)
+_PUBLIC_CONNECTION_FIELDS = frozenset({"base_url", "app_id", "login_url", "auth_url", "token_url"})
 _SENSITIVE_PARTS = (
     "token",
     "secret",
