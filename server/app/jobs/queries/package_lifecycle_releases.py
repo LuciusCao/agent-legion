@@ -205,7 +205,10 @@ def _material_referenced_tx(conn: Any, row: dict[str, Any], material_id: str) ->
             select i.id from package_share_items i
             join package_shares s on s.id=i.share_id
             where i.target_material_id=%s and i.target_released_at is null
-              and i.status in ('ready', 'reused')
+              and (
+                i.status in ('ready', 'reused')
+                or (s.status='copying' and i.status='pending' and i.generation=s.generation)
+              )
               and not (s.target_id=%s and s.target_generation=%s)
             limit 1
             """,
