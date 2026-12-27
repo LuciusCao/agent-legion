@@ -14,6 +14,7 @@ from server.app.jobs.queries.package_share_lifecycle import (
     lock_share_target_tx,
     require_share_target_active,
 )
+from server.app.jobs.queries.package_share_reuse import lock_reused_materials_tx
 from server.app.jobs.queries.package_share_run_pins import (
     insert_share_provenances_tx,
     lock_share_inputs_tx,
@@ -182,6 +183,7 @@ class PackageShareQueries:
                 int(share["source_package_id"]),
                 str(share["package_manifest_hash"]),
             )
+            lock_reused_materials_tx(conn, str(share["target_workspace_id"]), plan.reuse)
 
             if existing is None:
                 conn.execute(
