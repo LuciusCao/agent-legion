@@ -128,8 +128,8 @@ def test_heartbeat_refreshes_same_staging_spec_without_persisting_url() -> None:
 
     assert status == 200
     spec = specs["nested/out.json"]
-    assert spec["storage_key"] == "jobs-staging/ws-1/job-1/exec-1/nested/out.json.gz"
-    assert spec["url"].endswith("jobs-staging/ws-1/job-1/exec-1/nested/out.json.gz")
+    assert spec["storage_key"] == "jobs-staging/ws-1/job-1/lease-1/worker/nested/out.json.gz"
+    assert spec["url"].endswith("jobs-staging/ws-1/job-1/lease-1/worker/nested/out.json.gz")
     assert storage.put_expiries == [8100]
     with write_transaction(TEST_DATABASE_URL) as conn:
         stored = conn.execute(

@@ -84,12 +84,12 @@ def test_inject_adds_uploads_and_upgrades_staged_inputs(tmp_path: Path) -> None:
     )
     manifest = _manifest()
 
-    inject_artifact_object_block(store, manifest)
+    inject_artifact_object_block(store, manifest, lease_id="lease-1")
 
     uploads = manifest["artifact_uploads"]
-    assert uploads["out.json"]["storage_key"] == "jobs-staging/ws-1/job-1/exec-1/out.json"
+    assert uploads["out.json"]["storage_key"] == "jobs-staging/ws-1/job-1/lease-1/worker/out.json"
     assert (
-        uploads["out.json"]["url"].endswith("jobs-staging/ws-1/job-1/exec-1/out.json")
+        uploads["out.json"]["url"].endswith("jobs-staging/ws-1/job-1/lease-1/worker/out.json")
         and "sig=" not in uploads["out.json"]["url"]
         and uploads["out.json"]["url"].startswith("https://s3.test/upload/")
     )
@@ -116,9 +116,9 @@ def test_inject_is_idempotent_for_dict_form_inputs(tmp_path: Path) -> None:
     )
     manifest = _manifest()
 
-    inject_artifact_object_block(store, manifest)
+    inject_artifact_object_block(store, manifest, lease_id="lease-1")
     first = dict(manifest["input_artifacts"]["q.json"])
-    inject_artifact_object_block(store, manifest)
+    inject_artifact_object_block(store, manifest, lease_id="lease-1")
     second = manifest["input_artifacts"]["q.json"]
 
     assert second == first
@@ -131,10 +131,10 @@ def test_inject_keeps_cas_form_for_inputs_without_row() -> None:
     store = JobArtifactObjectStore(TEST_DATABASE_URL, FakeStorage())
     manifest = _manifest()
 
-    inject_artifact_object_block(store, manifest)
+    inject_artifact_object_block(store, manifest, lease_id="lease-1")
 
     assert manifest["artifact_uploads"]["out.json"]["storage_key"] == (
-        "jobs-staging/ws-1/job-1/exec-1/out.json"
+        "jobs-staging/ws-1/job-1/lease-1/worker/out.json"
     )
     # 没有 job_artifacts 行（legacy job）→ 保留旧 CAS 形态。
     assert manifest["input_artifacts"] == {"q.json": f"sha256:{HASH}"}
@@ -145,7 +145,7 @@ def test_inject_degrades_to_legacy_channel_on_storage_error() -> None:
     store = JobArtifactObjectStore(TEST_DATABASE_URL, RaisingStorage())
     manifest = _manifest()
 
-    inject_artifact_object_block(store, manifest)
+    inject_artifact_object_block(store, manifest, lease_id="lease-1")
 
     assert "artifact_uploads" not in manifest  # 不注入，Worker 走旧通道
     assert manifest["input_artifacts"] == {"q.json": f"sha256:{HASH}"}
@@ -157,6 +157,18 @@ def test_inject_noop_without_object_storage() -> None:
     inject_artifact_object_block(JobArtifactObjectStore(TEST_DATABASE_URL, None), manifest)
     assert "artifact_uploads" not in manifest
     assert manifest["input_artifacts"] == {"q.json": f"sha256:{HASH}"}
+
+
+def test_inject_without_validated_lease_never_issues_shared_execution_key() -> None:
+    _make_job()
+    storage = FakeStorage()
+    store = JobArtifactObjectStore(TEST_DATABASE_URL, storage)
+    manifest = _manifest()
+
+    inject_artifact_object_block(store, manifest)
+
+    assert "artifact_uploads" not in manifest
+    assert storage.presigned == []
 
 
 def test_code_claim_rebuild_injects_object_block() -> None:
@@ -172,10 +184,12 @@ def test_code_claim_rebuild_injects_object_block() -> None:
         "runtime_context": {"job_id": "job-1", "workspace_id": "ws-1"},
     }
 
-    resolved = resolve_code_runtime_context(manifest, TEST_DATABASE_URL, {}, store)
+    resolved = resolve_code_runtime_context(
+        manifest, TEST_DATABASE_URL, {}, store, lease_id="lease-1"
+    )
 
     assert resolved["artifact_uploads"]["out.json"]["storage_key"] == (
-        "jobs-staging/ws-1/job-1/exec-1/out.json"
+        "jobs-staging/ws-1/job-1/lease-1/worker/out.json"
     )
     # 持久化的原 manifest 不被改写（内存态 copy）。
     assert "artifact_uploads" not in manifest
@@ -187,11 +201,13 @@ def test_inject_v4_worker_gets_gzip_upload_spec(tmp_path: Path) -> None:
     store = JobArtifactObjectStore(TEST_DATABASE_URL, FakeStorage())
     manifest = _manifest()
 
-    inject_artifact_object_block(store, manifest, worker_protocol_version=4)
+    inject_artifact_object_block(store, manifest, worker_protocol_version=4, lease_id="lease-1")
 
     uploads = manifest["artifact_uploads"]
-    assert uploads["out.json"]["storage_key"] == "jobs-staging/ws-1/job-1/exec-1/out.json.gz"
-    assert uploads["out.json"]["url"].endswith("jobs-staging/ws-1/job-1/exec-1/out.json.gz")
+    assert (
+        uploads["out.json"]["storage_key"] == "jobs-staging/ws-1/job-1/lease-1/worker/out.json.gz"
+    )
+    assert uploads["out.json"]["url"].endswith("jobs-staging/ws-1/job-1/lease-1/worker/out.json.gz")
 
 
 def _seed_gz_input_row(store: JobArtifactObjectStore, storage: FakeStorage) -> None:
@@ -219,7 +235,7 @@ def test_inject_v4_worker_gz_input_upgrades_with_encoding_marker() -> None:
     _seed_gz_input_row(store, storage)
     manifest = _manifest()
 
-    inject_artifact_object_block(store, manifest, worker_protocol_version=4)
+    inject_artifact_object_block(store, manifest, worker_protocol_version=4, lease_id="lease-1")
 
     ref = manifest["input_artifacts"]["q.json"]
     assert ref["url"].endswith("jobs/ws-1/job-1/q.json.gz")
@@ -244,7 +260,7 @@ def test_inject_v4_worker_bare_input_upgrades_without_marker(tmp_path: Path) -> 
     )
     manifest = _manifest()
 
-    inject_artifact_object_block(store, manifest, worker_protocol_version=4)
+    inject_artifact_object_block(store, manifest, worker_protocol_version=4, lease_id="lease-1")
 
     ref = manifest["input_artifacts"]["q.json"]
     assert ref["url"] == f"https://s3.test/download/{manifest_key(store, 'job-1', 'q.json')}"
@@ -262,12 +278,14 @@ def test_inject_legacy_worker_keeps_cas_form_for_gz_input() -> None:
     _seed_gz_input_row(store, storage)
     manifest = _manifest()
 
-    inject_artifact_object_block(store, manifest)  # 默认 worker_protocol_version=1
+    inject_artifact_object_block(
+        store, manifest, lease_id="lease-1"
+    )  # 默认 worker_protocol_version=1
 
     assert manifest["input_artifacts"] == {"q.json": f"sha256:{HASH}"}
     # 上传 spec 同样保持裸 key（旧 worker 裸传，host 按后缀判定照收）。
     assert manifest["artifact_uploads"]["out.json"]["storage_key"] == (
-        "jobs-staging/ws-1/job-1/exec-1/out.json"
+        "jobs-staging/ws-1/job-1/lease-1/worker/out.json"
     )
     assert storage.presigned_gets == []  # 未为 .gz 行签发 GET
 
@@ -294,7 +312,7 @@ def test_inject_keeps_cas_form_when_row_was_rewritten_after_dispatch(tmp_path: P
     )
     manifest = _manifest()  # ref 仍是 dispatch 冻结的 sha256:{HASH}
 
-    inject_artifact_object_block(store, manifest)
+    inject_artifact_object_block(store, manifest, lease_id="lease-1")
 
     assert manifest["input_artifacts"] == {"q.json": f"sha256:{HASH}"}
     assert storage.presigned_gets == []
@@ -322,7 +340,7 @@ def test_inject_v4_worker_keeps_cas_form_for_rewritten_gz_row() -> None:
     )
     manifest = _manifest()
 
-    inject_artifact_object_block(store, manifest, worker_protocol_version=4)
+    inject_artifact_object_block(store, manifest, worker_protocol_version=4, lease_id="lease-1")
 
     assert manifest["input_artifacts"] == {"q.json": f"sha256:{HASH}"}
     assert storage.presigned_gets == []
@@ -351,7 +369,7 @@ def test_inject_dict_ref_with_rewritten_row_downgrades_to_cas(tmp_path: Path) ->
         "q.json": {"url": "https://s3.test/download/stale?sig=old", "sha256": HASH}
     }
 
-    inject_artifact_object_block(store, manifest)
+    inject_artifact_object_block(store, manifest, lease_id="lease-1")
 
     assert manifest["input_artifacts"] == {"q.json": f"sha256:{HASH}"}
     assert storage.presigned_gets == []
@@ -388,7 +406,7 @@ def test_inject_decides_upgrade_per_input_identity(tmp_path: Path) -> None:
         "stale.json": f"sha256:{HASH}",
     }
 
-    inject_artifact_object_block(store, manifest)
+    inject_artifact_object_block(store, manifest, lease_id="lease-1")
 
     assert manifest["input_artifacts"]["fresh.json"]["sha256"] == HASH
     assert manifest["input_artifacts"]["stale.json"] == f"sha256:{HASH}"
@@ -409,15 +427,22 @@ def test_code_claim_rebuild_forwards_worker_protocol_version() -> None:
     }
 
     resolved = resolve_code_runtime_context(
-        manifest, TEST_DATABASE_URL, {}, store, worker_protocol_version=4
+        manifest,
+        TEST_DATABASE_URL,
+        {},
+        store,
+        worker_protocol_version=4,
+        lease_id="lease-1",
     )
     assert resolved["artifact_uploads"]["out.json"]["storage_key"] == (
-        "jobs-staging/ws-1/job-1/exec-1/out.json.gz"
+        "jobs-staging/ws-1/job-1/lease-1/worker/out.json.gz"
     )
 
-    resolved = resolve_code_runtime_context(manifest, TEST_DATABASE_URL, {}, store)
+    resolved = resolve_code_runtime_context(
+        manifest, TEST_DATABASE_URL, {}, store, lease_id="lease-1"
+    )
     assert resolved["artifact_uploads"]["out.json"]["storage_key"] == (
-        "jobs-staging/ws-1/job-1/exec-1/out.json"
+        "jobs-staging/ws-1/job-1/lease-1/worker/out.json"
     )
 
 
@@ -438,7 +463,7 @@ def test_inject_presign_expiry_follows_code_node_timeout(tmp_path: Path) -> None
     manifest = _manifest()
     manifest["timeout_seconds"] = 7200  # kind='code' manifest 顶层键
 
-    inject_artifact_object_block(store, manifest)
+    inject_artifact_object_block(store, manifest, lease_id="lease-1")
 
     assert storage.put_expiries == [8100]
     assert storage.get_expiries == [8100]
@@ -461,7 +486,7 @@ def test_inject_presign_expiry_follows_agent_execution_timeout(tmp_path: Path) -
     manifest = _manifest()
     manifest["execution"] = {"provider": "p", "model": "m", "timeout_seconds": 10000}
 
-    inject_artifact_object_block(store, manifest)
+    inject_artifact_object_block(store, manifest, lease_id="lease-1")
 
     assert storage.put_expiries == [10900]
     assert storage.get_expiries == [10900]
@@ -473,10 +498,10 @@ def test_inject_presign_expiry_defaults_to_one_hour() -> None:
     storage = FakeStorage()
     store = JobArtifactObjectStore(TEST_DATABASE_URL, storage)
 
-    inject_artifact_object_block(store, _manifest())
+    inject_artifact_object_block(store, _manifest(), lease_id="lease-1")
     assert storage.put_expiries == [3600]
 
     short = _manifest()
     short["timeout_seconds"] = 60
-    inject_artifact_object_block(store, short)
+    inject_artifact_object_block(store, short, lease_id="lease-1")
     assert storage.put_expiries == [3600, 3600]

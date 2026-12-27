@@ -50,7 +50,17 @@ from server.app.executors._artifact_supersede import collect_superseded_tx
 from server.app.executors._lease_write_gate import lease_artifact_write_current
 from server.app.jobs.queries.artifact_manifest_lock import lock_artifact_manifest_jobs
 from server.app.jobs.queries.object_reference_roots import ObjectReferenceRoots
-from server.app.services.job_artifact_gzip import GZIP_SUFFIX, content_stream
+from server.app.services.job_artifact_gzip import content_stream
+from server.app.services.job_artifact_remote import (
+    STAGING_KEY_PREFIX as STAGING_KEY_PREFIX,
+)
+from server.app.services.job_artifact_remote import (
+    artifact_lease_staging_key as artifact_lease_staging_key,
+)
+from server.app.services.job_artifact_remote import (
+    artifact_staging_key,
+    verify_remote_object,
+)
 from server.app.services.job_artifact_rows import upsert_artifact_row_tx
 from server.app.storage import ObjectStorage
 
@@ -63,20 +73,11 @@ DEFAULT_PRESIGN_EXPIRY_SECONDS = 3600
 # Bucket key prefix for job artifacts (materials keys live at the bucket
 # root); the prefix lets bucket lifecycle rules target artifacts separately.
 KEY_PREFIX = "jobs"
-# Workers upload to a per-execution staging prefix; the Host promotes onto
-# the authority key server-side after verification (#160, so a stale Worker's
-# late PUT can never overwrite the authority copy). Lifecycle rules should
-# give this prefix a short retention (orphans are the failure residue).
-STAGING_KEY_PREFIX = "jobs-staging"
 
 
 def artifact_storage_key(workspace_id: str, job_id: str, name: str) -> str:
     """Legacy fixed authority key for pre-#853 rows and compatibility fixtures."""
     return f"{KEY_PREFIX}/{workspace_id}/{job_id}/{name}"
-
-
-def artifact_staging_key(workspace_id: str, job_id: str, execution_id: str, name: str) -> str:
-    return f"{STAGING_KEY_PREFIX}/{workspace_id}/{job_id}/{execution_id}/{name}"
 
 
 def valid_artifact_name(name: str) -> bool:
@@ -215,44 +216,31 @@ class JobArtifactObjectStore:
         storage_key: str,
         size_bytes: int,
         execution_id: str | None = None,
+        lease_id: str = "",
         max_size_bytes: int | None = None,
-    ) -> None:
+    ) -> str:
         """HEAD-verify a Worker-reported object WITHOUT registering it.
 
         The result-commit path verifies ALL reported refs before applying ANY
         (no half-applied state), then registers/downloads them in the apply
-        phase. The expected key is the per-execution staging key (Worker
-        uploads). ``max_size_bytes`` applies the same size ceiling the legacy
-        archive channel enforces (instance setting
+        phase. Current claims use the lease staging key; execution keys are
+        rolling-drain compatibility only. ``max_size_bytes`` applies the same
+        size ceiling the legacy archive channel enforces (instance setting
         ``agent_workers.max_archive_bytes``). The pre-#853 bare authority-key
         arm is closed (#1309): a missing execution id is rejected instead of
         accepting a reusable fixed key.
         """
-        if self.storage is None:
-            raise ValueError("object storage is not configured")
-        if not execution_id:
-            raise ValueError(
-                "execution id is required; legacy fixed authority keys are no longer accepted"
-            )
-        if max_size_bytes is not None and size_bytes > max_size_bytes:
-            raise ValueError(
-                f"uploaded object size {size_bytes} exceeds the artifact size "
-                f"limit {max_size_bytes} for {name!r}"
-            )
-        expected_key = artifact_staging_key(workspace_id, job_id, execution_id, name)
-        # #338 dual-form: v4+ Workers upload to the ``.gz``-suffixed key,
-        # older Workers to the bare key — the Host accepts both and the
-        # suffix alone decides the stored form downstream.
-        if storage_key not in {expected_key, expected_key + GZIP_SUFFIX}:
-            raise ValueError(f"unexpected artifact storage key: {storage_key!r}")
-        head = self.storage.head_object(storage_key)
-        if head is None:
-            raise ValueError(f"uploaded object is missing: {name!r}")
-        if head.size_bytes != size_bytes:
-            raise ValueError(
-                f"uploaded object size {head.size_bytes} does not match "
-                f"the declared size {size_bytes} for {name!r}"
-            )
+        return verify_remote_object(
+            self.storage,
+            workspace_id=workspace_id,
+            job_id=job_id,
+            name=name,
+            storage_key=storage_key,
+            size_bytes=size_bytes,
+            execution_id=execution_id,
+            lease_id=lease_id,
+            max_size_bytes=max_size_bytes,
+        )
 
     def record_remote_many(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
         """Atomically upsert already-verified refs in ONE write transaction.

@@ -5,9 +5,9 @@ Split out of ``agent_completion.py`` for the file-size budget (mirrors the
 this module owns the untrusted-ref verify-then-apply flow (the apply-phase
 mechanics live in ``remote_artifact_promote.py``).
 
-Workers upload to a per-execution staging key (``jobs-staging/...``); the
-Host verifies EVERY ref first (staging layout bound to this execution, size
-ceiling, HEAD size), downloads declared outputs into a staging dir next to
+Workers upload to a per-lease staging key (``jobs-staging/...``); the Host
+verifies EVERY ref first (layout bound to the current lease, size ceiling,
+HEAD size/ETag), downloads declared outputs into a staging dir next to
 the job dir and hash-checks them (cancelled runs skip the download but still
 digest-verify the bytes), and only then applies: server-side copy onto the
 authority key, atomic promote into the job dir, manifest rows in ONE
@@ -21,14 +21,15 @@ Any earlier failure applies nothing — no half-applied outputs.
 (HEAD verifies the compressed size the Worker reports; downloads decode
 transparently, so the job-dir copy and every digest stay uncompressed), a
 bare key holds raw bytes (older Workers). The authority key keeps the
-staging ref's suffix.
+staging ref's suffix. Pre-lease execution keys are accepted only for rolling
+result drain and their authority copy is pinned to the verified source ETag.
 """
 
 from __future__ import annotations
 
 import logging
 import tempfile
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 from server.app.agent_broker.remote_artifact_errors import RemoteArtifactUnavailable
@@ -42,6 +43,7 @@ from server.app.agent_broker.remote_artifact_support import (
 from server.app.executors.models import ExecutionResult
 from server.app.services.job_artifact_names import is_downloadable_artifact_name
 from server.app.services.job_artifact_objects import JobArtifactObjectStore
+from server.app.services.job_artifact_remote import legacy_spot_checks, verify_remote_batch
 
 logger = logging.getLogger(__name__)
 
@@ -112,28 +114,22 @@ def apply_remote_artifact_refs(
             "Agent Worker reported object-storage artifacts "
             "but object storage is not configured on this Host"
         )
-    if not execution_id:
-        return set(remote), "Agent Worker result is missing its execution id"
     percent = DEFAULT_SPOT_CHECK_PERCENT if spot_check_percent is None else spot_check_percent
     object_store = remote_result_store(object_store)
     try:
-        # Phase 1: verify EVERY ref (staging layout bound to this execution,
-        # size ceiling, HEAD size) before anything is copied, downloaded, or
-        # registered. Non-canonical names (``reports//out.json``) are rejected
-        # here too (#759 复审 P2): two aliasing names would share one staging
-        # path and one job_dir target while registering two manifest rows.
-        for name, ref in remote.items():
-            if PurePosixPath(name).as_posix() != name:
-                raise ValueError(f"non-canonical artifact name: {name!r}")
-            object_store.verify_remote(
-                workspace_id=workspace_id,
-                job_id=job_id,
-                name=name,
-                storage_key=str(ref["storage_key"]),
-                size_bytes=int(ref["size_bytes"]),
-                execution_id=execution_id,
-                max_size_bytes=max_size_bytes,
-            )
+        # Phase 1: verify EVERY ref before anything is copied, downloaded, or
+        # registered. The batch helper binds the current lease and marks only
+        # the explicit execution-key rolling-drain form for ETag-conditioned copy.
+        source_etags, legacy_staging_names = verify_remote_batch(
+            object_store,
+            workspace_id=workspace_id,
+            job_id=job_id,
+            execution_id=execution_id,
+            lease_id=lease_id,
+            remote=remote,
+            max_size_bytes=max_size_bytes,
+        )
+        pct = legacy_spot_checks(remote, legacy_staging_names, percent)
         # Phase 2: download every declared output into a same-filesystem
         # staging dir and hash-check it; the temp dir self-cleans on failure.
         staged: dict[str, Path] = {}
@@ -149,12 +145,12 @@ def apply_remote_artifact_refs(
                             object_store, Path(stage), name, ref, max_size_bytes
                         )
                     else:
-                        # Undeclared names never land in the job dir; a
-                        # Worker-reported hash is trusted outside the #356
-                        # spot-check sample, an empty one still streams (the
-                        # manifest row needs a Host-computed digest).
+                        # Undeclared names never land in the job dir. Lease-
+                        # isolated refs keep #356 sampling; legacy shared keys
+                        # always stream, and an empty hash always needs a
+                        # Host-computed digest.
                         content_hashes[name] = verify_remote_digest(
-                            object_store, name, ref, max_size_bytes, spot_check_percent=percent
+                            object_store, name, ref, max_size_bytes, spot_check_percent=pct[name]
                         )
                 # Phase 3: all verified — promote copies, files, and rows.
                 if not promote_all(
@@ -168,17 +164,18 @@ def apply_remote_artifact_refs(
                     content_hashes,
                     execution_id,
                     lease_id,
+                    source_etags=source_etags,
+                    legacy_staging_names=legacy_staging_names,
                 ):
                     return set(remote), "execution lease is no longer active"
                 if landed_hashes is not None:
                     landed_hashes.update({name: content_hashes[name] for name in staged})
                 return set(remote), None
-        # Cancelled path: no download; a reported hash is trusted outside
-        # the #356 spot-check sample, an empty one still streams to compute
-        # the digest (stream, never persisted).
+        # Cancelled path: no download. Lease-isolated refs keep #356 sampling;
+        # legacy shared keys and empty hashes always stream (never persisted).
         for name, ref in remote.items():
             content_hashes[name] = verify_remote_digest(
-                object_store, name, ref, max_size_bytes, spot_check_percent=percent
+                object_store, name, ref, max_size_bytes, spot_check_percent=pct[name]
             )
         if not promote_all(
             object_store,
@@ -191,6 +188,8 @@ def apply_remote_artifact_refs(
             content_hashes,
             execution_id,
             lease_id,
+            source_etags=source_etags,
+            legacy_staging_names=legacy_staging_names,
         ):
             return set(remote), "execution lease is no longer active"
     except RemoteArtifactUnavailable:

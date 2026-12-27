@@ -5,8 +5,10 @@ State matrix for temporary roots:
 - release source: package ``queued|building`` AND item ``pending``;
 - shared-resource source: version ``copying``;
 - package-share source: share ``copying`` AND item generation is current;
-- remote staging: request ``queued|claimed|reporting``;
-- local staging: lease ``active`` (including an expired row awaiting the sweeper).
+- current remote/local lease staging: lease ``active`` (including an expired row
+  awaiting the sweeper);
+- legacy execution-key remote staging: request ``queued|claimed|reporting`` until
+  the rolling-upgrade result drain closes.
 
 Every other state releases the temporary reference. Owned target rows, all
 material rows (including failed/expired rows), unreleased package item targets,

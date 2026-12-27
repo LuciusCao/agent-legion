@@ -214,7 +214,7 @@ mixed-fleet compatibility and upgrade order.
   downstream `input_artifacts` are unchanged. v10 adds optional lease-bound
   `artifact_uploads` refresh on the existing single heartbeat (#1695): a Worker
   holding an artifact spool can replace an expired presigned URL without
-  persisting it, while the Host rebuilds the same execution staging key.
+  persisting it, while the Host rebuilds the same lease staging key.
   The single execution endpoint remains available to older Workers, which
   never request the refresh field. Code capacity only requires protocol
   ≥ v2. Rolling-upgrade note: after the Host upgrade, pre-v6 Workers keep claiming
@@ -222,7 +222,19 @@ mixed-fleet compatibility and upgrade order.
   upgrades; pre-v7 Workers likewise keep claiming non-resource jobs while
   resource-bearing code claims queue for a v7 Worker. Pre-v9 Workers retain all
   other Agent claims, while declared Agent-material claims queue for a v9 Worker.
-  None of these gates needs a manual drain.
+  None of these gates needs a manual drain. Lease-bound artifact keys ride
+  without another protocol bump because the Worker treats the claim's key as
+  opaque: every newly issued claim/refresh spec uses
+  `jobs-staging/<workspace>/<job>/<lease>/worker/<name>[.gz]`, including older
+  protocol Workers. A same-lease retry or crash-recovery refresh reconstructs
+  the same key; requeue creates a new lease and therefore a new namespace.
+  In-flight results carrying the former execution-only key drain read-only:
+  the Host accepts only the exact legacy key for that execution and pins its
+  staging→authority `CopyObject` with the already verified source ETag. No new
+  claim or refresh issues that shared execution key. For a v2 spool, refresh
+  accepts only the exact legacy→current-lease migration: pending specs and
+  their records move to the lease key, while already uploaded refs and specs
+  stay on the old key. Arbitrary key drift still fails closed.
 
   **v5-only fleets and the material ETag gate (#1320).** A gate-hit job is
   unclaimable by pre-v6 Workers, so the Host's enqueue path checks the fleet
@@ -426,7 +438,18 @@ mixed-fleet compatibility and upgrade order.
   claimed or out-of-scope work remains `busy`. Batch heartbeats classify `done`
   as settled but `cancelled` as lost so spool backoff wakes promptly. Late PUT
   registration and finish remain generation/lease fenced, and a successful PUT
-  whose ownership is already lost never becomes an uploaded ref or report.
+  whose ownership is already lost never becomes an uploaded ref or report. A
+  previous lease's still-valid PUT can write only its own lease namespace; the
+  current result verifier derives the expected prefix from the currently
+  validated lease, never from an arbitrary result-supplied prefix. During the
+  rolling drain, an old execution-only source additionally uses
+  `CopySourceIfMatch`, so a same-size overwrite after HEAD/GET fails the copy
+  instead of splitting authority bytes from the manifest hash. Legacy refs also
+  always stream their digest, even when sampling is zero, so pollution already
+  present before HEAD cannot take the trust-reported-hash shortcut. The active-lease
+  object-reference root retains only the current lease's staging; the old lease
+  key becomes GC-eligible after its lease closes, while legacy execution keys
+  retain their former request-active drain semantics until the request settles.
   Restart takeover revalidates the complete v2 marker identity and artifact
   specs; delayed old cleanup cannot remove a new lease's directory. Pause and
   feeder-only run-batch cancellation preserve valid reporting spools, and a

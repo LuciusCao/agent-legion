@@ -77,6 +77,7 @@ def resolve_code_runtime_context(
     object_store: JobArtifactObjectStore | None = None,
     *,
     worker_protocol_version: int = 1,
+    lease_id: str = "",
 ) -> dict[str, Any]:
     """Rebuild the full runtime_context at claim time (memory only).
 
@@ -163,7 +164,10 @@ def resolve_code_runtime_context(
     # channel instead of failing the claim. #338: the claiming Worker's
     # protocol version selects the stored form (``.gz`` for v4+).
     inject_artifact_object_block(
-        object_store, resolved, worker_protocol_version=worker_protocol_version
+        object_store,
+        resolved,
+        worker_protocol_version=worker_protocol_version,
+        lease_id=lease_id,
     )
     return resolved
 

@@ -81,7 +81,7 @@ class UploadTask:
     # #160 D12: claim manifest 的 artifact_uploads（name → {storage_key, url}
     # presigned PUT）。非空时产物直传 S3、result.tar.gz 不再内嵌产物；
     # 空 = 旧通道（CAS POST + tar 内嵌）。marker v2 只持久化 key；URL 会过期，
-    # 崩溃恢复的任务经 heartbeat 刷新同一规格后继续直传。
+    # 崩溃恢复经 heartbeat 刷新同 lease 规格（旧 execution key 仅精确迁移）。
     artifact_uploads: dict[str, Any] = field(default_factory=dict)
     artifact_spool: dict[str, dict[str, Any]] = field(default_factory=dict)
     marker_version: int = 2

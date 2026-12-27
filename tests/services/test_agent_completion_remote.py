@@ -441,10 +441,10 @@ class _FlakyCopyStorage(FakeStorage):
         super().__init__()
         self._fail_source = fail_source
 
-    def copy_object(self, source_key: str, destination_key: str) -> None:
+    def copy_object(self, source_key: str, destination_key: str, *, source_etag: str = "") -> None:
         if source_key == self._fail_source:
             raise RuntimeError("copy boom")
-        super().copy_object(source_key, destination_key)
+        super().copy_object(source_key, destination_key, source_etag=source_etag)
 
 
 def test_promote_mid_batch_copy_failure_rolls_back_authority_keys(tmp_path: Path) -> None:
@@ -573,8 +573,8 @@ class _SweepOnAuthorityCopyStorage(FakeStorage):
         super().__init__()
         self._keep_lease = keep_lease
 
-    def copy_object(self, source_key: str, destination_key: str) -> None:
-        super().copy_object(source_key, destination_key)
+    def copy_object(self, source_key: str, destination_key: str, *, source_etag: str = "") -> None:
+        super().copy_object(source_key, destination_key, source_etag=source_etag)
         if destination_key == AUTHORITY_KEY:
             _tear_down_lease_and_bump_generation(keep_lease=self._keep_lease)
 

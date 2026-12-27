@@ -66,9 +66,11 @@ Version history:
   declaration and run without the material, so these claims stay queued for them.
 - 10 (ARTIFACT_UPLOAD_REFRESH_PROTOCOL_VERSION, #1695): an upload spool may ask
   the existing single heartbeat for a freshly presigned copy of the same
-  execution-bound artifact upload specs. URLs exist only in the response and
+  lease-bound artifact upload specs. URLs exist only in the response and
   Worker memory; marker v2 persists identity, keys, hashes and attempts instead.
-  Refresh re-checks request/lease/job generations. Cancelled requests stay in
+  Refresh re-checks request/lease/job generations. A pre-lease execution-key
+  marker may migrate only its pending specs to the exact current lease key;
+  uploaded refs stay on the old key and arbitrary key drift remains rejected. Cancelled requests stay in
   the existing lost family rather than the done-only settled followup, waking
   spool backoff without a wire-shape change.
 

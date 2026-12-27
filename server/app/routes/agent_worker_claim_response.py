@@ -58,6 +58,7 @@ def build_claim_response(
                 settings.config,
                 job_artifact_objects,
                 worker_protocol_version=int(worker["protocol_version"]),
+                lease_id=claimed.lease_id,
             )
         except Exception as exc:
             # #204 broad-except audit: claim-time manifest resolution that
@@ -91,6 +92,7 @@ def build_claim_response(
             job_artifact_objects,
             manifest,
             worker_protocol_version=int(worker["protocol_version"]),
+            lease_id=claimed.lease_id,
         )
     return AgentClaimResponse(
         execution_id=claimed.execution_id,

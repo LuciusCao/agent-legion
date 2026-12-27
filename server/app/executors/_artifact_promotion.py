@@ -6,8 +6,9 @@
 
 1. 字节一律先落在 staging key（``artifact_staging_key`` 布局）——本地臂为
    每次调用生成独立 attempt 命名空间，并发同 lease 重试的 put_stream
-   （锁外）互不覆盖、finally 清理互不误删（codex #774 P1）；远端臂沿用
-   协议固定的 per-execution key（重试携带相同 refs、字节相同）。绝不直
+   （锁外）互不覆盖、finally 清理互不误删（codex #774 P1）；远端臂使用
+   协议固定的 per-lease key（同 lease 重试携带相同 refs、字节相同；旧
+   execution key 仅在 drain 期读取并以 source_etag 条件复制）。绝不直
    写 authority key——入口闸通过后才提交的 reset 因此不会被旧代次字节
    抢跑污染 authority 对象。
 2. 同一 authority key 的并发 promote 经 ``artifact-authority:<key>`` advisory
@@ -90,12 +91,14 @@ class AuthorityCopy:
 
     rollback_key 必须由调用方按调用唯一化（attempt 维度）：并发 promote
     同名产物的重试共享 rollback key 时，先提交者的锁外清理会删掉后者的
-    备份（codex #774 P1）。"""
+    备份（codex #774 P1）。``source_etag`` 可选；非空时把调用方已核验的
+    源 ETag 作为 CopySourceIfMatch，默认空值保持既有写面语义。"""
 
     name: str
     staging_key: str
     authority_key: str
     rollback_key: str
+    source_etag: str = ""
 
 
 def hash_local_file(local_path: Path) -> tuple[int, str]:
@@ -296,7 +299,8 @@ def promote_to_authority_guarded(
                     # 复对未落地的 key 幂等无害；漏恢则其备份在 finally 被
                     # 当冗余删除，错位静默永久化，#774 对抗复审 P1）。
                     promoted.append(spec.name)
-                    storage.copy_object(spec.staging_key, spec.authority_key)
+                    condition = {"source_etag": spec.source_etag} if spec.source_etag else {}
+                    storage.copy_object(spec.staging_key, spec.authority_key, **condition)
                 registered, file_guard = register_rows_guarded(
                     conn,
                     rows,
@@ -419,7 +423,7 @@ def upload_via_staging_guarded(
     调用派生独立 attempt 命名空间（staging/rollback key 都含 uuid）与清单
     行。闸拒返回 None——authority 对象已按回滚备份恢复，保留的旧清单行
     仍指向匹配的旧字节；staging key 在任何结局都清理（本地臂自建自删、
-    key 私有；远端臂的 Worker staging 是共享协议落点，只在 finish 提交后
+    key 私有；远端臂的 Worker staging 是 lease 绑定的协议落点，只在 finish 提交后
     由完成方删除，语义不同）。
     """
     copy_spec = AuthorityCopy(
