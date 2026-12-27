@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 from http import HTTPMethod
 
-from server.app.services.node_memo_support_ast import dotted, is_ctx, runtime_key
+from server.app.services.node_memo_support_config import config_access_kind
 from server.app.services.node_memo_support_payload import SupportPayload
 
 _HTTP_COMPUTE_METHODS = frozenset({"get", "post", "fetch_json"})
@@ -19,27 +19,9 @@ class SupportHttp(SupportPayload):
             return node.value.startswith(("https://", "http://"))
         if isinstance(node, ast.Name):
             return node.id in self.endpoints
-        if isinstance(node, ast.Subscript):
-            base = node.value
-            if (
-                is_ctx(base, self.aliases)
-                and isinstance(base, ast.Attribute)
-                and base.attr == "config"
-            ):
-                return True
-            if runtime_key(base, self.aliases) == "node_config":
-                return True
-            if (
-                isinstance(base, ast.Call)
-                and dotted(base.func, self.aliases) == "ctx.service_config"
-            ):
-                self.service_error = self.service_config(base)
-                return not self.service_error
-        if isinstance(node, ast.Call):
-            if dotted(node.func, self.aliases) == "ctx.service_config":
-                self.service_error = self.service_config(node)
-                return not self.service_error
-            return self.config_get(node)
+        if config_access_kind(node, self.aliases):
+            self.service_error = self.config_access_error(node)
+            return not self.service_error
         return False
 
     def http(self, item: ast.Call, method: str) -> str:

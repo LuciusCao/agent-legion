@@ -201,7 +201,18 @@ def test_unsupported_shapes_fail_closed(node, code, replay, reason) -> None:
 
 def test_pure_opted_in_code_is_supported() -> None:
     assert memo_support(_node(), CODE).supported
-    assert code_side_effect_reason("def run(ctx):\n    return ctx.config\n") == ""
+    assert code_side_effect_reason("def run(ctx):\n    return ctx.config['language']\n") == ""
+    assert code_side_effect_reason("def run(ctx):\n    return ctx.config.get('language')\n") == ""
+    assert (
+        code_side_effect_reason("def run(ctx):\n    return runtime['node_config']['language']\n")
+        == ""
+    )
+    assert (
+        code_side_effect_reason(
+            "def run(ctx):\n    return runtime.get('node_config').get('language')\n"
+        )
+        == ""
+    )
     assert code_side_effect_reason("def run(ctx):\n    return runtime['capability']\n") == ""
     assert code_side_effect_reason("def run(ctx):\n    ctx.checkpoint()\n") == ""
     assert (
@@ -450,7 +461,7 @@ def test_service_config_requires_exact_literal_section_signature(call: str) -> N
 def test_service_config_keyword_and_annotated_assignment_are_supported() -> None:
     assert memo_support(
         _node(),
-        "def run(ctx):\n    return ctx.service_config(section='cms')\n",
+        "def run(ctx):\n    return ctx.service_config(section='cms')['base_url']\n",
         connection_key="cms",
         connection_identity_complete=True,
     ).supported

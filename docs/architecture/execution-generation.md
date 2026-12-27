@@ -512,7 +512,8 @@ P1a 只接显式 `memoize: true` 的非分片 code 节点。指纹 v1 固定包�
 `_memo_execution_resolution` 交给 response，response 复用该 prepared 值获取短效 token，不再读取最新
 secret/public config；prepared token 直接由 prepared adapter 隔离取得，绝不读取或回写 key-only 共享
 `connection_tokens` cache，普通 `get_token` 的 single-flight/cache 语义保持不变。该字段不会写入
-`manifest_json`、审计或日志。只有安全的 `_node_memo` 审计落
+`manifest_json`、审计或日志。per-pass 缓存只保存物化执行值和 memo audit，每次调用重新附加当次
+`snapshot_json`，首次 timeout value/source 不得泄漏给后续 run。只有安全的 `_node_memo` 审计落
 `node_runs.config_snapshot_json`：secret 只带 `secret_ref + revision UUID`，公开 connection config 与
 instance secret revision 同样入键，短效 token、明文和 ciphertext 均不进入审计。
 
@@ -528,11 +529,18 @@ import、调用、属性、表达式、OS/文件/Path 构造一律 unsupported�
 作用域均拒绝。endpoint、payload、HTTP response 与别名证明属于当前函数，任何重绑定或跨函数同名/引用都
 不能继承旧证明。普通别名与绑定方法只有解析到上述已证明构造时才可放行。
 
-`ctx.service_config` 只有在完整 connection identity 已入键时，接受恰好一个与该 connection key 相等的
-字面量 section（位置或 keyword 均可）；other/dynamic/无参、动态关键字及额外参数均拒绝。目标外部计算节点
-还须另行声明 `memoize_external_compute: true`，此时也仅静态证明 endpoint（字面量或已入键配置）、payload
-（声明输入/配置/良性静态数据）与幂等效果的 GET/POST 可支持；动态 URL、未知 payload/effect、urlopen、
-PUT/PATCH/DELETE 和其他无法证明的构造仍 unsupported。缺陷族闭合矩阵如下：
+`timeout_seconds` 虽只用于 executor 自身决策并剔出指纹，`ctx.config`、`runtime['node_config']` 及其 `.get`
+形态仍不得暴露它。配置容器不能作为整体值返回、序列化或再绑定，只允许字面量且非 `timeout_seconds` 的键
+下标/`.get` 投影；动态键、整个 config 与所有 timeout 路径均 fail-closed。`ctx.service_config` 只有在完整
+connection identity 已入键时，接受恰好一个与该 connection key 相等的字面量 section（位置或 keyword 均可）；
+other/dynamic/无参、动态关键字及额外参数均拒绝，其合并结果同样只允许上述非 timeout 键投影。
+
+JSON 序列化按调用签名证明：`dumps`/`loads` 与 `JSONEncoder` 不允许 `default=str`、自定义 `cls`、object_hook、
+parse_* 或其他无法确定 callback/hook；只有无 callback 的 dumps/loads 及受跟踪的无 hook Encoder encode/
+iterencode 可放行，iterator/match 等对象不能借 `default=str` 重新引入进程地址。目标外部计算节点还须另行
+声明 `memoize_external_compute: true`，此时也仅静态证明 endpoint（字面量或已入键配置）、payload（声明输入/
+配置/良性静态数据）与幂等效果的 GET/POST 可支持；动态 URL、未知 payload/effect、urlopen、PUT/PATCH/DELETE
+和其他无法证明的构造仍 unsupported。缺陷族闭合矩阵如下：
 
 | 族 | 执行身份协议 | 对抗证据 |
 | --- | --- | --- |

@@ -16,6 +16,7 @@ from server.app.agent_broker.code_manifest_config import (
 )
 from server.app.agent_control.registry import AgentWorkerRegistry
 from server.app.jobs import JobQueries
+from server.app.services import node_memo_config as memo_config
 from server.app.services.connection_tokens import ConnectionTokenService
 from server.app.services.connections import ConnectionService
 from server.app.services.node_config import dispatch_config_resolution
@@ -368,3 +369,50 @@ def test_batch_claim_prepares_independent_execution_configs(
     old_response = resolve_code_manifest_config(claims[0].manifest, job_db, {})
     assert old_response["config"]["connection_config"]["token"] == "connection-plaintext"
     assert tokens._read_valid("cms") is None
+
+
+def test_per_pass_cache_reuses_values_but_attaches_current_timeout_audit(
+    job_db: JobQueries, tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("AGENT_LEGION_VAULT_MASTER_KEY", Fernet.generate_key().decode())
+    workspace_id = "memo-timeout-audit"
+    _seed(job_db, workspace_id)
+    node = _definition(workspace_id).nodes["step"]
+    worker = SimpleNamespace(
+        job_db=job_db,
+        settings=SimpleNamespace(config={}),
+        state=SimpleNamespace(secret_memo={}),
+    )
+    run_payload = {"node_config": {"step": dict(node.config)}}
+    base_workspace = {
+        "id": workspace_id,
+        "node_config": {workspace_id: {"step": {"temperature": 1.5}}},
+    }
+    override_workspace = {
+        "id": workspace_id,
+        "node_config": {workspace_id: {"step": {"temperature": 1.5, "timeout_seconds": 600}}},
+    }
+    original = memo_config.resolve_versioned_node_config
+    calls = 0
+
+    def counted(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(memo_config, "resolve_versioned_node_config", counted)
+
+    first_config, first_snapshot = resolve_dispatch_node_config(
+        worker, node, workspace_id, workspace_id, base_workspace, run_payload
+    )
+    second_config, second_snapshot = resolve_dispatch_node_config(
+        worker, node, workspace_id, workspace_id, override_workspace, run_payload
+    )
+
+    assert calls == 1
+    assert first_config == second_config
+    first_timeout = json.loads(first_snapshot)["_config_resolution"]["timeout_seconds"]
+    second_timeout = json.loads(second_snapshot)["_config_resolution"]["timeout_seconds"]
+    assert first_timeout == {"value": 600, "source": "platform_default"}
+    assert second_timeout == {"value": 600, "source": "workspace_override"}
+    assert frozen_node_memo_config(first_snapshot)[2] == frozen_node_memo_config(second_snapshot)[2]
