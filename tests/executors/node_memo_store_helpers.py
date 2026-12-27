@@ -10,9 +10,16 @@ from server.app.executors.models import ClaimedExecution, ExecutionResult, Lease
 from server.app.jobs import JobQueries
 from server.app.services.node_codes import NodeCodeService
 from server.app.services.node_execution_config import merge_reserved_execution_schema
-from server.app.services.node_memo import attach_node_memo_audit, freeze_node_memo_audit
+from server.app.services.node_memo import (
+    attach_node_memo_audit,
+    build_effective_config_document,
+    freeze_node_memo_audit,
+)
+from server.app.services.node_memo_fingerprint import build_fingerprint
 from server.app.workflows.definition import workflow_definition_from_mapping
 from server.app.workflows.revision_format import serialize_definition
+from workspace_libs.code_loader import _load_run_from_source
+from workspace_libs.node_sdk import NodeContext
 
 CODE = "def run(ctx):\n    return None\n"
 CODE_HASH = hashlib.sha256(CODE.encode()).hexdigest()
@@ -42,9 +49,11 @@ def _case(
     inputs: tuple[str, ...] = (),
     outputs: tuple[str, ...] = ("out.json",),
     timeout_seconds: int = 600,
+    workspace_id: str | None = None,
+    reuse_workspace: bool = False,
 ) -> MemoCase:
     suffix = uuid.uuid4().hex[:12]
-    workspace_id = f"memo-{suffix}"
+    workspace_id = workspace_id or f"memo-{suffix}"
     job_id = f"job-{suffix}"
     node_key = "step"
     raw = {
@@ -65,7 +74,8 @@ def _case(
     snapshot = serialize_definition(definition)
     node = definition.nodes[node_key]
     with job_db.write() as conn:
-        conn.execute("insert into workspaces(id, name) values (%s, %s)", (workspace_id, "Memo"))
+        if not reuse_workspace:
+            conn.execute("insert into workspaces(id, name) values (%s, %s)", (workspace_id, "Memo"))
         conn.execute(
             "insert into jobs(id, workspace_id, source_type, source_id,"
             " workflow_definition_snapshot_json, frozen_config_json)"
@@ -175,3 +185,33 @@ def _counts(case: MemoCase) -> tuple[int, int]:
             (case.workspace_id,),
         ).fetchone()["n"]
     return int(entries), int(refs)
+
+
+def _execute(case: MemoCase, tmp_path: Path, code: str) -> bytes:
+    job_dir = tmp_path / "jobs" / case.workspace_id / case.job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+    runtime = {"node_config": dict(case.effective_config), "capability": case.node.capability}
+    context = NodeContext({"id": case.job_id}, job_dir, runtime)
+    run = _load_run_from_source(code)
+    run.__globals__["runtime"] = runtime
+    run(context)
+    return (job_dir / "out.json").read_bytes()
+
+
+def _finish(case: MemoCase, payload: bytes) -> None:
+    _authority(case, payload=payload)
+    assert case.repo.finish(case.claimed.lease_id, _result(case)) is True
+
+
+def _fingerprint(case: MemoCase, code: str, workspace_id: str | None = None) -> str:
+    document = build_effective_config_document(SCHEMA, case.effective_config, {})
+    return build_fingerprint(
+        workspace_id=workspace_id or case.workspace_id,
+        node_key="step",
+        code_hash=hashlib.sha256(code.encode()).hexdigest(),
+        input_refs=(),
+        effective_config=document,
+        declared_inputs=(),
+        expected_outputs=("out.json",),
+        capability="",
+    ).fingerprint_hash

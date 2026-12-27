@@ -12,6 +12,7 @@ from server.app.services.node_memo_support_ast import (
     literal_name,
     runtime_key,
 )
+from server.app.services.node_memo_support_callbacks import callback_call_reason
 from server.app.services.node_memo_support_config import RUNTIME_ALLOW, config_access_kind
 from server.app.services.node_memo_support_json import SupportJson
 from server.app.workflows.validation_view import safe_relative
@@ -582,6 +583,9 @@ class SupportScan(SupportJson):
         json_reason = self.json_call(item, method)
         if json_reason is not None:
             return json_reason
+        callback_reason = callback_call_reason(item, method, self.aliases)
+        if callback_reason is not None:
+            return callback_reason or self.arguments(item)
         if root in _PURE_MODULES or method in _PURE_BUILTINS:
             return self.arguments(item)
         if isinstance(item.func, ast.Attribute) and operation in _PURE_METHODS:

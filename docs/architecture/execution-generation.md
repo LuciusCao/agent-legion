@@ -537,7 +537,11 @@ other/dynamic/无参、动态关键字及额外参数均拒绝，其合并结果
 
 JSON 序列化按调用签名证明：`dumps`/`loads` 与 `JSONEncoder` 不允许 `default=str`、自定义 `cls`、object_hook、
 parse_* 或其他无法确定 callback/hook；只有无 callback 的 dumps/loads 及受跟踪的无 hook Encoder encode/
-iterencode 可放行，iterator/match 等对象不能借 `default=str` 重新引入进程地址。目标外部计算节点还须另行
+iterencode 可放行，iterator/match 等对象不能借 `default=str` 重新引入进程地址。其他 callback 参数同样按
+签名证明：`sorted`/`min`/`max` 的 `key=` 仅接受缺省、None 或 `len`，`str` 与所有无法对可构造值保证确定的
+回调均拒绝；`re.sub`/`re.subn` 的 repl 仅接受字面量文本，filter/map/reduce/lambda 等无法证明的回调一律
+fail-closed。heap 空闲槽变化导致的地址排序差异也必须零 entry/ref，无 key 与 `key=len` 正例正常入库。
+目标外部计算节点还须另行
 声明 `memoize_external_compute: true`，此时也仅静态证明 endpoint（字面量或已入键配置）、payload（声明输入/
 配置/良性静态数据）与幂等效果的 GET/POST 可支持；动态 URL、未知 payload/effect、urlopen、PUT/PATCH/DELETE
 和其他无法证明的构造仍 unsupported。缺陷族闭合矩阵如下：
