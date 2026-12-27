@@ -9,7 +9,7 @@ from server.app.services.node_memo_support_origin import (
     SupportOrigin,
     config_access_kind,
     config_container_kind,
-    connection_mapping_container,
+    config_projection_path,
     safe_config_key,
 )
 
@@ -71,30 +71,33 @@ class SupportConnection(SupportOrigin):
         if not self.connection_identity_complete:
             return "unaccounted_connection_material"
         if isinstance(node, ast.Subscript):
-            inner = node.value
             key = node.slice
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-            inner = node.func.value
             if not 1 <= len(node.args) <= 2 or node.keywords:
                 return "unaccounted_connection_material"
             key = node.args[0]
         else:
             return "unaccounted_connection_material"
-        container = connection_mapping_container(inner, self.aliases)
-        if container is None:
+        path = config_projection_path(node, self.aliases)
+        if (
+            path.root != "node_config"
+            or len(path.keys) != 2
+            or path.keys[0] != "connection_config"
+            or path.keys[1] not in PUBLIC_CONNECTION_FIELDS
+            or not isinstance(key, ast.Constant)
+            or key.value != path.keys[1]
+        ):
             return "unaccounted_connection_material"
-        reason = self.config_container_error(container)
-        if reason:
-            return reason
-        if not isinstance(key, ast.Constant) or key.value not in PUBLIC_CONNECTION_FIELDS:
-            return "unaccounted_connection_material"
-        return ""
+        return self.config_container_error(path.node)
 
     def config_access_error(self, node: ast.AST) -> str:
         kind = config_access_kind(node, self.aliases)
         if kind.startswith("nested"):
             return self.nested_connection_error(node)
         if not kind:
+            return "unaccounted_config_value"
+        path = config_projection_path(node, self.aliases)
+        if path.root == "node_config" and len(path.keys) > 1:
             return "unaccounted_config_value"
         if isinstance(node, ast.Subscript):
             container = node.value
