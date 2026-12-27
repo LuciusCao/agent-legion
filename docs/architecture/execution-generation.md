@@ -260,8 +260,14 @@ D12 镜像上传）与 finish 内的清单登记共用同一个 primitive
 
 1. **staging 先行**：字节永远先落 staging key，**绝不直写 authority key**——
    本地臂每次调用生成独立 attempt 命名空间（并发同 lease 重试的锁外
-   `put_stream` 互不覆盖、finally 清理互不误删，codex #774 P1）；远端臂
-   沿用协议固定的 per-execution key（重试携带相同 refs、字节相同），且
+   `put_stream` 互不覆盖、finally 清理互不误删，codex #774 P1）。远端臂的新
+   claim/refresh 使用 `jobs-staging/<ws>/<job>/<lease>/worker/<name>[.gz]`：
+   同 lease 重试重建同一 key，requeue 的新 lease 使用新命名空间，旧 lease 的
+   迟到 PUT 不能污染新 lease。pre-M184 execution key 只允许在途结果 drain：
+   raw/gzip 都强制流式 digest（包括 `spot_check=0`），CopyObject 以 HEAD 核验的
+   ETag 条件执行，分别关闭 HEAD 前污染和 GET→Copy 窗口；仅该 copy 接缝的
+   PreconditionFailed/412 转为 `RemoteArtifactUnavailable`，走 503/重试并保留
+   active lease，其他 digest/validation 412 仍按原失败语义。
    **promote→finish 提交之间的窗口内绝不删 staging 源**——并发 /result
    重试在此窗口仍要 verify/promote 它，先提交者删源会把已完成节点冤判成
    failed（#774 对抗复审 P1）；staging 源只在 finish 提交后由完成方删除，
@@ -303,7 +309,7 @@ D12 镜像上传）与 finish 内的清单登记共用同一个 primitive
 | --- | --- | --- | --- |
 | 回滚备份对象（`.rollback/*`；#853 起生产写入的 authority 是一次性版本 key，此前不存在即不产生备份，本行只在 primitive 被用于既有 key 时生效） | authority 已覆盖但新状态未提交 | 登记提交 ∥ 恢复 copy 成功 ∥ 该 key 的 copy **从未被尝试**（备份冗余——ack 歧义下「尝试过但失败」必须按「可能已覆盖」进恢复集，#774 对抗复审 P1） | `promote_to_authority_guarded` finally 按 `unrecoverable` 集过滤；恢复最终失败的备份保留，ERROR 日志携带 authority/backup key 作恢复指针；`s3_jobs_gc` 对 `/.rollback/` 段豁免回收（bucket lifecycle 的子串不可豁免性见 materials-storage-deployment.md） |
 | 本地臂 staging 对象（per-invocation key） | 字节未 promote | promote 终局已定（提交或闸拒）——调用方私有 key，finally 清理 | `upload_via_staging_guarded` finally |
-| 远端臂 staging 对象（per-execution key，Worker 共享落点） | 字节未 promote 且并发 /result 重试仍要 verify/promote | finish 提交后由完成方删除；其余结局交 bucket lifecycle / `s3_jobs_gc` | `completion_staged.finish_staged` 尾部 |
+| 远端臂 staging 对象（per-lease key；legacy execution key 仅限 drain） | 字节未 promote 且并发 /result 重试仍要 verify/promote | finish 提交后由完成方删除；其余结局交 bucket lifecycle / `s3_jobs_gc`；active-lease root 只保留当前 lease staging，旧 lease 关闭后释放，legacy key 保留 request-active drain 语义 | `completion_staged.finish_staged` 尾部与 `ObjectReferenceRoots` |
 | 文件提升备份目录（`.promote-rollback-*`） | 文件已移动但登记未提交 | 登记事务**提交成功**（`discard` 活到 commit 之后——commit 时刻失败时本地面随清单行/authority 同面回滚，codex #774 P1）∥ 已**完整**回滚（`rollback` 部分失败时备份目录整体保留 + ERROR 日志带路径，失败项备份是旧目标的最后本地恢复源）；**可逆性前提**：target/source 必须是文件——真实目录在任何移动之前整批拒绝，备份后立即复查收口预检↔移动间的 TOCTOU 换形（codex #774 P2 族） | `_file_promotion.py` 预检 + 备份后复查 + `FilePromotionGuard` |
 | 退役 authority 对象（rerun/run-to/upgrade 提交后清理） | 旧清单行已删，但在途 promote 可能已 copy 同名新字节、登记未提交（探针必 miss） | 共享 promote 的 `artifact-authority:<key>` 锁：try-lock 不可得（在途 promote 持有）∥ 锁内复核清单行存活 → 跳过删除（保守方向：旧对象成孤儿由 lifecycle 兜底，绝不误删新代次字节，codex #776 R7 P2-A） | `job_artifact_guarded_delete.delete_objects_guarded`（经 `JobArtifactObjectStore.delete_objects_guarded` duck seam） |
 | 被取代的版本对象（#853：同名重登记把清单行改指新版本 key 后的旧 key） | 无（旧 key 只承载旧字节；残留不会让任何 URL 读到新字节） | 登记事务**提交成功**后才删：登记事务内 `for update` 取旧 key，提交后同上走 `artifact-authority` try-lock + 锁内复核（仍被本 job 任一行引用 ∥ 锁被持有 → 跳过，孤儿交 GC/lifecycle）；闸拒/失败的 promote 不删 | `executors._artifact_supersede.collect_superseded_tx` + `services.job_artifact_versions.discard_superseded_objects` |
@@ -324,9 +330,17 @@ lease 臂把字节写到 per-invocation staging key 后走同一 primitive，循
 reset 既登记不进去也污染不了 authority 对象。
 
 Worker 持有的结果 spool（#1695 Build B/C）不增加字节回传写面：产物仍在原 execution_dir，
-heartbeat 只重建同一 execution staging key 的内存态 presigned 规格，补传仍经
-`remote_artifact_promote` 与上述 lease/generation CAS。marker v2 的 generation 仅作恢复账目，
-绝不替代 Host 闸内判定；authority finish 前节点不完成，finish 后迟到 409 才清理本地 spool。
+heartbeat 只重建同一 lease staging key 的内存态 presigned 规格，补传仍经
+`remote_artifact_promote` 与上述 lease/generation CAS。滚动 refresh 只允许精确
+legacy execution key→当前 lease key：先复制 upload spec 与 spool record 两张 map，
+全部名称/spec/ref 校验后统一应用；pending spec/record 迁移，已上传 ref/spec 保留
+legacy key，其他 drift 拒绝。新 Worker×旧 Host 继续 same-key，pre-M184 Worker×
+M184 Host 不受支持，因此该变更必须 Worker first；lease-key active staging
+未完成 drain 时必须 hold 回滚，不能让 pre-M184 Host 接管这些对象。legacy
+与迁移后的混合结果均可回传：legacy 强制 digest + ETag 条件 copy，copy-only
+412 走 503/重试，lease 保持 active。
+marker v2 的 generation 仅作恢复账目，绝不替代 Host 闸内判定；authority finish 前
+节点不完成，finish 后迟到 409 才清理本地 spool。
 
 Build C 的身份与交错矩阵如下。Host 的 ownership 真相是 active reporting request + 精确 lease；
 Worker 的持久身份是 marker v2 的 execution/lease/generation，二者缺一不可。Worker 长期离线时
@@ -334,7 +348,7 @@ Host 没有其本地字节，不能代传，也不能把“对象存储里或许
 
 | 交错 | 必须收敛的结局 |
 | --- | --- |
-| rerun × 刷新 / PUT | rerun 在 `job-mutation` 内撤销精确 reporting owner；刷新另核 request/lease/job 三代次，旧代次不能再取得规格。已在途 PUT 只能残留 execution staging 对象，登记仍过共享 promote 的 lease/generation 闸，不能注册到新代次；Worker 在 PUT 返回后、写 uploaded ref 前再查 ownership lost |
+| rerun × 刷新 / PUT | rerun 在 `job-mutation` 内撤销精确 reporting owner；刷新另核 request/lease/job 三代次，旧代次不能再取得规格。已在途 PUT 只能残留旧 lease 或其 legacy staging 对象，不能污染新 lease namespace；登记仍过共享 promote 的 lease/generation 闸，不能注册到新代次；Worker 在 PUT 返回后、写 uploaded ref 前再查 ownership lost |
 | rerun × report / finish | finish 先取锁则旧结果完整提交，rerun 随后退役旧清单并重置；rerun 先取锁则 lease 已释放、request 已取消，旧 finish/mark_done 失败，不能翻转或关闭新代次。两种顺序最终都只有新代次 pending 现场 |
 | request cancel / lease lost × 退避 | batch heartbeat 仅把 `done` 归为 settled；`cancelled` 与 queued/未知/错 lease 一样是 lost，触发 `ownership_lost` 并立即唤醒 CombinedStop。网络错误与离线不产生 lost，唯一字节继续留在 Worker |
 | 崩溃重启 × 新 attempt | 恢复任务先经 heartbeat 重新判活。新 claim 接管同目录前同时复核 lease+generation、v2 的 job/workspace/node/execution 与 artifact key；不明、漂移或更新代次的 marker fail-closed 保留。旧任务的延迟清理遇到新 lease marker/owner 时不得删除 |

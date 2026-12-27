@@ -274,9 +274,11 @@ Worker 机器侧：复制 `deploy/compose.worker.pull.example.yaml` 为
 需要内网私有 registry 时须自建 runner，不在本管道覆盖范围内。
 
 与 PR 门的分工：quality-gate 的 docker-build job 只做构建验证（push:
-false、仅 amd64）；实际发布只由 `worker-v*` tag 触发。协议升级顺序
-（Host first, Worker second）对镜像形态同样适用——升级即 pull 新版本 tag
-并重启容器。
+false、仅 amd64）；实际发布只由 `worker-v*` tag 触发。#1695 lease-staging
+升级顺序统一为 **Worker first**：先逐台 pull 新镜像并重启，新 Worker×旧
+Host 仍按 legacy execution key 恢复；全部 Worker 升级完成前保持旧 Host，
+完成后再升级 Host。pending legacy spool 不允许进入 pre-M184 Worker ×
+M184 Host 组合，矩阵见 [remote-execution-runbook.md §5](remote-execution-runbook.md#5-workers)。
 
 ### 一键安装（无仓库机器）
 
@@ -332,7 +334,7 @@ AGENT_WORKER_RESOURCE_LIMITS_MODE=default
 
 超出 reference envelope（agent>10、code>0 或 upload>4）时不得只继承 default limits：先评审实际内存与线程需求，再显式设置合适的 limits 并设 `AGENT_WORKER_RESOURCE_LIMITS_MODE=explicit`。明确接受无限额时使用 `AGENT_WORKER_MEM_LIMIT=0`、`AGENT_WORKER_PIDS_LIMIT=-1`，同样必须设 `explicit`。启动、控制台/API 写入前和配置文件热更共用同一 envelope guard：default 超 envelope 直接拒绝，不写配置、不静默 clamp；显式模式不自动改并发，也不承诺任意配置都安全。
 
-一键安装脚本把最终 mode/limits 幂等写入 `.env`，fresh 缺省补 256m/128/default；环境变量显式传 limits 时若未传 mode，会按显式评审持久化为 `explicit`。升级预检在任何 compose/.env 提交前，先用实际 Compose project 解析 `worker-control` 卷名并核查该卷，优先读取与运行时一致的控制副本 `/var/lib/agent-legion-worker-control/worker.yaml`，只有副本不存在才回退引导文件；卷不存在不创建空卷。解析复用目标 Worker 镜像中固定版本的 PyYAML 与 `validate_config`（`--network none`），不在宿主新增依赖；YAML 缩进、0x 整数、行内注释与重复键 last-wins 与 Worker 一致，引号数字等 Worker 本身不支持的类型会明确报错，而不是放宽成另一套语义。default 超 envelope、镜像/卷不可用或配置无法可靠解析都会保留旧文件并中止；运行后控制卷里的配置仍以运行时三道 guard 为准。升级或回滚版本不会重置显式 limits，也不会改写 `worker.yaml`、`worker-data` 或 `worker-control`，pending upload 标记与上传队列保留，容器/executor restart 继续按既有恢复语义完成未上传结果。需要回滚时同时回退 Host/Worker 镜像，并保留已评审的资源配置。
+一键安装脚本把最终 mode/limits 幂等写入 `.env`，fresh 缺省补 256m/128/default；环境变量显式传 limits 时若未传 mode，会按显式评审持久化为 `explicit`。升级预检在任何 compose/.env 提交前，先用实际 Compose project 解析 `worker-control` 卷名并核查该卷，优先读取与运行时一致的控制副本 `/var/lib/agent-legion-worker-control/worker.yaml`，只有副本不存在才回退引导文件；卷不存在不创建空卷。解析复用目标 Worker 镜像中固定版本的 PyYAML 与 `validate_config`（`--network none`），不在宿主新增依赖；YAML 缩进、0x 整数、行内注释与重复键 last-wins 与 Worker 一致，引号数字等 Worker 本身不支持的类型会明确报错，而不是放宽成另一套语义。default 超 envelope、镜像/卷不可用或配置无法可靠解析都会保留旧文件并中止；运行后控制卷里的配置仍以运行时三道 guard 为准。升级或回滚版本不会重置显式 limits，也不会改写 `worker.yaml`、`worker-data` 或 `worker-control`，pending upload 标记与上传队列保留，容器/executor restart 继续按既有恢复语义完成未上传结果。需要回滚时同时回退 Host/Worker 镜像，并保留已评审的资源配置；但若已存在 lease-key staging，必须先在当前 Host 完成或 drain 相关 active lease，未完成时 hold 回滚，不得让不识别该 key 的旧 Host 接管活跃 staging。
 
 ### 出网代理（#444）
 
@@ -389,8 +391,7 @@ ref，登记与 finish 继续受共享 generation/lease 闸约束。崩溃后的
 artifact key，无法复核时保留目录并放弃接管；旧 lease 的延迟清理不得删除新 marker。pause、run-batch
 cancel 与 run-to/upgrade 不接 rerun 的撤销例外，有效 reporting spool 继续补传。
 Worker 长期离线时 Host 无法代传仅存于该 Worker execution_dir 的字节；应恢复同一 Worker 及其
-work_root，不要删除 pending 目录。部署与回滚仍保持 Host first：协议 v10 Worker 需要 v10 Host，旧
-Worker 的普通 claim/heartbeat/result 继续由新 Host 接受。已注册 Worker 遇到 Host 回滚后的刷新 204/404/405 或响应缺少
+work_root，不要删除 pending 目录。lease-staging 部署统一为 **Worker first**：pre-M184 Host 继续签发并接受 legacy execution key，新 Worker×旧 Host 可 same-key 恢复；全部 Worker 升级完成前保持旧 Host，完成后才升 Host。pending spool 中，已上传 ref 保留 legacy key 走 drain，待上传 spec/record 只能由新 Worker 精确迁移到 lease key；pre-M184 Worker × M184 Host 不受支持，操作员必须 hold Host 升级。回滚也遵循同一边界：已存在 lease-key staging 时先在当前 Host 完成或 drain 对应 active lease，否则 hold 回滚，不能让不识别该 key 的旧 Host 接管活跃 staging。已注册 Worker 遇到旧 Host 刷新 204/404/405 或响应缺少
 `artifact_uploads` 时保持 spool waiting：batch heartbeat 持续续租、按有界退避刷新，只有 ownership loss
 或 shutdown 才结束等待，不把已完成计算判失败或允许 Host 重跑；下一次注册的版本握手仍会 fail closed。
 spool stat 只有真实 FileNotFoundError 可以减账，PermissionError/其他 OSError 会保留旧账并触发保守背压。
@@ -422,7 +423,7 @@ run running；闭包内任何 active reporting 身份漂移（含过期）都返
 
 **secret 边界**：节点 secret 只经 claim 响应的 HTTPS 通道下发、Worker 仅内存持有，不落盘、不进日志，部署侧无需额外配置；实现见 [architecture/agent-worker.md §2](architecture/agent-worker.md#2-code-任务的-secret-边界)。
 
-**协议兼容与升级顺序**：当前协议版本、各版本能力、混合舰队兼容矩阵、结果上报头对反向代理的要求与 **Host first, Worker second** 升级纪律的权威出处是 [remote-execution-runbook.md §5](remote-execution-runbook.md#5-workers)。镜像形态同样适用：先升级部署机 Host 并确认健康，再逐台 pull 新 worker 镜像重启；回滚时 Host 与 Worker 一起退。
+**协议兼容与升级顺序**：当前协议版本、各版本能力、混合舰队兼容矩阵、结果上报头对反向代理的要求与 **Worker first, Host second（#1695 lease staging）** 升级纪律的权威出处是 [remote-execution-runbook.md §5](remote-execution-runbook.md#5-workers)。镜像形态同样适用：先逐台 pull 新 worker 镜像并确认恢复，全部 Worker 完成后再升级 Host；pending legacy spool 或 lease-key active staging 未完成 drain 时 hold 升级/回滚，不进入 pre-M184 Worker × M184 Host，也不让不识别 lease key 的旧 Host 接管。
 
 节点的 provider、model、thinking 和 prompt 可以继续在 workflow 编辑器中修改。只修改这些运行配置会更新当前 revision，而不会创建新版本；已创建但尚未领取的 Job 会在领取时使用其 revision 的最新运行配置。任务一旦领取，就固定使用领取时下发的配置。
 
