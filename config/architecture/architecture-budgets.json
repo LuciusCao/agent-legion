@@ -2241,6 +2241,7 @@
     "server/app/services/node_memo_support_http.py": 71,
     "server/app/services/node_memo_support_io.py": 131,
     "server/app/services/node_memo_support_json.py": 90,
+    "server/app/services/node_memo_support_names.py": 63,
     "server/app/services/node_memo_support_payload.py": 96,
     "server/app/services/node_memo_support_scope.py": 582,
     "server/app/services/node_memo_vault.py": 66,

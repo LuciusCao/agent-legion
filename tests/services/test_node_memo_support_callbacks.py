@@ -37,6 +37,39 @@ def _node() -> WorkflowNode:
             "import re\ndef run(ctx):\n    return re.sub('a', lambda match: 'b', 'a')\n",
             "unsupported_callback",
         ),
+        (
+            "def run(ctx):\n    len = str\n    return sorted(['b', 'a'], key=len)\n",
+            "unsupported_callback",
+        ),
+        (
+            "def run(ctx):\n    len = str\n    return min(['b', 'a'], key=len)\n",
+            "unsupported_callback",
+        ),
+        (
+            "def run(ctx):\n    len = str\n    return max(['b', 'a'], key=len)\n",
+            "unsupported_callback",
+        ),
+        (
+            "def run(ctx):\n    result = sorted(['b', 'a'], key=len)\n    len = str\n    return result\n",
+            "unsupported_callback",
+        ),
+        ("def run(ctx, len):\n    return sorted(['b', 'a'], key=len)\n", "unsupported_callback"),
+        (
+            "def run(ctx):\n    len: object = str\n    return sorted(['b', 'a'], key=len)\n",
+            "unsupported_callback",
+        ),
+        (
+            "def len(value):\n    return value\ndef run(ctx):\n    return sorted(['b', 'a'], key=len)\n",
+            "unsupported_callback",
+        ),
+        (
+            "from json import dumps as len\ndef run(ctx):\n    return sorted(['b', 'a'], key=len)\n",
+            "unsupported_callback",
+        ),
+        (
+            "def run(ctx):\n    for len in [str]:\n        pass\n    return sorted(['b', 'a'], key=len)\n",
+            "unsupported_statement",
+        ),
         ("def run(ctx):\n    return filter(str, ['a'])\n", "unsupported_callback"),
         ("def run(ctx):\n    return map(str, ['a'])\n", "unsupported_callback"),
         (
@@ -61,6 +94,16 @@ def test_unproven_callbacks_fail_closed(code: str, reason: str) -> None:
 )
 def test_deterministic_sort_key_is_supported(expression: str) -> None:
     assert memo_support(_node(), f"def run(ctx):\n    return {expression}\n").supported
+
+
+def test_other_function_local_len_does_not_shadow_builtin() -> None:
+    code = (
+        "def helper():\n"
+        "    len = str\n"
+        "def run(ctx):\n"
+        "    return sorted(['bbb', 'a', 'cc'], key=len)\n"
+    )
+    assert memo_support(_node(), code).supported
 
 
 @pytest.mark.parametrize(

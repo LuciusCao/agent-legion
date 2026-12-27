@@ -15,6 +15,11 @@ from server.app.services.node_memo_support_ast import (
 from server.app.services.node_memo_support_callbacks import callback_call_reason
 from server.app.services.node_memo_support_config import RUNTIME_ALLOW, config_access_kind
 from server.app.services.node_memo_support_json import SupportJson
+from server.app.services.node_memo_support_names import (
+    decorator_reason,
+    function_shadowed_names,
+    module_shadowed_names,
+)
 from server.app.workflows.validation_view import safe_relative
 
 _BANNED_IMPORTS = frozenset(
@@ -181,16 +186,19 @@ class SupportScan(SupportJson):
         *,
         module_aliases: dict[str, str] | None = None,
         owners: dict[str, str] | None = None,
+        shadowed: set[str] | None = None,
         scope: str = "<module>",
     ) -> None:
         super().__init__(inputs, outputs, external, connection_key, connection_identity_complete)
         self.aliases.update(module_aliases or {})
         self.bound = set(self.aliases)
         self.owners = {} if owners is None else owners
+        self.shadowed = set() if shadowed is None else set(shadowed)
         self.scope = scope
         self.response_calls: set[ast.AST] = set()
 
     def module(self, tree: ast.Module) -> tuple[str, list[ast.FunctionDef]]:
+        self.shadowed.update(module_shadowed_names(tree))
         functions: list[ast.FunctionDef] = []
         function_names: set[str] = set()
         for item in tree.body:
@@ -202,7 +210,7 @@ class SupportScan(SupportJson):
                 if item.name in function_names:
                     return "unsupported_rebinding", []
                 function_names.add(item.name)
-                reason = self.decorators(item)
+                reason = decorator_reason(item, self.aliases)
                 if reason:
                     return reason, []
                 functions.append(item)
@@ -211,15 +219,6 @@ class SupportScan(SupportJson):
             else:
                 return "unsupported_module_statement", []
         return "", functions
-
-    def decorators(self, item: ast.FunctionDef) -> str:
-        for decorator in item.decorator_list:
-            if dotted(decorator, self.aliases) not in {
-                "entrypoint",
-                "workspace_libs.node_sdk.entrypoint",
-            }:
-                return "unsupported_decorator"
-        return ""
 
     def import_bindings(self, item: ast.Import | ast.ImportFrom) -> str:
         if isinstance(item, ast.Import):
@@ -251,6 +250,7 @@ class SupportScan(SupportJson):
         return ""
 
     def function(self, item: ast.FunctionDef) -> str:
+        self.shadowed.update(function_shadowed_names(item))
         arguments = item.args
         if (
             arguments.vararg
@@ -583,7 +583,7 @@ class SupportScan(SupportJson):
         json_reason = self.json_call(item, method)
         if json_reason is not None:
             return json_reason
-        callback_reason = callback_call_reason(item, method, self.aliases)
+        callback_reason = callback_call_reason(item, method, self.aliases, self.shadowed)
         if callback_reason is not None:
             return callback_reason or self.arguments(item)
         if root in _PURE_MODULES or method in _PURE_BUILTINS:

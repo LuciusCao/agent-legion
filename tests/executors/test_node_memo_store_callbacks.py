@@ -16,12 +16,20 @@ from tests.executors.node_memo_store_helpers import (
 )
 
 
-def test_heap_layout_address_order_never_stores(job_db: JobQueries, tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("binding", "key"),
+    [("", "str"), ("    len = str\n", "len")],
+    ids=["direct-str", "shadowed-len"],
+)
+def test_heap_layout_address_order_never_stores(
+    job_db: JobQueries, tmp_path: Path, binding: str, key: str
+) -> None:
     code = (
         "def run(ctx):\n"
+        f"{binding}"
         "    left = enumerate(['a', 'b'])\n"
         "    right = enumerate(['a', 'b'])\n"
-        "    ordered = sorted([left, right], key=str)\n"
+        f"    ordered = sorted([left, right], key={key})\n"
         "    return ctx.artifacts.write_json('out.json', {'left_first': ordered[0] is left})\n"
     )
     first = _case(job_db, tmp_path, code=code)
