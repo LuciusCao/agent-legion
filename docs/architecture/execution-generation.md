@@ -537,11 +537,13 @@ import、调用、属性、表达式、OS/文件/Path 构造一律 unsupported�
 下标/`.get` 投影；动态键、整个 config 与所有 timeout 路径均 fail-closed。`ctx.service_config` 只有在完整
 connection identity 已入键时，接受恰好一个与该 connection key 相等的字面量 section（位置或 keyword 均可）；
 other/dynamic/无参、动态关键字及额外参数均拒绝，其合并结果同样只允许上述非 timeout 键投影。
-`connection_config` 只允许已入键的标量端点/应用标识（`base_url/app_id/login_url/auth_url/token_url`）静态
-投影；动态签发的 token、secret/session/credential、client_params/nonce 与其他复合或未知键、整个 mapping、
-嵌套别名、动态下标、展开与迭代均 fail-closed。token 明文和不稳定 token 值不进入 fingerprint、DB、audit
-或日志。canonical public identity 同时递归规范运行时映射，插入顺序差异不得产生不同结果；直接 map 序列化/
-迭代仍不支持。公开标量字段和已证明 ASR helper 正例保留。
+`connection_config` 只允许实际类型为字符串的端点/应用标识（`base_url/app_id/login_url/auth_url/token_url`）
+静态投影；dict/list/null/bool/number 等复合标识在 prepared audit 与最终 store 统一以 `non_scalar_public_config`
+拒绝且不零 entry/ref。动态签发的 token、secret/session/credential、client_params/nonce 与其他复合或未知键、
+整个 mapping、嵌套别名、动态下标、展开与迭代均 fail-closed。公开值的 origin 会随下标/.get/别名传播，再次
+嵌套、dict/items/json、getattr 与排序/迭代同样拒绝。token 明文和不稳定 token 值不进入 fingerprint、DB、
+audit 或日志。canonical public identity 同时递归规范运行时映射，插入顺序差异不得产生不同结果；直接 map
+序列化/迭代仍不支持。公开标量字段和已证明 ASR helper 正例保留。
 
 JSON 序列化按调用签名证明：`dumps`/`loads` 与 `JSONEncoder` 不允许 `default=str`、自定义 `cls`、object_hook、
 parse_* 或其他无法确定 callback/hook；只有无 callback 的 dumps/loads 及受跟踪的无 hook Encoder encode/

@@ -4,7 +4,9 @@ Identity-closure matrix: (A) one canonical, deeply isolated pre-authentication
 public identity supplies runtime public values and memo audit while per-pass
 caches keep execution values whole and attach each run's own timeout snapshot;
 adapters receive a separate deep copy, and acquired tokens stay in a separate
-in-memory channel; (B) executors separately provide
+in-memory channel. Endpoint/application identifiers are admitted only as real
+strings; composite values make prepared audit and final store non_scalar_public_config.
+(B) executors separately provide
 an immutable input view; (C) declarations and their order enter the fingerprint;
 (D) a conservative construction allowlist rejects everything unproven;
 (E) direct/batch/pending-spool/validator paths share the same store gate.
@@ -30,6 +32,7 @@ from server.app.services.node_memo import (
 )
 from server.app.services.node_memo_fingerprint import canonical_json
 from server.app.services.node_memo_public_identity import canonical_public_value
+from server.app.services.node_memo_support_connection import invalid_public_connection_fields
 from server.app.services.vault import VaultService
 
 
@@ -40,6 +43,7 @@ class VersionedConnection:
     public_config: dict[str, Any]
     secrets: dict[str, str]
     document: dict[str, Any]
+    invalid_public_fields: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -106,6 +110,7 @@ def _versioned_connection(
                 "config": safe_config,
             }
         ),
+        invalid_public_fields=invalid_public_connection_fields(stored),
     )
 
 
@@ -158,12 +163,20 @@ def resolve_versioned_node_config(
     }
     try:
         document = build_effective_config_document(config_schema, effective_config, identity)
-        audit = {
-            "version": MEMO_AUDIT_VERSION,
-            "supported": True,
-            "reason": "",
-            "effective_config": document,
-        }
+        if connection is not None and connection.invalid_public_fields:
+            audit = {
+                "version": MEMO_AUDIT_VERSION,
+                "supported": False,
+                "reason": "non_scalar_public_config",
+                "effective_config": document,
+            }
+        else:
+            audit = {
+                "version": MEMO_AUDIT_VERSION,
+                "supported": True,
+                "reason": "",
+                "effective_config": document,
+            }
     except MemoConfigError as exc:
         audit = {"version": MEMO_AUDIT_VERSION, "supported": False, "reason": exc.reason}
     return VersionedNodeConfig(secrets.values, audit, connection)

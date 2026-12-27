@@ -4,11 +4,26 @@ from __future__ import annotations
 
 import ast
 
-from server.app.services.node_memo_support_ast import dotted, is_ctx, is_runtime, runtime_key
-from server.app.services.node_memo_support_io import SupportIO
-from server.app.services.runtime_reserved_config import TIMEOUT_KEY
+from server.app.services.node_memo_support_ast import dotted
+from server.app.services.node_memo_support_origin import (
+    SupportOrigin,
+    config_access_kind,
+    config_container_kind,
+    connection_mapping_container,
+    safe_config_key,
+)
 
-_PUBLIC_CONNECTION_FIELDS = frozenset({"base_url", "app_id", "login_url", "auth_url", "token_url"})
+PUBLIC_CONNECTION_FIELDS = frozenset({"base_url", "app_id", "login_url", "auth_url", "token_url"})
+
+
+def invalid_public_connection_fields(config: dict[str, object]) -> frozenset[str]:
+    return frozenset(
+        key
+        for key in PUBLIC_CONNECTION_FIELDS
+        if key in config and not isinstance(config[key], str)
+    )
+
+
 _SENSITIVE_PARTS = (
     "token",
     "secret",
@@ -23,75 +38,6 @@ _SENSITIVE_PARTS = (
 )
 
 
-def config_container_kind(node: ast.AST, aliases: dict[str, str]) -> str:
-    if isinstance(node, ast.Attribute) and is_ctx(node.value, aliases) and node.attr == "config":
-        return "node_config"
-    if runtime_key(node, aliases) == "node_config":
-        return "node_config"
-    if isinstance(node, ast.Call):
-        if dotted(node.func, aliases) == "ctx.service_config":
-            return "service_config"
-        if (
-            isinstance(node.func, ast.Attribute)
-            and node.func.attr == "get"
-            and is_runtime(node.func.value, aliases)
-            and len(node.args) == 1
-            and not node.keywords
-            and isinstance(node.args[0], ast.Constant)
-            and node.args[0].value == "node_config"
-        ):
-            return "node_config"
-    return ""
-
-
-def _projection(node: ast.AST, aliases: dict[str, str]) -> tuple[ast.AST, ast.AST] | None:
-    if isinstance(node, ast.Subscript) and config_container_kind(node.value, aliases):
-        return node.value, node.slice
-    if (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "get"
-        and config_container_kind(node.func.value, aliases)
-        and node.args
-    ):
-        return node.func.value, node.args[0]
-    return None
-
-
-def connection_mapping_container(node: ast.AST, aliases: dict[str, str]) -> ast.AST | None:
-    projection = _projection(node, aliases)
-    if projection is None:
-        return None
-    container, key = projection
-    if isinstance(key, ast.Constant) and key.value == "connection_config":
-        return container
-    return None
-
-
-def config_access_kind(node: ast.AST, aliases: dict[str, str]) -> str:
-    if isinstance(node, ast.Subscript):
-        if config_container_kind(node.value, aliases):
-            return "subscript"
-        if connection_mapping_container(node.value, aliases) is not None:
-            return "nested"
-    if (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "get"
-    ):
-        if config_container_kind(node.func.value, aliases):
-            return "get"
-        if connection_mapping_container(node.func.value, aliases) is not None:
-            return "nested_get"
-    return ""
-
-
-def safe_config_key(node: ast.AST) -> bool:
-    return (
-        isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value != TIMEOUT_KEY
-    )
-
-
 def _sensitive_key(node: ast.AST) -> bool:
     if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
         return True
@@ -99,7 +45,7 @@ def _sensitive_key(node: ast.AST) -> bool:
     return any(part in key for part in _SENSITIVE_PARTS)
 
 
-class SupportConnection(SupportIO):
+class SupportConnection(SupportOrigin):
     def service_config(self, item: ast.Call) -> str:
         if not self.connection_identity_complete or not self.connection_key:
             return "unaccounted_service_config"
@@ -117,9 +63,7 @@ class SupportConnection(SupportIO):
         return ""
 
     def config_container_error(self, node: ast.AST) -> str:
-        if config_container_kind(node, self.aliases) == "service_config":
-            if not isinstance(node, ast.Call):
-                return "unaccounted_service_config"
+        if isinstance(node, ast.Call) and dotted(node.func, self.aliases) == "ctx.service_config":
             return self.service_config(node)
         return ""
 
@@ -142,7 +86,7 @@ class SupportConnection(SupportIO):
         reason = self.config_container_error(container)
         if reason:
             return reason
-        if not isinstance(key, ast.Constant) or key.value not in _PUBLIC_CONNECTION_FIELDS:
+        if not isinstance(key, ast.Constant) or key.value not in PUBLIC_CONNECTION_FIELDS:
             return "unaccounted_connection_material"
         return ""
 
@@ -162,18 +106,22 @@ class SupportConnection(SupportIO):
             key = node.args[0]
         else:
             return "unaccounted_config_value"
+        if config_container_kind(
+            container, self.aliases
+        ) == "service_config" and config_access_kind(container, self.aliases):
+            return "unaccounted_connection_material"
+        if not safe_config_key(key):
+            return "unaccounted_timeout_config"
         reason = self.config_container_error(container)
         if reason:
             return reason
         if isinstance(key, ast.Constant) and key.value == "connection_config":
             return "unaccounted_connection_material"
-        if not safe_config_key(key):
-            return "unaccounted_timeout_config"
         assert isinstance(key, ast.Constant)
         if config_container_kind(container, self.aliases) == "service_config":
-            if key.value not in _PUBLIC_CONNECTION_FIELDS:
+            if key.value not in PUBLIC_CONNECTION_FIELDS:
                 return "unaccounted_connection_material"
             return ""
-        if _sensitive_key(key) and key.value not in _PUBLIC_CONNECTION_FIELDS:
+        if _sensitive_key(key) and key.value not in PUBLIC_CONNECTION_FIELDS:
             return "unaccounted_connection_material"
         return ""

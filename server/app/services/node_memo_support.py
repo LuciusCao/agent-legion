@@ -27,7 +27,10 @@ def code_side_effect_reason(
     external_compute: bool = False,
     connection_key: str = "",
     connection_identity_complete: bool = False,
+    invalid_public_fields: frozenset[str] = frozenset(),
 ) -> str:
+    if invalid_public_fields:
+        return "non_scalar_public_config"
     try:
         inputs = declared_names_in_order(declared_inputs)
         outputs = declared_names_in_order(expected_outputs)
@@ -60,7 +63,10 @@ def memo_support(
     quality_replay: bool = False,
     connection_key: str = "",
     connection_identity_complete: bool = False,
+    invalid_public_fields: frozenset[str] = frozenset(),
 ) -> MemoSupport:
+    if invalid_public_fields:
+        return MemoSupport(False, "non_scalar_public_config")
     if not getattr(node, "memoize", False):
         return MemoSupport(False, "not_opted_in")
     if quality_replay:
@@ -92,5 +98,6 @@ def memo_support(
         external_compute=bool(getattr(node, "memoize_external_compute", False)),
         connection_key=connection_key,
         connection_identity_complete=connection_identity_complete,
+        invalid_public_fields=invalid_public_fields,
     )
     return MemoSupport(False, reason) if reason else MemoSupport(True)
