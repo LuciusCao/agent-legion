@@ -104,7 +104,14 @@ class InstanceVaultService:
         conn.execute("delete from instance_secrets where name=%s", (name,))
 
     def resolve_secret_refs_versioned(self, config: dict[str, Any]) -> VersionedSecrets:
-        return resolve_versioned_config(config, self.get_versioned)
+        secrets: dict[str, VersionedSecrets] = {}
+
+        def get_once(name: str) -> VersionedSecrets:
+            if name not in secrets:
+                secrets[name] = self.get_versioned(name)
+            return secrets[name]
+
+        return resolve_versioned_config(config, get_once)
 
     @staticmethod
     def resolve_secret_refs_versioned_tx(

@@ -52,11 +52,15 @@ def _definition(workspace_id: str):
                                 "runtime_mutable": True,
                             },
                             "api_token": {"type": "string", "secret": True},
+                            "api_token_copy": {"type": "string", "secret": True},
+                            "other_api_token": {"type": "string", "secret": True},
                             "connection": {"type": "string", "default": "cms"},
                         },
                     },
                     "config": {
                         "api_token": {"secret_ref": "node:memo:step:api_token"},
+                        "api_token_copy": {"secret_ref": "node:memo:step:api_token"},
+                        "other_api_token": {"secret_ref": "node:memo:step:other_api_token"},
                         "connection": "cms",
                     },
                 },
@@ -71,6 +75,7 @@ def _seed(job_db: JobQueries, workspace_id: str) -> None:
         conn.execute("insert into workspaces(id, name) values (%s, 'Memo')", (workspace_id,))
     vault = VaultService(job_db, {})
     vault.set(workspace_id, "node:memo:step:api_token", "workspace-plaintext")
+    vault.set(workspace_id, "node:memo:step:other_api_token", "other-workspace-plaintext")
     ConnectionService(job_db, {}).create(
         "cms",
         "static_bearer",
@@ -107,18 +112,42 @@ def test_local_and_remote_claim_freeze_identical_secret_safe_execution_identity(
         state=SimpleNamespace(secret_memo={}),
     )
 
+    original_get = VaultService.get_versioned
+    reads = []
+
+    def rotate_between_repeated_reads(self, secret_workspace_id, name):
+        reads.append(name)
+        if name == "node:memo:step:api_token" and reads.count(name) == 2:
+            VaultService(self._dsn, self._settings_config).set(
+                secret_workspace_id, name, "between-fields-plaintext"
+            )
+        return original_get(self, secret_workspace_id, name)
+
+    monkeypatch.setattr(VaultService, "get_versioned", rotate_between_repeated_reads)
     resolved, local_snapshot = resolve_dispatch_node_config(
         worker, node, workspace_id, workspace_id, workspace, run_payload
     )
+    monkeypatch.setattr(VaultService, "get_versioned", original_get)
 
+    assert reads.count("node:memo:step:api_token") == 1
+    assert reads.count("node:memo:step:other_api_token") == 1
     assert resolved["api_token"] == "workspace-plaintext"
+    assert resolved["api_token_copy"] == "workspace-plaintext"
+    assert resolved["other_api_token"] == "other-workspace-plaintext"
     assert resolved["connection_config"]["token"] == "connection-plaintext"
     local_ok, _, local_document = frozen_node_memo_config(local_snapshot)
     assert local_ok
     assert local_document["config"]["temperature"] == 1.5
     assert local_document["config"]["api_token"]["revision"]
+    assert (
+        local_document["config"]["api_token_copy"]["revision"]
+        == local_document["config"]["api_token"]["revision"]
+    )
+    assert local_document["config"]["other_api_token"]["revision"]
     assert local_document["connection"]["config"]["token"]["revision"]
     assert "workspace-plaintext" not in local_snapshot
+    assert "other-workspace-plaintext" not in local_snapshot
+    assert "between-fields-plaintext" not in local_snapshot
     assert "connection-plaintext" not in local_snapshot
     assert "ciphertext" not in local_snapshot
 
@@ -203,14 +232,18 @@ def test_local_and_remote_claim_freeze_identical_secret_safe_execution_identity(
     )
     _, _, stale_document = frozen_node_memo_config(stale_snapshot)
     assert stale_resolved["api_token"] == "workspace-plaintext"
+    assert stale_resolved["api_token_copy"] == "workspace-plaintext"
     assert stale_document["config"]["api_token"]["revision"] == previous
+    assert stale_document["config"]["api_token_copy"]["revision"] == previous
     worker.state.secret_memo.clear()
     rotated_resolved, rotated_snapshot = resolve_dispatch_node_config(
         worker, node, workspace_id, workspace_id, workspace, run_payload
     )
     _, _, rotated_document = frozen_node_memo_config(rotated_snapshot)
     assert rotated_resolved["api_token"] == "rotated-plaintext"
+    assert rotated_resolved["api_token_copy"] == "rotated-plaintext"
     assert rotated_document["config"]["api_token"]["revision"] != previous
+    assert rotated_document["config"]["api_token_copy"]["revision"] != previous
     assert frozen_node_memo_config(remote_snapshot)[2] == local_document
     assert "rotated-plaintext" not in rotated_snapshot
 
@@ -228,6 +261,8 @@ def test_local_and_remote_claim_freeze_identical_secret_safe_execution_identity(
     monkeypatch.setattr(ConnectionService, "_resolved", latest_values_must_not_be_read)
     response = resolve_code_manifest_config(manifest, job_db, {})
     assert response["config"]["api_token"] == "workspace-plaintext"
+    assert response["config"]["api_token_copy"] == "workspace-plaintext"
+    assert response["config"]["other_api_token"] == "other-workspace-plaintext"
     assert response["config"]["connection_config"]["token"] == "connection-plaintext"
     assert "_memo_execution_resolution" not in response
     assert "secret_config" not in response
@@ -259,6 +294,9 @@ def test_batch_claim_prepares_independent_execution_configs(
                 )
         VaultService(job_db, {}).set(
             workspace_id, "node:memo:step:api_token", plaintexts[workspace_id]
+        )
+        VaultService(job_db, {}).set(
+            workspace_id, "node:memo:step:other_api_token", f"other-{workspace_id}"
         )
     broker = AgentExecutionBroker(job_db, data_dir=tmp_path, job_db=job_db)
     for workspace_id in workspaces:
@@ -352,6 +390,8 @@ def test_batch_claim_prepares_independent_execution_configs(
         response = resolve_code_manifest_config(claim.manifest, job_db, {})
         workspace_id = claim.workspace_id
         assert response["config"]["api_token"] == plaintexts[workspace_id]
+        assert response["config"]["api_token_copy"] == plaintexts[workspace_id]
+        assert response["config"]["other_api_token"] == f"other-{workspace_id}"
         assert response["config"]["connection_config"]["token"] == "connection-plaintext"
         assert "_memo_execution_resolution" not in response
         with job_db.read() as conn:
@@ -359,9 +399,15 @@ def test_batch_claim_prepares_independent_execution_configs(
                 "select config_snapshot_json from node_runs where job_id=%s",
                 (claim.job_id,),
             ).fetchone()
-        supported, _, document = frozen_node_memo_config(row["config_snapshot_json"])
+        snapshot = row["config_snapshot_json"]
+        assert plaintexts[workspace_id] not in snapshot
+        assert f"other-{workspace_id}" not in snapshot
+        assert f"rotated-{workspace_id}" not in snapshot
+        supported, _, document = frozen_node_memo_config(snapshot)
         assert supported
         assert document["config"]["api_token"]["revision"] == revisions[workspace_id]
+        assert document["config"]["api_token_copy"]["revision"] == revisions[workspace_id]
+        assert document["config"]["other_api_token"]["revision"]
     tokens = ConnectionTokenService(job_db, {})
     assert tokens._read_valid("cms") == "rotated"
     with job_db.write() as conn:

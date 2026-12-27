@@ -128,6 +128,8 @@ class SupportIO:
         if access is not None:
             if operation not in _READ_METHODS | _WRITE_METHODS:
                 return "unsupported_file_operation"
+            if operation in _READ_METHODS and access != "read":
+                return "undeclared_artifact_read"
             if operation in _WRITE_METHODS | _MUTATING_FILE_METHODS and access != "write":
                 return "undeclared_artifact_write"
             return ""
