@@ -49,5 +49,6 @@ def refresh_artifact_uploads(
     return build_artifact_uploads(
         object_store,
         json.loads(claimed["manifest_json"]),
+        lease_id=lease_id,
         gzip_uploads=worker_protocol_version >= ARTIFACT_GZIP_PROTOCOL_VERSION,
     )

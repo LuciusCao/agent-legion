@@ -2,7 +2,7 @@
 
 Split out of ``remote_artifacts.py`` for the file-size budget: the result-commit
 module stays the verify-then-apply orchestrator; this module owns the apply
-phase's per-execution wiring — authority/staging/rollback key derivation and
+phase's result wiring — authority/staging/rollback key derivation and
 the entry pre-check — and delegates the byte-plane sequence itself (rollback
 backup → staging→authority copy → in-transaction gated registration → restore
 on rejection, the whole per-key sequence serialized by a per-authority-key
@@ -29,6 +29,7 @@ from server.app.services.job_artifact_objects import (
     JobArtifactObjectStore,
     artifact_staging_key,
 )
+from server.app.services.job_artifact_remote import copy_source_etags
 from server.app.services.job_artifact_versions import (
     artifact_version_key,
     discard_superseded_objects,
@@ -48,6 +49,9 @@ def promote_all(
     content_hashes: dict[str, str],
     execution_id: str,
     lease_id: str,
+    *,
+    source_etags: dict[str, str] | None = None,
+    legacy_staging_names: set[str] | None = None,
 ) -> bool:
     """Copy to authority keys, promote staged files, register rows.
 
@@ -108,11 +112,12 @@ def promote_all(
             node_key,
         )
         return False
+    copy_etags = copy_source_etags(remote, legacy_staging_names, source_etags)
     # 回滚备份落 per-invocation key（codex #774 P1）：并发 /result 重试
     # （同 execution、同名）若共享 rollback key，先提交者的锁外清理会删掉
     # 后者的备份，后者闸拒/登记失败时恢复无备份可取——旧清单行指向新字
-    # 节。staging key 是协议固定的 Worker 上传落点（同一 execution 的重试
-    # 携带相同 refs、字节相同），不引入 attempt 维度；相应地成功路径也
+    # 节。staging key 是协议固定的 Worker 上传落点（同一 lease 的重试携带
+    # 相同 refs、字节相同；requeue 的新 lease 使用新命名空间）；成功路径也
     # 绝不删除 staging 源——重试在其 promote 与 finish 之间仍需读到它
     # （#774 对抗复审 P1），残留统一交 lifecycle/GC。
     attempt = uuid4().hex
@@ -138,6 +143,9 @@ def promote_all(
                 rollback_key=artifact_staging_key(
                     workspace_id, job_id, execution_id, f".rollback/{attempt}/{name}"
                 ),
+                # Legacy execution keys remain readable only for rolling drain;
+                # pin their verified source so a late PUT cannot win the copy gap.
+                source_etag=copy_etags[name],
             )
             for name, ref in remote.items()
         ],

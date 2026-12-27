@@ -365,15 +365,16 @@ def test_finish_gzip_cancelled_bomb_fails_on_digest_path(tmp_path: Path) -> None
 
 
 def test_finish_cancelled_unsampled_trusts_reported_hash(tmp_path: Path) -> None:
-    """#356 plan B：cancelled 路径、自报 hash 且未入抽检样本 → 不下载字节，
-    登记自报值（kill-switch 0 = 全信任）。"""
+    """#356 plan B：lease 隔离的 ref 未入抽检样本时不下载字节；legacy
+    execution key 的强制流式由 lease staging 专项覆盖。"""
+    lease_key = "jobs-staging/ws-1/job-1/lease-1/worker/out.json"
     storage = FakeStorage()
-    storage.objects[STAGING_KEY] = PAYLOAD
+    storage.objects[lease_key] = PAYLOAD
     handler, leases, _, object_store, job_dir = _make_handler(
         tmp_path, storage, spot_check_percent=0
     )
 
-    _finish(handler, {"out.json": _remote_ref()}, status="cancelled")
+    _finish(handler, {"out.json": _remote_ref(key=lease_key)}, status="cancelled")
 
     assert leases.results[0].status == "cancelled"
     assert not (job_dir / "out.json").exists()

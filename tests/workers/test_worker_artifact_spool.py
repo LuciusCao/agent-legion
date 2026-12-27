@@ -15,14 +15,16 @@ import requests
 from tests.workers.upload_queue_testlib import QueueFakeClient, _execution_dir, _queue, _task
 from worker.artifact import upload as artifact_upload
 from worker.execution.heartbeat_batch import BatchHeartbeatRegistry, batch_heartbeat_loop
+from worker.upload import marker as upload_marker
 from worker.upload import queue as upload_queue
+from worker.upload import refresh as upload_refresh
 from worker.upload.queue import PENDING_FILENAME, UploadTask
 
 pytestmark = pytest.mark.no_db
 
 PAYLOAD = b"spooled-artifact" * 100
 HASH = hashlib.sha256(PAYLOAD).hexdigest()
-KEY = "jobs-staging/ws-1/job-1/exec-1/output.json"
+KEY = "jobs-staging/ws-1/job-1/lease-1/worker/output.json"
 SPEC = {"storage_key": KEY, "url": "https://s3.test/put/original?sig=secret"}
 
 
@@ -378,6 +380,81 @@ def test_v1_marker_safely_uses_legacy_channel_without_refresh(tmp_path: Path) ->
     assert client.reports[0]["output_artifacts"]["output.json"].startswith("sha256:")
 
 
+def test_v2_restart_migrates_legacy_execution_key_to_lease_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work_root = tmp_path / "work"
+    execution_dir = _execution_dir(work_root)
+    (execution_dir / "job" / "output.json").write_bytes(PAYLOAD)
+    task = _direct_task(work_root)
+    legacy_key = "jobs-staging/ws-1/job-1/exec-1/output.json"
+    task.artifact_uploads["output.json"]["storage_key"] = legacy_key
+    (execution_dir / PENDING_FILENAME).write_text(json.dumps(task.to_json()), encoding="utf-8")
+    client = RefreshClient()
+    queue = _queue(client)
+    urls = _fake_put(monkeypatch, [200])
+
+    assert queue.restore(work_root) == 1
+    queue.shutdown()
+
+    assert client.refresh_calls == 1
+    assert len(urls) == 1 and "refreshed-1" in urls[0]
+    assert client.uploads == {}
+    assert len(client.reports) == 1
+    assert client.reports[0]["status"] == "completed"
+    assert client.reports[0]["output_artifacts"]["output.json"]["storage_key"] == KEY
+
+
+def test_refresh_migration_keeps_uploaded_legacy_ref_and_updates_pending(tmp_path: Path) -> None:
+    old = "jobs-staging/ws-1/job-1/exec-1"
+    new = "jobs-staging/ws-1/job-1/lease-1/worker"
+    task = _task(
+        tmp_path,
+        expected_outputs=("output.json", "second.json"),
+        artifact_uploads={
+            name: {"storage_key": f"{old}/{name}", "url": "https://s3.test/expired"}
+            for name in ("output.json", "second.json")
+        },
+        artifact_spool={
+            "output.json": {
+                "name": "output.json",
+                "storage_key": f"{old}/output.json",
+                "size_bytes": len(PAYLOAD),
+                "sha256": HASH,
+                "spooled_at": "2026-12-26T00:00:00+00:00",
+                "attempt": 1,
+                "uploaded": True,
+            },
+            "second.json": {
+                "name": "second.json",
+                "storage_key": f"{old}/second.json",
+                "size_bytes": len(PAYLOAD),
+                "sha256": HASH,
+                "spooled_at": "2026-12-26T00:00:00+00:00",
+                "attempt": 0,
+                "uploaded": False,
+            },
+        },
+    )
+    refreshed = {
+        name: {"storage_key": f"{new}/{name}", "url": "https://s3.test/fresh"}
+        for name in ("output.json", "second.json")
+    }
+
+    upload_refresh.apply_refreshed(task, refreshed)
+
+    assert task.artifact_uploads["output.json"]["storage_key"] == f"{old}/output.json"
+    assert task.artifact_uploads["second.json"]["storage_key"] == f"{new}/second.json"
+    assert upload_marker.completed_refs(task)["output.json"]["storage_key"] == f"{old}/output.json"
+    payload = task.to_json()
+    assert "s3.test" not in json.dumps(payload)
+    records = {record["name"]: record["storage_key"] for record in payload["artifact_spool"]}
+    assert records == {
+        name: payload["artifact_uploads"][name]["storage_key"]
+        for name in ("output.json", "second.json")
+    }
+
+
 def test_refresh_key_mismatch_is_rejected_not_spooled_or_retried(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -440,7 +517,7 @@ def test_restore_arms_every_pending_lease_before_bulk_slots(
     for execution_id, lease_id in expected:
         execution_dir = _execution_dir(work_root, execution_id)
         (execution_dir / "job" / "output.json").write_bytes(PAYLOAD)
-        storage_key = f"jobs-staging/ws-1/job-1/{execution_id}/output.json"
+        storage_key = f"jobs-staging/ws-1/job-1/{lease_id}/worker/output.json"
         task = _task(
             work_root,
             execution_id=execution_id,
@@ -478,7 +555,7 @@ def test_restore_arms_every_pending_lease_before_bulk_slots(
             return client.refresh_status, {}
         return 200, {
             "output.json": {
-                "storage_key": f"jobs-staging/ws-1/job-1/{execution_id}/output.json",
+                "storage_key": f"jobs-staging/ws-1/job-1/{lease_id}/worker/output.json",
                 "url": f"https://s3.test/put/{execution_id}/refreshed",
             }
         }

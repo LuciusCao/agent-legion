@@ -353,9 +353,17 @@ EOF
   引用中的 job 不强行失效；`expired` 超过短暂 grace（10 分钟）、job/bundle
   引用为 0 且无活跃派生源时，先提交删行、再在事务外删对象；对象删除失败留下
   孤儿，由 DB 感知 GC 回收。孤儿对象兜底分前缀治理（`#340`）：产物在 `jobs/` 前缀
-  下，Worker 直传的暂存对象在 `jobs-staging/` 前缀下（Host 核验后服务端
-  copy 提升到 `jobs/` 权威 key；暂存源只在 finish 提交后由完成方删除，
-  失败/冲突残留由 DB 感知 GC 兜底）。材料 key 在 bucket 根
+  下，Worker 直传的暂存对象在 `jobs-staging/` 前缀下（新 claim/refresh 统一
+  使用 `jobs-staging/<workspace>/<job>/<lease>/worker/<name>[.gz]`，同 lease
+  重试/崩溃恢复保持同 key，requeue 的新 lease 使用新命名空间；Host 核验后
+  服务端 copy 提升到 `jobs/` 权威 key，暂存源只在 finish 提交后由完成方删除，
+  失败/冲突残留由 DB 感知 GC 兜底）。升级前已签发 execution-only key 的在途
+  结果只读 drain，始终流式核验 digest（不受抽检信任捷径影响），并以 HEAD
+  核验的 ETag 条件复制，不再签发旧 key。v2 spool refresh 只允许精确旧 key→
+  当前 lease key 迁移：pending spec/record 更新，已上传 ref 保持旧 key，其他
+  key drift 仍拒绝。新 key 由 active-lease root 保留，旧 lease 关闭后即可按
+  GC 规则回收；旧 execution key
+  保留原 request-active drain 语义直至请求终态。材料 key 在 bucket 根
   （`{workspace_id}/{hash|material_id}/v2g{上传代次}/m_{material_id}/{filename}`，
   代次段自 #1267 起（旧形态 `g{代次}`）、v2g 版本标记 + m_ 标记唯一段
   自 #1279 起、存量行可缺），与两个 jobs 前缀平级。注意 promote 回滚备份（key 含 `/.rollback/`

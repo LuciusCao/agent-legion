@@ -11,6 +11,7 @@ from worker.artifact.upload_errors import DirectUploadError, DirectUploadUnavail
 from worker.host.errors import HOST_UNAVAILABLE_ERRORS
 from worker.host.transfer import HostRequestError
 from worker.upload import marker
+from worker.upload import refresh as upload_refresh
 from worker.upload.control import BulkOutcome, CombinedStop
 from worker.upload.prepare import failed_metadata
 from worker.upload.result_manifest import finalize_result_metadata
@@ -122,7 +123,7 @@ def _refresh(queue: UploadQueue, task: UploadTask) -> None:
         raise DirectUploadError(f"artifact upload refresh failed: HTTP {status}")
     if not specs:
         raise _RefreshUnsupported(task.execution_id)
-    marker.apply_refreshed(task, specs)
+    upload_refresh.apply_refreshed(task, specs)
 
 
 def _upload_direct(queue: UploadQueue, task: UploadTask, name: str) -> dict[str, Any] | None:
