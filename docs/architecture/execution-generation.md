@@ -511,7 +511,10 @@ P1a 只接显式 `memoize: true` 的非分片 code 节点。指纹 v1 固定包�
 完整执行配置+审计。远端 single/batch claim 在事务内备妥同一个 `VersionedNodeConfig`，仅以 memory-only
 `_memo_execution_resolution` 交给 response，response 复用该 prepared 值获取短效 token，不再读取最新
 secret/public config；prepared token 直接由 prepared adapter 隔离取得，绝不读取或回写 key-only 共享
-`connection_tokens` cache，普通 `get_token` 的 single-flight/cache 语义保持不变。该字段不会写入
+`connection_tokens` cache，普通 `get_token` 的 single-flight/cache 语义保持不变。状态分为三条通道：
+递归规范化的认证前 public identity（键排序、数组与标量类型保留，audit/fingerprint/runtime 共用同一值语义）、
+stored versioned secret references、独立 acquired in-memory token。adapter 只消费独立深拷贝，不能改写审计或
+公开执行值；token/expires 不进入公共身份文档。该字段不会写入
 `manifest_json`、审计或日志。per-pass 缓存只保存物化执行值和 memo audit，每次调用重新附加当次
 `snapshot_json`，首次 timeout value/source 不得泄漏给后续 run。只有安全的 `_node_memo` 审计落
 `node_runs.config_snapshot_json`：secret 只带 `secret_ref + revision UUID`，公开 connection config 与
@@ -534,9 +537,11 @@ import、调用、属性、表达式、OS/文件/Path 构造一律 unsupported�
 下标/`.get` 投影；动态键、整个 config 与所有 timeout 路径均 fail-closed。`ctx.service_config` 只有在完整
 connection identity 已入键时，接受恰好一个与该 connection key 相等的字面量 section（位置或 keyword 均可）；
 other/dynamic/无参、动态关键字及额外参数均拒绝，其合并结果同样只允许上述非 timeout 键投影。
-`connection_config` 只允许已入键公开字段（`base_url/app_id/login_url/auth_url/token_url/client_params/nonce`）的
-静态投影；动态签发的 token、secret/session/credential、未知键、整个 mapping、嵌套别名、动态下标、展开与
-迭代均 fail-closed。token 明文和不稳定 token 值不进入 fingerprint、DB、audit 或日志，公开字段正例保留。
+`connection_config` 只允许已入键的标量端点/应用标识（`base_url/app_id/login_url/auth_url/token_url`）静态
+投影；动态签发的 token、secret/session/credential、client_params/nonce 与其他复合或未知键、整个 mapping、
+嵌套别名、动态下标、展开与迭代均 fail-closed。token 明文和不稳定 token 值不进入 fingerprint、DB、audit
+或日志。canonical public identity 同时递归规范运行时映射，插入顺序差异不得产生不同结果；直接 map 序列化/
+迭代仍不支持。公开标量字段和已证明 ASR helper 正例保留。
 
 JSON 序列化按调用签名证明：`dumps`/`loads` 与 `JSONEncoder` 不允许 `default=str`、自定义 `cls`、object_hook、
 parse_* 或其他无法确定 callback/hook；只有无 callback 的 dumps/loads 及受跟踪的无 hook Encoder encode/

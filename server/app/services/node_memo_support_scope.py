@@ -14,6 +14,7 @@ from server.app.services.node_memo_support_ast import (
 )
 from server.app.services.node_memo_support_callbacks import callback_call_reason
 from server.app.services.node_memo_support_config import RUNTIME_ALLOW, config_access_kind
+from server.app.services.node_memo_support_connection import config_container_kind
 from server.app.services.node_memo_support_imports import import_bindings_reason
 from server.app.services.node_memo_support_json import SupportJson
 from server.app.services.node_memo_support_names import (
@@ -405,6 +406,10 @@ class SupportScan(SupportJson):
         if isinstance(item, ast.Subscript):
             if config_access_kind(item, self.aliases):
                 return self.config_access_error(item) or self.expression(item.slice)
+            if config_access_kind(item.value, self.aliases).startswith("nested") or (
+                config_container_kind(item.value, self.aliases) == "service_config"
+            ):
+                return "unaccounted_connection_material"
             key = runtime_key(item, self.aliases)
             if key is not None and key not in RUNTIME_ALLOW:
                 return "unaccounted_runtime_context"

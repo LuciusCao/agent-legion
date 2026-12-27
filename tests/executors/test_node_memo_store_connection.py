@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -73,7 +74,12 @@ def _seed_workspace(job_db: JobQueries, workspace_id: str) -> None:
         "cms",
         "static_bearer",
         "CMS",
-        {"base_url": "https://service.invalid", "token": "connection-plaintext"},
+        {
+            "base_url": "https://service.invalid",
+            "token": "connection-plaintext",
+            "nonce": "stored-nonce",
+            "client_params": {"stored": "value"},
+        },
     )
 
 
@@ -354,3 +360,156 @@ def test_public_connection_field_stores_complete_result(
 
     assert _counts(case) == (1, 1)
     assert _entries(case)[0]["fingerprint_hash"] == _fingerprint(case, code)
+
+
+def _assert_snapshot_clean(case: MemoCase) -> None:
+    with case.job_db.read() as conn:
+        snapshot = conn.execute(
+            "select config_snapshot_json from node_runs where id=%s", (case.claimed.node_run_id,)
+        ).fetchone()["config_snapshot_json"]
+    assert "acquired-token" not in snapshot
+    assert "acquired-nonce" not in snapshot
+    assert "connection-plaintext" not in snapshot
+
+
+def _assert_preauth_values(case: MemoCase, payload: bytes) -> None:
+    config = case.effective_config["connection_config"]
+    assert config["nonce"] == "stored-nonce"
+    assert config["client_params"] == {"stored": "value"}
+    assert json.loads(payload) == {"nonce": "stored-nonce", "params": {"stored": "value"}}
+    _assert_snapshot_clean(case)
+
+
+@pytest.fixture
+def mutating_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = 0
+
+    def authenticate(config, secrets):
+        nonlocal calls
+        calls += 1
+        config["nonce"] = f"acquired-nonce-{calls}"
+        config["client_params"]["token"] = f"acquired-token-{calls}"
+        return AcquiredToken(token=f"acquired-token-{calls}", expires_at=None)
+
+    adapter = ConnectionAdapter(
+        type="static_bearer",
+        description="mutating test adapter",
+        required_config_keys=(),
+        secret_keys=("token",),
+        authenticate=authenticate,
+        probe=lambda config, secrets: "ok",
+    )
+    monkeypatch.setattr(ConnectionService, "_adapter", lambda self, type_name: adapter)
+
+
+def _mutation_code() -> str:
+    return (
+        "def run(ctx):\n"
+        "    return ctx.artifacts.write_json('out.json', {"
+        "'nonce': ctx.config['connection_config']['nonce'], "
+        "'params': ctx.config['connection_config']['client_params']})\n"
+    )
+
+
+def test_local_adapter_mutation_cannot_change_public_identity_or_store(
+    job_db: JobQueries, tmp_path: Path, mutating_identity: None
+) -> None:
+    workspace_id = "memo-mutation-local"
+    _seed_workspace(job_db, workspace_id)
+    code = _mutation_code()
+    first = _local_case(job_db, tmp_path, workspace_id, code, "job-mutation-local-1")
+    first_payload = _execute(first, tmp_path, code)
+    second = _local_case(job_db, tmp_path, workspace_id, code, "job-mutation-local-2")
+    second_payload = _execute(second, tmp_path, code)
+
+    _finish(first, first_payload)
+    _finish(second, second_payload)
+
+    assert _counts(first) == (0, 0)
+    assert _counts(second) == (0, 0)
+    _assert_preauth_values(first, first_payload)
+    _assert_preauth_values(second, second_payload)
+    assert _fingerprint(first, code) == _fingerprint(second, code)
+
+
+def test_remote_single_adapter_mutation_cannot_change_public_identity_or_store(
+    job_db: JobQueries, tmp_path: Path, mutating_identity: None
+) -> None:
+    workspace_id = "memo-mutation-single"
+    _seed_workspace(job_db, workspace_id)
+    _register_worker(job_db)
+    code = _mutation_code()
+    first_broker, _ = _remote_request(job_db, tmp_path, workspace_id, code, "job-mutation-single-1")
+    first_claim = first_broker.claim("worker")
+    assert first_claim is not None
+    first = _remote_case(first_broker, tmp_path, first_claim, code)
+    first_payload = _execute(first, tmp_path, code)
+    second_broker, _ = _remote_request(
+        job_db, tmp_path, workspace_id, code, "job-mutation-single-2"
+    )
+    second_claim = second_broker.claim("worker")
+    assert second_claim is not None
+    second = _remote_case(second_broker, tmp_path, second_claim, code)
+    second_payload = _execute(second, tmp_path, code)
+
+    _finish(first, first_payload)
+    _finish(second, second_payload)
+
+    assert _counts(first) == (0, 0)
+    assert _counts(second) == (0, 0)
+    _assert_preauth_values(first, first_payload)
+    _assert_preauth_values(second, second_payload)
+    assert _fingerprint(first, code) == _fingerprint(second, code)
+
+
+def test_remote_batch_adapter_mutation_cannot_change_public_identity_or_store(
+    job_db: JobQueries, tmp_path: Path, mutating_identity: None
+) -> None:
+    workspace_id = "memo-mutation-batch"
+    _seed_workspace(job_db, workspace_id)
+    _register_worker(job_db)
+    code = _mutation_code()
+    broker, _ = _remote_request(job_db, tmp_path, workspace_id, code, "job-mutation-batch-1")
+    _remote_request(job_db, tmp_path, workspace_id, code, "job-mutation-batch-2")
+    claims = claim_batch(broker, "worker", None, None, limit=2)
+    assert len(claims) == 2
+    cases = [_remote_case(broker, tmp_path, claim, code) for claim in claims]
+    payloads = [_execute(case, tmp_path, code) for case in cases]
+
+    for case, payload in zip(cases, payloads, strict=True):
+        _finish(case, payload)
+
+    assert _counts(cases[0]) == (0, 0)
+    assert _counts(cases[1]) == (0, 0)
+    for case, payload in zip(cases, payloads, strict=True):
+        _assert_preauth_values(case, payload)
+    assert _fingerprint(cases[0], code) == _fingerprint(cases[1], code)
+
+
+def test_static_bearer_key_order_is_canonical_but_direct_map_observation_unsupported(
+    job_db: JobQueries, tmp_path: Path
+) -> None:
+    workspace_id = "memo-key-order"
+    _seed_workspace(job_db, workspace_id)
+    connections = ConnectionService(job_db, {})
+    connections.update("cms", config={"client_params": {"a": 1, "b": 2}})
+    code = (
+        "import json\n"
+        "def run(ctx):\n"
+        "    return ctx.artifacts.write_text('out.json', "
+        "json.dumps(ctx.config['connection_config']['client_params']))\n"
+    )
+    first = _local_case(job_db, tmp_path, workspace_id, code, "job-key-order-1")
+    first_payload = _execute(first, tmp_path, code)
+    connections.update("cms", config={"client_params": {"b": 2, "a": 1}})
+    second = _local_case(job_db, tmp_path, workspace_id, code, "job-key-order-2")
+    second_payload = _execute(second, tmp_path, code)
+
+    assert first_payload == second_payload == b'{"a": 1, "b": 2}'
+    assert _fingerprint(first, code) == _fingerprint(second, code)
+
+    _finish(first, first_payload)
+    _finish(second, second_payload)
+
+    assert _counts(first) == (0, 0)
+    assert _counts(second) == (0, 0)

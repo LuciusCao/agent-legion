@@ -1,8 +1,10 @@
 """Single versioned execution-config resolution for local and remote code nodes.
 
-Identity-closure matrix: (A) one result supplies plaintext/revisions/public
-identity and per-pass caches keep execution values and memo audit whole while
-attaching each run's own timeout snapshot; (B) executors separately provide
+Identity-closure matrix: (A) one canonical, deeply isolated pre-authentication
+public identity supplies runtime public values and memo audit while per-pass
+caches keep execution values whole and attach each run's own timeout snapshot;
+adapters receive a separate deep copy, and acquired tokens stay in a separate
+in-memory channel; (B) executors separately provide
 an immutable input view; (C) declarations and their order enter the fingerprint;
 (D) a conservative construction allowlist rejects everything unproven;
 (E) direct/batch/pending-spool/validator paths share the same store gate.
@@ -27,6 +29,7 @@ from server.app.services.node_memo import (
     build_effective_config_document,
 )
 from server.app.services.node_memo_fingerprint import canonical_json
+from server.app.services.node_memo_public_identity import canonical_public_value
 from server.app.services.vault import VaultService
 
 
@@ -68,11 +71,13 @@ def _versioned_connection(
         secret_resolution = InstanceVaultService.resolve_secret_refs_versioned_tx(
             conn, stored, tokens._settings_config
         )
-    public_config = {
-        field: value
-        for field, value in secret_resolution.values.items()
-        if field not in adapter.secret_keys
-    }
+    public_config = canonical_public_value(
+        {
+            field: value
+            for field, value in secret_resolution.values.items()
+            if field not in adapter.secret_keys
+        }
+    )
     secrets = {
         field: str(secret_resolution.values[field])
         for field in adapter.secret_keys
@@ -93,12 +98,14 @@ def _versioned_connection(
         adapter=adapter,
         public_config=public_config,
         secrets=secrets,
-        document={
-            "key": key,
-            "type": str(row["type"]),
-            "enabled": bool(row["enabled"]),
-            "config": safe_config,
-        },
+        document=canonical_public_value(
+            {
+                "key": key,
+                "type": str(row["type"]),
+                "enabled": bool(row["enabled"]),
+                "config": safe_config,
+            }
+        ),
     )
 
 
@@ -166,7 +173,7 @@ def materialize_versioned_node_config(
     prepared: VersionedNodeConfig, database_dsn: Any, settings_config: dict[str, Any] | None
 ) -> dict[str, Any]:
     """Attach only a short-lived token to the already prepared execution values."""
-    config = dict(prepared.config)
+    config = cast("dict[str, Any]", canonical_public_value(prepared.config))
     if prepared.connection is not None:
         config["connection_config"] = ConnectionTokenService(
             database_dsn, settings_config
