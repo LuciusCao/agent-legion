@@ -16,6 +16,7 @@ from server.app.agent_broker.code_manifest_config import (
 )
 from server.app.agent_control.registry import AgentWorkerRegistry
 from server.app.jobs import JobQueries
+from server.app.services.connection_tokens import ConnectionTokenService
 from server.app.services.connections import ConnectionService
 from server.app.services.node_config import dispatch_config_resolution
 from server.app.services.node_execution_config import (
@@ -216,6 +217,8 @@ def test_local_and_remote_claim_freeze_identical_secret_safe_execution_identity(
     ConnectionService(job_db, {}).update(
         "cms", config={"base_url": "https://service.invalid", "token": "response-rotated"}
     )
+    refreshed = ConnectionTokenService(job_db, {}).runtime_config("cms")
+    assert refreshed["token"] == "response-rotated"
 
     def latest_values_must_not_be_read(*args, **kwargs):
         raise AssertionError("response resolved latest config instead of the claim preparation")
@@ -228,6 +231,13 @@ def test_local_and_remote_claim_freeze_identical_secret_safe_execution_identity(
     assert "_memo_execution_resolution" not in response
     assert "secret_config" not in response
     assert frozen_node_memo_config(remote_snapshot)[2] == local_document
+    tokens = ConnectionTokenService(job_db, {})
+    assert tokens._read_valid("cms") == "response-rotated"
+    with job_db.write() as conn:
+        conn.execute("delete from connection_tokens where connection_key='cms'")
+    second_response = resolve_code_manifest_config(manifest, job_db, {})
+    assert second_response["config"]["connection_config"]["token"] == "connection-plaintext"
+    assert tokens._read_valid("cms") is None
     with job_db.read() as conn:
         assert conn.execute("select 1 from executor_leases where id=%s", (lease_id,)).fetchone()
 
@@ -329,6 +339,8 @@ def test_batch_claim_prepares_independent_execution_configs(
     ConnectionService(job_db, {}).update(
         "cms", config={"base_url": "https://service.invalid", "token": "rotated"}
     )
+    refreshed = ConnectionTokenService(job_db, {}).runtime_config("cms")
+    assert refreshed["token"] == "rotated"
 
     def latest_values_must_not_be_read(*args, **kwargs):
         raise AssertionError("batch response resolved latest config")
@@ -349,3 +361,10 @@ def test_batch_claim_prepares_independent_execution_configs(
         supported, _, document = frozen_node_memo_config(row["config_snapshot_json"])
         assert supported
         assert document["config"]["api_token"]["revision"] == revisions[workspace_id]
+    tokens = ConnectionTokenService(job_db, {})
+    assert tokens._read_valid("cms") == "rotated"
+    with job_db.write() as conn:
+        conn.execute("delete from connection_tokens where connection_key='cms'")
+    old_response = resolve_code_manifest_config(claims[0].manifest, job_db, {})
+    assert old_response["config"]["connection_config"]["token"] == "connection-plaintext"
+    assert tokens._read_valid("cms") is None

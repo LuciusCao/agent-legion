@@ -510,7 +510,9 @@ P1a 只接显式 `memoize: true` 的非分片 code 节点。指纹 v1 固定包�
 拆分。`get_versioned` 让旧 per-pass secret memo 也缓存同一份明文+revision；memo dispatch 再按有效配置缓存
 完整执行配置+审计。远端 single/batch claim 在事务内备妥同一个 `VersionedNodeConfig`，仅以 memory-only
 `_memo_execution_resolution` 交给 response，response 复用该 prepared 值获取短效 token，不再读取最新
-secret/public config；该字段不会写入 `manifest_json`、审计或日志。只有安全的 `_node_memo` 审计落
+secret/public config；prepared token 直接由 prepared adapter 隔离取得，绝不读取或回写 key-only 共享
+`connection_tokens` cache，普通 `get_token` 的 single-flight/cache 语义保持不变。该字段不会写入
+`manifest_json`、审计或日志。只有安全的 `_node_memo` 审计落
 `node_runs.config_snapshot_json`：secret 只带 `secret_ref + revision UUID`，公开 connection config 与
 instance secret revision 同样入键，短效 token、明文和 ciphertext 均不进入审计。
 
@@ -521,17 +523,19 @@ instance secret revision 同样入键，短效 token、明文和 ciphertext 均�
 
 支持判定采用保守构造 allowlist，而非只挡若干名字：仅允许纯计算、可静态证明为声明 input 的读取、声明
 output 的写入，以及已入键的 config/inputs/expected_outputs/capability。`ctx.job_dir`、未声明
-`ctx.artifacts`、job/run/material/shared_resources、`runtime.get`/动态 getattr、导入别名、直接文件 IO、
-环境/时间/随机和外部 mutation 均 fail-closed。目标外部计算节点还须另行声明
-`memoize_external_compute: true`，此时仅可识别的幂等 GET/POST 可支持；PUT/PATCH/DELETE、动态请求和
-无法证明的构造仍 unsupported。缺陷族闭合矩阵如下：
+`ctx.artifacts`、job/run/material/shared_resources、普通赋值别名、绑定方法/动态 getattr、导入别名、
+直接/未知文件 IO、OS/进程状态（如 remove/getpid/hash）和外部 mutation 均 fail-closed。
+`ctx.service_config` 仅当完整 connection identity 已入键且参数与该 key 一致时才可放行。目标外部计算
+节点还须另行声明 `memoize_external_compute: true`，此时也仅静态证明 endpoint（字面量或已入键配置）、
+payload（声明输入/配置/良性静态数据）与幂等效果的 GET/POST 可支持；动态 URL、未知 payload/effect、
+urlopen、PUT/PATCH/DELETE 和其他无法证明的构造仍 unsupported。缺陷族闭合矩阵如下：
 
 | 族 | 执行身份协议 | 对抗证据 |
 | --- | --- | --- |
-| 配置 | 单次版本化结果同时给执行值与审计；per-pass 整体缓存；remote prepared response | 审计后/解密前轮换、stale memo、single/batch workspace 隔离 |
+| 配置 | 单次版本化结果同时给执行值与审计；per-pass 整体缓存；remote prepared response；prepared token 隔离获取、不读写共享 cache | 审计后/解密前轮换、stale memo、single/batch 新 token 先刷新与旧 response 后回写 |
 | 输入 | 一次性不可变 copy+hash 视图就是沙箱实际输入 | 信号同步 writer-between-copy/read，原路径 second、执行 first |
 | 声明 | 名称、顺序、capability 全入键 | input 重命名/换序、output 重命名、capability 改变均 miss |
-| 支持构造 | allowlist + 显式外部幂等声明 | 未声明文件、job_dir/get/getattr/别名/mutation 全拒；声明 POST 可支持 |
+| 支持构造 | allowlist + 显式外部幂等声明 + endpoint/payload/effect 静态证明 | 普通别名、绑定方法、OS/进程副作用、service_config 未入键、动态 URL/未知 payload/urlopen 全拒；完整身份的声明 POST 可支持 |
 | 完成 | 同一 finish/direct/batch/roots 协议 | pending-spool 恢复前零 entry、validator 失败、finish_many 混合矩阵 |
 
 store 位于 `finish_lease` 既有 job-mutation 事务内，直连与 finish batch 共用同一臂，不另开连接或事务。

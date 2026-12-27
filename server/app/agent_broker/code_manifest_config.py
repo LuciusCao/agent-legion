@@ -6,7 +6,8 @@ the CONFIG-MANIFEST-001 contract: the queued manifest carries only
 non-secret keys plus vault ``secret_ref`` markers. A memoized claim arrives
 with a memory-only VersionedNodeConfig prepared in the claim transaction;
 the response materializes that exact result without rereading latest secrets.
-Other claims resolve plaintext in memory only.
+The prepared connection token is acquired in isolation and never reads or writes
+the shared key-only token cache. Other claims resolve plaintext in memory only.
 """
 
 from __future__ import annotations

@@ -90,14 +90,16 @@ class ConnectionTokenService:
         return self._refresh_token(key)
 
     def runtime_config_resolved(self, prepared: Any) -> dict[str, Any]:
-        """Use only the prepared public config/credentials; never re-resolve them."""
-        cached = self._read_valid(prepared.key)
-        token = (
-            cached if cached is not None else self._refresh_token(prepared.key, prepared=prepared)
-        )
-        return {**prepared.public_config, "token": token}
+        """Acquire only from prepared credentials, outside the shared token cache."""
+        try:
+            acquired = prepared.adapter.authenticate(prepared.public_config, prepared.secrets)
+        except ConnectionAdapterError as exc:
+            raise InvalidOperationError(
+                f"connection {prepared.key!r} 获取 token 失败: {exc}"
+            ) from exc
+        return {**prepared.public_config, "token": acquired.token}
 
-    def _refresh_token(self, key: str, *, prepared: Any | None = None) -> str:
+    def _refresh_token(self, key: str) -> str:
         """Single-flight refresh: one credential exchange per connection.
 
         The advisory lock serializes refreshers of the same connection; the
@@ -136,14 +138,7 @@ class ConnectionTokenService:
             # Resolve config/secrets after taking the lock: resolving before
             # it would let a caller that queued behind a concurrent admin
             # update exchange the already-replaced credentials.
-            if prepared is None:
-                adapter, config, secrets = self._connections._resolved(key)
-            else:
-                adapter, config, secrets = (
-                    prepared.adapter,
-                    prepared.public_config,
-                    prepared.secrets,
-                )
+            adapter, config, secrets = self._connections._resolved(key)
             try:
                 acquired = adapter.authenticate(config, secrets)
             except ConnectionAdapterError as exc:
