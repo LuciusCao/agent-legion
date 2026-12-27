@@ -90,6 +90,10 @@ class ExecutionResult:
     node_memo_input_refs: tuple[tuple[str, str], ...] = ()
 
 
+class MemoHitTargetUnavailable(RuntimeError):
+    """Definite pre-claim target HEAD/existence/ETag rejection."""
+
+
 @dataclass(frozen=True)
 class FinishVerdict:
     """finish_lease 的判定结果（#759 review P2）。
@@ -140,6 +144,13 @@ class LeaseClaimRequest:
     # (fail-closed). Production constructors must pass the real epoch read at
     # evaluation time; 0 only matches jobs that were never reset.
     execution_generation: int = 0
+    # Atomic memo hits retain the lease/generation gates but do not consume
+    # sandbox/Worker execution capacity; the lease starts and finishes in one
+    # transaction and is never visible as active outside it.
+    memo_hit: bool = False
+    # Target HEAD ETags retained by the verified copy and revalidated under
+    # artifact-authority locks before any target manifest/execution write.
+    memo_target_etags: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

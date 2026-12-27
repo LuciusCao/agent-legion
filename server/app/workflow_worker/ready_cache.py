@@ -42,6 +42,7 @@ class ReadyCandidate:
     # 把它作为期望代次透传到 CAS；代次在 mark_key 中，bump 会强制重评，
     # 所以该值相对 jobs 行不会静默过期。
     execution_generation: int = 0
+    memo_force_recompute: bool = False
 
 
 def resolve_cached_definition(
@@ -82,6 +83,7 @@ def evaluate_job_ready(
     *,
     branch_not_applicable: set[str],
     pending_shard_nodes: set[str],
+    memo_force_nodes: frozenset[str] = frozenset(),
 ) -> list[ReadyCandidate]:
     """Evaluate one changed job and return its ready nodes.
 
@@ -140,6 +142,7 @@ def evaluate_job_ready(
             control_snapshot=control_snapshot,
             allowed=allowed,
             execution_generation=int(job.get("execution_generation") or 0),
+            memo_force_recompute=node.key in memo_force_nodes,
         )
         for node in find_ready_nodes(definition, statuses, job_dir)
         if node.key in allowed

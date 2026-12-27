@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from server.app.services.node_memo_reuse import memo_force_recompute
 from server.app.storage_paths import resolve_job_dir
 from server.app.workflow_worker.eval_hydration import hydrate_eval_contexts
 from server.app.workflow_worker.ready_cache import evaluate_job_ready, resolve_cached_definition
@@ -61,6 +62,11 @@ def evaluate_changed_jobs(
                 "job": job,
                 "definition": definition_to_run,
                 "statuses": statuses,
+                "memo_force_nodes": frozenset(
+                    str(row["node_key"])
+                    for row in nodes_by_job.get(job["id"], [])
+                    if memo_force_recompute(row)
+                ),
                 "job_dir": resolve_job_dir(job, worker.settings.jobs_dir),
             }
         )
@@ -86,6 +92,7 @@ def evaluate_changed_jobs(
             ctx["statuses"],
             branch_not_applicable=ctx["branch_not_applicable"],
             pending_shard_nodes=pending_shards_by_job.get(str(job_id), set()),
+            memo_force_nodes=ctx["memo_force_nodes"],
         )
         results[job_id] = (mark_key(ctx["mark"]), evaluated)
     return results

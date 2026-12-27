@@ -11,7 +11,11 @@ from server.app.executors.models import CODE_LEASE_FORMS_PREDICATE, LeaseClaimRe
 
 
 def check_claim_capacity(
-    conn: DatabaseConnection, request: LeaseClaimRequest, now_str: str
+    conn: DatabaseConnection,
+    request: LeaseClaimRequest,
+    now_str: str,
+    *,
+    enforce_capacity: bool = True,
 ) -> bool:
     """Validate the node limit and count active leases; False = no capacity.
 
@@ -49,6 +53,9 @@ def check_claim_capacity(
                 f"Local node limit mismatch for {request.node_key}: "
                 f"persisted {limit_row['concurrency_limit']} vs requested {request.local_node_limit}"
             )
+
+    if not enforce_capacity:
+        return True
 
     global_count_row = conn.execute(
         """

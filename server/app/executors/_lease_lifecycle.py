@@ -21,6 +21,7 @@ from server.app.executors._path_canonicalization import canonicalize_finish_path
 from server.app.executors.models import ExecutionResult, FinishVerdict
 from server.app.services import failure_classification
 from server.app.services.job_run_dir_probe import finish_job_dir_candidates
+from server.app.services.node_memo_reuse import MEMO_FORCE_RECOMPUTE_REASON
 
 logger = logging.getLogger(__name__)
 
@@ -167,7 +168,8 @@ def finish_lease(
     conn.execute(
         """
         update job_nodes
-        set status=%s, error_message=%s, finished_at=%s, failure_category=%s, failure_detail=%s
+        set status=%s, error_message=%s, finished_at=%s, failure_category=%s, failure_detail=%s,
+            stale_reason=case when stale_reason like %s then '' else stale_reason end
         where job_id=%s and node_key=%s
         """,
         (
@@ -176,6 +178,7 @@ def finish_lease(
             now_str,
             failure_category,
             failure_detail,
+            f"%{MEMO_FORCE_RECOMPUTE_REASON}%",
             lease["job_id"],
             lease["node_key"],
         ),
