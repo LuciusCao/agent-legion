@@ -51,6 +51,11 @@ def _node(inputs: tuple[str, ...] = ()) -> WorkflowNode:
         "dict(ctx.config['connection_config']['client_params'])",
         "json.dumps(ctx.config['connection_config']['client_params'])",
         "ctx.config['connection_config']['base_url']['nested']",
+        "ctx.service_config('cms')['base_url']['nested']",
+        "ctx.service_config('cms').get('base_url')[key]",
+        "json.dumps(ctx.service_config('cms')['base_url'])",
+        "dict(ctx.service_config('cms')['base_url'])",
+        "list(ctx.service_config('cms')['base_url'].items())",
     ],
 )
 def test_acquired_or_unknown_connection_material_fails_closed(expression: str) -> None:
@@ -118,6 +123,33 @@ def test_nested_client_params_alias_fails_closed() -> None:
     assert (
         memo_support(_node(), code, connection_key="cms", connection_identity_complete=True).reason
         == "unaccounted_connection_material"
+    )
+
+
+@pytest.mark.parametrize(
+    ("assignment", "observation"),
+    [
+        ("ctx.config['connection_config']['base_url']", "params['nested']"),
+        ("runtime['node_config']['connection_config']['base_url']", "params.items()"),
+        ("ctx.service_config('cms')['base_url']", "json.dumps(params)"),
+    ],
+)
+def test_public_value_aliases_cannot_be_renested_or_serialized(
+    assignment: str, observation: str
+) -> None:
+    code = f"import json\ndef run(ctx):\n    params = {assignment}\n    return {observation}\n"
+    assert (
+        memo_support(_node(), code, connection_key="cms", connection_identity_complete=True).reason
+        == "unaccounted_connection_material"
+    )
+
+
+def test_actual_non_scalar_public_identity_fails_closed() -> None:
+    assert (
+        memo_support(
+            _node(), "def run(ctx):\n    return None\n", invalid_public_fields={"base_url"}
+        ).reason
+        == "non_scalar_public_config"
     )
 
 

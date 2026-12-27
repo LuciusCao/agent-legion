@@ -19,6 +19,7 @@ from server.app.services.node_memo_fingerprint import (
     normalize_input_refs,
 )
 from server.app.services.node_memo_support import memo_support
+from server.app.services.node_memo_support_connection import invalid_public_connection_fields
 
 logger = logging.getLogger(__name__)
 _SAVEPOINT = "node_memo_store"
@@ -61,6 +62,11 @@ def _store(conn: Any, lease: Any, node_run: Any, result: Any, node: Any) -> None
         code_text,
         connection_key=str(connection.get("key") or "") if isinstance(connection, dict) else "",
         connection_identity_complete=isinstance(connection, dict),
+        invalid_public_fields=(
+            invalid_public_connection_fields(connection.get("config") or {})
+            if isinstance(connection, dict)
+            else frozenset()
+        ),
     )
     if not support.supported:
         return _unsupported(lease, support.reason)

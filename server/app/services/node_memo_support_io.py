@@ -90,6 +90,7 @@ class SupportIO:
         self.payload_reasons: dict[str, str] = {}
         self.endpoints: set[str] = set()
         self.responses: set[str] = set()
+        self.connection_values: set[str] = set()
         self.dynamic: set[str] = set()
         self.service_error = ""
 

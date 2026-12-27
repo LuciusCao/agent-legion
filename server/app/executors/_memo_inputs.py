@@ -12,6 +12,7 @@ from typing import Any
 from server.app.executors.models import ExecutionContext, ExecutionResult
 from server.app.services.node_memo import memo_node_from_job, quality_replay_pins
 from server.app.services.node_memo_support import memo_support
+from server.app.services.node_memo_support_connection import invalid_public_connection_fields
 from server.app.workflows.validation_view import safe_relative
 
 logger = logging.getLogger(__name__)
@@ -91,6 +92,9 @@ def prepare_local_memo_execution(
             connection_key=connection_key,
             connection_identity_complete=isinstance(
                 context.node_config.get("connection_config"), dict
+            ),
+            invalid_public_fields=invalid_public_connection_fields(
+                context.node_config.get("connection_config") or {}
             ),
         ).supported:
             return None

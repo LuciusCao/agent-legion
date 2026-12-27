@@ -260,7 +260,7 @@ def _register_worker(job_db: JobQueries) -> None:
         runtimes=["pi"],
         capabilities=["step"],
         max_concurrency=2,
-        max_code_concurrency=2,
+        max_code_concurrency=3,
         protocol_version=2,
     )
 
@@ -513,3 +513,170 @@ def test_static_bearer_key_order_is_canonical_but_direct_map_observation_unsuppo
 
     assert _counts(first) == (0, 0)
     assert _counts(second) == (0, 0)
+
+
+def _composite_base_url() -> dict:
+    return {"z": [2, {"b": False, "a": None}], "a": {"nested": "value"}}
+
+
+def _composite_expression(expression: str) -> str:
+    return f"def run(ctx):\n    return ctx.artifacts.write_json('out.json', {expression})\n"
+
+
+def _assert_non_scalar_audit(case: MemoCase) -> None:
+    with case.job_db.read() as conn:
+        snapshot = conn.execute(
+            "select config_snapshot_json from node_runs where id=%s", (case.claimed.node_run_id,)
+        ).fetchone()["config_snapshot_json"]
+    supported, reason, _ = frozen_node_memo_config(snapshot)
+    assert not supported and reason == "non_scalar_public_config"
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "ctx.config['connection_config']['base_url']",
+        "runtime['node_config']['connection_config']['base_url']",
+        "ctx.service_config('cms')['base_url']",
+    ],
+)
+def test_local_composite_base_url_never_stores(
+    job_db: JobQueries, tmp_path: Path, expression: str
+) -> None:
+    workspace_id = "memo-composite-local"
+    _seed_workspace(job_db, workspace_id)
+    ConnectionService(job_db, {}).update("cms", config={"base_url": _composite_base_url()})
+    code = _composite_expression(expression)
+    case = _local_case(job_db, tmp_path, workspace_id, code, "job-composite-local")
+    payload = _execute(case, tmp_path, code)
+
+    assert json.loads(payload) == _composite_base_url()
+
+    _finish(case, payload)
+
+    assert _counts(case) == (0, 0)
+    _assert_non_scalar_audit(case)
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "ctx.config['connection_config']['base_url']",
+        "runtime['node_config']['connection_config']['base_url']",
+        "ctx.service_config('cms')['base_url']",
+    ],
+)
+def test_remote_single_composite_base_url_never_stores(
+    job_db: JobQueries, tmp_path: Path, expression: str
+) -> None:
+    workspace_id = "memo-composite-single"
+    _seed_workspace(job_db, workspace_id)
+    _register_worker(job_db)
+    ConnectionService(job_db, {}).update("cms", config={"base_url": _composite_base_url()})
+    code = _composite_expression(expression)
+    broker, _ = _remote_request(job_db, tmp_path, workspace_id, code, "job-composite-single")
+    claim = broker.claim("worker")
+    assert claim is not None
+    case = _remote_case(broker, tmp_path, claim, code)
+    payload = _execute(case, tmp_path, code)
+
+    assert json.loads(payload) == _composite_base_url()
+
+    _finish(case, payload)
+
+    assert _counts(case) == (0, 0)
+    _assert_non_scalar_audit(case)
+
+
+def test_remote_batch_composite_base_url_never_stores(job_db: JobQueries, tmp_path: Path) -> None:
+    workspace_id = "memo-composite-batch"
+    _seed_workspace(job_db, workspace_id)
+    _register_worker(job_db)
+    ConnectionService(job_db, {}).update("cms", config={"base_url": _composite_base_url()})
+    expressions = (
+        "ctx.config['connection_config']['base_url']",
+        "runtime['node_config']['connection_config']['base_url']",
+        "ctx.service_config('cms')['base_url']",
+    )
+    broker, _ = _remote_request(
+        job_db,
+        tmp_path,
+        workspace_id,
+        _composite_expression(expressions[0]),
+        "job-composite-batch-ctx",
+    )
+    _remote_request(
+        job_db,
+        tmp_path,
+        workspace_id,
+        _composite_expression(expressions[1]),
+        "job-composite-batch-runtime",
+    )
+    _remote_request(
+        job_db,
+        tmp_path,
+        workspace_id,
+        _composite_expression(expressions[2]),
+        "job-composite-batch-service",
+    )
+    claims = claim_batch(broker, "worker", None, None, limit=3)
+    assert len(claims) == 3
+    job_ids = (
+        "job-composite-batch-ctx",
+        "job-composite-batch-runtime",
+        "job-composite-batch-service",
+    )
+    codes = dict(zip(job_ids, expressions, strict=True))
+    cases = {
+        claim.job_id: _remote_case(broker, tmp_path, claim, codes[claim.job_id]) for claim in claims
+    }
+
+    for expression, job_id in zip(expressions, job_ids, strict=True):
+        code = _composite_expression(expression)
+        case = cases[job_id]
+        payload = _execute(case, tmp_path, code)
+        assert json.loads(payload) == _composite_base_url()
+        _finish(case, payload)
+
+    assert _counts(cases[job_ids[0]]) == (0, 0)
+    assert _counts(cases[job_ids[1]]) == (0, 0)
+    assert _counts(cases[job_ids[2]]) == (0, 0)
+    for job_id in job_ids:
+        _assert_non_scalar_audit(cases[job_id])
+
+
+def test_composite_base_url_finish_rejects_stale_supported_audit(
+    job_db: JobQueries, tmp_path: Path
+) -> None:
+    workspace_id = "memo-composite-stale-audit"
+    _seed_workspace(job_db, workspace_id)
+    ConnectionService(job_db, {}).update("cms", config={"base_url": _composite_base_url()})
+    code = _composite_expression("ctx.config['connection_config']['base_url']")
+    case = _local_case(job_db, tmp_path, workspace_id, code, "job-composite-stale")
+    payload = _execute(case, tmp_path, code)
+    with case.job_db.read() as conn:
+        snapshot = conn.execute(
+            "select config_snapshot_json from node_runs where id=%s", (case.claimed.node_run_id,)
+        ).fetchone()["config_snapshot_json"]
+    _, _, document = frozen_node_memo_config(snapshot)
+    from server.app.services.node_memo import attach_node_memo_audit
+
+    stale = attach_node_memo_audit(
+        "{}",
+        {
+            "version": 1,
+            "supported": True,
+            "reason": "",
+            "effective_config": document,
+        },
+    )
+    with case.job_db.write() as conn:
+        conn.execute(
+            "update node_runs set config_snapshot_json=%s where id=%s",
+            (stale, case.claimed.node_run_id),
+        )
+
+    assert frozen_node_memo_config(stale)[0] is True
+    _finish(case, payload)
+
+    assert _counts(case) == (0, 0)

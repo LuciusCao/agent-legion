@@ -482,8 +482,10 @@ dumps/loads 与无 hook Encoder，default/cls/object_hook/parse_* 等均拒绝�
 缺省/None/经当前词法作用域证明未遮蔽的内建 `len`，其他回调无法证明即拒绝；`re.sub*` 仅接受字面量 repl，filter/map/reduce/lambda fail-closed。
 所有普通 pure-builtin 调用也要求相同的词法内建身份。连接配置仅允许已入键公开字段的静态投影，
 acquired token、secret/session/credential、client_params/nonce 与其他复合或未知键、mapping 整体、别名与
-动态/展开访问均拒绝，明文 token 不进入 fingerprint、DB、audit 或日志。认证前 public identity 递归规范化并
-深拷贝给 runtime/audit，adapter 另获独立副本；运行时键序与 canonical 指纹一致。目标外部计算另需显式
+动态/展开访问均拒绝，明文 token 不进入 fingerprint、DB、audit 或日志。端点/应用标识必须是实际字符串，
+复合值在 prepared audit 与 finish 统一为 non_scalar_public_config；公开值 origin 随别名传播，二次嵌套与
+dict/items/json/迭代均拒绝。认证前 public identity 递归规范化并深拷贝给 runtime/audit，adapter 另获独立副本；
+运行时键序与 canonical 指纹一致。目标外部计算另需显式
 `memoize_external_compute: true`，还须在当前函数赋值流中静态证明 endpoint、payload 与幂等效果；动态 URL、
 未知 payload、urlopen 和其他 mutation/未知构造仍 unsupported。
 quality replay、Agent、分片、RMW、material/shared_resources、零输出和未计入上下文/非确定性形态一律

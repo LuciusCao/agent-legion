@@ -334,6 +334,7 @@ class SupportScan(SupportJson):
             self.aliases[name] = dotted(value, self.aliases)
         if value in self.response_calls:
             self.responses.add(name)
+        self.track_connection_value(name, value)
         if isinstance(value, ast.Call) and dotted(value.func, self.aliases) in {
             "requests.Session",
             "httpx.Client",
@@ -410,6 +411,8 @@ class SupportScan(SupportJson):
                 config_container_kind(item.value, self.aliases) == "service_config"
             ):
                 return "unaccounted_connection_material"
+            if isinstance(item.value, ast.Name) and item.value.id in self.connection_values:
+                return "unaccounted_connection_material"
             key = runtime_key(item, self.aliases)
             if key is not None and key not in RUNTIME_ALLOW:
                 return "unaccounted_runtime_context"
@@ -485,6 +488,8 @@ class SupportScan(SupportJson):
         ):
             return f"unaccounted_{item.func.attr}"
         operation = method.rpartition(".")[2]
+        if self.connection_call_observation(item, method):
+            return "unaccounted_connection_material"
         if operation in _BANNED_CALLS:
             return f"nondeterministic_{operation}"
         if method in {"getattr", "builtins.getattr"}:
