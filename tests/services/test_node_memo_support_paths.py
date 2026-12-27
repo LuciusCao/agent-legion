@@ -186,3 +186,129 @@ def test_asr_helper_mixed_public_path_and_declared_payload_is_supported() -> Non
         connection_key="cms",
         connection_identity_complete=True,
     ).supported
+
+
+def _path_code(imports: str, expression: str, setup: str = "") -> str:
+    return (
+        imports
+        + "def run(ctx):\n"
+        + setup
+        + f"    value = {expression}.read_text()\n"
+        + "    return ctx.artifacts.path('out.json').write_text(value)\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("imports", "expression"),
+    [
+        ("from pathlib import Path\n", "Path(ctx.artifacts.path('input.json'))"),
+        ("from pathlib import Path as P\n", "P(ctx.artifacts.path('input.json'))"),
+        ("import pathlib as path_alias\n", "path_alias.Path(ctx.artifacts.path('input.json'))"),
+        ("from pathlib import PurePath\n", "PurePath(ctx.artifacts.path('input.json'))"),
+        ("", "LocalPath(ctx.artifacts.path('input.json'))"),
+    ],
+    ids=["direct", "import-alias", "module-alias", "pure-path", "local-import"],
+)
+def test_single_declared_input_path_constructor_is_supported(imports: str, expression: str) -> None:
+    setup = (
+        "    from pathlib import Path as LocalPath\n" if expression.startswith("LocalPath") else ""
+    )
+    assert memo_support(_node(("input.json",)), _path_code(imports, expression, setup)).supported
+
+
+@pytest.mark.parametrize(
+    ("imports", "expression"),
+    [
+        (
+            "from pathlib import Path\n",
+            "Path(ctx.artifacts.path('input.json'), '/tmp/unkeyed.txt')",
+        ),
+        ("from pathlib import Path\n", "Path(ctx.artifacts.path('input.json'), 'child.txt')"),
+        ("from pathlib import Path\n", "Path(ctx.artifacts.path('input.json'), '.')"),
+        ("from pathlib import Path\n", "Path(ctx.artifacts.path('input.json'), **{})"),
+        (
+            "from pathlib import Path\n",
+            "Path(ctx.artifacts.path('input.json'), root='/tmp/unkeyed.txt')",
+        ),
+        (
+            "from pathlib import Path\n",
+            "Path(ctx.artifacts.path('input.json', '/tmp/unkeyed.txt'))",
+        ),
+        ("from pathlib import Path\n", "Path(ctx.artifacts.path('input.json', **{}))"),
+        ("from pathlib import Path\n", "Path(ctx.artifacts.path('input.json', *[]))"),
+        (
+            "from pathlib import Path\n",
+            "Path(ctx.artifacts.path('input.json'), **{'root': '/tmp/unkeyed.txt'})",
+        ),
+        ("from pathlib import Path\n", "Path(ctx.artifacts.path('input.json'), *[])"),
+        (
+            "from pathlib import Path\n",
+            "Path(ctx.artifacts.path('input.json'), *['/tmp/unkeyed.txt'])",
+        ),
+        ("from pathlib import Path\n", "Path(*[ctx.artifacts.path('input.json')])"),
+        (
+            "from pathlib import Path as P\n",
+            "P(ctx.artifacts.path('input.json'), '/tmp/unkeyed.txt')",
+        ),
+        (
+            "import pathlib as path_alias\n",
+            "path_alias.Path(ctx.artifacts.path('input.json'), '/tmp/unkeyed.txt')",
+        ),
+        (
+            "from pathlib import PurePath\n",
+            "PurePath(ctx.artifacts.path('input.json'), '/tmp/unkeyed.txt')",
+        ),
+        ("from pathlib import Path\n", "Path()"),
+        ("from pathlib import Path\n", "Path('input.json')"),
+        ("", "Path(ctx.artifacts.path('input.json'))"),
+        ("", "pathlib.Path(ctx.artifacts.path('input.json'))"),
+        ("from pathlib import PosixPath\n", "PosixPath(ctx.artifacts.path('input.json'))"),
+        (
+            "from pathlib import PureWindowsPath\n",
+            "PureWindowsPath(ctx.artifacts.path('input.json'))",
+        ),
+        (
+            "from pathlib import Path\n",
+            "Path(ctx.artifacts.path('input.json')).joinpath('/tmp/unkeyed.txt')",
+        ),
+        ("", "(ctx.artifacts.path('input.json') / '/tmp/unkeyed.txt')"),
+    ],
+    ids=[
+        "absolute-override",
+        "relative-child",
+        "relative-dot",
+        "empty-keyword-unpacking",
+        "keyword-argument",
+        "nested-extra-argument",
+        "nested-empty-keyword-unpacking",
+        "nested-empty-variadic",
+        "keyword-unpacking",
+        "empty-variadic",
+        "absolute-variadic",
+        "starred-declared-input",
+        "import-alias-absolute",
+        "module-alias-absolute",
+        "pure-path-absolute",
+        "zero-arguments",
+        "unproven-string",
+        "unimported-path",
+        "unimported-pathlib",
+        "related-posix-path",
+        "related-pure-windows-path",
+        "joinpath-composition",
+        "operator-composition",
+    ],
+)
+def test_unproven_path_construction_is_unsupported(imports: str, expression: str) -> None:
+    support = memo_support(_node(("input.json",)), _path_code(imports, expression))
+    assert not support.supported
+    assert support.reason == "unaccounted_file_io"
+
+
+def test_bound_path_constructor_cannot_bypass_argument_proof() -> None:
+    code = _path_code(
+        "from pathlib import Path\n",
+        "constructor(ctx.artifacts.path('input.json'), '/tmp/unkeyed.txt')",
+        "    constructor = Path\n",
+    )
+    assert not memo_support(_node(("input.json",)), code).supported
