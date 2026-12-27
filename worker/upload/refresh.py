@@ -29,6 +29,7 @@ def apply_refreshed(task: UploadTask, refreshed: dict[str, Any]) -> None:
     if set(refreshed) != set(task.artifact_uploads):
         raise DirectUploadError("artifact upload refresh names do not match the spool marker")
     checked: dict[str, dict[str, Any]] = {}
+    checked_spool = {name: dict(record) for name, record in task.artifact_spool.items()}
     for name, old in task.artifact_uploads.items():
         spec = refreshed[name]
         if not isinstance(spec, dict):
@@ -39,7 +40,7 @@ def apply_refreshed(task: UploadTask, refreshed: dict[str, Any]) -> None:
             raise DirectUploadError(f"artifact upload refresh storage_key mismatch for {name!r}")
         if not str(spec.get("url") or ""):
             raise DirectUploadError(f"artifact upload refresh URL is missing for {name!r}")
-        record = task.artifact_spool.get(name)
+        record = checked_spool.get(name)
         if record is not None and record.get("uploaded"):
             checked[name] = dict(old)
             continue
@@ -47,3 +48,4 @@ def apply_refreshed(task: UploadTask, refreshed: dict[str, Any]) -> None:
         if record is not None and new_key != old_key:
             record["storage_key"] = new_key
     task.artifact_uploads = checked
+    task.artifact_spool = checked_spool

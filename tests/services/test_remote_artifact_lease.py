@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from server.app.agent_broker.remote_artifact_errors import RemoteArtifactUnavailable
 from server.app.agent_broker.remote_artifact_support import build_artifact_uploads
 from server.app.agent_broker.remote_artifacts import apply_remote_artifact_refs
 from server.app.services.job_artifact_objects import (
@@ -237,9 +238,10 @@ def test_legacy_execution_key_drains_with_etag_and_same_lease_recovery(
     job_dir.mkdir()
     artifacts = {NAME: _ref(legacy_key, stored_b)}
 
-    _, error = _apply(store, job_dir, artifacts)
+    with pytest.raises(RemoteArtifactUnavailable) as exc_info:
+        _apply(store, job_dir, artifacts)
 
-    assert error is not None and "PreconditionFailed" in error
+    assert exc_info.value.status_code == 412
     assert storage.copy_calls[0][2]
     assert store.lookup(JOB_ID, NAME) is None
     assert not (job_dir / NAME).exists()

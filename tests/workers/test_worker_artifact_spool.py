@@ -14,6 +14,7 @@ import requests
 
 from tests.workers.upload_queue_testlib import QueueFakeClient, _execution_dir, _queue, _task
 from worker.artifact import upload as artifact_upload
+from worker.artifact.upload_errors import DirectUploadError
 from worker.execution.heartbeat_batch import BatchHeartbeatRegistry, batch_heartbeat_loop
 from worker.upload import marker as upload_marker
 from worker.upload import queue as upload_queue
@@ -405,6 +406,58 @@ def test_v2_restart_migrates_legacy_execution_key_to_lease_key(
     assert client.reports[0]["output_artifacts"]["output.json"]["storage_key"] == KEY
 
 
+@pytest.mark.parametrize(
+    ("legacy_worker", "lease_host", "expected_status", "expected_key"),
+    [
+        (True, False, "completed", "jobs-staging/ws-1/job-1/exec-1/output.json"),
+        (False, False, "completed", "jobs-staging/ws-1/job-1/exec-1/output.json"),
+        (True, True, "failed", "jobs-staging/ws-1/job-1/exec-1/output.json"),
+        (False, True, "completed", KEY),
+    ],
+    ids=[
+        "old-worker-old-host",
+        "new-worker-old-host",
+        "old-worker-new-host",
+        "new-worker-new-host",
+    ],
+)
+def test_host_worker_rolling_matrix(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    legacy_worker: bool,
+    lease_host: bool,
+    expected_status: str,
+    expected_key: str,
+) -> None:
+    work_root = tmp_path / "work"
+    execution_dir = _execution_dir(work_root)
+    (execution_dir / "job" / "output.json").write_bytes(PAYLOAD)
+    task = _direct_task(work_root)
+    legacy_key = "jobs-staging/ws-1/job-1/exec-1/output.json"
+    task.artifact_uploads["output.json"]["storage_key"] = legacy_key
+    (execution_dir / PENDING_FILENAME).write_text(json.dumps(task.to_json()), encoding="utf-8")
+    if legacy_worker:
+        monkeypatch.setattr(upload_refresh, "apply_refreshed", upload_marker.apply_refreshed)
+    client = RefreshClient()
+    client.refreshed_spec = {**SPEC, "storage_key": KEY if lease_host else legacy_key}
+    queue = _queue(client)
+    urls = _fake_put(monkeypatch, [200] if expected_status == "completed" else [])
+
+    assert queue.restore(work_root) == 1
+    queue.shutdown()
+
+    assert client.refresh_calls == 1
+    assert len(urls) == (1 if expected_status == "completed" else 0)
+    assert client.uploads == {}
+    assert len(client.reports) == 1
+    assert client.reports[0]["status"] == expected_status
+    if expected_status == "failed":
+        assert client.reports[0]["output_artifacts"] == {}
+        assert "storage_key mismatch" in client.reports[0]["error_message"]
+    else:
+        assert client.reports[0]["output_artifacts"]["output.json"]["storage_key"] == expected_key
+
+
 def test_refresh_migration_keeps_uploaded_legacy_ref_and_updates_pending(tmp_path: Path) -> None:
     old = "jobs-staging/ws-1/job-1/exec-1"
     new = "jobs-staging/ws-1/job-1/lease-1/worker"
@@ -453,6 +506,31 @@ def test_refresh_migration_keeps_uploaded_legacy_ref_and_updates_pending(tmp_pat
         name: payload["artifact_uploads"][name]["storage_key"]
         for name in ("output.json", "second.json")
     }
+
+
+def test_refresh_rejection_leaves_all_specs_and_records_unchanged(tmp_path: Path) -> None:
+    old = "jobs-staging/ws-1/job-1/exec-1"
+    new = "jobs-staging/ws-1/job-1/lease-1/worker"
+    task = _task(
+        tmp_path,
+        expected_outputs=("first.json", "second.json"),
+        artifact_uploads={
+            name: {"storage_key": f"{old}/{name}", "url": "https://s3.test/expired"}
+            for name in ("first.json", "second.json")
+        },
+    )
+    before = json.dumps(task.to_json(), sort_keys=True)
+    refreshed = {
+        "first.json": {"storage_key": f"{new}/first.json", "url": "https://s3.test/fresh"},
+        "second.json": {"storage_key": "jobs-staging/other/key", "url": "https://s3.test/fresh"},
+    }
+
+    with pytest.raises(DirectUploadError, match="storage_key mismatch"):
+        upload_refresh.apply_refreshed(task, refreshed)
+
+    assert json.dumps(task.to_json(), sort_keys=True) == before
+    assert task.artifact_uploads["first.json"]["storage_key"] == f"{old}/first.json"
+    assert task.artifact_spool["first.json"]["storage_key"] == f"{old}/first.json"
 
 
 def test_refresh_key_mismatch_is_rejected_not_spooled_or_retried(
