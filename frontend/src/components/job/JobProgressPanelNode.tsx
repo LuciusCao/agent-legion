@@ -10,6 +10,7 @@ import {
 } from '../jobProgressHelpers'
 import { TokenUsageRunDetail } from '../tokenUsage/TokenUsageRunDetail'
 import { JobNodeHydrationDefer } from './JobNodeHydrationDefer'
+import { JobProgressPanelMemo } from './JobProgressPanelMemo'
 import styles from './JobProgressPanel.module.css'
 
 const STATUS_ICONS: Record<string, string> = {
@@ -170,6 +171,8 @@ export function JobProgressPanelNode({
             allNodes={allNodes}
           />
         )}
+
+        <JobProgressPanelMemo node={node} run={run} />
 
         {run?.log_path && (
           <button

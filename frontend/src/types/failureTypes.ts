@@ -13,6 +13,7 @@ export type RerunByFailureInput = {
   category: FailureCategory
   jobIds?: string[]
   fromNodeKey?: string
+  forceRecompute?: boolean
 }
 
 export type RerunByFailureCategoryAction = (

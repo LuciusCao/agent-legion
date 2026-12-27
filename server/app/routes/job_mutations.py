@@ -13,12 +13,8 @@ from fastapi.responses import JSONResponse
 
 from server.app.auth.dependencies import reject_studio_agent_scope, require_user
 from server.app.routes.job_batch_operations import ACCEPTED_202, async_dispatch_or_none
-from server.app.routes.job_contracts import (
-    DeleteJobResponse,
-)
-from server.app.routes.job_http import (
-    raise_job_operation_error,
-)
+from server.app.routes.job_contracts import DeleteJobResponse
+from server.app.routes.job_http import raise_job_operation_error
 from server.app.routes.job_operation_contracts import (
     BatchJobIdsRequest,
     BatchJobMutationResponse,
@@ -26,6 +22,7 @@ from server.app.routes.job_operation_contracts import (
     ContinueJobRequest,
     JobBatchRerunRequest,
     JobMutationResultResponse,
+    JobRerunRequest,
     RunToRequest,
 )
 from server.app.services.job_deletion import JobDeletionService
@@ -65,15 +62,13 @@ def create_job_mutations_router(
             workspace_id,
             "rerun",
             payload,
-            {"node_key": payload.node_key, "from_failed_node": payload.from_failed_node},
+            payload.operation_params(),
             user,
         )
         if accepted is not None:
             return accepted
         return _mutation_response(
-            job_rerun.batch_rerun(
-                workspace_id, ids, payload.node_key, from_failed_node=payload.from_failed_node
-            )
+            job_rerun.batch_rerun(workspace_id, job_ids=ids, **payload.operation_params())
         )
 
     @router.delete(
@@ -92,12 +87,19 @@ def create_job_mutations_router(
         return _mutation_response(job_deletion.batch_delete(workspace_id, ids))
 
     @router.post("/jobs/{job_id}/nodes/{node_key}/rerun", response_model=JobMutationResultResponse)
-    def rerun_node(job_id: str, node_key: str) -> JobMutationResultResponse:
+    def rerun_node(
+        job_id: str, node_key: str, payload: JobRerunRequest | None = None
+    ) -> JobMutationResultResponse:
         job = job_queries.job_db.get_job(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail="Job not found")
         try:
-            result = job_rerun.rerun(job["workspace_id"], job_id, node_key)
+            result = job_rerun.rerun(
+                job["workspace_id"],
+                job_id,
+                node_key,
+                force_recompute=payload.force_recompute is True if payload is not None else False,
+            )
         except JobOperationError as exc:
             raise_job_operation_error(exc)
         return JobMutationResultResponse.model_validate(result)

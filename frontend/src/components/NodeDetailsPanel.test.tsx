@@ -113,6 +113,39 @@ describe('NodeDetailsPanel', () => {
     expect(button).toHaveAttribute('type', 'button')
   })
 
+  it('shows public cache-hit provenance beside the latest run', () => {
+    render(
+      <NodeDetailsPanel
+        nodeKey="generate_summary"
+        data={{ ...baseData, status: 'completed' }}
+        latestRun={{
+          ...baseRun,
+          status: 'completed',
+          runner: 'memo_hit',
+          memo_reuse: {
+            entry_id: 'entry-1',
+            source_job_id: 'deleted-source-job',
+            source_node_run_id: 41,
+            source_execution_generation: 2,
+            fingerprint_version: 1,
+            fingerprint_hash: 'a'.repeat(64),
+            node_execution_started: false,
+            worker_claim_count: 0,
+            sandbox_start_count: 0,
+            business_external_http_count: 0,
+          },
+        }}
+        onViewLogs={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText('缓存命中')).toBeInTheDocument()
+    expect(screen.getByText('deleted-source-job')).toBeInTheDocument()
+    expect(screen.getByText('#41')).toBeInTheDocument()
+    expect(screen.getByText(/Runner: memo_hit/)).toBeInTheDocument()
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+  })
+
   it('shows the runner in the latest run card when present', () => {
     render(
       <NodeDetailsPanel

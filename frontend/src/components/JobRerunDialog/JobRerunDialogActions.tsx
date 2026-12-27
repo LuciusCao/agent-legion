@@ -9,6 +9,7 @@ export type JobRerunDialogActionsProps = {
   itemLabel: string
   canConfirm: boolean
   loading: boolean
+  forceRecompute: boolean
   onConfirm: () => void | Promise<void>
   onClose: () => void
 }
@@ -22,14 +23,18 @@ export function JobRerunDialogActions({
   itemLabel,
   canConfirm,
   loading,
+  forceRecompute,
   onConfirm,
   onClose,
 }: JobRerunDialogActionsProps) {
-  const confirmLabel = failedMode
+  const defaultLabel = failedMode
     ? failure.confirmLabel
     : allowFailedNodeMode
       ? `重跑 ${runnableCount} 个${itemLabel}`
       : '确认重跑'
+  const confirmLabel = forceRecompute
+    ? `强制重算 · ${defaultLabel}`
+    : defaultLabel
   return (
     <DialogActions>
       <Button variant="text" type="button" onClick={onClose} disabled={loading}>

@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 
 from server.app.routes.job_client_token_contracts import JobClientTokenFields
 from server.app.routes.job_execution_control_contracts import ExecutionControlSummaryResponse
+from server.app.routes.job_memo_view_contracts import NodeMemoEventResponse, NodeMemoReuseResponse
 from server.app.routes.run_contracts import RunSharedResourceRecord
 
 
@@ -12,6 +13,7 @@ class JobNodeSummaryResponse(BaseModel):
     label: str
     status: str
     error_message: str
+    memoize: bool | None = None
 
 
 class JobLabelDetailResponse(BaseModel):
@@ -70,17 +72,13 @@ class HydrationDeferResponse(BaseModel):
     rerun_nodes: list[str] = Field(description="建议重跑以重新生成这些输入的生产节点 key")
 
 
-class JobNodeResponse(BaseModel):
+class JobNodeResponse(JobNodeSummaryResponse):
     id: int
     job_id: str
-    node_key: str
-    status: str
     stale_reason: str
-    error_message: str
     started_at: str | None = None
     finished_at: str | None = None
     created_at: str
-    label: str
     capability: str
     after: list[str]
     inputs: list[str]
@@ -106,6 +104,7 @@ class JobNodeResponse(BaseModel):
     # Agent); execution_type, executor_kind and agent_id are then all None.
     route_error: str | None = None
     hydration_defer: HydrationDeferResponse | None = None
+    memo_event: NodeMemoEventResponse | None = None
 
 
 class NodeRunResponse(BaseModel):
@@ -131,6 +130,7 @@ class NodeRunResponse(BaseModel):
     # the studio latest-run echo filters runs by this column to avoid echoing
     # the previous binding's version after a rebind.
     skill: str = ""
+    memo_reuse: NodeMemoReuseResponse | None = None
 
 
 class LogEventResponse(BaseModel):

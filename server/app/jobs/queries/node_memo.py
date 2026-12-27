@@ -13,6 +13,7 @@ from typing import Any
 from uuid import uuid4
 
 from server.app.jobs.queries.connection import ConnectionQueriesMixin
+from server.app.jobs.queries.job_node_memo_events import JobNodeMemoEventQueriesMixin
 from server.app.jobs.queries.node_memo_control import NodeMemoControlQueriesMixin
 from server.app.jobs.queries.node_memo_execution import NodeMemoExecutionQueriesMixin
 from server.app.jobs.queries.node_memo_lookup import NodeMemoLookupQueriesMixin
@@ -289,6 +290,7 @@ class NodeMemoQueriesMixin(ConnectionQueriesMixin):
 
 
 class NodeMemoRunQueriesMixin(
+    JobNodeMemoEventQueriesMixin,
     NodeMemoControlQueriesMixin,
     NodeMemoExecutionQueriesMixin,
     NodeMemoLookupQueriesMixin,

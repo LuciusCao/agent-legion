@@ -965,6 +965,21 @@ server/app/
 keyset 上界，feeder 按 chunk 增量解析，不物化全量 id；在途执行负载由 workspace backlog
 水位约束，误操作通过任务中心控制面止损。见 [batch-ops-async.md](batch-ops-async.md)。
 
+### 节点 memo 的 rerun 与只读合同（#1697，schema v129）
+
+`POST /jobs/{job_id}/nodes/{node_key}/rerun`、`jobs/batch-rerun` 与 `jobs/rerun-by-failure` 接受可选
+`force_recompute`，省略或 null 都按 false；single 空 body 保持兼容。同步路由直接把命名参数交给
+`JobRerunService`，202 分支把它与 category/strategy/from_node_key 等一并冻结进 operation params，feeder
+按命名参数回放，实际重置闭包仍由 M180 服务决定，前端不推算同名产物收敛。
+
+`JobNodeSummaryResponse` / `JobNodeResponse` 的可选 `memoize` 只表示符合基本形状的 code opt-in 声明，不承诺
+运行支持。`NodeRunResponse.memo_reuse` 由既有 `node_memo_reuse_provenance` 读取并白名单投影，仅含 entry、
+来源 Job/node_run/generation/fingerprint 与零 Worker/沙箱/业务 HTTP；`JobNodeResponse.memo_event` 是当前
+代次的最新操作事件，包含 reason、公开计数、occurrence_count 和 first/last timestamps。`node_memo_events`
+不承载调度状态，独立写入失败只降级日志，事务内写入由单独 savepoint 隔离；跨 Job/已删除来源只作纯文本
+展示。miss/defer/publication_unknown/store-failure 不与 hit、缓存刷新成功或持久 defer 状态混用。所有前端
+transport types 均由标准 OpenAPI 脚本生成。
+
 ### Job Label 目录、关联写入与筛选（#1676，DB-JOB-LABEL-001）
 
 schema v123 在 v121 的 `job_labels(job_id, label, created_at)` 之后增加

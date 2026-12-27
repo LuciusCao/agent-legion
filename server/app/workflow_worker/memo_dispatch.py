@@ -44,7 +44,7 @@ from server.app.services.vault import VaultError
 from server.app.workflow_worker.agent_claim import cached_run_payload, fail_node_config
 from server.app.workflow_worker.code_dispatch import resolve_code_node_dispatch
 from server.app.workflow_worker.memo_events import defer_metadata as _defer_metadata
-from server.app.workflow_worker.memo_events import log_memo_decision as _log_decision
+from server.app.workflow_worker.memo_events import memo_decision_logger as _decision_logger
 from server.app.workflows.definition import WorkflowNode
 
 if TYPE_CHECKING:
@@ -92,6 +92,9 @@ def try_reuse_code_memo(
     """True = hit completed or defer; False = execute through the legacy path."""
     workspace_id = str(workspace["id"])
     job_id = str(job["id"])
+
+    log_decision = _decision_logger(worker.job_db, job_id, execution_generation)
+
     if not node.memoize:
         return False
     try:
@@ -99,7 +102,7 @@ def try_reuse_code_memo(
         if run_id:
             run = worker.job_db.get_run(run_id)
             if run is None:
-                _log_decision(
+                log_decision(
                     MemoHitDecision(
                         "defer",
                         _defer_metadata(workspace_id, node.key, "run_identity_unavailable"),
@@ -149,11 +152,10 @@ def try_reuse_code_memo(
     except Exception:
         # #204 broad-except audit: pre-dispatch DB/vault/adapter availability is
         # indeterminate. Never turn it into a miss or start real execution.
-        logger.warning(
-            "memo_cache_defer",
-            extra={
-                "event_metadata": _defer_metadata(workspace_id, node.key, "identity_unavailable")
-            },
+        log_decision(
+            MemoHitDecision(
+                "defer", _defer_metadata(workspace_id, node.key, "identity_unavailable")
+            ),
             exc_info=True,
         )
         return True
@@ -182,7 +184,7 @@ def try_reuse_code_memo(
         staged = stage_node_memo_inputs(job_dir, inputs)
         normalized = normalize_input_refs(staged.refs)
         if tuple(item["name"] for item in normalized) != declared_input_names(node.inputs):
-            _log_decision(
+            log_decision(
                 MemoHitDecision(
                     "defer", _defer_metadata(workspace_id, node.key, "input_identity_incomplete")
                 )
@@ -192,9 +194,8 @@ def try_reuse_code_memo(
     except Exception:
         # #204 broad-except audit: an unreadable or unstable input/fingerprint
         # cannot prove a miss. The temporary view is removed in finally.
-        logger.warning(
-            "memo_cache_defer",
-            extra={"event_metadata": _defer_metadata(workspace_id, node.key, "input_unavailable")},
+        log_decision(
+            MemoHitDecision("defer", _defer_metadata(workspace_id, node.key, "input_unavailable")),
             exc_info=True,
         )
         return True
@@ -210,14 +211,14 @@ def try_reuse_code_memo(
         expected_outputs=declared_names_in_order(node.outputs),
     )
     if decision.kind != "hit" or decision.hit is None:
-        _log_decision(decision)
+        log_decision(decision)
         return decision.kind == "defer"
     hit = decision.hit
     storage = (
         worker.artifact_object_store.storage if worker.artifact_object_store is not None else None
     )
     if storage is None:
-        _log_decision(
+        log_decision(
             MemoHitDecision("defer", _defer_metadata(workspace_id, node.key, "storage_unavailable"))
         )
         return True
@@ -252,7 +253,7 @@ def try_reuse_code_memo(
             storage,
         )
         if completed:
-            _log_decision(decision)
+            log_decision(decision)
             return True
         outcome = reconcile_memo_publication(
             worker.job_db,
@@ -263,7 +264,7 @@ def try_reuse_code_memo(
         )
     except MemoHitTargetUnavailable:
         discard_memo_copied_objects(storage, hit.target_keys)
-        _log_decision(
+        log_decision(
             MemoHitDecision(
                 "defer", _defer_metadata(workspace_id, node.key, "target_revalidation_failed")
             )
@@ -282,5 +283,5 @@ def try_reuse_code_memo(
         )
     if outcome.cleanup_allowed:
         discard_memo_copied_objects(storage, hit.target_keys)
-    _log_decision(MemoHitDecision(outcome.kind, outcome.metadata))
+    log_decision(MemoHitDecision(outcome.kind, outcome.metadata))
     return True

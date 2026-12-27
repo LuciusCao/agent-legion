@@ -6285,6 +6285,11 @@ export interface components {
       exclude_ids?: string[]
       filter?: components['schemas']['JobFilterPayload'] | null
       /**
+       * Force Recompute
+       * @description Optional; defaults to false when omitted or null.
+       */
+      force_recompute?: boolean | null
+      /**
        * From Failed Node
        * @default false
        */
@@ -6577,6 +6582,9 @@ export interface components {
       job_id: string
       /** Label */
       label: string
+      memo_event?: components['schemas']['NodeMemoEventResponse'] | null
+      /** Memoize */
+      memoize?: boolean | null
       /** Node Key */
       node_key: string
       /** Outputs */
@@ -6598,6 +6606,8 @@ export interface components {
       error_message: string
       /** Label */
       label: string
+      /** Memoize */
+      memoize?: boolean | null
       /** Node Key */
       node_key: string
       /** Status */
@@ -6613,6 +6623,11 @@ export interface components {
       /** Exclude Ids */
       exclude_ids?: string[]
       filter?: components['schemas']['JobFilterPayload'] | null
+      /**
+       * Force Recompute
+       * @description Optional; defaults to false when omitted or null.
+       */
+      force_recompute?: boolean | null
       /** From Node Key */
       from_node_key?: string | null
       /** Job Ids */
@@ -6672,6 +6687,14 @@ export interface components {
       job_id: string
       /** Planned Targets */
       planned_targets?: string[]
+    }
+    /** JobRerunRequest */
+    JobRerunRequest: {
+      /**
+       * Force Recompute
+       * @description Optional; defaults to false when omitted or null.
+       */
+      force_recompute?: boolean | null
     }
     /** JobSummaryResponse */
     JobSummaryResponse: {
@@ -7077,6 +7100,67 @@ export interface components {
       /** Node Key */
       node_key: string
     }
+    /** NodeMemoEventResponse */
+    NodeMemoEventResponse: {
+      /** Business External Http Count */
+      business_external_http_count?: number | null
+      /** Cache Write Attempted */
+      cache_write_attempted?: boolean | null
+      /**
+       * Event
+       * @enum {string}
+       */
+      event:
+        | 'memo_cache_miss'
+        | 'memo_cache_defer'
+        | 'memo_cache_publication_unknown'
+        | 'memo_cache_store_failed'
+      /** Execution Generation */
+      execution_generation: number
+      /** Fingerprint Hash */
+      fingerprint_hash?: string | null
+      /** Fingerprint Version */
+      fingerprint_version?: number | null
+      /** First Seen At */
+      first_seen_at: string
+      /** Last Seen At */
+      last_seen_at: string
+      /** Node Execution Started */
+      node_execution_started?: boolean | null
+      /** Node Run Id */
+      node_run_id?: number | null
+      /** Occurrence Count */
+      occurrence_count: number
+      /** Reason */
+      reason: string
+      /** Sandbox Start Count */
+      sandbox_start_count?: number | null
+      /** Worker Claim Count */
+      worker_claim_count?: number | null
+    }
+    /** NodeMemoReuseResponse */
+    NodeMemoReuseResponse: {
+      /** Business External Http Count */
+      business_external_http_count: number
+      /** Entry Id */
+      entry_id: string
+      /** Fingerprint Hash */
+      fingerprint_hash: string
+      /** Fingerprint Version */
+      fingerprint_version: number
+      /** Node Execution Started */
+      node_execution_started: boolean
+      /** Sandbox Start Count */
+      sandbox_start_count: number
+      /** Source Execution Generation */
+      source_execution_generation: number
+      /** Source Job Id */
+      source_job_id: string
+      /** Source Node Run Id */
+      source_node_run_id: number
+      /** Worker Claim Count */
+      worker_claim_count: number
+    }
     /** NodePromptPreviewRequest */
     NodePromptPreviewRequest: {
       /** Definition Yaml */
@@ -7148,6 +7232,7 @@ export interface components {
       job_id: string
       /** Log Path */
       log_path: string
+      memo_reuse?: components['schemas']['NodeMemoReuseResponse'] | null
       /** Node Key */
       node_key: string
       /** Run Dir */
@@ -13702,7 +13787,11 @@ export interface operations {
       }
       cookie?: never
     }
-    requestBody?: never
+    requestBody?: {
+      content: {
+        'application/json': components['schemas']['JobRerunRequest'] | null
+      }
+    }
     responses: {
       /** @description Successful Response */
       200: {

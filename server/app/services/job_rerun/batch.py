@@ -177,6 +177,7 @@ def rerun_by_failure_category(
     job_filter: JobListFilter | None = None,
     exclude_ids: Collection[str] = (),
     from_node_key: str | None = None,
+    force_recompute: bool = False,
 ) -> list[dict[str, Any]]:
     """Rerun the latest failed node runs of one category, one result per job.
 
@@ -238,7 +239,12 @@ def rerun_by_failure_category(
         for job_id, entries, definition in plans:
             node_results = [
                 commit_rerun_result(
-                    service, full_jobs[job_id], job_id, entry, definition=definition
+                    service,
+                    full_jobs[job_id],
+                    job_id,
+                    entry,
+                    definition=definition,
+                    memo_force_recompute=force_recompute,
                 )
                 if isinstance(entry, str)
                 else entry

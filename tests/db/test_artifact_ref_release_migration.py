@@ -26,11 +26,8 @@ def _indexes(conn) -> set[str]:
 
 
 def test_v125_ref_release_indexes_fresh_and_rewind_upgrade(job_db) -> None:
-    assert SCHEMA_VERSION == 128
-    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (
-        128,
-        "reporting_candidate_indexes",
-    )
+    assert SCHEMA_VERSION == 129
+    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (129, "node_memo_events")
     with job_db.read() as conn:
         assert _indexes(conn) == INDEXES
 
@@ -58,4 +55,5 @@ def test_v125_ref_release_indexes_fresh_and_rewind_upgrade(job_db) -> None:
         (126, "node_memo_foundation"),
         (127, "package_physical_lifecycle"),
         (128, "reporting_candidate_indexes"),
+        (129, "node_memo_events"),
     ]

@@ -1,0 +1,93 @@
+.memoDetails,
+.memoEvent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 4px;
+  padding: 10px;
+  border: 1px solid var(--status-completed-border);
+  border-radius: 8px;
+  background: var(--status-completed-bg);
+  color: #1a1c1e;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.memoDetailTitle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-weight: 500;
+}
+
+.memoBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: var(--status-completed-bg);
+  color: var(--status-completed-text);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.memoFacts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+
+.memoFacts > div {
+  display: grid;
+  grid-template-columns: minmax(96px, auto) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.memoFacts dt {
+  color: #6b7280;
+}
+
+.memoFacts dd {
+  min-width: 0;
+  margin: 0;
+}
+
+.memoCopy,
+.memoZeroExecution,
+.memoEvent p {
+  margin: 0;
+}
+
+.memoZeroExecution {
+  color: var(--status-completed-text);
+  font-weight: 500;
+}
+
+.memoEvent {
+  border-color: #e5e7eb;
+  background: #f3f4f6;
+}
+
+.memoEventWarning {
+  border-color: var(--status-partial-text);
+  background: var(--status-partial-bg);
+}
+
+.memoEventError {
+  border-color: var(--status-failed-border);
+  background: var(--status-failed-bg);
+  color: var(--status-failed-text);
+}
+
+.metaIcon {
+  font-size: 14px;
+  width: 14px;
+  height: 14px;
+  color: inherit;
+}

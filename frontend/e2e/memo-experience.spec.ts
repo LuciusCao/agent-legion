@@ -1,0 +1,288 @@
+import { expect, test, type Page } from '@playwright/test'
+import { ensureAdminSession } from './helpers'
+
+const JOB_ID = 'memo-job'
+const WORKSPACE_ID = 'memo-e2e'
+const FINGERPRINT = 'a'.repeat(64)
+
+function memoEvent(event: string) {
+  return {
+    event,
+    reason:
+      event === 'memo_cache_miss' ? 'no_active_entry' : 'storage_unavailable',
+    execution_generation: 0,
+    node_run_id: null,
+    fingerprint_version: 1,
+    fingerprint_hash: FINGERPRINT,
+    node_execution_started: false,
+    worker_claim_count: 0,
+    sandbox_start_count: 0,
+    business_external_http_count: 0,
+    cache_write_attempted: false,
+    occurrence_count: 1,
+    first_seen_at: '2026-07-01T00:00:00Z',
+    last_seen_at: '2026-07-01T00:00:03Z',
+  }
+}
+
+function detail(
+  scenario: 'idle' | 'hit' | 'defer' | 'store' | 'unknown' | 'miss'
+) {
+  const pending = scenario === 'defer' || scenario === 'unknown'
+  const memoEventValue =
+    scenario === 'defer'
+      ? memoEvent('memo_cache_defer')
+      : scenario === 'store'
+        ? {
+            ...memoEvent('memo_cache_store_failed'),
+            node_run_id: 1,
+            node_execution_started: true,
+            cache_write_attempted: true,
+          }
+        : scenario === 'unknown'
+          ? memoEvent('memo_cache_publication_unknown')
+          : scenario === 'miss'
+            ? memoEvent('memo_cache_miss')
+            : null
+  const run = scenario === 'hit' || scenario === 'store' || scenario === 'miss'
+  const node = {
+    id: 1,
+    job_id: JOB_ID,
+    node_key: 'memo',
+    status: pending ? 'pending' : scenario === 'miss' ? 'running' : 'completed',
+    stale_reason: '',
+    error_message: '',
+    started_at: pending ? null : '2026-07-01T00:00:01Z',
+    finished_at: pending || scenario === 'miss' ? null : '2026-07-01T00:00:02Z',
+    created_at: '2026-07-01T00:00:00Z',
+    label: '复用节点',
+    capability: 'memo',
+    after: [],
+    inputs: [],
+    outputs: ['out.json'],
+    execution_type: 'code',
+    memoize: true,
+    memo_event: memoEventValue,
+  }
+  return {
+    job: {
+      id: JOB_ID,
+      workspace_id: WORKSPACE_ID,
+      source_type: 'question',
+      source_id: 'memo',
+      batch_id: 'batch',
+      title: 'Memo browser test',
+      labels: [],
+      label_details: [],
+      status: pending || scenario === 'miss' ? 'running' : 'completed',
+      storage_dir: '',
+      error_message: '',
+      created_at: '2026-07-01T00:00:00Z',
+      updated_at: '2026-07-01T00:00:03Z',
+      workflow_revision_id: 'revision-1',
+      workflow_version: 1,
+      workflow_definition_hash: 'hash',
+      outcome: '',
+      current_workflow_revision_id: 'revision-1',
+      current_workflow_revision_version: 1,
+      is_workflow_outdated: false,
+      node_summaries: [
+        {
+          node_key: 'memo',
+          label: '复用节点',
+          status: node.status,
+          error_message: '',
+          memoize: true,
+        },
+      ],
+      completed_nodes: pending ? 0 : 1,
+      total_nodes: 1,
+      active_node_key: pending ? 'memo' : null,
+      error_summary: '',
+      packed: 0,
+      execution_control: {
+        mode: 'full',
+        target_node_key: null,
+        paused: false,
+        pause_reason: '',
+      },
+    },
+    nodes: [node],
+    runs: run
+      ? [
+          {
+            id: 1,
+            job_id: JOB_ID,
+            node_key: 'memo',
+            status: scenario === 'miss' ? 'running' : 'completed',
+            started_at: '2026-07-01T00:00:01Z',
+            finished_at: scenario === 'miss' ? null : '2026-07-01T00:00:02Z',
+            command_json: '[]',
+            exit_code: scenario === 'miss' ? null : 0,
+            log_path: '',
+            error_message: '',
+            run_dir: '',
+            session_dir: '',
+            runner: scenario === 'hit' ? 'memo_hit' : 'local',
+            skill_version: '',
+            skill: '',
+            memo_reuse:
+              scenario === 'hit'
+                ? {
+                    entry_id: 'entry-1',
+                    source_job_id: 'deleted-cross-job-source',
+                    source_node_run_id: 44,
+                    source_execution_generation: 3,
+                    fingerprint_version: 1,
+                    fingerprint_hash: FINGERPRINT,
+                    node_execution_started: false,
+                    worker_claim_count: 0,
+                    sandbox_start_count: 0,
+                    business_external_http_count: 0,
+                  }
+                : null,
+          },
+        ]
+      : [],
+    artifacts: [],
+    shared_resources: [],
+  }
+}
+
+async function installMemoRoutes(page: Page, scenario: () => string) {
+  await page.route(`**/api/jobs/${JOB_ID}/runs/**`, async (route) => {
+    await route.fulfill({
+      json: { job_id: JOB_ID, run_id: 1, usage: null, reason: 'none' },
+    })
+  })
+  await page.route(`**/api/jobs/${JOB_ID}`, async (route) => {
+    await route.fulfill({
+      json: detail(scenario() as Parameters<typeof detail>[0]),
+    })
+  })
+}
+
+test('memo rerun keeps legacy default, sends force and handles mobile focus', async ({
+  page,
+}) => {
+  await ensureAdminSession(page)
+  await installMemoRoutes(page, () => 'idle')
+  const bodies: (string | null)[] = []
+  await page.route(`**/api/jobs/${JOB_ID}/nodes/memo/rerun`, async (route) => {
+    bodies.push(route.request().postData())
+    await route.fulfill({
+      json: {
+        job_id: JOB_ID,
+        operation: 'rerun',
+        status: 'succeeded',
+        node_key: 'memo',
+        reason_code: null,
+        message: null,
+      },
+    })
+  })
+
+  await page.goto(`/workspaces/${WORKSPACE_ID}/jobs/${JOB_ID}`)
+  const rerun = page.getByRole('button', { name: '重跑', exact: true })
+  await expect(rerun).toBeEnabled()
+  await rerun.focus()
+  await rerun.click()
+  let dialog = page.getByRole('dialog')
+  await expect(
+    dialog.getByRole('heading', { name: '选择重跑节点' })
+  ).toBeFocused()
+  const force = dialog.getByRole('checkbox', {
+    name: '强制重算（忽略并刷新缓存）',
+  })
+  await expect(force).not.toBeChecked()
+  await dialog.getByRole('button', { name: '确认重跑' }).click()
+  await expect(dialog).toBeHidden()
+  expect(bodies).toEqual([null])
+
+  await rerun.click()
+  dialog = page.getByRole('dialog')
+  await dialog
+    .getByRole('checkbox', { name: '强制重算（忽略并刷新缓存）' })
+    .check()
+  await dialog.getByRole('button', { name: '强制重算 · 确认重跑' }).click()
+  await expect(dialog).toBeHidden()
+  expect(bodies).toEqual([null, JSON.stringify({ force_recompute: true })])
+
+  await rerun.click()
+  dialog = page.getByRole('dialog')
+  await dialog.getByRole('heading', { name: '选择重跑节点' }).press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(rerun).toBeFocused()
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.reload()
+  await page.getByRole('button', { name: '更多任务操作' }).click()
+  await page.getByRole('menuitem', { name: '重跑', exact: true }).click()
+  dialog = page.getByRole('dialog')
+  await expect(
+    dialog.getByRole('checkbox', { name: '强制重算（忽略并刷新缓存）' })
+  ).not.toBeChecked()
+  await expect(dialog).toHaveClass(/MuiDialog-paperFullScreen/)
+  const dialogFitsViewport = await dialog.evaluate((element) => {
+    const bounds = element.getBoundingClientRect()
+    return (
+      bounds.left >= 0 && bounds.right <= document.documentElement.clientWidth
+    )
+  })
+  expect(dialogFitsViewport).toBe(true)
+  await expect(
+    dialog.getByRole('heading', { name: '选择重跑节点' })
+  ).toBeFocused()
+  await dialog.getByRole('heading', { name: '选择重跑节点' }).press('Enter')
+  expect(bodies).toHaveLength(2)
+  await dialog.getByRole('heading', { name: '选择重跑节点' }).press('Escape')
+  await expect(dialog).toBeHidden()
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth
+  )
+  expect(overflow).toBe(false)
+})
+
+test('memo hit and operational events keep execution and cache outcomes truthful', async ({
+  page,
+}) => {
+  let scenario = 'hit'
+  await ensureAdminSession(page)
+  await installMemoRoutes(page, () => scenario)
+  await page.goto(`/workspaces/${WORKSPACE_ID}/jobs/${JOB_ID}`)
+
+  const provenance = page.getByRole('region', { name: '缓存命中来源' })
+  await expect(provenance.getByText('缓存命中')).toBeVisible()
+  await expect(provenance.getByText('deleted-cross-job-source')).toBeVisible()
+  await expect(provenance.getByText('#44')).toBeVisible()
+  await expect(provenance.getByText(/Runner: memo_hit/)).toContainText(
+    'Worker 0 · 沙箱 0 · 业务外部 HTTP 0'
+  )
+  expect(await provenance.getByRole('link').count()).toBe(0)
+
+  scenario = 'defer'
+  await page.reload()
+  await expect(page.getByText('缓存状态未知 · 本次查询已延后')).toBeVisible()
+  await expect(
+    page.getByText(/真实执行 0 · Worker 0 · 沙箱 0 · 业务外部 HTTP 0/)
+  ).toBeVisible()
+  await expect(page.getByText('缓存命中')).toHaveCount(0)
+
+  scenario = 'unknown'
+  await page.reload()
+  await expect(page.getByText('缓存发布结果未知')).toBeVisible()
+  await expect(page.getByText(/可能已提交或已回滚/)).toBeVisible()
+
+  scenario = 'store'
+  await page.reload()
+  await expect(page.getByRole('alert')).toContainText(
+    '真实执行完成 · 缓存写入失败'
+  )
+  await expect(page.getByText(/旧缓存条目保留/)).toBeVisible()
+  await expect(page.getByText('缓存命中')).toHaveCount(0)
+
+  scenario = 'miss'
+  await page.reload()
+  await expect(page.getByText('确定 miss · 本次未复用旧产物')).toBeVisible()
+  await expect(page.getByText('缓存命中')).toHaveCount(0)
+})
