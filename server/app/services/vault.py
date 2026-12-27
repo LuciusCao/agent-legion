@@ -31,6 +31,7 @@ from server.app.services.node_memo_vault import (
 from server.app.services.node_memo_vault import (
     collect_vault_plaintexts as collect_vault_plaintexts,
 )
+from server.app.services.vault_memo import VaultMemo
 
 _MAX_NAME_LENGTH = 128
 
@@ -99,7 +100,7 @@ def _metadata(row: Any) -> dict[str, Any]:
     }
 
 
-class VaultService:
+class VaultService(VaultMemo):
     """Fernet encryption plus workspace_secrets persistence in one boundary.
 
     ``database_dsn`` accepts the JobQueries facade or a bare DSN string
@@ -116,12 +117,9 @@ class VaultService:
     ) -> None:
         self._dsn = database_dsn
         self._settings_config = settings_config
-        # Optional caller-owned memo keyed (workspace_id, name): the workflow
-        # worker passes a per-pass dict so one scheduling pass re-reads a
-        # secret_ref only once no matter how many nodes claim it (issue #124).
-        # Values stay memory-only, same as any resolved plaintext
-        # (VAULT-SECRET-001); the memo's lifetime bounds staleness, and
-        # set/delete through this instance drop the entry immediately.
+        # Optional caller-owned memo: legacy (workspace_id, name) entries hold
+        # plaintext|None, while versioned entries use a distinct key/channel.
+        # Values stay memory-only (VAULT-SECRET-001); set/delete drop both.
         self._memo = memo
 
     def set(self, workspace_id: str, name: str, plaintext: str) -> dict[str, Any]:
@@ -144,13 +142,12 @@ class VaultService:
                 """,
                 (workspace_id, name, ciphertext),
             ).fetchone()
-        if self._memo is not None:
-            self._memo.pop((workspace_id, name), None)
+        self._drop_memo(workspace_id, name)
         return _metadata(row)
 
     def get_versioned(self, workspace_id: str, name: str) -> VersionedSecrets:
         """Return one secret's plaintext and revision from the same row."""
-        key = (workspace_id, name)
+        key = ("versioned", workspace_id, name)
         if self._memo is not None and key in self._memo:
             return cast("VersionedSecrets", self._memo[key])
         with read_connection(self._dsn) as conn:
@@ -168,23 +165,13 @@ class VaultService:
             self._memo[key] = resolved
         return resolved
 
-    def get(self, workspace_id: str, name: str) -> str | None:
-        """Return the decrypted plaintext, or None when the entry is missing.
-
-        Callers must keep the plaintext in memory only: never persist it and
-        never include it in an API response.
-        """
-        value = self.get_versioned(workspace_id, name).values[name]
-        return str(value) if value is not None else None
-
     def delete(self, workspace_id: str, name: str) -> None:
         with write_transaction(self._dsn) as conn:
             conn.execute(
                 "delete from workspace_secrets where workspace_id=%s and name=%s",
                 (workspace_id, name),
             )
-        if self._memo is not None:
-            self._memo.pop((workspace_id, name), None)
+        self._drop_memo(workspace_id, name)
 
     def get_revision(self, workspace_id: str, name: str) -> str | None:
         """Return only the opaque ABA-resistant identity for fingerprinting."""

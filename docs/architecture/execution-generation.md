@@ -534,6 +534,9 @@ import、调用、属性、表达式、OS/文件/Path 构造一律 unsupported�
 下标/`.get` 投影；动态键、整个 config 与所有 timeout 路径均 fail-closed。`ctx.service_config` 只有在完整
 connection identity 已入键时，接受恰好一个与该 connection key 相等的字面量 section（位置或 keyword 均可）；
 other/dynamic/无参、动态关键字及额外参数均拒绝，其合并结果同样只允许上述非 timeout 键投影。
+`connection_config` 只允许已入键公开字段（`base_url/app_id/login_url/auth_url/token_url/client_params/nonce`）的
+静态投影；动态签发的 token、secret/session/credential、未知键、整个 mapping、嵌套别名、动态下标、展开与
+迭代均 fail-closed。token 明文和不稳定 token 值不进入 fingerprint、DB、audit 或日志，公开字段正例保留。
 
 JSON 序列化按调用签名证明：`dumps`/`loads` 与 `JSONEncoder` 不允许 `default=str`、自定义 `cls`、object_hook、
 parse_* 或其他无法确定 callback/hook；只有无 callback 的 dumps/loads 及受跟踪的无 hook Encoder encode/
@@ -542,6 +545,8 @@ iterencode 可放行，iterator/match 等对象不能借 `default=str` 重新引
 循环、函数定义或 import 遮蔽的内建 `len`；后置绑定也计入遮蔽。`str` 与所有无法对可构造值保证确定的
 回调均拒绝；`re.sub`/`re.subn` 的 repl 仅接受字面量文本，filter/map/reduce/lambda 等无法证明的回调一律
 fail-closed。heap 空闲槽变化导致的地址排序差异也必须零 entry/ref，无 key 与 `key=len` 正例正常入库。
+该词法身份证明同时覆盖每一个普通 pure-builtin 调用：只要 `len`/`sorted`/`min`/`max` 或其他内建名在
+当前作用域被重绑定，就不得以源码拼写放行；其他函数的局部遮蔽与已解析的 import alias 不误伤。
 目标外部计算节点还须另行
 声明 `memoize_external_compute: true`，此时也仅静态证明 endpoint（字面量或已入键配置）、payload（声明输入/
 配置/良性静态数据）与幂等效果的 GET/POST 可支持；动态 URL、未知 payload/effect、urlopen、PUT/PATCH/DELETE

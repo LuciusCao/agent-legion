@@ -14,6 +14,7 @@ from server.app.services.node_memo_support_ast import (
 )
 from server.app.services.node_memo_support_callbacks import callback_call_reason
 from server.app.services.node_memo_support_config import RUNTIME_ALLOW, config_access_kind
+from server.app.services.node_memo_support_imports import import_bindings_reason
 from server.app.services.node_memo_support_json import SupportJson
 from server.app.services.node_memo_support_names import (
     decorator_reason,
@@ -22,34 +23,6 @@ from server.app.services.node_memo_support_names import (
 )
 from server.app.workflows.validation_view import safe_relative
 
-_BANNED_IMPORTS = frozenset(
-    {
-        "random",
-        "time",
-        "datetime",
-        "uuid",
-        "secrets",
-        "subprocess",
-        "socket",
-        "importlib",
-        "tempfile",
-        "platform",
-    }
-)
-_ALLOWED_IMPORTS = frozenset(
-    {
-        "__future__",
-        "json",
-        "math",
-        "re",
-        "requests",
-        "httpx",
-        "urllib",
-        "os",
-        "pathlib",
-        "workspace_libs",
-    }
-)
 _BANNED_CALLS = frozenset(
     {
         "random",
@@ -203,7 +176,7 @@ class SupportScan(SupportJson):
         function_names: set[str] = set()
         for item in tree.body:
             if isinstance(item, ast.Import | ast.ImportFrom):
-                reason = self.import_bindings(item)
+                reason = import_bindings_reason(item, self.aliases, self.bound)
                 if reason:
                     return reason, []
             elif isinstance(item, ast.FunctionDef):
@@ -219,35 +192,6 @@ class SupportScan(SupportJson):
             else:
                 return "unsupported_module_statement", []
         return "", functions
-
-    def import_bindings(self, item: ast.Import | ast.ImportFrom) -> str:
-        if isinstance(item, ast.Import):
-            names = ((alias.name, alias.name, alias.asname) for alias in item.names)
-        else:
-            root = (item.module or "").partition(".")[0]
-            if root in _BANNED_IMPORTS:
-                return "nondeterministic_import"
-            names = (
-                (f"{item.module}.{alias.name}", alias.name, alias.asname) for alias in item.names
-            )
-        for full_name, short_name, asname in names:
-            root = full_name.partition(".")[0]
-            if root in _BANNED_IMPORTS:
-                return "nondeterministic_import"
-            if root not in _ALLOWED_IMPORTS:
-                return "unsupported_import"
-            local = asname or (
-                short_name.partition(".")[0] if isinstance(item, ast.Import) else short_name
-            )
-            if local in self.bound:
-                return "unsupported_rebinding"
-            self.bound.add(local)
-            self.aliases[local] = (
-                full_name
-                if asname or not isinstance(item, ast.Import)
-                else full_name.partition(".")[0]
-            )
-        return ""
 
     def function(self, item: ast.FunctionDef) -> str:
         self.shadowed.update(function_shadowed_names(item))
@@ -297,7 +241,7 @@ class SupportScan(SupportJson):
             ):
                 return "unsupported_binding"
             elif isinstance(item, ast.Import | ast.ImportFrom):
-                reason = self.import_bindings(item)
+                reason = import_bindings_reason(item, self.aliases, self.bound)
             elif isinstance(item, ast.Return):
                 reason = self.expression(item.value) if item.value else ""
             elif isinstance(item, ast.Expr):
@@ -583,6 +527,12 @@ class SupportScan(SupportJson):
         json_reason = self.json_call(item, method)
         if json_reason is not None:
             return json_reason
+        if (
+            method in _PURE_BUILTINS
+            and isinstance(item.func, ast.Name)
+            and item.func.id in self.shadowed
+        ):
+            return "unsupported_builtin_identity"
         callback_reason = callback_call_reason(item, method, self.aliases, self.shadowed)
         if callback_reason is not None:
             return callback_reason or self.arguments(item)

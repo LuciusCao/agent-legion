@@ -119,6 +119,8 @@
     "tests/executors/test_node_memo_store.py",
     "tests/executors/test_node_memo_store_determinism.py",
     "tests/executors/test_node_memo_store_callbacks.py",
+    "tests/executors/test_node_memo_store_builtins.py",
+    "tests/executors/test_node_memo_store_connection.py",
     "tests/full/test_agent_material_input_e2e.py",
     "tests/full/test_agent_material_replay_e2e.py",
     "tests/full/test_agent_node_self_contained_e2e.py",
