@@ -13,6 +13,7 @@ from server.app.services.node_memo import (
     memo_node_from_job,
     quality_replay_pins,
 )
+from server.app.services.node_memo_events import record_node_memo_store_failure
 from server.app.services.node_memo_fingerprint import (
     build_fingerprint,
     declared_input_names,
@@ -153,17 +154,6 @@ def store_completed_node_memo(conn: Any, lease: Any, node_run: Any, result: Any)
         # the finish transaction can no longer commit safely.
         conn.execute(f"rollback to savepoint {_SAVEPOINT}")
         conn.execute(f"release savepoint {_SAVEPOINT}")
-        logger.warning(
-            "memo_cache_store_failed",
-            extra={
-                "event_metadata": {
-                    "event": "memo_cache_store_failed",
-                    "workspace_id": str(lease["workspace_id"]),
-                    "node_key": str(lease["node_key"]),
-                    "reason": type(exc).__name__,
-                }
-            },
-            exc_info=True,
-        )
+        record_node_memo_store_failure(lease, exc, conn)
         return
     conn.execute(f"release savepoint {_SAVEPOINT}")

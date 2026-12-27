@@ -125,9 +125,10 @@
       "via": [
         "finish_lease",
         "create_node_memo_entry_tx",
-        "complete_memo_hit"
+        "complete_memo_hit",
+        "record_node_memo_event_tx"
       ],
-      "note": "finish（含分片臂）及 #1697 P1b helper-only memo-hit 编排（_lease_memo_hit 委托 claim_lease/register_rows_guarded/finish_lease，_lease_memo_hit_target 仅做 pool/artifact 锁与 HEAD 复核，_lease_memo_hit_local 在锁前以独立内部 verified-name 协议（允许声明隐藏段、不改公开 serve 白名单）经既有 restore helper 验证私有 staging、由 finish staged_file_moves 闸内换入本地缓存，无独立 inline SQL/对象字节写面；扫描器登记直接写面，编排在此显式登记）：锁内重读 lease 仍 active 才收尾（codex #774 P1），过期代次只收尾不翻转；finish 写 run_dir=D 时同事务缴清其他行对 D 的认领（#1315 所有权转移：一个磁盘目录同一时刻至多被一个 node_runs 行拥有，否则共享固定 token 目录的历史行过期会误删当前 run 目录）；#1697 P1a memo store 复用同一 finish 事务与 create_node_memo_entry_tx，authority 齐备后 savepoint 隔离写入，不重开连接/事务"
+      "note": "finish（含分片臂）及 #1697 P1b helper-only memo-hit 编排（_lease_memo_hit 委托 claim_lease/register_rows_guarded/finish_lease，_lease_memo_hit_target 仅做 pool/artifact 锁与 HEAD 复核，_lease_memo_hit_local 在锁前以独立内部 verified-name 协议（允许声明隐藏段、不改公开 serve 白名单）经既有 restore helper 验证私有 staging、由 finish staged_file_moves 闸内换入本地缓存，无独立 inline SQL/对象字节写面；扫描器登记直接写面，编排在此显式登记）：锁内重读 lease 仍 active 才收尾（codex #774 P1），过期代次只收尾不翻转；finish 写 run_dir=D 时同事务缴清其他行对 D 的认领（#1315 所有权转移：一个磁盘目录同一时刻至多被一个 node_runs 行拥有，否则共享固定 token 目录的历史行过期会误删当前 run 目录）；#1697 P1a memo store 复用同一 finish 事务与 create_node_memo_entry_tx，authority 齐备后 savepoint 隔离写入，不重开连接/事务；store-failure 操作事件经 _lease_memo 委托 record_node_memo_event_tx 随完成事务记录"
     },
     "server/app/executors/_lease_expiry.py": {
       "via": [
@@ -198,6 +199,12 @@
         "lock_job_mutation_and_read_generation"
       ],
       "note": "ready-gate not_applicable 批写：逐 job 锁下重读代次，过期条目跳过"
+    },
+    "server/app/jobs/queries/job_node_memo_events.py": {
+      "via": [
+        "record_node_memo_event_tx"
+      ],
+      "note": "#1697 操作历史专用写面：仅向 node_memo_events 聚合 append/upsert occurrence_count，读写当前 generation 的 Job/node/run 所有权，不翻转执行态、清单或 memo entry/ref"
     },
     "server/app/jobs/queries/job_node_runs.py": {
       "via": [],

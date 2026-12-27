@@ -16,6 +16,7 @@ export type JobMutationResult =
 export type UpgradeMode = NonNullable<JobMutationResult['mode']>
 export type BatchJobMutationResult =
   components['schemas']['BatchJobMutationResponse']
+export type JobRerunRequest = components['schemas']['JobRerunRequest']
 export type JobBatchRerunRequest = components['schemas']['JobBatchRerunRequest']
 export type JobBatchRerunPreviewRequest =
   components['schemas']['JobBatchRerunPreviewRequest']

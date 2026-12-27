@@ -494,10 +494,11 @@ def test_reporting_candidate_index_migration_is_idempotent(job_db) -> None:
 
 @pytest.mark.fresh_schema
 def test_reporting_candidate_index_upgrade_from_v127(job_db) -> None:
-    assert SCHEMA_VERSION == 128
-    assert [(migration.version, migration.name) for migration in MIGRATIONS[-2:]] == [
+    assert SCHEMA_VERSION == 129
+    assert [(migration.version, migration.name) for migration in MIGRATIONS[-3:]] == [
         (127, "package_physical_lifecycle"),
         (128, "reporting_candidate_indexes"),
+        (129, "node_memo_events"),
     ]
     indexes = {
         "idx_agent_requests_job",
@@ -505,9 +506,12 @@ def test_reporting_candidate_index_upgrade_from_v127(job_db) -> None:
         "idx_executor_leases_active_node_run",
     }
     with job_db.connect() as conn:
+        conn.execute("drop table if exists node_memo_events")
+        conn.execute("drop index if exists idx_jobs_id_workspace")
+        conn.execute("drop index if exists idx_node_runs_id_job_node_generation")
         for index in sorted(indexes):
             conn.execute(f"drop index if exists {index}")
-        conn.execute("delete from schema_migrations where version=128")
+        conn.execute("delete from schema_migrations where version >= 128")
 
     init_db(job_db.dsn_identity)
     init_db(job_db.dsn_identity)
@@ -525,4 +529,5 @@ def test_reporting_candidate_index_upgrade_from_v127(job_db) -> None:
     assert [(row["version"], row["name"]) for row in applied] == [
         (127, "package_physical_lifecycle"),
         (128, "reporting_candidate_indexes"),
+        (129, "node_memo_events"),
     ]

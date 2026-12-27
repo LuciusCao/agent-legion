@@ -195,10 +195,39 @@ def test_defer_has_zero_side_effects_and_recovers_without_executing_as_miss(
         )
         assert conn.execute("select count(*) as n from node_memo_entries").fetchone()["n"] == 1
         assert conn.execute("select count(*) as n from node_memo_object_refs").fetchone()["n"] == 1
+    events = job_db.list_latest_job_node_memo_events(target.job_id)
+    assert len(events) == 1
+    assert events[0]["event"] == "memo_cache_defer"
+    assert events[0]["node_run_id"] is None
+    assert events[0]["node_execution_started"] is False
+    assert events[0]["worker_claim_count"] == 0
+    assert events[0]["sandbox_start_count"] == 0
+    assert events[0]["business_external_http_count"] == 0
     storage.unavailable = False
     assert _call(worker, target) is True
     assert calls == {"worker": 0, "sandbox": 0, "http": 0}
     assert target.job_db.get_job_node(target.job_id, target.node.key)["status"] == "completed"
+
+
+def test_defer_event_store_outage_does_not_authorize_execution(
+    job_db: JobQueries, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = _FlakyHeadStorage()
+    source = completed_case(job_db, tmp_path, storage)
+    target = target_case(source, job_db, tmp_path)
+    _align_config(source, target)
+    worker = _worker(target, storage, remote=False)
+    calls = _forbid_execution(monkeypatch)
+
+    def event_store_outage(event):
+        raise TimeoutError("injected operational event store outage")
+
+    monkeypatch.setattr(job_db, "record_node_memo_event", event_store_outage)
+    assert _call(worker, target) is True
+
+    assert calls == {"worker": 0, "sandbox": 0, "http": 0}
+    assert target.job_db.get_job_node(target.job_id, target.node.key)["status"] == "pending"
+    assert job_db.list_latest_job_node_memo_events(target.job_id) == []
 
 
 def test_force_and_quality_replay_bypass_lookup(
@@ -404,6 +433,9 @@ def test_reconciliation_failure_is_publication_unknown_and_preserves_keys(
     assert events[-1] == "memo_cache_publication_unknown"
     assert "memo_cache_defer" not in events
     assert target.job_db.get_job_node(target.job_id, target.node.key)["status"] == "pending"
+    persisted = job_db.list_latest_job_node_memo_events(target.job_id)
+    assert [row["event"] for row in persisted] == ["memo_cache_publication_unknown"]
+    assert persisted[0]["reason"] == "reconciliation_unavailable"
 
 
 def test_malformed_replay_bypasses_lookup_and_missing_run_defers(
@@ -557,6 +589,10 @@ def test_deterministic_miss_executes_normally_with_object_storage_disabled(
     assert downstream == [1]
     assert storage.copy_calls == [] and storage.opened == 0
     assert len(_entries(source)) == 1
+    persisted = job_db.list_latest_job_node_memo_events(target.job_id)
+    assert [row["event"] for row in persisted] == ["memo_cache_miss"]
+    assert persisted[0]["reason"] == "no_active_entry"
+    assert persisted[0]["node_execution_started"] is False
 
 
 def test_target_revalidation_failure_is_prepublication_defer(

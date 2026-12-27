@@ -2,7 +2,7 @@ import { Chip, DialogContent, DialogTitle } from '@mui/material'
 import type { JobSummary } from '../../types'
 import type { NodeCatalog } from '../../lib/nodeCatalog'
 import {
-  computeOrderedNodes,
+  computeOrderedNodes as getNodes,
   type WorkflowNodesByKey,
 } from '../../lib/workflowNodes'
 import { JobRerunExcludedLists } from './JobRerunExcludedLists'
@@ -10,6 +10,8 @@ import { JobRerunSelectionSummary } from './JobRerunSelectionSummary'
 import { JobRerunFailureCategoryRow } from './JobRerunFailureCategoryRow'
 import { JobRerunFromNodeRow } from './JobRerunFromNodeRow'
 import { JobRerunDialogActions } from './JobRerunDialogActions'
+import { JobRerunMemoizationControl } from './JobRerunMemoizationControl'
+import { jobRerunSelectionReset } from './jobRerunSelectionReset'
 import { failedModeSummaryText } from './failureCategoryCounts'
 import type { FailureCategoryState } from './useFailureCategories'
 import styles from './JobRerunDialog.module.css'
@@ -33,6 +35,9 @@ export type JobRerunDialogContentProps = {
   failure: FailureCategoryState
   canConfirm: boolean
   loading: boolean
+  memoizationAvailable: boolean
+  forceRecompute: boolean
+  setForceRecompute: (value: boolean) => void
   onConfirm: () => void | Promise<void>
   onClose: () => void
 }
@@ -56,18 +61,26 @@ export function JobRerunDialogContent({
   failure,
   canConfirm,
   loading,
+  memoizationAvailable,
+  forceRecompute,
+  setForceRecompute,
   onConfirm,
   onClose,
 }: JobRerunDialogContentProps) {
-  const orderedNodes = computeOrderedNodes(
-    jobs,
-    workflowDefinition,
-    workflowNodesByKey
-  )
+  const orderedNodes = getNodes(jobs, workflowDefinition, workflowNodesByKey)
+  const { changeFailedMode, changeSelectedNode, failureWithReset } =
+    jobRerunSelectionReset(
+      failure,
+      setFailedMode,
+      setSelectedNodeKey,
+      setForceRecompute
+    )
 
   return (
     <>
-      <DialogTitle>选择重跑节点</DialogTitle>
+      <DialogTitle id="job-rerun-dialog-title" tabIndex={-1} autoFocus>
+        选择重跑节点
+      </DialogTitle>
       <DialogContent>
         <div className={styles.content}>
           {orderedNodes.length === 0 &&
@@ -81,7 +94,7 @@ export function JobRerunDialogContent({
                   label="失败的节点"
                   color="error"
                   variant={failedMode ? 'filled' : 'outlined'}
-                  onClick={() => setFailedMode(true)}
+                  onClick={() => changeFailedMode(true)}
                 />
               )}
               {orderedNodes.map((node) => (
@@ -94,19 +107,27 @@ export function JobRerunDialogContent({
                       ? 'filled'
                       : 'outlined'
                   }
-                  onClick={() => {
-                    setFailedMode(false)
-                    setSelectedNodeKey(node.key)
-                  }}
+                  onClick={() => changeSelectedNode(node.key)}
                 />
               ))}
             </div>
           )}
 
-          {failedMode && <JobRerunFailureCategoryRow failure={failure} />}
-          {failedMode && orderedNodes.length > 0 && (
-            <JobRerunFromNodeRow nodes={orderedNodes} failure={failure} />
+          {failedMode && (
+            <JobRerunFailureCategoryRow failure={failureWithReset} />
           )}
+          {failedMode && orderedNodes.length > 0 && (
+            <JobRerunFromNodeRow
+              nodes={orderedNodes}
+              failure={failureWithReset}
+            />
+          )}
+          <JobRerunMemoizationControl
+            available={memoizationAvailable}
+            checked={forceRecompute}
+            disabled={loading}
+            onChange={setForceRecompute}
+          />
           <JobRerunExcludedLists
             failedMode={failedMode}
             effectiveNodeKey={effectiveNodeKey}
@@ -139,6 +160,7 @@ export function JobRerunDialogContent({
         itemLabel={itemLabel}
         canConfirm={canConfirm}
         loading={loading}
+        forceRecompute={forceRecompute}
         onConfirm={onConfirm}
         onClose={onClose}
       />

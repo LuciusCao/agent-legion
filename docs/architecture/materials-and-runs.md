@@ -540,8 +540,13 @@ HEAD + 条件 GET + size/SHA-256 复核；失败只补偿本次目标，不跨 J
 所有复制先于目标事务并保留目标 ETag。发布按 `code-pool → artifact-authority → job-mutation` 锁序在锁内重新 HEAD 复核 size+ETag，GC 先删则拒绝发布，writer 先锁则 GC deferred。目标 claim、全部 manifest rows 和 node finish 在同一事务内经 `claim_lease`、
 `register_rows_guarded`、`finish_lease` 完成，任何错误/代次闸拒整体回滚，不留下半命中；publication 后仅在完整 committed manifest+provenance 匹配时记 hit，明确 complete_memo_hit=False 才允许 superseded 补偿，其余 generic 结果统一 publication_unknown、cleanup_allowed=False；pre-claim 明确拒绝另有补偿通道，不把零行探针当回滚证明。安全 `_node_memo.reuse` 审计保存来源
 Job/node_run/fingerprint 与零执行标志，命中 finish 不再新增 entry。后端 force rerun 只标记实际重置闭包，真实终态或普通 reset 才清除标记，技术 requeue/spool 保留；成功仅新增同 frozen
-fingerprint 的来源，失败/取消/超时/pending spool 保留旧 entry/ref；run 身份检查先于 force 提前返回，quality replay 及畸形/non-object pins 即使 force 也完全绕过，missing run 在任何执行前 defer 且零 Worker/沙箱/token/cache mutation。无历史 backfill、缓存管理/LRU、
-生产 UI 或新增回传协议。完整故障矩阵见 [execution-generation.md §2.13](execution-generation.md)。
+fingerprint 的来源，失败/取消/超时/pending spool 保留旧 entry/ref；run 身份检查先于 force 提前返回，quality replay 及畸形/non-object pins 即使 force 也完全绕过，missing run 在任何执行前 defer 且零 Worker/沙箱/token/cache mutation。无历史 backfill、缓存管理/LRU 或新增回传协议。完整故障矩阵见 [execution-generation.md §2.13](execution-generation.md)。
+
+### 4.9.2 生产 UI/API 与操作历史（#1697，schema v129）
+
+single/batch/failure-category rerun 接受可选 `force_recompute`（省略或 null 均为 false），202 的冻结参数与同步路径使用相同服务闭包。`NodeRunResponse.memo_reuse` 由既有 secret-safe reuse reader 白名单投影命中来源与零执行事实，不输出 `config_snapshot_json`；`JobNodeResponse.memoize` 只表示可考虑的 code opt-in 声明，运行支持判定仍 fail-closed。
+
+`node_memo_events` 以复合 ownership + 当前 generation 记录 miss/defer/publication_unknown/store-failure 操作历史。pre-dispatch defer 无需 node_run；同一事件聚合发生次数和首末时间，每节点只读当前代次最新一条。独立写入失败保持原执行路径，store-failure 的事件 savepoint 不影响真实节点完成。UI 以来源纯文本展示跨 Job/已删除历史，分别呈现 miss、defer、publication ambiguity 和 store-failure，不推断缓存刷新成功或持久 defer 状态。缓存管理、LRU、Agent 与音频语义界面仍不在范围内。
 
 ### 4.10 发布包物理生命周期（#1664，schema v127）
 

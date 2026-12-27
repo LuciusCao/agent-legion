@@ -40,16 +40,6 @@ export async function fetchJobTokenUsage(
   )
 }
 
-export async function rerunJob(
-  jobId: string,
-  nodeKey: string
-): Promise<JobMutationResult> {
-  return api<JobMutationResult>(
-    `/api/jobs/${encodeURIComponent(jobId)}/nodes/${encodeURIComponent(nodeKey)}/rerun`,
-    { method: 'POST' }
-  )
-}
-
 export async function runToJob(
   jobId: string,
   targetNodeKey: string,
@@ -81,6 +71,7 @@ export {
   batchRerunJobs,
   batchRunToJobs,
   packageJobs,
+  rerunJob,
 } from './jobBatchApi'
 export { batchPauseJobs, batchResumeJobs } from './jobBatchPauseApi'
 export { previewBatchRerunJobs } from './jobRerunPreviewApi'

@@ -1,0 +1,319 @@
+import { useState } from 'react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { JobRerunDialog } from './JobRerunDialog'
+import { makeJob } from '../testing/fixtures'
+import type { JobSummary, WorkflowDefinitionRecord } from '../types'
+import { TestQueryProvider } from '../testing/testQueryClient'
+import { fetchFailedNodeRuns } from '../api'
+
+vi.mock('../api', () => ({
+  fetchFailedNodeRuns: vi.fn(),
+}))
+
+const mockFetchFailedNodeRuns = vi.mocked(fetchFailedNodeRuns)
+const workflow: WorkflowDefinitionRecord = {
+  key: 'question_content',
+  label: 'Question Content',
+  intake: { modes: [] },
+  edges: [],
+  nodes: [
+    {
+      key: 'extract',
+      label: '提取',
+      after: [],
+      capability: 'extract',
+      inputs: [],
+      outputs: ['extract.json'],
+    },
+    {
+      key: 'generate',
+      label: '生成',
+      after: ['extract'],
+      capability: 'generate',
+      inputs: ['extract.json'],
+      outputs: ['generate.json'],
+    },
+  ],
+}
+
+function memoJob(id: string, status = 'completed'): JobSummary {
+  return makeJob({
+    id,
+    status,
+    workspace_id: 'question_content',
+    node_summaries: workflow.nodes.map((node) => ({
+      node_key: node.key,
+      label: node.label,
+      status: 'completed',
+      error_message: '',
+      memoize: true,
+    })),
+  })
+}
+
+function renderDialog(
+  overrides: Partial<Parameters<typeof JobRerunDialog>[0]> = {}
+) {
+  return render(
+    <TestQueryProvider>
+      <JobRerunDialog
+        open
+        jobs={[memoJob('j1')]}
+        workflowDefinition={workflow}
+        onConfirm={vi.fn().mockResolvedValue(undefined)}
+        onClose={vi.fn()}
+        {...overrides}
+      />
+    </TestQueryProvider>
+  )
+}
+
+describe('JobRerunDialog memoization', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('keeps the legacy request by default and sends named force options only on opt-in', async () => {
+    const onConfirm = vi.fn().mockResolvedValue(undefined)
+    renderDialog({ onConfirm })
+
+    const force = screen.getByRole('checkbox', {
+      name: '强制重算（忽略并刷新缓存）',
+    })
+    expect(force).not.toBeChecked()
+    await act(async () => {
+      screen.getByRole('button', { name: '确认重跑' }).click()
+    })
+    expect(onConfirm).toHaveBeenNthCalledWith(1, 'extract', false)
+
+    await act(async () => {
+      force.click()
+    })
+    expect(
+      screen.getByText(/只有实际重置闭包内已开启复用的节点/)
+    ).toBeInTheDocument()
+    await act(async () => {
+      screen.getByRole('button', { name: '强制重算 · 确认重跑' }).click()
+    })
+    expect(onConfirm).toHaveBeenNthCalledWith(
+      2,
+      'extract',
+      false,
+      undefined,
+      undefined,
+      undefined,
+      { forceRecompute: true }
+    )
+  })
+
+  it('resets force on node change and every reopen', async () => {
+    const onConfirm = vi.fn().mockResolvedValue(undefined)
+    const view = renderDialog({ onConfirm })
+    const force = () =>
+      screen.getByRole('checkbox', { name: '强制重算（忽略并刷新缓存）' })
+
+    fireEvent.click(force())
+    fireEvent.click(screen.getByTestId('rerun-chip-generate'))
+    expect(force()).not.toBeChecked()
+
+    fireEvent.click(force())
+    const closed = (
+      <TestQueryProvider>
+        <JobRerunDialog
+          open={false}
+          jobs={[memoJob('j1')]}
+          workflowDefinition={workflow}
+          onConfirm={onConfirm}
+          onClose={vi.fn()}
+        />
+      </TestQueryProvider>
+    )
+    view.rerender(closed)
+    view.rerender(
+      <TestQueryProvider>
+        <JobRerunDialog
+          open
+          jobs={[memoJob('j1')]}
+          workflowDefinition={workflow}
+          onConfirm={onConfirm}
+          onClose={vi.fn()}
+        />
+      </TestQueryProvider>
+    )
+    await waitFor(() => expect(force()).not.toBeChecked())
+  })
+
+  it('passes batch force in the sixth slot without moving job ids', async () => {
+    const onConfirm = vi.fn().mockResolvedValue(undefined)
+    renderDialog({
+      allowFailedNodeMode: true,
+      jobs: [memoJob('j1'), memoJob('j2')],
+      onConfirm,
+    })
+
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: '强制重算（忽略并刷新缓存）' })
+    )
+    await act(async () => {
+      screen.getByRole('button', { name: '强制重算 · 重跑 2 个任务' }).click()
+    })
+
+    expect(onConfirm).toHaveBeenCalledWith(
+      'extract',
+      false,
+      ['j1', 'j2'],
+      undefined,
+      undefined,
+      { forceRecompute: true }
+    )
+  })
+
+  it('preserves failure category and start node when forcing', async () => {
+    mockFetchFailedNodeRuns.mockResolvedValue({
+      runs: [
+        {
+          job_id: 'j1',
+          node_key: 'generate',
+          node_run_id: 1,
+          failure_category: 'technical',
+          failure_detail: 'timeout',
+          error_message: 'boom',
+          finished_at: '2026-07-01T00:00:00Z',
+        },
+      ],
+    })
+    const onConfirm = vi.fn().mockResolvedValue(undefined)
+    renderDialog({
+      allowFailedNodeMode: true,
+      failureContext: { workspaceId: 'ws1' },
+      jobs: [memoJob('j1', 'failed')],
+      onConfirm,
+    })
+
+    fireEvent.click(screen.getByTestId('rerun-chip-failed-node'))
+    await waitFor(() =>
+      expect(screen.getByTestId('rerun-category-technical')).toHaveTextContent(
+        '技术性失败 (1)'
+      )
+    )
+    fireEvent.click(screen.getByTestId('rerun-category-technical'))
+    fireEvent.click(screen.getByTestId('rerun-from-node-generate'))
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: '强制重算（忽略并刷新缓存）' })
+    )
+    await act(async () => {
+      screen
+        .getByRole('button', { name: '强制重算 · 重跑 1 个技术性失败' })
+        .click()
+    })
+
+    expect(onConfirm).toHaveBeenCalledWith(
+      null,
+      true,
+      ['j1'],
+      'technical',
+      'generate',
+      { forceRecompute: true }
+    )
+  })
+
+  it('keeps force aligned in the all-failures legacy mode', async () => {
+    const onConfirm = vi.fn().mockResolvedValue(undefined)
+    renderDialog({
+      allowFailedNodeMode: true,
+      jobs: [memoJob('j1', 'failed')],
+      onConfirm,
+    })
+
+    fireEvent.click(screen.getByTestId('rerun-chip-failed-node'))
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: '强制重算（忽略并刷新缓存）' })
+    )
+    await act(async () => {
+      screen
+        .getByRole('button', { name: '强制重算 · 重跑 1 个失败任务' })
+        .click()
+    })
+
+    expect(onConfirm).toHaveBeenCalledWith(
+      null,
+      true,
+      undefined,
+      undefined,
+      undefined,
+      { forceRecompute: true }
+    )
+  })
+
+  it('hides the force control without a memoize declaration', () => {
+    renderDialog({
+      jobs: [
+        makeJob({
+          id: 'j1',
+          workspace_id: 'question_content',
+          node_summaries: [],
+        }),
+      ],
+    })
+    expect(
+      screen.queryByRole('checkbox', { name: '强制重算（忽略并刷新缓存）' })
+    ).not.toBeInTheDocument()
+  })
+})
+
+describe('JobRerunDialog focus and mobile', () => {
+  it('focuses the title, ignores Enter and restores focus on Escape at mobile width', async () => {
+    const previous = globalThis.matchMedia
+    globalThis.matchMedia = ((query: string) => ({
+      matches: query === '(max-width:600px)',
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    })) as unknown as typeof globalThis.matchMedia
+    const onConfirm = vi.fn().mockResolvedValue(undefined)
+
+    function Harness() {
+      const [open, setOpen] = useState(false)
+      return (
+        <TestQueryProvider>
+          <button type="button" onClick={() => setOpen(true)}>
+            打开重跑
+          </button>
+          <JobRerunDialog
+            open={open}
+            jobs={[memoJob('j1')]}
+            workflowDefinition={workflow}
+            onConfirm={onConfirm}
+            onClose={() => setOpen(false)}
+          />
+        </TestQueryProvider>
+      )
+    }
+
+    try {
+      render(<Harness />)
+      const opener = screen.getByRole('button', { name: '打开重跑' })
+      opener.focus()
+      fireEvent.click(opener)
+      const title = screen.getByText('选择重跑节点')
+      await waitFor(() => expect(title).toHaveFocus())
+      expect(
+        document.querySelector('.MuiDialog-paperFullScreen')
+      ).not.toBeNull()
+
+      fireEvent.keyDown(title, { key: 'Enter' })
+      expect(onConfirm).not.toHaveBeenCalled()
+      fireEvent.keyDown(title, { key: 'Escape' })
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: '打开重跑' })).toHaveFocus()
+      )
+    } finally {
+      globalThis.matchMedia = previous
+    }
+  })
+})

@@ -133,7 +133,7 @@ describe('jobStore rerunByFailureCategory', () => {
     expect(useJobStore.getState().jobIds).toEqual(['j1', 'j2'])
   })
 
-  it('includes from_node_key in the request when a start node is given', async () => {
+  it('includes from_node_key and force_recompute when explicitly selected', async () => {
     mockRerunJobsByFailure.mockResolvedValue({
       results: [
         {
@@ -150,6 +150,7 @@ describe('jobStore rerunByFailureCategory', () => {
       category: 'technical',
       jobIds: ['j1'],
       fromNodeKey: 'extract',
+      forceRecompute: true,
     })
 
     expect(mockRerunJobsByFailure).toHaveBeenCalledWith('ws1', {
@@ -157,6 +158,7 @@ describe('jobStore rerunByFailureCategory', () => {
       strategy: 'auto',
       job_ids: ['j1'],
       from_node_key: 'extract',
+      force_recompute: true,
     })
   })
 

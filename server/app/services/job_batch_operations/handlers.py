@@ -41,24 +41,12 @@ def run_chunk(
 ) -> list[dict[str, Any]]:
     """Execute one chunk; results align with ``ids`` (see feeder._map_results)."""
     if kind == "rerun":
-        return [
-            dict(result)
-            for result in executors.rerun.batch_rerun(
-                workspace_id,
-                ids,
-                params.get("node_key"),
-                from_failed_node=bool(params.get("from_failed_node")),
-            )
-        ]
+        return [dict(result) for result in executors.rerun.batch_rerun(workspace_id, ids, **params)]
     if kind == "rerun_by_failure":
         return [
             dict(result)
             for result in executors.rerun.rerun_by_failure_category(
-                workspace_id,
-                str(params["category"]),
-                strategy=str(params.get("strategy") or "auto"),
-                job_ids=ids,
-                from_node_key=params.get("from_node_key"),
+                workspace_id, job_ids=ids, **params
             )
         ]
     if kind == KIND_DELETE:

@@ -30,6 +30,7 @@ export function rerunByFailureActions(set: JobStoreSet, get: () => JobState) {
           ...targetBody(target),
         }
         if (input.fromNodeKey) body.from_node_key = input.fromNodeKey
+        if (input.forceRecompute) body.force_recompute = true
         const data = await rerunJobsByFailure(workspaceId, body)
         // 大选择 202 受理（#946）：进度由任务中心卡片承载，跳过一次性 toast。
         if (isJobBatchAccepted(data)) {

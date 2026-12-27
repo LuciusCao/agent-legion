@@ -14,6 +14,10 @@ pytestmark = pytest.mark.fresh_schema
 
 def _rewind_and_seed(job_db) -> None:
     with job_db.write() as conn:
+        conn.execute("drop table if exists node_memo_events")
+        conn.execute("drop index if exists idx_jobs_id_workspace")
+        conn.execute("drop index if exists idx_node_runs_id_job_node_generation")
+        conn.execute("delete from schema_migrations where version >= 128")
         rewind_v127(conn)
         conn.execute("drop table if exists node_memo_object_refs")
         conn.execute("drop table if exists node_memo_entries")
@@ -46,11 +50,8 @@ def _historical_ciphertexts(job_db) -> dict[str, str]:
 
 
 def test_v126_fresh_and_existing_upgrade_backfill_random_revisions(job_db) -> None:
-    assert SCHEMA_VERSION == 128
-    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (
-        128,
-        "reporting_candidate_indexes",
-    )
+    assert SCHEMA_VERSION == 129
+    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (129, "node_memo_events")
     with job_db.read() as conn:
         assert (
             conn.execute("select to_regclass('node_memo_entries') as table").fetchone()["table"]

@@ -1,4 +1,5 @@
 import type { RerunByFailureCategoryAction } from '../../types/failureTypes'
+import type { BatchJobMutationResult } from '../../types/jobTypes'
 import type { BatchOpMaybeAccepted } from '../../api/jobBatchOperationsApi'
 import type {
   ApprovalBatchKind,
@@ -19,6 +20,13 @@ export interface RerunByFailureActions {
 }
 
 export interface JobSupplementalActions extends RerunByFailureActions {
+  batchRerun: (
+    workspaceId: string,
+    nodeKey: string | null,
+    fromFailedNode?: boolean,
+    jobIds?: string[],
+    options?: { forceRecompute?: boolean }
+  ) => Promise<BatchOpMaybeAccepted<BatchJobMutationResult>>
   batchApprovalLoading: boolean
   batchApproval: (
     workspaceId: string,

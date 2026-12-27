@@ -124,6 +124,26 @@ def test_registered_state_write_passes(tmp_path: Path) -> None:
     assert check_execution_write_surfaces(tmp_path) == []
 
 
+def test_registered_node_memo_event_write_passes(tmp_path: Path) -> None:
+    path = "server/app/jobs/queries/job_node_memo_events.py"
+    write(tmp_path / path, 'SQL = "insert into node_memo_events(id) values (%s)"\n')
+    write_registry(tmp_path, {"state_write_modules": {path: {"via": []}}})
+
+    assert check_execution_write_surfaces(tmp_path) == []
+
+
+def test_unregistered_node_memo_event_write_is_rejected(tmp_path: Path) -> None:
+    write(
+        tmp_path / "server/app/services/sneaky.py",
+        'SQL = "insert into node_memo_events(id) values (%s)"\n',
+    )
+    write_registry(tmp_path, {"state_write_modules": {}})
+
+    errors = check_execution_write_surfaces(tmp_path)
+
+    assert any("sneaky.py" in error and "insert into node_memo_events" in error for error in errors)
+
+
 def test_unregistered_byte_write_is_rejected(tmp_path: Path) -> None:
     write(tmp_path / "server/app/services/sneaky.py", "storage.put_stream(k, s, n)\n")
     write_registry(tmp_path, {})
