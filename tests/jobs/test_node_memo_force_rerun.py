@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,12 +12,14 @@ from server.app.jobs import JobQueries
 from server.app.jobs.queries.node_memo import NodeMemoQueriesMixin
 from server.app.services.job_artifact_objects import JobArtifactObjectStore
 from server.app.services.job_rerun import JobRerunService
+from server.app.services.node_memo import build_effective_config_document
+from server.app.services.node_memo_fingerprint import build_fingerprint
 from server.app.services.node_memo_reuse import memo_force_recompute
 from server.app.workflow_worker.ready_cache import evaluate_job_ready
 from server.app.workflows.definition import workflow_definition_from_mapping
 from server.app.workflows.revision_format import serialize_definition
 from tests.executors.node_memo_hit_helpers import completed_case, real_request
-from tests.executors.node_memo_store_helpers import _authority, _entries, _result
+from tests.executors.node_memo_store_helpers import CODE, SCHEMA, _authority, _entries, _result
 from tests.fakes.storage import FakeObjectStorage
 
 
@@ -223,3 +226,106 @@ def test_force_store_failure_keeps_new_authority_and_old_entry(
             ).fetchone()["storage_key"]
             == row["storage_key"]
         )
+
+
+def test_forced_success_stores_new_actual_fingerprint_without_touching_old_entry(
+    job_db: JobQueries, tmp_path: Path, settings
+) -> None:
+    storage = FakeObjectStorage()
+    case = completed_case(job_db, tmp_path, storage, inputs=("input.json",))
+    old_entry = _entries(case)[0]
+    _rerun_service(case, settings, storage).rerun(
+        case.workspace_id, case.job_id, case.node.key, force_recompute=True
+    )
+    claimed = case.repo.try_claim(real_request(case, generation=1))
+    assert claimed is not None
+    case.claimed = claimed
+    row = _authority(case, payload=b'{"output":"changed-input-result"}\n')
+    storage.objects[row["storage_key"]] = b'{"output":"changed-input-result"}\n'
+    changed_refs = (("input.json", f"sha256:{hashlib.sha256(b'changed-input').hexdigest()}"),)
+    document = build_effective_config_document(SCHEMA, case.effective_config, {})
+    expected = build_fingerprint(
+        workspace_id=case.workspace_id,
+        node_key=case.node.key,
+        code_hash=hashlib.sha256(CODE.encode()).hexdigest(),
+        input_refs=changed_refs,
+        effective_config=document,
+        declared_inputs=case.node.inputs,
+        expected_outputs=case.node.outputs,
+        capability=case.node.capability,
+    )
+
+    assert (
+        case.repo.finish(
+            claimed.lease_id, _result(case, "completed", node_memo_input_refs=changed_refs)
+        )
+        is True
+    )
+
+    entries = _entries(case)
+    assert len(entries) == 2
+    assert entries[0]["id"] == old_entry["id"]
+    assert entries[0]["status"] == "active"
+    assert entries[0]["updated_at"] == old_entry["updated_at"]
+    assert entries[0]["fingerprint_hash"] == old_entry["fingerprint_hash"]
+    assert entries[1]["fingerprint_hash"] == expected.fingerprint_hash
+    assert entries[1]["fingerprint_hash"] != old_entry["fingerprint_hash"]
+    assert entries[1]["input_hash"] == expected.input_hash
+    assert entries[1]["code_hash"] == old_entry["code_hash"]
+    assert entries[1]["effective_config_hash"] == old_entry["effective_config_hash"]
+    with job_db.read() as conn:
+        refs = conn.execute(
+            "select entry_id, released_at from node_memo_object_refs order by entry_id"
+        ).fetchall()
+    assert len(refs) == 2 and all(row["released_at"] is None for row in refs)
+    assert {row["entry_id"] for row in refs} == {entries[0]["id"], entries[1]["id"]}
+
+
+def test_forced_timeout_preserves_old_entry_refs_without_partial_target_authority(
+    job_db: JobQueries, tmp_path: Path, settings
+) -> None:
+    storage = FakeObjectStorage()
+    case = completed_case(job_db, tmp_path, storage)
+    old_entry = _entries(case)[0]
+    _rerun_service(case, settings, storage).rerun(
+        case.workspace_id, case.job_id, case.node.key, force_recompute=True
+    )
+    claimed = case.repo.try_claim(real_request(case, generation=1))
+    assert claimed is not None
+    case.claimed = claimed
+
+    assert (
+        case.repo.finish(
+            claimed.lease_id,
+            _result(
+                case,
+                "failed",
+                failure_category="timeout",
+                failure_detail="execution timed out",
+            ),
+        )
+        is True
+    )
+
+    entries = _entries(case)
+    assert len(entries) == 1
+    assert entries[0]["id"] == old_entry["id"]
+    assert entries[0]["status"] == "active"
+    assert entries[0]["updated_at"] == old_entry["updated_at"]
+    with job_db.read() as conn:
+        assert (
+            conn.execute(
+                "select count(*) as n from job_artifacts where job_id=%s", (case.job_id,)
+            ).fetchone()["n"]
+            == 0
+        )
+        assert (
+            conn.execute(
+                "select count(*) as n from node_memo_object_refs where released_at is null"
+            ).fetchone()["n"]
+            == 1
+        )
+        run = conn.execute(
+            "select failure_category from node_runs where id=%s", (claimed.node_run_id,)
+        ).fetchone()
+    assert run["failure_category"] == "timeout"

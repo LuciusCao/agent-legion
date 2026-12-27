@@ -1,8 +1,9 @@
 """Pre-dispatch exact memo lookup shared by local and Worker-eligible code.
 
-Pre-publication defer leaves the target pending with zero Worker claim,
-sandbox, business HTTP/token and memo-entry mutation. Hit publishes through
-the lease transaction; reconciliation separates committed, rollback,
+Run identity and quality_replay_pins are checked before the force early
+return. Pre-publication defer leaves the target pending with zero Worker
+claim, sandbox, business HTTP/token and memo-entry mutation. Hit publishes
+through the lease transaction; reconciliation separates committed, rollback,
 superseded and still-unknown outcomes before any target-key compensation.
 """
 
@@ -90,7 +91,7 @@ def try_reuse_code_memo(
     """True = hit completed or defer; False = execute through the legacy path."""
     workspace_id = str(workspace["id"])
     job_id = str(job["id"])
-    if force_recompute or not node.memoize:
+    if not node.memoize:
         return False
     try:
         run_id = str(job.get("run_id") or "")
@@ -106,6 +107,8 @@ def try_reuse_code_memo(
                 return True
             if quality_replay_pins(run.get("frozen_pins_json")):
                 return False
+        if force_recompute:
+            return False
         run_payload = cached_run_payload(worker, job)
         if isinstance(run_payload, Mapping) and "quality_replay" in run_payload:
             return False

@@ -540,7 +540,7 @@ HEAD + 条件 GET + size/SHA-256 复核；失败只补偿本次目标，不跨 J
 所有复制先于目标事务并保留目标 ETag。发布按 `code-pool → artifact-authority → job-mutation` 锁序在锁内重新 HEAD 复核 size+ETag，GC 先删则拒绝发布，writer 先锁则 GC deferred。目标 claim、全部 manifest rows 和 node finish 在同一事务内经 `claim_lease`、
 `register_rows_guarded`、`finish_lease` 完成，任何错误/代次闸拒整体回滚，不留下半命中；publication 后只读 reconciliation 区分 commit、rollback retry、superseded 与 publication_unknown，绝不把已提交赢家误记为 defer。安全 `_node_memo.reuse` 审计保存来源
 Job/node_run/fingerprint 与零执行标志，命中 finish 不再新增 entry。后端 force rerun 只标记实际重置闭包，真实终态或普通 reset 才清除标记，技术 requeue/spool 保留；成功仅新增同 frozen
-fingerprint 的来源，失败/取消/超时/pending spool 保留旧 entry/ref；quality replay 及畸形/non-object pins 完全绕过，missing run 在 lookup 前 defer。无历史 backfill、缓存管理/LRU、
+fingerprint 的来源，失败/取消/超时/pending spool 保留旧 entry/ref；run 身份检查先于 force 提前返回，quality replay 及畸形/non-object pins 即使 force 也完全绕过，missing run 在任何执行前 defer 且零 Worker/沙箱/token/cache mutation。无历史 backfill、缓存管理/LRU、
 生产 UI 或新增回传协议。完整故障矩阵见 [execution-generation.md §2.13](execution-generation.md)。
 
 ### 4.10 发布包物理生命周期（#1664，schema v127）

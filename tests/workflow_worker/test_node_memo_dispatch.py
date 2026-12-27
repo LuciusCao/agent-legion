@@ -546,3 +546,178 @@ def test_target_revalidation_failure_is_prepublication_defer(
     assert events[-1]["event"] == "memo_cache_defer"
     assert events[-1]["reason"] == "target_revalidation_failed"
     assert target.job_db.get_job_node(target.job_id, target.node.key)["status"] == "pending"
+
+
+def test_force_missing_run_defers_before_worker_sandbox_token_and_cache_write(
+    job_db: JobQueries,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    storage = FakeObjectStorage()
+    source = completed_case(job_db, tmp_path, storage)
+    target = target_case(source, job_db, tmp_path)
+    _align_config(source, target)
+    worker = _worker(target, storage, remote=True)
+    calls = _forbid_execution(monkeypatch)
+    with job_db.write() as conn:
+        conn.execute("update jobs set run_id='missing-run' where id=%s", (target.job_id,))
+    caplog.set_level("INFO")
+
+    assert _call(worker, target, force=True) is True
+
+    assert calls == {"worker": 0, "sandbox": 0, "http": 0}
+    assert target.job_db.get_job_node(target.job_id, target.node.key)["status"] == "pending"
+    with job_db.read() as conn:
+        assert (
+            conn.execute(
+                "select count(*) as n from job_artifacts where job_id=%s", (target.job_id,)
+            ).fetchone()["n"]
+            == 0
+        )
+        assert conn.execute("select count(*) as n from node_memo_entries").fetchone()["n"] == 1
+        assert conn.execute("select count(*) as n from node_memo_object_refs").fetchone()["n"] == 1
+    events = [
+        record.event_metadata for record in caplog.records if hasattr(record, "event_metadata")
+    ]
+    assert events[-1]["event"] == "memo_cache_defer"
+    assert events[-1]["reason"] == "run_identity_unavailable"
+
+
+@pytest.mark.parametrize(
+    "pins", [json.dumps({"quality_replay": {"replay_id": "forced"}}), "not-json", "[]"]
+)
+def test_force_replay_runs_frozen_path_without_lookup_or_store(
+    job_db: JobQueries, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pins: str
+) -> None:
+    storage = FakeObjectStorage()
+    source = completed_case(job_db, tmp_path, storage)
+    target = target_case(source, job_db, tmp_path)
+    _align_config(source, target)
+    worker = _worker(target, storage, remote=True)
+    downstream = []
+    monkeypatch.setattr(
+        code_memo_claim,
+        "try_claim_code_worker_node",
+        lambda *args, **kwargs: downstream.append(1) or True,
+    )
+
+    def lookup_must_not_run(*args, **kwargs):
+        raise AssertionError("forced replay must bypass memo lookup")
+
+    monkeypatch.setattr(job_db, "list_node_memo_lookup_entries", lookup_must_not_run)
+    with job_db.write() as conn:
+        conn.execute(
+            "insert into runs(id, workspace_id, source_kind, frozen_pins_json)"
+            " values ('forced-replay', %s, 'quality', %s)",
+            (target.workspace_id, pins),
+        )
+        conn.execute("update jobs set run_id='forced-replay' where id=%s", (target.job_id,))
+
+    assert _call(worker, target, force=True) is True
+
+    assert downstream == [1]
+    with job_db.read() as conn:
+        assert conn.execute("select count(*) as n from node_memo_entries").fetchone()["n"] == 1
+        assert conn.execute("select count(*) as n from node_memo_object_refs").fetchone()["n"] == 1
+        assert (
+            conn.execute(
+                "select count(*) as n from job_artifacts where job_id=%s", (target.job_id,)
+            ).fetchone()["n"]
+            == 0
+        )
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+@pytest.mark.parametrize("remote", [False, True])
+def test_multi_output_hit_hydrates_every_downstream_input_after_commit(
+    job_db: JobQueries,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    compressed: bool,
+    remote: bool,
+) -> None:
+    outputs = ("a.json", "b.json")
+    storage = FakeObjectStorage()
+    source = completed_case(job_db, tmp_path, storage, outputs=outputs, compressed=compressed)
+    target = target_case(source, job_db, tmp_path, outputs=outputs)
+    _align_config(source, target)
+    worker = _worker(target, storage, remote=remote)
+    calls = _forbid_execution(monkeypatch)
+    definition = workflow_definition_from_mapping(
+        {
+            "key": target.workspace_id,
+            "label": "Memo multi-output downstream",
+            "nodes": {
+                "_start": {"type": "start"},
+                "step": {
+                    "type": "code",
+                    "memoize": True,
+                    "outputs": list(outputs),
+                    "config_schema": {
+                        "type": "object",
+                        "properties": {"language": {"type": "string", "default": "zh"}},
+                    },
+                },
+                "downstream": {
+                    "type": "code",
+                    "inputs": list(outputs),
+                    "outputs": ["final.json"],
+                },
+            },
+            "edges": [
+                {"from": "_start", "to": "step"},
+                {
+                    "from": "step",
+                    "to": "downstream",
+                    "when": {"artifact": "b.json", "path": "$.output", "equals": "b.json"},
+                },
+            ],
+        }
+    )
+    job = job_db.get_job(target.job_id)
+    settings = SimpleNamespace(jobs_dir=tmp_path / "jobs")
+    job_dir = resolve_job_dir(job, settings.jobs_dir)
+
+    def candidates(statuses):
+        branches = evaluate_branches(definition, dict(statuses), job_dir)
+        return evaluate_job_ready(
+            SimpleNamespace(settings=settings),
+            definition,
+            job,
+            dict(statuses),
+            branch_not_applicable=branches.not_applicable,
+            pending_shard_nodes=set(),
+        )
+
+    assert "downstream" not in {
+        candidate.node.key for candidate in candidates({"step": "pending", "downstream": "pending"})
+    }
+
+    assert _call(worker, target) is True
+
+    assert calls == {"worker": 0, "sandbox": 0, "http": 0}
+    with job_db.read() as conn:
+        rows = conn.execute(
+            "select name, storage_key from job_artifacts where job_id=%s order by name",
+            (target.job_id,),
+        ).fetchall()
+    assert [row["name"] for row in rows] == list(outputs)
+    assert len({row["storage_key"] for row in rows}) == 2
+    for name in outputs:
+        assert not (job_dir / name).exists()
+    statuses = {"step": "completed", "downstream": "pending"}
+    assert (
+        hydrate_job_artifacts(
+            worker.artifact_object_store,
+            job_db,
+            job_id=target.job_id,
+            job_dir=job_dir,
+            definition=definition,
+            node_statuses=statuses,
+        )
+        == set()
+    )
+    for name in outputs:
+        assert (job_dir / name).read_bytes() == f'{{"output":"{name}"}}\n'.encode()
+    assert "downstream" in {candidate.node.key for candidate in candidates(statuses)}

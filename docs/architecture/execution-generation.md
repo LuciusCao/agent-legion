@@ -703,7 +703,7 @@ Job/node_run/generation、fingerprint 和零执行标志；finish 识别该审�
 manifest hydration 获取新 authority 字节。复制后 reset/cancel 导致 generation CAS 拒绝，旧 attempt 不能覆盖新代次，下一次重试使用另一组新 key。
 
 后端 `JobRerunService.rerun(..., force_recompute=True)` 与 batch 对应参数只给本次实际重置闭包的 `job_nodes.stale_reason` 加
-`node_memo:force_recompute` 标记；ready candidate 仅对这些节点绕过 lookup，圈外节点不标记、不刷新。本地/远端 claim、lease loss、孤儿恢复和 pending spool 都保留该标记，真实终态 finish 或后续普通 rerun 才清除。成功重算仍经 P1a
+`node_memo:force_recompute` 标记；ready candidate 仅对这些节点绕过 lookup，圈外节点不标记、不刷新。force 提前返回之前仍先读取 run 身份并执行 `quality_replay_pins`：missing run 只能 defer 且零 Worker/沙箱/token/cache mutation，valid/malformed/non-object replay 即使 force 也走 frozen-pin 真实执行且 lookup/store 全绕过。本地/远端 claim、lease loss、孤儿恢复和 pending spool 都保留该标记，真实终态 finish 或后续普通 rerun 才清除。成功重算仍经 P1a
 finish/store，只新增实际 frozen fingerprint 的 entry，旧 entry 不失效；失败、取消、超时和 pending spool 不写新 entry/部分目标 authority，
 旧 entry/ref 保持原状。force 参数尚未接生产 route/UI。
 
@@ -779,7 +779,7 @@ Worker 已有 active/in-flight request 时不再 lookup/hit；M179 的 reporting
 | 高风险迁移 / 组合 | 证据 |
 | --- | --- |
 | raw/gzip 完整来源 → fresh target → completed；provenance 无重复 store | `tests/executors/test_node_memo_hit.py` 参数化真实 PostgreSQL |
-| 提交前下游阻塞；提交后删除本地输出，经 manifest hydration 恢复精确字节并满足条件边 | `tests/workflow_worker/test_node_memo_dispatch.py::test_commit_unblocks_conditional_downstream_only_after_manifest_hydration` |
+| 提交前下游阻塞；raw/gzip 多输出提交后删除本地输出，经 manifest hydration 恢复每个精确字节并满足条件边（local/Worker-eligible） | `tests/workflow_worker/test_node_memo_dispatch.py::test_commit_unblocks_conditional_downstream_only_after_manifest_hydration`、`test_multi_output_hit_hydrates_every_downstream_input_after_commit` |
 | source 当前行 supersede、Job/run-history 删除，refs roots 仍可复用；entry close 不影响已提交 target | `tests/executors/test_node_memo_hit.py` + `tests/db/node_memo/test_node_memo_roots.py` |
 | copy 后 reset(G→G+1)、新 retry 新 key、旧 attempt 不发布 | 同上 stale-completion 用例；共享竞态由 `tests/db/test_execution_generation_races.py` 覆盖 |
 | 部分 copy、GET/HEAD/CopyObject、同尺寸目标 hash、gzip 源 hash、released refs、DB timeout | `tests/executors/test_node_memo_hit_failures.py` |
@@ -788,7 +788,7 @@ Worker 已有 active/in-flight request 时不再 lookup/hit；M179 的 reporting
 | commit/ack 经 reconciliation：commit half 保留并记 hit，rollback half 清理并记 retry；仍未知保留 | 同上 `test_completion_ack_unknown_reconciles_commit_halves_before_cleanup`、`test_reconciliation_failure_is_publication_unknown_and_preserves_keys` |
 | GC 先删拒绝发布；writer 持锁使 GC deferred；同 fingerprint 多 Job 与同目标 duplicate | `tests/executors/test_node_memo_hit_gc.py`、`tests/executors/test_node_memo_hit_concurrency.py` 与 dispatch 的 superseded 用例 |
 | source HEAD/GET、CopyObject、target HEAD/GET 的 4xx/5xx/timeout/truncated；未知不 fallback | `tests/executors/test_node_memo_hit_storage_matrix.py` |
-| force 实际闭包、圈外保留、成功同 fingerprint、失败/取消/spool 旧 entry 保留、孤儿恢复继续 force、store failure 保留新 authority | `tests/jobs/test_node_memo_force_rerun.py` |
+| force 实际闭包、圈外保留、成功同/改 actual fingerprint、失败/取消/timeout/spool 旧 entry 保留、孤儿恢复继续 force、store failure 保留新 authority | `tests/jobs/test_node_memo_force_rerun.py`；force×missing-run/replay 另见 `tests/workflow_worker/test_node_memo_dispatch.py` |
 | active Worker request / pending reporting spool 不重复执行或不 store | dispatch active-request 用例 + `tests/routes/test_agent_worker_memo_spool.py` |
 | workflow upgrade/cancel/迟到回调的共享 generation 防线 | `tests/db/test_workflow_upgrade_mutation.py`、`tests/db/test_execution_generation_races.py` 与本切片 reset 用例 |
 | authority-gate 移除、目标 hash 跳过、defer→miss 三种有效 mutation | 分别由 released-ref、同尺寸 corruption、storage-failure 用例失败证明，随后恢复重跑 |
