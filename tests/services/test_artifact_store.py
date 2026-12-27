@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -158,8 +159,53 @@ def test_delete_unreferenced_skips_young_artifacts(store):
         store.open(h)
 
 
-def test_delete_unreferenced_tolerates_unlink_failure(store, monkeypatch):
-    h = store.put(b"doomed-blob")
+def test_delete_unreferenced_cannot_unlink_reconstructed_live_blob(store, monkeypatch):
+    _make_job(TEST_DATABASE_URL, "job-race")
+    payload = b"same-hash-live-payload"
+    h = store.put(payload)
+    past_grace = datetime.now(UTC) + timedelta(seconds=GC_GRACE_SECONDS + 60)
+    unlink_entered = threading.Event()
+    allow_unlink = threading.Event()
+    real_unlink = Path.unlink
+
+    def gated_unlink(path, *args, **kwargs):
+        if not unlink_entered.is_set() and (path.name == h or path.name.startswith(f"{h}.")):
+            unlink_entered.set()
+            if not allow_unlink.wait(timeout=15):
+                raise TimeoutError("timed out waiting to resume artifact unlink")
+        return real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", gated_unlink)
+    reclaimed = []
+    errors = []
+
+    def run_gc():
+        try:
+            reclaimed.append(store.delete_unreferenced([h], now=past_grace))
+        except Exception as exc:
+            errors.append(exc)
+
+    gc_thread = threading.Thread(target=run_gc)
+    gc_thread.start()
+    try:
+        assert unlink_entered.wait(timeout=15)
+        assert store.put(payload) == h
+        store.add_ref("job-race", "node-a", "out.json", h)
+    finally:
+        allow_unlink.set()
+    gc_thread.join(timeout=15)
+    assert not gc_thread.is_alive()
+    assert not errors
+    assert reclaimed == [1]
+    assert store.open(h).read_bytes() == payload
+    assert store.delete_unreferenced([h], now=past_grace) == 0
+    assert store.open(h).read_bytes() == payload
+
+
+def test_delete_unreferenced_recovers_quarantine_without_touching_live_blob(store, monkeypatch):
+    _make_job(TEST_DATABASE_URL, "job-recovery")
+    payload = b"doomed-blob"
+    h = store.put(payload)
     past_grace = datetime.now(UTC) + timedelta(seconds=GC_GRACE_SECONDS + 60)
 
     def boom(self, *args, **kwargs):
@@ -168,11 +214,83 @@ def test_delete_unreferenced_tolerates_unlink_failure(store, monkeypatch):
     monkeypatch.setattr(Path, "unlink", boom)
     assert store.delete_unreferenced([h], now=past_grace) == 1
     monkeypatch.undo()
-    # The committed row deletion stands; the blob file remains as an orphan.
     with read_connection(TEST_DATABASE_URL) as conn:
         row = conn.execute("select hash from artifacts where hash = %s", (h,)).fetchone()
     assert row is None
-    assert (store.root / h[:2] / h).is_file()
+    quarantined = list((store.root / ".trash").glob(f"{h}.*"))
+    assert len(quarantined) == 1
+
+    assert store.put(payload) == h
+    store.add_ref("job-recovery", "node-a", "out.json", h)
+    assert store.delete_unreferenced([h], now=past_grace) == 0
+    assert not quarantined[0].exists()
+    assert store.open(h).read_bytes() == payload
+
+
+@pytest.mark.parametrize(
+    ("catalog_present", "file_present"),
+    [(True, True), (True, False), (False, True), (False, False)],
+)
+def test_put_reassertion_restarts_grace_for_every_catalog_file_shape(
+    store, catalog_present, file_present
+):
+    _make_job(TEST_DATABASE_URL, "job-reassert")
+    payload = b"reasserted-content"
+    h = store.put(payload)
+    live = store.root / h[:2] / h
+    with write_transaction(TEST_DATABASE_URL) as conn:
+        conn.execute(
+            "update artifacts set created_at=%s where hash=%s",
+            (datetime.now(UTC) - timedelta(seconds=GC_GRACE_SECONDS + 60), h),
+        )
+        if not catalog_present:
+            conn.execute("delete from artifacts where hash=%s", (h,))
+    if not file_present:
+        live.unlink()
+
+    assert store.put(payload) == h
+    assert store.delete_unreferenced([h]) == 0
+    store.add_ref("job-reassert", "node-a", "out.json", h)
+    assert store.open(h).read_bytes() == payload
+
+
+def test_delete_unreferenced_lock_failure_is_fail_closed(store, monkeypatch):
+    h = store.put(b"lock-failure")
+    past_grace = datetime.now(UTC) + timedelta(seconds=GC_GRACE_SECONDS + 60)
+
+    def fail_lock(root, digest):
+        raise OSError("simulated lock failure")
+
+    monkeypatch.setattr("server.app.services.artifact_store.artifact_cas_hash_lock", fail_lock)
+    with pytest.raises(OSError, match="simulated lock failure"):
+        store.delete_unreferenced([h], now=past_grace)
+    assert store.open(h).read_bytes() == b"lock-failure"
+    with read_connection(TEST_DATABASE_URL) as conn:
+        assert conn.execute("select 1 from artifacts where hash=%s", (h,)).fetchone()
+
+
+def test_delete_unreferenced_quarantine_failure_preserves_bytes_for_reassertion(store, monkeypatch):
+    import os
+
+    _make_job(TEST_DATABASE_URL, "job-quarantine-failure")
+    payload = b"quarantine-failure"
+    h = store.put(payload)
+    live = store.root / h[:2] / h
+    past_grace = datetime.now(UTC) + timedelta(seconds=GC_GRACE_SECONDS + 60)
+    real_replace = os.replace
+
+    def fail_live_quarantine(src, dst):
+        if Path(src) == live:
+            raise OSError("simulated quarantine failure")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", fail_live_quarantine)
+    assert store.delete_unreferenced([h], now=past_grace) == 1
+    assert live.read_bytes() == payload
+    monkeypatch.undo()
+    assert store.put(payload) == h
+    store.add_ref("job-quarantine-failure", "node-a", "out.json", h)
+    assert store.open(h).read_bytes() == payload
 
 
 def test_connect_source_property_passthrough(tmp_path):

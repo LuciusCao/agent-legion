@@ -15,9 +15,9 @@ discipline:
   under ``AGENT_LEGION_JOB_CACHE_MAX_BYTES``. Only files with a confirmed
   manifest row (i.e. durably stored, recorded size and content hash still
   matching the local file) are ever unlinked, only for ``completed`` jobs
-  without an active lease (re-checked per file right before each unlink:
-  running/failed jobs may still schedule or re-run nodes against the local
-  copies), oldest mtime first.
+  without an active lease. A short per-file job-mutation/artifact-manifest guard
+  repeats those checks against current rows, re-authenticates the inode and
+  covers the unlink itself, so claim/rerun writers serialize before or after it.
 """
 
 from __future__ import annotations
@@ -30,12 +30,8 @@ from pathlib import Path
 from typing import Any
 
 from server.app.jobs import JobQueries
-from server.app.services.job_artifact_gzip import (
-    file_sha256,
-    is_gzip_key,
-    row_stale,
-    size_certified,
-)
+from server.app.services.artifact_authority_cache import manifest_authenticated_cache_file
+from server.app.services.job_artifact_gzip import row_stale
 from server.app.services.job_artifact_objects import JobArtifactObjectStore
 from server.app.services.job_artifact_reconcile_definitions import ReconcileDefinitions
 from server.app.services.job_artifact_ref_release import release_redundant_cas_refs
@@ -240,15 +236,9 @@ def _eviction_candidates(
     for row in rows:
         job = dict(row)
         job_id = str(job["id"])
-        confirmed: dict[str, list[tuple[int, str, bool]]] = {}
+        confirmed: dict[str, list[dict[str, Any]]] = {}
         for manifest_row in store.rows_for_job(job_id):
-            confirmed.setdefault(str(manifest_row["name"]), []).append(
-                (
-                    int(manifest_row["size_bytes"]),
-                    str(manifest_row.get("content_hash") or ""),
-                    is_gzip_key(str(manifest_row["storage_key"])),
-                )
-            )
+            confirmed.setdefault(str(manifest_row["name"]), []).append(manifest_row)
         if not confirmed:
             continue
         try:
@@ -262,26 +252,23 @@ def _eviction_candidates(
             if manifest_entries is None or not entry.is_file():
                 continue
             try:
-                stat = entry.stat()
+                certified = manifest_authenticated_cache_file(entry, manifest_entries)
             except OSError:
                 continue
-            if not size_certified(manifest_entries, stat.st_size):
-                continue  # size 不符 = 行未确认这份本地字节，不淘汰
-            hashes = {hash_ for _size, hash_, _gz in manifest_entries if hash_}
-            if hashes and file_sha256(entry) not in hashes:
-                continue  # 同长度 rerun 新字节：hash 不符不得认证淘汰
-            candidates.append((stat.st_mtime, stat.st_size, job_id, entry))
+            if certified is None:
+                continue
+            mtime, size = certified
+            candidates.append((mtime, size, job_id, entry))
     candidates.sort(key=lambda item: item[0])
     return candidates
 
 
 def _job_still_evictable(job_db: JobQueries, job_id: str) -> bool:
-    """Per-unlink re-check of the eviction precondition for one job.
+    """Cheap prefilter before the per-file guarded final revalidation.
 
     The candidate snapshot is taken once; between snapshot and unlink a user
     re-run puts the job back to queued and re-executes nodes against the
-    local copies. Never evict bytes for a job that is no longer ``completed``
-    or has acquired an active lease in the meantime.
+    local copies. The final guard repeats this check under the claim/rerun lock.
     """
     with job_db.read() as conn:
         row = conn.execute(
@@ -306,8 +293,8 @@ def evict_cache_to_capacity(
     """Evict confirmed-uploaded cache files (oldest first) down to budget.
 
     Returns the number of files unlinked. The invariant is one-directional:
-    a file is only ever unlinked when its ``job_artifacts`` row exists, so
-    the object store stays the durable copy and reads fall back to it.
+    a file is only ever unlinked when its current ``job_artifacts`` rows certify
+    the final inode under the ownership guard, so reads fall back to object storage.
     """
     if not store.enabled:
         return 0
@@ -316,20 +303,24 @@ def evict_cache_to_capacity(
     if total <= budget:
         return 0
     evicted = 0
-    for _mtime, size, job_id, path in _eviction_candidates(store, job_db, settings):
+    for _mtime, _size, job_id, path in _eviction_candidates(store, job_db, settings):
         if total <= budget:
             break
-        # 快照到 unlink 之间 job 可能被 rerun 置回 queued 并重新执行：
-        # 每个文件 unlink 前都重查前提（不缓存结论），不再成立就跳过——
-        # 同 job 的其余文件可能已被 rerun 写成新产物。
         if not _job_still_evictable(job_db, job_id):
             continue
-        try:
-            path.unlink()
-            total -= size
+        with job_db.job_cache_eviction_guard(job_id, path.name) as manifest_rows:
+            if manifest_rows is None:
+                continue
+            try:
+                certified = manifest_authenticated_cache_file(path, manifest_rows)
+                if certified is None:
+                    continue
+                path.unlink()
+            except OSError:
+                logger.warning("failed to evict artifact cache file %s", path, exc_info=True)
+                continue
+            total -= certified[1]
             evicted += 1
-        except OSError:
-            logger.warning("failed to evict artifact cache file %s", path, exc_info=True)
     return evicted
 
 
@@ -367,8 +358,8 @@ class JobArtifactMaintenanceThread:
         if not self._store.enabled:
             return
         # 顺序纪律：reupload 先行修复缺失/过期清单行（rerun 新字节刷新行），
-        # eviction 再凭「行存在且 size 相符」淘汰本地缓存——反向会让旧行
-        # 淘汰掉尚未上传的新文件。
+        # eviction 再在 ownership guard 内凭当前清单 size/hash/inode 淘汰缓存——
+        # 反向会让旧行淘汰掉尚未上传的新文件。
         uploaded = reupload_missing(self._store, self._job_db, self._settings)
         if uploaded:
             logger.info("job artifact reconciler uploaded %d artifacts", uploaded)

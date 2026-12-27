@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import logging
 import os
 import re
 import uuid
@@ -12,9 +11,13 @@ from pathlib import Path
 
 from server.app.db.dialect import ConnectSource
 from server.app.db.transaction import read_connection, write_transaction
+from server.app.services.artifact_authority_cas import (
+    artifact_cas_hash_lock,
+    purge_quarantined_artifact,
+    quarantine_artifact_blob,
+    recover_quarantined_artifacts,
+)
 from server.app.storage_paths import resolve_managed_path
-
-logger = logging.getLogger(__name__)
 
 _HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -77,6 +80,7 @@ class ArtifactStore:
         self._connect_source = db_path
         self.gc_grace_seconds = gc_grace_seconds
         (self.root / ".staging").mkdir(parents=True, exist_ok=True)
+        (self.root / ".trash").mkdir(parents=True, exist_ok=True)
 
     @property
     def connect_source(self) -> ConnectSource:
@@ -88,31 +92,35 @@ class ArtifactStore:
     def put(self, data: bytes) -> str:
         digest = hashlib.sha256(data).hexdigest()
         final = self.root / digest[:2] / digest
-        if not final.exists():
-            staging = self.root / ".staging" / str(uuid.uuid4())
-            try:
-                staging.write_bytes(data)
-                with staging.open("rb") as fh:
-                    os.fsync(fh.fileno())
-                final.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(staging, final)  # 原子发布，崩溃不留半成品
-            finally:
-                staging.unlink(missing_ok=True)
-        # Always (re)assert the catalog row: a crash between the file publish
-        # and this insert (or a GC race) can leave a blob without a row, and
-        # artifact_refs.hash has an FK to artifacts(hash).
-        with write_transaction(self._connect_source) as conn:
-            conn.execute(
-                "insert into artifacts(hash, size) values (%s, %s) on conflict(hash) do nothing",
-                (digest, len(data)),
-            )
+        with artifact_cas_hash_lock(self.root, digest):
+            if not final.exists():
+                staging = self.root / ".staging" / str(uuid.uuid4())
+                try:
+                    staging.write_bytes(data)
+                    with staging.open("rb") as fh:
+                        os.fsync(fh.fileno())
+                    final.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(staging, final)  # 原子发布，崩溃不留半成品
+                finally:
+                    staging.unlink(missing_ok=True)
+            # Reassertion also restarts grace: an old catalog row whose blob was
+            # lost must not be reclaimed before the caller can add its new ref.
+            with write_transaction(self._connect_source) as conn:
+                conn.execute(
+                    "insert into artifacts(hash, size) values (%s, %s)"
+                    " on conflict(hash) do update set created_at=current_timestamp",
+                    (digest, len(data)),
+                )
         return digest
 
     def open(self, hash: str) -> Path:
         return open_blob(self.root, hash)
 
     def add_ref(self, job_id: str, node_key: str, name: str, hash: str) -> None:
-        with write_transaction(self._connect_source) as conn:
+        with (
+            artifact_cas_hash_lock(self.root, hash),
+            write_transaction(self._connect_source) as conn,
+        ):
             conn.execute(
                 "insert into artifact_refs(job_id, node_key, name, hash) values (%s, %s, %s, %s)"
                 " on conflict(job_id, node_key, name) do update set hash=excluded.hash",
@@ -160,36 +168,38 @@ class ArtifactStore:
         return orphaned
 
     def delete_unreferenced(self, hashes: list[str], now: datetime | None = None) -> int:
-        # DB transaction only re-checks refcounts and deletes catalog rows;
-        # blob files are unlinked after commit so an aborted transaction can
-        # never leave refs pointing at deleted blobs.
+        """Serialize each decision with same-hash publication and ref creation.
+
+        A writer before the lock is rechecked; a writer after quarantine gets a
+        fresh live path while the old GC unlinks only its private inode. A crash
+        before quarantine leaves an unreferenced live-path orphan; a crash after
+        it leaves private trash recovered by the next pass.
+        """
         cutoff = (now or datetime.now(UTC)) - timedelta(seconds=self.gc_grace_seconds)
-        deleted_paths: list[Path] = []
-        with write_transaction(self._connect_source) as conn:
-            for h in hashes:
-                refs_row = conn.execute(
-                    "select count(*) as cnt from artifact_refs where hash = %s", (h,)
-                ).fetchone()
-                refs = int(refs_row["cnt"]) if refs_row is not None else 0
-                if refs:
-                    continue
-                created_row = conn.execute(
-                    "select created_at from artifacts where hash = %s", (h,)
-                ).fetchone()
-                if created_row is None:
-                    continue
-                created_at = _as_utc(created_row["created_at"])
-                if created_at is None or created_at > cutoff:
-                    # Too young: an upload may still be in flight between
-                    # put() and add_ref(); leave it for a later sweep.
-                    continue
-                conn.execute("delete from artifacts where hash = %s", (h,))
-                deleted_paths.append(self.root / h[:2] / h)
-        for path in deleted_paths:
-            try:
-                path.unlink(missing_ok=True)
-            except OSError:
-                # Orphan file without a catalog row: harmless, reclaimed by a
-                # later pass; never fail the committed deletion.
-                logger.warning("Failed to unlink artifact blob %s", path, exc_info=True)
-        return len(deleted_paths)
+        recover_quarantined_artifacts(self.root)
+        reclaimed = 0
+        for h in hashes:
+            if not _HASH_RE.match(h):
+                continue
+            with artifact_cas_hash_lock(self.root, h):
+                with write_transaction(self._connect_source) as conn:
+                    refs_row = conn.execute(
+                        "select count(*) as cnt from artifact_refs where hash = %s", (h,)
+                    ).fetchone()
+                    refs = int(refs_row["cnt"]) if refs_row is not None else 0
+                    if refs:
+                        continue
+                    created_row = conn.execute(
+                        "select created_at from artifacts where hash = %s", (h,)
+                    ).fetchone()
+                    if created_row is None:
+                        continue
+                    created_at = _as_utc(created_row["created_at"])
+                    if created_at is None or created_at > cutoff:
+                        continue
+                    conn.execute("delete from artifacts where hash = %s", (h,))
+                quarantined = quarantine_artifact_blob(self.root, h)
+            reclaimed += 1
+            if quarantined is not None:
+                purge_quarantined_artifact(quarantined)
+        return reclaimed

@@ -6,9 +6,9 @@ never written (lost result report, crashed Worker, pre-claim job cleanup)
 stay invisible to that path and accumulate forever. This module scans the
 whole catalog for zero-reference rows — keyset-paginated by hash so a long
 scan neither re-reads nor skips rows under concurrent puts/deletes — and
-reclaims them through ``ArtifactStore.delete_unreferenced``, which
-transactionally re-checks refcounts and the in-flight grace window before
-unlinking any blob.
+reclaims them through ``ArtifactStore.delete_unreferenced``, which serializes
+same-hash writers with its transactional refcount/grace recheck and quarantines
+the old inode before unlinking only that private copy.
 """
 
 from __future__ import annotations
