@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import uuid
+from unittest.mock import patch
 
 from server.app.jobs.queries.package_lifecycle import create_target_delete_operation
 from server.app.jobs.queries.package_share_lifecycle import PackageShareLifecycleQueries
@@ -13,6 +15,7 @@ from tests.services.package_shares.helpers import (
     ready_package,
     seed_lightweight_package,
     share,
+    share_row,
     share_service,
 )
 
@@ -198,3 +201,139 @@ def test_reused_key_waits_for_own_bundle_before_completion(job_db, settings) -> 
             ).fetchone()
             is not None
         )
+
+
+def test_owner_batch_rotates_to_latest_operation_without_losing_rows(job_db) -> None:
+    storage = FakeObjectStorage()
+    package_id = seed_lightweight_package(job_db, storage, 1, id_prefix="owner-fairness")
+    service = share_service(job_db, storage)
+    first = share(service, package_id, key="owner-fair-share-1")
+    with job_db.read() as conn:
+        material_id = str(
+            conn.execute(
+                "select target_material_id from package_share_items"
+                " where share_id=%s and item_kind='artifact'",
+                (first["id"],),
+            ).fetchone()["target_material_id"]
+        )
+    historical = create_job(job_db, TARGET_WS, "owner-fairness-history")
+    with job_db.write() as conn:
+        conn.execute(
+            "update jobs set input_json=%s where id=%s",
+            (json.dumps({"type": "material", "material_id": material_id}), historical["id"]),
+        )
+
+    operation_ids = []
+    for sequence in range(1, 33):
+        expected_generation = sequence * 2 - 1
+        with patch(
+            "server.app.jobs.queries.package_lifecycle.uuid.uuid4",
+            return_value=uuid.UUID(int=sequence),
+        ):
+            operation_ids.append(
+                create_target_delete_operation(
+                    job_db,
+                    SOURCE_WS,
+                    package_id,
+                    TARGET_WS,
+                    expected_generation=expected_generation,
+                    requested_by="target-editor",
+                    idempotency_key=f"owner-fair-delete-{sequence}",
+                )
+            )
+        current = share(service, package_id, key=f"owner-fair-share-{sequence + 1}")
+        assert share_row(job_db, current["id"])["target_generation"] == expected_generation + 2
+
+    oldest = job_db.release_package_lifecycle_operation(operation_ids[0])
+    assert (oldest["status"], oldest["released_count"], oldest["pending_count"]) == (
+        "pending",
+        1,
+        1,
+    )
+    with job_db.read() as conn:
+        artifact_release = conn.execute(
+            "select attempt_count from package_lifecycle_object_releases"
+            " where operation_id=%s and owner_id=%s",
+            (operation_ids[0], material_id),
+        ).fetchone()
+        latest_item = conn.execute(
+            "select target_released_at from package_share_items"
+            " where share_id=%s and item_kind='artifact'",
+            (current["id"],),
+        ).fetchone()
+        assert artifact_release["attempt_count"] >= 1
+        assert latest_item["target_released_at"] is None
+        assert conn.execute("select 1 from materials where id=%s", (material_id,)).fetchone()
+
+    with job_db.write() as conn:
+        conn.execute("delete from jobs where id=%s", (historical["id"],))
+    with patch(
+        "server.app.jobs.queries.package_lifecycle.uuid.uuid4",
+        return_value=uuid.UUID(int=33),
+    ):
+        latest_id = create_target_delete_operation(
+            job_db,
+            SOURCE_WS,
+            package_id,
+            TARGET_WS,
+            expected_generation=65,
+            requested_by="target-editor",
+            idempotency_key="owner-fair-delete-33",
+        )
+    operation_ids.append(latest_id)
+    assert operation_ids == sorted(operation_ids)
+
+    for _ in range(3):
+        latest = job_db.release_package_lifecycle_operation(latest_id)
+        if latest["status"] == "completed":
+            break
+    assert (latest["status"], latest["released_count"], latest["pending_count"]) == (
+        "completed",
+        34,
+        0,
+    )
+    with job_db.read() as conn:
+        assert (
+            conn.execute("select 1 from materials where id=%s", (material_id,)).fetchone() is None
+        )
+
+    for _ in range(80):
+        with job_db.read() as conn:
+            pending = conn.execute(
+                "select id from package_lifecycle_operations"
+                " where id=any(%s) and status='pending'"
+                " order by expected_generation limit 1",
+                (operation_ids,),
+            ).fetchone()
+        if pending is None:
+            break
+        job_db.release_package_lifecycle_operation(str(pending["id"]))
+    else:
+        raise AssertionError("owner operations did not drain within the bounded retry budget")
+
+    with job_db.read() as conn:
+        receipts = conn.execute(
+            "select id, status, expected_generation, released_count, pending_count, failed_count"
+            " from package_lifecycle_operations where id=any(%s)",
+            (operation_ids,),
+        ).fetchall()
+        release_rows = conn.execute(
+            "select operation_id, storage_key, status from package_lifecycle_object_releases"
+            " where operation_id=any(%s)",
+            (operation_ids,),
+        ).fetchall()
+    assert len(receipts) == 33
+    assert all(
+        row["status"] == "completed"
+        and row["released_count"] == (row["expected_generation"] + 3) // 2
+        and row["pending_count"] == row["failed_count"] == 0
+        for row in receipts
+    )
+    expected_row_count = sum(sequence + 1 for sequence in range(1, 34))
+    assert len(release_rows) == expected_row_count
+    assert (
+        len({(row["operation_id"], row["storage_key"]) for row in release_rows})
+        == expected_row_count
+    )
+    assert all(row["status"] == "released" for row in release_rows)
+    assert materials(job_db) == []

@@ -293,7 +293,7 @@ def release_package_storage_key_tx(conn: Any, storage_key: str) -> None:
             from package_lifecycle_object_releases r
             join package_lifecycle_operations o on o.id=r.operation_id
             where r.storage_key=%s and r.status<>'released'
-            order by r.operation_id
+            order by r.updated_at, r.operation_id
             limit %s for update of r
             """,
             (storage_key, _MAX_OWNERS_PER_KEY),
