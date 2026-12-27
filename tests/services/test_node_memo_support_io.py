@@ -90,6 +90,7 @@ def test_output_path_observation_through_artifact_method_alias_is_unsupported() 
         "ctx.artifacts.path('input.json').read_bytes()",
         "Path(ctx.artifacts.path('input.json')).read_text()",
         "pathlib.Path(ctx.artifacts.path('input.json')).read_bytes()",
+        "path_alias.Path(ctx.artifacts.path('input.json')).read_text()",
     ],
 )
 def test_declared_input_path_reads_remain_supported(expression: str) -> None:

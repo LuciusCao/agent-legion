@@ -63,6 +63,10 @@ def literal_name(
     return safe_relative(item) if item is not None else None
 
 
+def _single_positional(node: ast.Call) -> bool:
+    return len(node.args) == 1 and not node.keywords and not isinstance(node.args[0], ast.Starred)
+
+
 def artifact_path(
     node: ast.AST,
     values: dict[str, str],
@@ -72,7 +76,7 @@ def artifact_path(
 ) -> str | None:
     if not isinstance(node, ast.Call):
         return None
-    if dotted(node.func, aliases) != "ctx.artifacts.path" or not node.args:
+    if dotted(node.func, aliases) != "ctx.artifacts.path" or not _single_positional(node):
         return None
     name = literal_name(node.args[0], values, aliases, inputs, outputs)
     if name in inputs:
@@ -82,9 +86,19 @@ def artifact_path(
     return None
 
 
-def unwrap_path(node: ast.AST) -> ast.AST:
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "Path":
-        return node.args[0] if node.args else node
-    if isinstance(node, ast.Call) and dotted(node.func, {}) == "pathlib.Path":
-        return node.args[0] if node.args else node
-    return node
+_PATH_CONSTRUCTORS = frozenset({"pathlib.Path", "pathlib.PurePath"})
+
+
+def unwrap_path(node: ast.AST, aliases: dict[str, str]) -> ast.AST:
+    if not isinstance(node, ast.Call):
+        return node
+    root = node.func
+    while isinstance(root, ast.Attribute):
+        root = root.value
+    if not isinstance(root, ast.Name) or root.id not in aliases:
+        return node
+    if dotted(node.func, aliases) not in _PATH_CONSTRUCTORS:
+        return node
+    if not _single_positional(node):
+        return node
+    return node.args[0]

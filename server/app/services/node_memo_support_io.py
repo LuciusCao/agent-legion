@@ -117,7 +117,7 @@ class SupportIO:
     def declared_file_access(self, item: ast.Call, method: str) -> str | None:
         if method.startswith("ctx.artifacts.") or not isinstance(item.func, ast.Attribute):
             return None
-        receiver = unwrap_path(item.func.value)
+        receiver = unwrap_path(item.func.value, self.aliases)
         return artifact_path(receiver, self.values, self.aliases, self.inputs, self.outputs)
 
     def file_io(self, item: ast.Call, method: str) -> str:
