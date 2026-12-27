@@ -10,6 +10,7 @@ from cryptography.fernet import Fernet
 
 from server.app.services.agent_service import published_agent_definitions
 from server.app.services.demo_node_seed import seed_demo_workspace_node_codes
+from server.app.services.instance_vault import InstanceVaultService
 from server.app.services.job_intake import JobIntakeService
 from server.app.services.node_secrets import node_secret_name
 from server.app.services.vault import (
@@ -241,3 +242,80 @@ def test_intake_freeze_stores_secret_ref_not_plaintext(vault, job_db, settings):
     assert frozen["api_url"] == "http://cms.example.com/question/detail"
     assert PLAINTEXT not in payload_text
     assert vault.get(workspace["id"], name) == PLAINTEXT
+
+
+def test_workspace_versioned_resolution_reuses_complete_pair_during_rotation(
+    vault, job_db, monkeypatch
+):
+    workspace = job_db.create_workspace(name="vault-versioned-rotation")
+    original_shared = vault.set(workspace["id"], "shared", "shared-old")
+    original_other = vault.set(workspace["id"], "other", "other-value")
+    original_get = vault.get_versioned
+    reads = []
+
+    def rotate_after_first_read(workspace_id, name):
+        reads.append(name)
+        secret = original_get(workspace_id, name)
+        if name == "shared" and reads.count(name) == 1:
+            vault.set(workspace_id, name, "shared-new")
+        return secret
+
+    monkeypatch.setattr(vault, "get_versioned", rotate_after_first_read)
+    resolved = vault.resolve_secret_refs_versioned(
+        {
+            "first": {"secret_ref": "shared"},
+            "other": {"secret_ref": "other"},
+            "second": {"secret_ref": "shared"},
+        },
+        workspace["id"],
+    )
+
+    assert reads == ["shared", "other"]
+    assert resolved.values == {
+        "first": "shared-old",
+        "other": "other-value",
+        "second": "shared-old",
+    }
+    assert resolved.revisions == {
+        "shared": original_shared["revision"],
+        "other": original_other["revision"],
+    }
+    assert vault.get(workspace["id"], "shared") == "shared-new"
+
+
+def test_instance_versioned_resolution_reuses_complete_pair_during_rotation(
+    job_db, settings, vault_key, monkeypatch
+):
+    vault = InstanceVaultService(job_db.dsn_identity, settings.config)
+    original_shared = vault.set("shared", "shared-old")
+    original_other = vault.set("other", "other-value")
+    original_get = vault.get_versioned
+    reads = []
+
+    def rotate_after_first_read(name):
+        reads.append(name)
+        secret = original_get(name)
+        if name == "shared" and reads.count(name) == 1:
+            vault.set(name, "shared-new")
+        return secret
+
+    monkeypatch.setattr(vault, "get_versioned", rotate_after_first_read)
+    resolved = vault.resolve_secret_refs_versioned(
+        {
+            "first": {"secret_ref": "shared"},
+            "other": {"secret_ref": "other"},
+            "second": {"secret_ref": "shared"},
+        }
+    )
+
+    assert reads == ["shared", "other"]
+    assert resolved.values == {
+        "first": "shared-old",
+        "other": "other-value",
+        "second": "shared-old",
+    }
+    assert resolved.revisions == {
+        "shared": original_shared,
+        "other": original_other,
+    }
+    assert vault.get("shared") == "shared-new"

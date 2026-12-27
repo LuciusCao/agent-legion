@@ -11,6 +11,7 @@ on the next pass.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import Any
 
 from cryptography.fernet import Fernet
 
@@ -105,12 +106,16 @@ def test_vault_memo_shares_one_read_and_drops_on_write(monkeypatch) -> None:
             "insert into workspaces(id, name)"
             " values ('ws-vault', 'ws-vault') on conflict do nothing"
         )
-    memo: dict[tuple[str, str], str | None] = {}
+    memo: dict[Any, Any] = {}
     vault = VaultService(TEST_DATABASE_URL, memo=memo)
 
     vault.set("ws-vault", "api-token", "secret-1")
     assert vault.get("ws-vault", "api-token") == "secret-1"
     assert memo[("ws-vault", "api-token")] == "secret-1"
+    versioned = vault.get_versioned("ws-vault", "api-token")
+    assert versioned.values["api-token"] == "secret-1"
+    assert versioned.revisions["api-token"]
+    assert memo[("versioned", "ws-vault", "api-token")] is versioned
 
     # A memo hit does not touch the DB: the row can vanish underneath and the
     # same pass still resolves (staleness bounded by the pass lifetime).
@@ -123,10 +128,13 @@ def test_vault_memo_shares_one_read_and_drops_on_write(monkeypatch) -> None:
     # Writes through the memoized instance drop the entry immediately.
     vault.set("ws-vault", "api-token", "secret-2")
     assert ("ws-vault", "api-token") not in memo
+    assert ("versioned", "ws-vault", "api-token") not in memo
     assert vault.get("ws-vault", "api-token") == "secret-2"
     vault.delete("ws-vault", "api-token")
     assert ("ws-vault", "api-token") not in memo
+    assert ("versioned", "ws-vault", "api-token") not in memo
     # Missing secrets are memoized too (None), so repeated references to an
     # absent name cost one read per pass.
     assert vault.get("ws-vault", "api-token") is None
     assert memo[("ws-vault", "api-token")] is None
+    assert memo[("versioned", "ws-vault", "api-token")].values["api-token"] is None

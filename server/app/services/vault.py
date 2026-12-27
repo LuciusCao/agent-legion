@@ -195,14 +195,17 @@ class VaultService(VaultMemo):
     def resolve_secret_refs_versioned(
         self, config: dict[str, Any], workspace_id: str
     ) -> VersionedSecrets:
-        """Resolve plaintext and revisions from one database row snapshot."""
+        """Reuse each name's complete plaintext+revision pair within one pass."""
         resolved = dict(config)
         revisions: dict[str, str] = {}
+        secrets: dict[str, VersionedSecrets] = {}
         for key, value in config.items():
             if not isinstance(value, dict) or "secret_ref" not in value:
                 continue
             name = str(value["secret_ref"])
-            secret = self.get_versioned(workspace_id, name)
+            if name not in secrets:
+                secrets[name] = self.get_versioned(workspace_id, name)
+            secret = secrets[name]
             if secret.values[name] is None:
                 raise VaultError(f"vault secret {name!r} not found for workspace {workspace_id!r}")
             resolved[key] = secret.values[name]
