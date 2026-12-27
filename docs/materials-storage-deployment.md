@@ -361,8 +361,11 @@ EOF
   结果只读 drain，始终流式核验 digest（不受抽检信任捷径影响），并以 HEAD
   核验的 ETag 条件复制，不再签发旧 key。v2 spool refresh 只允许精确旧 key→
   当前 lease key 迁移：pending spec/record 更新，已上传 ref 保持旧 key，其他
-  key drift 仍拒绝。新 key 由 active-lease root 保留，旧 lease 关闭后即可按
-  GC 规则回收；旧 execution key
+  key drift 仍拒绝。此次 lease-staging 变更例外采用 **Worker-first**：旧
+  Worker 的严格同 key refresh 无法迁移 legacy spool，必须先完成 Worker
+  rollout 再升级 Host；新 Worker×旧 Host 可继续 same-key，完整矩阵见
+  remote-execution-runbook.md §5。新 key 由 active-lease root 保留，旧 lease
+  关闭后即可按 GC 规则回收；旧 execution key
   保留原 request-active drain 语义直至请求终态。材料 key 在 bucket 根
   （`{workspace_id}/{hash|material_id}/v2g{上传代次}/m_{material_id}/{filename}`，
   代次段自 #1267 起（旧形态 `g{代次}`）、v2g 版本标记 + m_ 标记唯一段

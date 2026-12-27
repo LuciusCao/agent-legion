@@ -11,9 +11,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, BinaryIO, TypeVar, cast
 
-from server.app.agent_broker.remote_artifact_errors import classify_remote_artifact_error
+from botocore.exceptions import ClientError
+
+from server.app.agent_broker.remote_artifact_errors import (
+    RemoteArtifactUnavailable,
+    classify_remote_artifact_error,
+)
 from server.app.services.job_artifact_objects import JobArtifactObjectStore
-from server.app.storage import ObjectHead, ObjectStorage
+from server.app.storage import ObjectHead, ObjectStorage, is_precondition_failed
 
 T = TypeVar("T")
 
@@ -72,12 +77,21 @@ class RemoteArtifactStorage:
     def copy_object(
         self, source_key: str, destination_key: str, *, source_etag: str | None = None
     ) -> None:
-        if source_etag is None:
-            self._call(lambda: self._storage.copy_object(source_key, destination_key))
-            return
-        self._call(
-            lambda: self._storage.copy_object(source_key, destination_key, source_etag=source_etag)
-        )
+        try:
+            if source_etag is None:
+                self._call(lambda: self._storage.copy_object(source_key, destination_key))
+                return
+            self._call(
+                lambda: self._storage.copy_object(
+                    source_key, destination_key, source_etag=source_etag
+                )
+            )
+        except ClientError as exc:
+            # Only this CopyObject seam turns a source-version race into the
+            # retryable 503 barrier; digest/validation 412s stay terminal.
+            if is_precondition_failed(exc):
+                raise RemoteArtifactUnavailable(status_code=412) from exc
+            raise
 
     def delete_object(self, storage_key: str) -> None:
         self._storage.delete_object(storage_key)

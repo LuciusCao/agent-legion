@@ -70,7 +70,10 @@ Version history:
   Worker memory; marker v2 persists identity, keys, hashes and attempts instead.
   Refresh re-checks request/lease/job generations. A pre-lease execution-key
   marker may migrate only its pending specs to the exact current lease key;
-  uploaded refs stay on the old key and arbitrary key drift remains rejected. Cancelled requests stay in
+  uploaded refs stay on the old key and arbitrary key drift remains rejected.
+  Roll out Workers before the Host for this change: pre-M184 Workers require
+  exact refresh-key equality and cannot migrate against the M184 Host, while
+  M184 Workers against a pre-M184 Host keep same-key recovery. Cancelled requests stay in
   the existing lost family rather than the done-only settled followup, waking
   spool backoff without a wire-shape change.
 

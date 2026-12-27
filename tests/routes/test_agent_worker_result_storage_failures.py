@@ -48,6 +48,16 @@ def _http_error(status: int) -> ClientError:
     )
 
 
+def _copy_precondition_failed() -> ClientError:
+    return ClientError(
+        {
+            "Error": {"Code": "PreconditionFailed", "Message": "source changed"},
+            "ResponseMetadata": {"HTTPStatusCode": 412},
+        },
+        "CopyObject",
+    )
+
+
 class _ProtocolErrorStream(io.BytesIO):
     def read(self, amt: int | None = None) -> bytes:
         raise urllib3.exceptions.ProtocolError("injected mid-stream reset")
@@ -219,6 +229,10 @@ def test_result_storage_outage_retries_same_execution_then_late_duplicate_409(
     tmp_path: Path, operation: str, error: Exception | None
 ) -> None:
     _exercise_outage(tmp_path, operation, error)
+
+
+def test_legacy_copy_precondition_retries_then_late_duplicate_409(tmp_path: Path) -> None:
+    _exercise_outage(tmp_path, "copy", _copy_precondition_failed())
 
 
 def test_nested_gzip_large_output_recovers_without_cas(tmp_path: Path) -> None:

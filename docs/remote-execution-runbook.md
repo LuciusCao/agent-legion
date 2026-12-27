@@ -236,6 +236,20 @@ mixed-fleet compatibility and upgrade order.
   their records move to the lease key, while already uploaded refs and specs
   stay on the old key. Arbitrary key drift still fails closed.
 
+  **Deployment exception for lease-bound staging (#1695): roll out Workers
+  BEFORE the Host.** Pre-M184 Workers require exact refresh-key equality and
+  cannot migrate a legacy spool against the new Host, so the usual Host-first
+  order is unsafe for those pending markers. The supported protocol-v10 matrix
+  is:
+
+  | Worker / Host | pre-M184 Host (execution keys) | M184 Host (lease keys) |
+  |---|---|---|
+  | pre-M184 Worker | Supported: same-key refresh/upload/result | Unsupported for pending legacy spool refresh; prevented by Worker-first rollout |
+  | M184 Worker | Supported: same-key refresh/upload/result | Supported: exact pending migration; uploaded refs stay on old keys |
+
+  Complete the Worker rollout before upgrading the Host so the unsupported
+  cell cannot occur. This exception does not change any other feature gate.
+
   **v5-only fleets and the material ETag gate (#1320).** A gate-hit job is
   unclaimable by pre-v6 Workers, so the Host's enqueue path checks the fleet
   BEFORE shipping it: with no online ≥ v6 code Worker for the workspace, a
@@ -345,8 +359,10 @@ mixed-fleet compatibility and upgrade order.
 
   The Host's `min_protocol_version` remains 1; raising it is an emergency
   escape hatch, not part of a normal upgrade.
-- **Upgrade order is Host first, then Workers** (same for pulled images:
-  confirm the Host is healthy, then restart Workers one by one). A v3+ Worker
+- **Upgrade order is Host first, then Workers, except for the lease-bound
+  artifact-staging change (#1695), which is Worker first** (see the mandatory
+  rolling matrix above). For every other change, confirm the Host is healthy,
+  then restart Workers one by one. A v3+ Worker
   treats a missing/older `host_protocol_version` as a terminal registration
   error and exits 2, so it cannot let an old Host erase model runtimes and
   misroute claims. For the Artifacts Release, pair Host v0.9.0 with
