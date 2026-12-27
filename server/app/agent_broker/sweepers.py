@@ -56,8 +56,8 @@ def sweep_expired_claims(broker: AgentExecutionBroker) -> list[str]:
             "select r.*, hashtext('job-mutation:' || r.job_id)::int as job_lock_key"
             " from agent_execution_requests r"
             " where r.state in ('claimed', 'reporting') and r.heartbeat_at<%s"
-            " and exists (select 1 from executor_leases l where l.id = r.lease_id"
-            " and l.execution_id=r.execution_id and l.job_id=r.job_id and l.node_key=r.node_key"
+            " and exists (select 1 from executor_leases l join node_runs nr on nr.id=l.node_run_id and nr.job_id=r.job_id"
+            " and nr.node_key=r.node_key and nr.execution_generation=r.execution_generation where l.id = r.lease_id and l.execution_id=r.execution_id and l.job_id=r.job_id and l.node_key=r.node_key"
             " and l.node_run_id=r.node_run_id and l.execution_generation=r.execution_generation)"
             " order by heartbeat_at, execution_id limit %s",
             (cutoff, SWEEP_BATCH_LIMIT),
