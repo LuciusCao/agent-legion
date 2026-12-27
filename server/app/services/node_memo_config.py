@@ -1,7 +1,8 @@
 """Single versioned execution-config resolution for local and remote code nodes.
 
 Identity-closure matrix: (A) one result supplies plaintext/revisions/public
-identity and per-pass caches keep it whole; (B) executors separately provide
+identity and per-pass caches keep execution values and memo audit whole while
+attaching each run's own timeout snapshot; (B) executors separately provide
 an immutable input view; (C) declarations and their order enter the fingerprint;
 (D) a conservative construction allowlist rejects everything unproven;
 (E) direct/batch/pending-spool/validator paths share the same store gate.
@@ -182,27 +183,27 @@ def resolve_memo_dispatch_config(
     snapshot_json: str,
     workspace_id: str,
 ) -> tuple[dict[str, Any], str]:
-    """Cache the complete versioned dispatch result once per worker pass."""
+    """Cache execution values and memo audit, attaching each run's own snapshot."""
     try:
         cache_key = canonical_json(effective_config)
     except ValueError:
         cache_key = ""
     cache = worker.state.secret_memo
-    key = (workspace_id, node.key, cache_key)
-    if cache_key and key in cache:
-        return cast("tuple[dict[str, Any], str]", cache[key])
-    prepared = resolve_versioned_node_config(
-        worker.job_db,
-        worker.settings.config,
-        node=node,
-        config_schema=config_schema,
-        effective_config=effective_config,
-        workspace_id=workspace_id,
-    )
-    result = (
-        materialize_versioned_node_config(prepared, worker.job_db, worker.settings.config),
-        attach_node_memo_audit(snapshot_json, prepared.audit),
-    )
-    if cache_key:
-        cache[key] = result
-    return result
+    key = (workspace_id, node.key, "versioned_dispatch", cache_key)
+    cached = cache.get(key) if cache_key else None
+    if cached is None:
+        prepared = resolve_versioned_node_config(
+            worker.job_db,
+            worker.settings.config,
+            node=node,
+            config_schema=config_schema,
+            effective_config=effective_config,
+            workspace_id=workspace_id,
+        )
+        config = materialize_versioned_node_config(prepared, worker.job_db, worker.settings.config)
+        audit = prepared.audit
+        if cache_key:
+            cache[key] = (config, audit)
+    else:
+        config, audit = cast("tuple[dict[str, Any], dict[str, Any]]", cached)
+    return config, attach_node_memo_audit(snapshot_json, audit)

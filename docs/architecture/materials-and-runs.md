@@ -466,7 +466,8 @@ vacuum/compact/fstrim 或执行生产维护。
 capability、不可变 `code_hash`、**保序的** input/output 声明、不可变输入 refs 与解压后 SHA-256、有效配置及
 公开连接身份；canonical JSON 键排序、数组顺序、浮点与空值语义稳定，只有 `timeout_seconds` 不入键。
 一次版本化解析同时提供执行明文、workspace/instance revision 和公开 connection identity；本地 per-pass
-缓存完整结果，远端 single/batch claim 以 memory-only prepared 交给 response，response 不再读最新值。
+缓存物化执行值与 memo audit、每次附加当次 snapshot_json，远端 single/batch claim 以 memory-only prepared
+交给 response，response 不再读最新值；首次 timeout value/source 不会复用到后续 run。
 `node_runs.config_snapshot_json` 只保存安全 `_node_memo` 审计，secret 仅包含 `secret_ref + revision UUID`，
 不保存明文/ciphertext/短效 token。prepared token 直接由 prepared adapter 隔离取得，不读取或回写
 key-only 共享 `connection_tokens` cache，普通 token cache 路径保持原语义。
@@ -475,7 +476,9 @@ key-only 共享 `connection_tokens` cache，普通 token cache 路径保持原�
 回写原 job_dir；finish 只使用这批 refs，绝不重读漂移原路径或最新 secret revision。支持判定按函数作用域和
 单次赋值流采用保守 construction allowlist：仅列出的纯计算、声明 IO 和已入键配置可放行，未列出的导入、
 调用、属性、OS/文件/Path 构造均拒绝；重绑定、跨函数同名/证明继承、动态或复杂绑定一律 unsupported。
-`service_config` 只接受恰好一个字面量且已入键的 section 参数。目标外部计算另需显式
+`service_config` 只接受恰好一个字面量且已入键的 section 参数。配置容器不可整体返回或序列化，只允许
+字面量非 timeout 键投影，所有可观察 `timeout_seconds` 的构造均拒绝。JSON 只允许签名可证明的无 callback
+dumps/loads 与无 hook Encoder，default/cls/object_hook/parse_* 等均拒绝。目标外部计算另需显式
 `memoize_external_compute: true`，还须在当前函数赋值流中静态证明 endpoint、payload 与幂等效果；动态 URL、
 未知 payload、urlopen 和其他 mutation/未知构造仍 unsupported。
 quality replay、Agent、分片、RMW、material/shared_resources、零输出和未计入上下文/非确定性形态一律

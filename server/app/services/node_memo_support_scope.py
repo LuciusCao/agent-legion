@@ -12,7 +12,8 @@ from server.app.services.node_memo_support_ast import (
     literal_name,
     runtime_key,
 )
-from server.app.services.node_memo_support_http import SupportHttp
+from server.app.services.node_memo_support_config import RUNTIME_ALLOW, config_access_kind
+from server.app.services.node_memo_support_json import SupportJson
 from server.app.workflows.validation_view import safe_relative
 
 _BANNED_IMPORTS = frozenset(
@@ -83,7 +84,6 @@ _BANNED_CALLS = frozenset(
     }
 )
 _CONTEXT_ALLOW = frozenset({"config", "artifacts", "checkpoint"})
-_RUNTIME_ALLOW = frozenset({"inputs", "expected_outputs", "node_config", "capability"})
 _ARTIFACT_METHODS = frozenset(
     {
         "path",
@@ -169,7 +169,7 @@ _BINDING_NODES = (
 )
 
 
-class SupportScan(SupportHttp):
+class SupportScan(SupportJson):
     def __init__(
         self,
         inputs: tuple[str, ...],
@@ -369,6 +369,7 @@ class SupportScan(SupportHttp):
         self.payload_reasons.pop(name, None)
         self.endpoints.discard(name)
         self.responses.discard(name)
+        self.bind_json(name, value)
         if isinstance(value, ast.Constant) and isinstance(value.value, str):
             normalized = safe_relative(value.value)
             if normalized is not None:
@@ -402,7 +403,7 @@ class SupportScan(SupportHttp):
             return "", "dynamic_context"
         name = attribute.value
         if is_runtime(owner, self.aliases):
-            if name not in _RUNTIME_ALLOW:
+            if name not in RUNTIME_ALLOW:
                 return "", "unaccounted_runtime_context"
         elif is_ctx(owner, self.aliases):
             if name not in _CONTEXT_ALLOW | {"service_config"}:
@@ -431,7 +432,7 @@ class SupportScan(SupportHttp):
             resolved = self.aliases.get(item.id, item.id)
             if resolved == "runtime":
                 return "unaccounted_runtime_context"
-            if resolved == "ctx" or item.id in self.responses:
+            if resolved == "ctx" or self.opaque_value(item.id):
                 return "unaccounted_context_value"
             if item.id in self.aliases:
                 return "unsupported_alias_value"
@@ -457,12 +458,16 @@ class SupportScan(SupportHttp):
                 else "unsupported_binding"
             )
         if isinstance(item, ast.Subscript):
+            if config_access_kind(item, self.aliases):
+                return self.config_access_error(item) or self.expression(item.slice)
             key = runtime_key(item, self.aliases)
-            if key is not None and key not in _RUNTIME_ALLOW:
+            if key is not None and key not in RUNTIME_ALLOW:
                 return "unaccounted_runtime_context"
             if is_runtime(item.value, self.aliases):
                 if key is None:
                     return "unaccounted_runtime_context"
+                if key == "node_config":
+                    return "unaccounted_config_value"
                 return self.expression(item.slice)
             return self.expression(item.value) or self.expression(item.slice)
         if isinstance(item, ast.Slice):
@@ -505,7 +510,9 @@ class SupportScan(SupportHttp):
         if is_ctx(item.value, self.aliases):
             if item.attr not in _CONTEXT_ALLOW | {"service_config"}:
                 return f"unaccounted_{item.attr}"
-            return "" if item.attr == "config" else "unaccounted_context_value"
+            return (
+                "unaccounted_config_value" if item.attr == "config" else "unaccounted_context_value"
+            )
         if isinstance(item.value, ast.Name) and item.value.id in self.responses:
             return (
                 "" if item.attr in {"content", "status_code", "text"} else "unsupported_attribute"
@@ -534,7 +541,12 @@ class SupportScan(SupportHttp):
             _, reason = self.getattr_alias(item)
             return reason or self.arguments(item)
         if method == "ctx.service_config":
-            return self.service_config(item) or self.arguments(item)
+            reason = self.service_config(item)
+            if reason:
+                return reason
+            return "unaccounted_config_value"
+        if config_access_kind(item, self.aliases):
+            return self.config_access_error(item) or self.arguments(item)
         if method == "runtime.get" or (
             operation == "get"
             and isinstance(item.func, ast.Attribute)
@@ -567,6 +579,9 @@ class SupportScan(SupportHttp):
             if isinstance(item.func.value, ast.Name) and item.func.value.id in self.responses:
                 return "" if not item.args and not item.keywords else "unsupported_call"
             return "unsupported_call"
+        json_reason = self.json_call(item, method)
+        if json_reason is not None:
+            return json_reason
         if root in _PURE_MODULES or method in _PURE_BUILTINS:
             return self.arguments(item)
         if isinstance(item.func, ast.Attribute) and operation in _PURE_METHODS:
@@ -591,17 +606,6 @@ class SupportScan(SupportHttp):
         expected = 1 if operation.startswith("write_") else 0
         if len(item.args) != expected or item.keywords:
             return "unsupported_file_operation"
-        return self.arguments(item)
-
-    def runtime_get(self, item: ast.Call) -> str:
-        if (
-            not item.args
-            or len(item.args) > 2
-            or item.keywords
-            or not isinstance(item.args[0], ast.Constant)
-            or item.args[0].value not in _RUNTIME_ALLOW
-        ):
-            return "unaccounted_runtime_context"
         return self.arguments(item)
 
     def arguments(self, item: ast.Call) -> str:
