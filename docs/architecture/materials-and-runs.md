@@ -472,11 +472,12 @@ capability、不可变 `code_hash`、**保序的** input/output 声明、不可�
 key-only 共享 `connection_tokens` cache，普通 token cache 路径保持原语义。
 
 本地输入以一次性 copy+hash 写入私有不可变目录，沙箱与上传实际读取该目录，成功输出经既有 staged moves
-回写原 job_dir；finish 只使用这批 refs，绝不重读漂移原路径或最新 secret revision。支持判定采用保守构造
-allowlist：仅声明 input 读取、声明 output 写入和已入键配置可静态证明时放行，普通别名、绑定方法、
-OS/进程/文件副作用与未入键 service_config 均拒绝。目标外部计算另需显式
-`memoize_external_compute: true`，还须静态证明 endpoint、payload 与幂等效果；动态 URL、未知 payload、
-urlopen 和其他 mutation/未知构造仍 unsupported。
+回写原 job_dir；finish 只使用这批 refs，绝不重读漂移原路径或最新 secret revision。支持判定按函数作用域和
+单次赋值流采用保守 construction allowlist：仅列出的纯计算、声明 IO 和已入键配置可放行，未列出的导入、
+调用、属性、OS/文件/Path 构造均拒绝；重绑定、跨函数同名/证明继承、动态或复杂绑定一律 unsupported。
+`service_config` 只接受恰好一个字面量且已入键的 section 参数。目标外部计算另需显式
+`memoize_external_compute: true`，还须在当前函数赋值流中静态证明 endpoint、payload 与幂等效果；动态 URL、
+未知 payload、urlopen 和其他 mutation/未知构造仍 unsupported。
 quality replay、Agent、分片、RMW、material/shared_resources、零输出和未计入上下文/非确定性形态一律
 fail-closed。
 

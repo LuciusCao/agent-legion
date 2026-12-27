@@ -17,9 +17,7 @@ def dotted(node: ast.AST, aliases: dict[str, str]) -> str:
 
 
 def is_runtime(node: ast.AST, aliases: dict[str, str]) -> bool:
-    return (isinstance(node, ast.Name) and aliases.get(node.id, node.id) == "runtime") or (
-        isinstance(node, ast.Attribute) and node.attr == "_runtime"
-    )
+    return isinstance(node, ast.Name) and aliases.get(node.id, node.id) == "runtime"
 
 
 def is_ctx(node: ast.AST, aliases: dict[str, str]) -> bool:
