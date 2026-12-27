@@ -9,6 +9,7 @@ import pytest
 import requests
 
 from server.app.executors.code import CodeExecutor
+from server.app.executors.models import MemoHitTargetUnavailable
 from server.app.jobs import JobQueries
 from server.app.services.connection_tokens import ConnectionTokenService
 from server.app.services.job_artifact_objects import JobArtifactObjectStore
@@ -432,7 +433,10 @@ def test_commit_unblocks_conditional_downstream_only_after_manifest_hydration(
                     "type": "code",
                     "memoize": True,
                     "outputs": ["out.json"],
-                    "config_schema": dict(SCHEMA),
+                    "config_schema": {
+                        "type": "object",
+                        "properties": {"language": {"type": "string", "default": "zh"}},
+                    },
                 },
                 "downstream": {
                     "type": "code",
@@ -484,3 +488,61 @@ def test_commit_unblocks_conditional_downstream_only_after_manifest_hydration(
     )
     assert (job_dir / "out.json").read_bytes() == b'{"output":"out.json"}\n'
     assert "downstream" in {candidate.node.key for candidate in candidates(statuses)}
+
+
+def test_deterministic_miss_executes_normally_with_object_storage_disabled(
+    job_db: JobQueries, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = FakeObjectStorage()
+    source = completed_case(job_db, tmp_path, storage)
+    target = target_case(source, job_db, tmp_path, inputs=("input.json",))
+    _align_config(source, target)
+    worker = _worker(target, storage, remote=True)
+    worker.artifact_object_store = None
+    job_dir = target.repo.data_dir / "jobs" / target.job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+    (job_dir / "input.json").write_bytes(b"input:input.json")
+    downstream = []
+    monkeypatch.setattr(
+        code_memo_claim,
+        "try_claim_code_worker_node",
+        lambda *args, **kwargs: downstream.append(1) or True,
+    )
+
+    assert _call(worker, target) is True
+
+    assert downstream == [1]
+    assert storage.copy_calls == [] and storage.opened == 0
+    assert len(_entries(source)) == 1
+
+
+def test_target_revalidation_failure_is_prepublication_defer(
+    job_db: JobQueries,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    storage = FakeObjectStorage()
+    source = completed_case(job_db, tmp_path, storage)
+    target = target_case(source, job_db, tmp_path)
+    _align_config(source, target)
+    worker = _worker(target, storage, remote=False)
+    calls = _forbid_execution(monkeypatch)
+    source_keys = set(storage.objects)
+
+    def reject_target(*args, **kwargs):
+        raise MemoHitTargetUnavailable("injected target revalidation failure")
+
+    monkeypatch.setattr(worker.leases, "complete_memo_hit", reject_target)
+    caplog.set_level("INFO")
+
+    assert _call(worker, target) is True
+
+    assert not set(storage.objects).difference(source_keys)
+    assert calls == {"worker": 0, "sandbox": 0, "http": 0}
+    events = [
+        record.event_metadata for record in caplog.records if hasattr(record, "event_metadata")
+    ]
+    assert events[-1]["event"] == "memo_cache_defer"
+    assert events[-1]["reason"] == "target_revalidation_failed"
+    assert target.job_db.get_job_node(target.job_id, target.node.key)["status"] == "pending"

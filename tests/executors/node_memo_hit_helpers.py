@@ -32,6 +32,7 @@ def completed_case(
     compressed: bool = False,
     workspace: MemoCase | None = None,
 ) -> MemoCase:
+    previous_entries = len(_entries(workspace)) if workspace is not None else 0
     case = _case(
         job_db,
         tmp_path,
@@ -64,7 +65,7 @@ def completed_case(
             row = _authority(case, name=name, payload=payload)
             storage.objects[row["storage_key"]] = payload
     assert case.repo.finish(case.claimed.lease_id, _result(case)) is True
-    assert len(_entries(case)) == 1
+    assert len(_entries(case)) == previous_entries + 1
     return case
 
 

@@ -87,3 +87,10 @@ def test_writer_lock_defers_concurrent_gc_and_manifest_root_protects_on_commit(
             "select storage_key from job_artifacts where job_id=%s", (target.job_id,)
         ).fetchall()
     assert {row["storage_key"] for row in rows} == set(hit.target_keys)
+    assert (
+        store.delete_objects_guarded(
+            [{"storage_key": key} for key in hit.target_keys], target.job_id
+        )
+        == set()
+    )
+    assert set(hit.target_keys).issubset(storage.objects)

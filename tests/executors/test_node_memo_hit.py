@@ -69,6 +69,7 @@ def test_hit_copies_to_fresh_target_and_records_provenance_without_cache_write(
     assert reuse["node_execution_started"] is False
     assert int(refs["n"]) == 1 and int(active_leases["n"]) == 0
     hydrated = tmp_path / "hydrated" / target.job_id
+    hydrated.mkdir(parents=True)
     restore_missing_inputs(
         JobArtifactObjectStore(job_db, storage),
         job_id=target.job_id,
@@ -282,3 +283,31 @@ def test_source_supersede_or_run_history_deletion_keeps_refs_reusable(
     assert hit is not None
     assert target.repo.complete_memo_hit(hit_request(target, hit), hit.rows, storage) is True
     assert len(_entries(source)) == 1
+
+
+def test_entry_close_after_committed_hit_does_not_change_target_authority(
+    job_db: JobQueries, tmp_path: Path
+) -> None:
+    storage = FakeObjectStorage()
+    source = completed_case(job_db, tmp_path, storage)
+    target = target_case(source, job_db, tmp_path)
+    hit = lookup(source, target, storage).hit
+    assert hit is not None
+    assert target.repo.complete_memo_hit(hit_request(target, hit), hit.rows, storage) is True
+    target_keys = set(hit.target_keys)
+
+    assert job_db.invalidate_node_memo_entry(source.workspace_id, str(hit.entry["id"]))
+
+    assert target_keys.issubset(storage.objects)
+    with job_db.read() as conn:
+        rows = conn.execute(
+            "select storage_key from job_artifacts where job_id=%s", (target.job_id,)
+        ).fetchall()
+        entry = conn.execute(
+            "select status from node_memo_entries where id=%s", (hit.entry["id"],)
+        ).fetchone()
+        refs = conn.execute(
+            "select count(*) as n from node_memo_object_refs where released_at is null"
+        ).fetchone()
+    assert {row["storage_key"] for row in rows} == target_keys
+    assert entry["status"] == "invalidated" and int(refs["n"]) == 0

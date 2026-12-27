@@ -779,7 +779,8 @@ Worker 已有 active/in-flight request 时不再 lookup/hit；M179 的 reporting
 | 高风险迁移 / 组合 | 证据 |
 | --- | --- |
 | raw/gzip 完整来源 → fresh target → completed；provenance 无重复 store | `tests/executors/test_node_memo_hit.py` 参数化真实 PostgreSQL |
-| source 当前行/Job 删除，refs roots 仍可复用 | 同上 source-delete 用例 + `tests/db/node_memo/test_node_memo_roots.py` |
+| 提交前下游阻塞；提交后删除本地输出，经 manifest hydration 恢复精确字节并满足条件边 | `tests/workflow_worker/test_node_memo_dispatch.py::test_commit_unblocks_conditional_downstream_only_after_manifest_hydration` |
+| source 当前行 supersede、Job/run-history 删除，refs roots 仍可复用；entry close 不影响已提交 target | `tests/executors/test_node_memo_hit.py` + `tests/db/node_memo/test_node_memo_roots.py` |
 | copy 后 reset(G→G+1)、新 retry 新 key、旧 attempt 不发布 | 同上 stale-completion 用例；共享竞态由 `tests/db/test_execution_generation_races.py` 覆盖 |
 | 部分 copy、GET/HEAD/CopyObject、同尺寸目标 hash、gzip 源 hash、released refs、DB timeout | `tests/executors/test_node_memo_hit_failures.py` |
 | finish 后异常回滚 claim+manifest+completion | `tests/executors/test_node_memo_hit.py` |
@@ -787,15 +788,15 @@ Worker 已有 active/in-flight request 时不再 lookup/hit；M179 的 reporting
 | commit/ack 经 reconciliation：commit half 保留并记 hit，rollback half 清理并记 retry；仍未知保留 | 同上 `test_completion_ack_unknown_reconciles_commit_halves_before_cleanup`、`test_reconciliation_failure_is_publication_unknown_and_preserves_keys` |
 | GC 先删拒绝发布；writer 持锁使 GC deferred；同 fingerprint 多 Job 与同目标 duplicate | `tests/executors/test_node_memo_hit_gc.py`、`tests/executors/test_node_memo_hit_concurrency.py` 与 dispatch 的 superseded 用例 |
 | source HEAD/GET、CopyObject、target HEAD/GET 的 4xx/5xx/timeout/truncated；未知不 fallback | `tests/executors/test_node_memo_hit_storage_matrix.py` |
-| force 实际闭包、圈外保留、成功同 fingerprint、失败/取消/spool 旧 entry 保留 | `tests/jobs/test_node_memo_force_rerun.py` |
+| force 实际闭包、圈外保留、成功同 fingerprint、失败/取消/spool 旧 entry 保留、孤儿恢复继续 force、store failure 保留新 authority | `tests/jobs/test_node_memo_force_rerun.py` |
 | active Worker request / pending reporting spool 不重复执行或不 store | dispatch active-request 用例 + `tests/routes/test_agent_worker_memo_spool.py` |
 | workflow upgrade/cancel/迟到回调的共享 generation 防线 | `tests/db/test_workflow_upgrade_mutation.py`、`tests/db/test_execution_generation_races.py` 与本切片 reset 用例 |
 | authority-gate 移除、目标 hash 跳过、defer→miss 三种有效 mutation | 分别由 released-ref、同尺寸 corruption、storage-failure 用例失败证明，随后恢复重跑 |
+| 目标 GC lock/revalidate 移除、replay guard 弱化、commit-unknown 盲删、duplicate→defer、recovery 清 force、未知 S3 fallback 六种 mutation | 分别由 GC 两项、malformed replay、commit half、duplicate、orphan recovery、双 entry timeout 用例失败证明；恢复后 8 个关联用例全部通过 |
 
 Quality Impact：上述矩阵覆盖 raw/gzip、本地与 Worker-eligible 调度、来源删除保护、目标 key 新鲜性、部分复制、源/目标
 hash 故障、DB 故障、复制后 reset、finish 后回滚、零 Worker/沙箱/业务 HTTP defer、存储恢复、commit/ack 两种 half、force
-闭包及成功/失败/取消/spool 旧 entry 保留。有效 mutation 分别移除 entry authority 校验、跳过目标 hash 校验、把 defer
-转为 miss，必须由对应测试捕获后恢复。
+闭包及成功/失败/取消/spool 旧 entry 保留。有效 mutation 覆盖 entry authority 校验、目标 hash、defer→miss、目标 GC lock/revalidate、replay guard、commit-unknown 清理、duplicate 事件、recovery force 生命周期与未知 S3 fallback，均由对应测试捕获后恢复；恢复关联用例通过。
 
 ## 3. 对抗审查 checklist
 

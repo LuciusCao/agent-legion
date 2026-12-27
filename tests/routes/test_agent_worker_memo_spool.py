@@ -223,3 +223,55 @@ def test_pending_spool_has_no_entry_until_same_execution_recovers(job_db, tmp_pa
         third = _report(client, token, claimed, ref, "out.json")
         assert third.status_code == 409, third.text
         assert len(_entries(app.state.job_db)) == 1
+
+
+def test_worker_requeue_preserves_force_until_real_terminal_result(job_db, tmp_path: Path) -> None:
+    app = _make_app(tmp_path)
+    _insert_code_job_rows(app.state.job_db, job_id="job-1", node_key="node_a")
+    _memoize_job(app.state.job_db)
+    marker = "node_memo:force_recompute"
+    with write_transaction(app.state.job_db.dsn_identity) as conn:
+        conn.execute("update job_nodes set stale_reason=%s where job_id='job-1'", (marker,))
+    _enqueue_code(app.state.agent_broker, job_id="job-1", node_key="node_a")
+    app.state.job_artifact_objects.storage = FakeObjectStorage()
+
+    with TestClient(app) as client:
+        token = _register(client, protocol_version=2, max_code_concurrency=1)["worker_token"]
+        claimed = _claim(client, token)
+        with app.state.job_db.read() as conn:
+            row = conn.execute(
+                "select status, stale_reason from job_nodes where job_id='job-1'"
+            ).fetchone()
+        assert row["status"] == "running" and row["stale_reason"] == marker
+        with write_transaction(app.state.job_db.dsn_identity) as conn:
+            conn.execute(
+                "update agent_execution_requests set heartbeat_at='2000-01-01 00:00:00+00'"
+                " where execution_id=%s",
+                (claimed["execution_id"],),
+            )
+            conn.execute("update agent_workers set last_seen_at='2000-01-01 00:00:00+00'")
+        assert app.state.agent_broker.sweep_expired_claims() == [claimed["execution_id"]]
+        with app.state.job_db.read() as conn:
+            row = conn.execute(
+                "select status, stale_reason from job_nodes where job_id='job-1'"
+            ).fetchone()
+        assert row["status"] == "pending" and row["stale_reason"] == marker
+
+        reclaimed = _claim(client, token)
+        failed = client.post(
+            f"/api/agent-executions/{reclaimed['execution_id']}/result",
+            headers={
+                "X-Agent-Worker-Token": token,
+                "X-Agent-Lease-Id": reclaimed["lease_id"],
+                "X-Agent-Result": json.dumps(
+                    {"status": "failed", "exit_code": 1, "error_message": "forced failure"}
+                ),
+            },
+            content=_empty_archive(),
+        )
+        assert failed.status_code == 204
+        with app.state.job_db.read() as conn:
+            row = conn.execute(
+                "select status, stale_reason from job_nodes where job_id='job-1'"
+            ).fetchone()
+        assert row["status"] == "failed" and row["stale_reason"] == ""
