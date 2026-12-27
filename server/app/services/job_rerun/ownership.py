@@ -28,7 +28,7 @@ def rerun_ownership_error(
                 "skipped",
                 actual_node_key,
                 "busy",
-                "Reporting spool identity drift inside rerun spool scope",
+                "Active reporting spool lease identity drift inside rerun spool scope",
             )
         revocable = state.reporting_owned and state.node_key in affected
         if state.unexpired and not revocable:

@@ -42,6 +42,7 @@ class FakeJobDB:
             }
         }
         self._nodes = {"j1": [{"job_id": "j1", "node_key": "n1", "status": "pending"}]}
+        self.lease_guarded_mutation_calls = []
 
     def get_job(self, job_id):
         return self._jobs.get(job_id)
@@ -59,7 +60,17 @@ class FakeJobDB:
         return None
 
     @contextmanager
-    def lease_guarded_mutation(self, job_id, now, *, reject_running_nodes):
+    def lease_guarded_mutation(
+        self, job_id, now, *, reject_running_nodes, revoke_reporting_nodes=None
+    ):
+        self.lease_guarded_mutation_calls.append(
+            {
+                "job_id": job_id,
+                "now": now,
+                "reject_running_nodes": reject_running_nodes,
+                "revoke_reporting_nodes": revoke_reporting_nodes,
+            }
+        )
         yield MagicMock(spec=DatabaseConnection)
 
     @staticmethod
@@ -431,6 +442,10 @@ def test_rerun_broadcasts_job_updated(manager, monkeypatch):
     queue = _ws1_queue(manager)
     result = service.rerun("ws1", "j1", "n1")
     assert result["status"] == "succeeded"
+    assert [
+        (call["job_id"], call["reject_running_nodes"], call["revoke_reporting_nodes"])
+        for call in job_db.lease_guarded_mutation_calls
+    ] == [("j1", True, {"n1"})]
     assert not queue.empty()
     data = queue.get_nowait()
     assert '"type": "job_updated"' in data
