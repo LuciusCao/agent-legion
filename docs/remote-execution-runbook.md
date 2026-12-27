@@ -315,7 +315,8 @@ mixed-fleet compatibility and upgrade order.
   | **v0.9.0** (v7) | **broken** (#547) | **broken** (#547) | works; material-etag-gated jobs stay queued for pre-v6 Workers | works (v1 header shape; the #843 dual-shape read); material-etag-gated jobs stay queued for pre-v6 Workers | works (result metadata v2); material-etag-gated jobs stay queued for pre-v6 Workers | works (material ETag consumption-side verification); shared-resource code claims stay queued | works (material ETag verification plus exact-pinned shared resources) |
 
   The matrix above covers releases through v0.9.0/v7. Current source declares
-  protocol v10: a v10 Worker requires a v10 Host for artifact-spool refresh;
+  protocol v10: Workers use the Host's staging-key layout; a pre-M184 Host
+  keeps legacy keys, and Workers finish upgrading before the M184 Host;
   pre-v10 Workers keep their existing claims because only the new spool path
   requests the optional heartbeat field. On a v0.9.0+ Host, **every** pre-v7 Worker column also
   has `shared_resource_protocol_too_old` for resource-bearing code claims: those
@@ -368,9 +369,12 @@ mixed-fleet compatibility and upgrade order.
   misroute claims. For the Artifacts Release, pair Host v0.9.0 with
   worker-v0.9.0 and velites-v0.5.12; the v7 Worker cannot register against a v6
   Host. A v9 source Worker requires a v9 Host and a material-capable velites
-  binary; a v10 source Worker requires a v10 Host for spool refresh.
+  binary; a v10 source Worker against a pre-M184 Host keeps legacy keys and
+  migrates only after every Worker is upgraded and the M184 Host is enabled.
   Roll back Host and Workers together from a matching full backup rather
-  than pointing old binaries at schema v112.
+  than pointing old binaries at schema v112. For lease-key staging, hold that
+  rollback until the current Host has completed or drained the affected active
+  leases; never roll back to a Host that cannot verify the active lease keys.
 - **Result header (#748, v1 legacy shape — workers before worker-v0.7.19).**
   `X-Agent-Result` carries raw UTF-8 bytes (CJK error summaries are
   non-ASCII header values). Every reverse proxy / load balancer / gateway

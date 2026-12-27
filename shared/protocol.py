@@ -73,7 +73,9 @@ Version history:
   uploaded refs stay on the old key and arbitrary key drift remains rejected.
   Roll out Workers before the Host for this change: pre-M184 Workers require
   exact refresh-key equality and cannot migrate against the M184 Host, while
-  M184 Workers against a pre-M184 Host keep same-key recovery. Cancelled requests stay in
+  M184 Workers against a pre-M184 Host keep same-key recovery. Hold rollback
+  of active lease-key staging until the current Host has completed or drained
+  those leases; a pre-M184 Host cannot verify the new keys. Cancelled requests stay in
   the existing lost family rather than the done-only settled followup, waking
   spool backoff without a wire-shape change.
 
