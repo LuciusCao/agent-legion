@@ -110,3 +110,34 @@ def test_exact_module_path_aliases_store_complete_result(
     _finish(case, payload)
 
     assert _counts(case) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        (
+            "import re\n"
+            "def run(ctx):\n"
+            "    return ctx.artifacts.write_json('out.json', {'pattern': re.compile('a').pattern})\n"
+        ),
+        (
+            "from re import compile as compile_pattern\n"
+            "def run(ctx):\n"
+            "    return ctx.artifacts.write_json('out.json', {'pattern': compile_pattern('a').pattern})\n"
+        ),
+        (
+            "import re\n"
+            "def run(ctx):\n"
+            "    compile_pattern = re.compile\n"
+            "    return ctx.artifacts.write_json('out.json', {'pattern': compile_pattern('a').pattern})\n"
+        ),
+    ],
+    ids=["direct", "import-alias", "bound-alias"],
+)
+def test_re_compile_never_stores(job_db: JobQueries, tmp_path: Path, code: str) -> None:
+    case = _case(job_db, tmp_path, code=code)
+    support = memo_support(case.node, code)
+    payload = _execute(case, tmp_path, code)
+    _finish(case, payload)
+
+    assert (support.supported, _counts(case)) == (False, (0, 0))
