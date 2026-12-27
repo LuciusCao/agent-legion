@@ -3,25 +3,28 @@
 from __future__ import annotations
 
 import ast
+from dataclasses import dataclass
 
 from server.app.services.node_memo_support_ast import dotted, is_ctx, is_runtime, runtime_key
 from server.app.services.node_memo_support_io import SupportIO
 from server.app.services.runtime_reserved_config import TIMEOUT_KEY
 
 
-def config_container_kind(node: ast.AST, aliases: dict[str, str]) -> str:
-    if (
-        isinstance(node, ast.Subscript)
-        and config_container_kind(node.value, aliases) == "service_config"
-    ):
-        return "service_config"
+@dataclass(frozen=True)
+class ConfigPath:
+    root: str
+    node: ast.AST
+    keys: tuple[str, ...]
+
+
+def _config_root(node: ast.AST, aliases: dict[str, str]) -> ConfigPath | None:
     if isinstance(node, ast.Attribute) and is_ctx(node.value, aliases) and node.attr == "config":
-        return "node_config"
+        return ConfigPath("node_config", node, ())
     if runtime_key(node, aliases) == "node_config":
-        return "node_config"
+        return ConfigPath("node_config", node, ())
     if isinstance(node, ast.Call):
         if dotted(node.func, aliases) == "ctx.service_config":
-            return "service_config"
+            return ConfigPath("service_config", node, ())
         if (
             isinstance(node.func, ast.Attribute)
             and node.func.attr == "get"
@@ -31,52 +34,69 @@ def config_container_kind(node: ast.AST, aliases: dict[str, str]) -> str:
             and isinstance(node.args[0], ast.Constant)
             and node.args[0].value == "node_config"
         ):
-            return "node_config"
-        if isinstance(node.func, ast.Attribute) and node.func.attr == "get":
-            return config_container_kind(node.func.value, aliases)
-    return ""
+            return ConfigPath("node_config", node, ())
+    return None
 
 
-def _projection(node: ast.AST, aliases: dict[str, str]) -> tuple[ast.AST, ast.AST] | None:
-    if isinstance(node, ast.Subscript) and config_container_kind(node.value, aliases):
-        return node.value, node.slice
-    if (
+def _literal_default(node: ast.AST) -> bool:
+    try:
+        ast.literal_eval(node)
+    except (ValueError, TypeError, SyntaxError):
+        return False
+    return True
+
+
+def config_projection_path(node: ast.AST, aliases: dict[str, str]) -> ConfigPath:
+    root = _config_root(node, aliases)
+    if root is not None:
+        return root
+    key: ast.AST | None = None
+    if isinstance(node, ast.Subscript):
+        parent = config_projection_path(node.value, aliases)
+        key = node.slice
+    elif (
         isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
         and node.func.attr == "get"
-        and config_container_kind(node.func.value, aliases)
-        and node.args
     ):
-        return node.func.value, node.args[0]
-    return None
+        parent = config_projection_path(node.func.value, aliases)
+        if (
+            not 1 <= len(node.args) <= 2
+            or node.keywords
+            or any(not _literal_default(value) for value in node.args[1:])
+        ):
+            return ConfigPath("", node, ())
+        key = node.args[0]
+    else:
+        return ConfigPath("", node, ())
+    if parent.root and isinstance(key, ast.Constant) and isinstance(key.value, str):
+        return ConfigPath(parent.root, parent.node, (*parent.keys, key.value))
+    return ConfigPath("", node, ())
 
 
-def connection_mapping_container(node: ast.AST, aliases: dict[str, str]) -> ast.AST | None:
-    projection = _projection(node, aliases)
-    if projection is None:
-        return None
-    container, key = projection
-    if isinstance(key, ast.Constant) and key.value == "connection_config":
-        return container
-    return None
+def config_container_kind(node: ast.AST, aliases: dict[str, str]) -> str:
+    return config_projection_path(node, aliases).root
 
 
 def config_access_kind(node: ast.AST, aliases: dict[str, str]) -> str:
+    path = config_projection_path(node, aliases)
+    parent = ConfigPath("", node, ())
     if isinstance(node, ast.Subscript):
-        if config_container_kind(node.value, aliases):
-            return "subscript"
-        if connection_mapping_container(node.value, aliases) is not None:
-            return "nested"
-    if (
+        parent = config_projection_path(node.value, aliases)
+    elif (
         isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
         and node.func.attr == "get"
     ):
-        if config_container_kind(node.func.value, aliases):
-            return "get"
-        if connection_mapping_container(node.func.value, aliases) is not None:
-            return "nested_get"
-    return ""
+        parent = config_projection_path(node.func.value, aliases)
+    if not parent.root:
+        return ""
+    keys = path.keys if path.root else parent.keys
+    if keys and keys[0] == "connection_config":
+        return "nested_get" if isinstance(node, ast.Call) else "nested"
+    if path.root and not path.keys:
+        return ""
+    return "get" if isinstance(node, ast.Call) else "subscript"
 
 
 def safe_config_key(node: ast.AST) -> bool:
@@ -107,6 +127,8 @@ class SupportOrigin(SupportIO):
             and isinstance(item.func.value, ast.Call)
             and dotted(item.func.value.func, self.aliases) == "ctx.service_config"
         ):
+            return False
+        if config_access_kind(item, self.aliases):
             return False
         if operation not in {
             "dict",

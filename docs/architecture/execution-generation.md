@@ -537,8 +537,11 @@ import、调用、属性、表达式、OS/文件/Path 构造一律 unsupported�
 下标/`.get` 投影；动态键、整个 config 与所有 timeout 路径均 fail-closed。`ctx.service_config` 只有在完整
 connection identity 已入键时，接受恰好一个与该 connection key 相等的字面量 section（位置或 keyword 均可）；
 other/dynamic/无参、动态关键字及额外参数均拒绝，其合并结果同样只允许上述非 timeout 键投影。
-`connection_config` 只允许实际类型为字符串的端点/应用标识（`base_url/app_id/login_url/auth_url/token_url`）
-静态投影；dict/list/null/bool/number 等复合标识在 prepared audit 与最终 store 统一以 `non_scalar_public_config`
+所有配置派生值统一解析为 ROOT + 完整字面量 KEY PATH：root 只能是 `ctx.config`、runtime 的两种
+`node_config` 入口或 `ctx.service_config`，每次字面量下标/`.get` 都追加一项，任意混合链与 `.get` 字面量默认值
+均不得重置 root 或已有路径；动态键/参数及后续投影 fail-closed。普通业务配置只接受单层非 timeout 投影。
+`node_config` 下的 `connection_config` 只允许精确两项路径上的实际字符串端点/应用标识（`base_url/app_id/login_url/auth_url/token_url`）；
+dict/list/null/bool/number 等复合标识在 prepared audit 与最终 store 统一以 `non_scalar_public_config`
 拒绝且不零 entry/ref。动态签发的 token、secret/session/credential、client_params/nonce 与其他复合或未知键、
 整个 mapping、嵌套别名、动态下标、展开与迭代均 fail-closed。公开值的 origin 会随下标/.get/别名传播，再次
 嵌套、dict/items/json、getattr 与排序/迭代同样拒绝。token 明文和不稳定 token 值不进入 fingerprint、DB、
@@ -593,7 +596,8 @@ generation、重复 finish、finish/rerun 锁序、savepoint 回滚、finish_man
 自洽，single/batch prepared 在轮换后仍与审计一致且不读 latest，明文/ciphertext 不落库。真实
 ExecutionRuntime 以信号同步 producer 改写证明沙箱读取不可变副本；真实 Worker `/result` 覆盖 pending-spool
 恢复前零 entry、恢复后单 entry、重复 409 不增，以及 validator 失败零 entry。有效 mutation 去掉 secret
-revision 或 authority 门槛必须让对应测试失败。finish 复用 EXEC-GENERATION-002 已登记的 `finish_lease` 写面，
+revision、authority 门槛或 `.get` 的符号路径/origin 分类必须让对应测试失败；最后者在 local、remote single/batch
+实际产生 entry/ref，恢复后重新归零。finish 复用 EXEC-GENERATION-002 已登记的 `finish_lease` 写面，
 注册表备注标明同事务 `create_node_memo_entry_tx`，没有第二套执行写面。
 
 ## 3. 对抗审查 checklist

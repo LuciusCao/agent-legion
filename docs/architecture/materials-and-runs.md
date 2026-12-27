@@ -480,7 +480,9 @@ key-only 共享 `connection_tokens` cache，普通 token cache 路径保持原�
 字面量非 timeout 键投影，所有可观察 `timeout_seconds` 的构造均拒绝。JSON 只允许签名可证明的无 callback
 dumps/loads 与无 hook Encoder，default/cls/object_hook/parse_* 等均拒绝。`sorted`/`min`/`max` 的 key 仅接受
 缺省/None/经当前词法作用域证明未遮蔽的内建 `len`，其他回调无法证明即拒绝；`re.sub*` 仅接受字面量 repl，filter/map/reduce/lambda fail-closed。
-所有普通 pure-builtin 调用也要求相同的词法内建身份。连接配置仅允许已入键公开字段的静态投影，
+所有普通 pure-builtin 调用也要求相同的词法内建身份。配置派生值统一保留 ROOT + 完整字面量 KEY PATH，
+任意 `.get`/下标混合链及 `.get` 字面量默认值都不会重置 origin；普通业务配置仅接受单层非 timeout 投影，
+连接配置仅接受精确两项路径上的已入键公开字符串字段，动态键及更深投影 fail-closed。
 acquired token、secret/session/credential、client_params/nonce 与其他复合或未知键、mapping 整体、别名与
 动态/展开访问均拒绝，明文 token 不进入 fingerprint、DB、audit 或日志。端点/应用标识必须是实际字符串，
 复合值在 prepared audit 与 finish 统一为 non_scalar_public_config；公开值 origin 随别名传播，二次嵌套与
