@@ -234,6 +234,59 @@ def test_pure_opted_in_code_is_supported() -> None:
             True,
         ),
         ("def run(ctx):\n    return open('other.json').read()\n", "unaccounted_file_io", True),
+        (
+            "def run(ctx):\n    r = runtime\n    return r.get('job')['id']\n",
+            "unaccounted_runtime_context",
+            True,
+        ),
+        ("def run(ctx):\n    c = ctx\n    return c.job_dir\n", "unaccounted_job_dir", True),
+        (
+            "def run(ctx):\n    reader = getattr(ctx.artifacts, 'read_text')\n    return reader('undeclared.txt')\n",
+            "undeclared_artifact_read",
+            True,
+        ),
+        (
+            "def run(ctx):\n    return getattr(ctx.artifacts, 'read_text')('undeclared.txt')\n",
+            "dynamic_context",
+            True,
+        ),
+        (
+            "import os\ndef run(ctx):\n    return os.remove('undeclared.txt')\n",
+            "unaccounted_file_io",
+            True,
+        ),
+        ("import os\ndef run(ctx):\n    return os.getpid()\n", "nondeterministic_getpid", True),
+        ("def run(ctx):\n    return hash('stable?')\n", "nondeterministic_hash", True),
+        (
+            "def run(ctx):\n    return ctx.service_config('cms')\n",
+            "unaccounted_service_config",
+            True,
+        ),
+        (
+            "import requests\ndef run(ctx, url):\n    return requests.post(url, json={'delete': True})\n",
+            "unproven_endpoint",
+            True,
+        ),
+        (
+            "import requests\ndef run(ctx):\n    return requests.post('https://compute.invalid', json={'delete': True})\n",
+            "non_idempotent_effect",
+            True,
+        ),
+        (
+            "import requests\ndef run(ctx):\n    return requests.post('https://compute.invalid')\n",
+            "unproven_payload",
+            True,
+        ),
+        (
+            "import requests\ndef run(ctx, payload):\n    return requests.post('https://compute.invalid', json=payload)\n",
+            "unproven_payload",
+            True,
+        ),
+        (
+            "import urllib.request\ndef run(ctx, url):\n    return urllib.request.urlopen(url)\n",
+            "unsupported_urlopen",
+            True,
+        ),
     ],
 )
 def test_unaccounted_context_and_side_effects_fail_closed(code, reason, external) -> None:
@@ -260,6 +313,33 @@ def test_declared_artifacts_and_external_idempotent_compute_are_supported() -> N
         "    return runtime.get('capability', '')\n"
     )
     assert memo_support(node, code).supported
+
+
+def test_service_config_and_external_compute_require_complete_identity() -> None:
+    node = _node(inputs=["input.json"], memoize_external_compute=True)
+    code = (
+        "import requests\n"
+        "def run(ctx):\n"
+        "    endpoint = ctx.service_config('cms')['base_url']\n"
+        "    payload = ctx.artifacts.read_json_object('input.json')\n"
+        "    return requests.post(endpoint, json=payload)\n"
+    )
+    assert memo_support(
+        node,
+        code,
+        connection_key="cms",
+        connection_identity_complete=True,
+    ).supported
+    assert memo_support(node, code).reason == "unaccounted_service_config"
+    assert (
+        memo_support(
+            node,
+            code,
+            connection_key="other",
+            connection_identity_complete=True,
+        ).reason
+        == "unaccounted_service_config"
+    )
 
 
 def test_declared_artifact_paths_allow_only_statically_proven_names() -> None:

@@ -5,6 +5,8 @@ identity and per-pass caches keep it whole; (B) executors separately provide
 an immutable input view; (C) declarations and their order enter the fingerprint;
 (D) a conservative construction allowlist rejects everything unproven;
 (E) direct/batch/pending-spool/validator paths share the same store gate.
+Prepared connection tokens use isolated acquisition and never touch the shared
+key-only cache; external compute requires endpoint/payload/effect proof.
 """
 
 from __future__ import annotations

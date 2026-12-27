@@ -463,12 +463,15 @@ capability、不可变 `code_hash`、**保序的** input/output 声明、不可�
 一次版本化解析同时提供执行明文、workspace/instance revision 和公开 connection identity；本地 per-pass
 缓存完整结果，远端 single/batch claim 以 memory-only prepared 交给 response，response 不再读最新值。
 `node_runs.config_snapshot_json` 只保存安全 `_node_memo` 审计，secret 仅包含 `secret_ref + revision UUID`，
-不保存明文/ciphertext/短效 token。
+不保存明文/ciphertext/短效 token。prepared token 直接由 prepared adapter 隔离取得，不读取或回写
+key-only 共享 `connection_tokens` cache，普通 token cache 路径保持原语义。
 
 本地输入以一次性 copy+hash 写入私有不可变目录，沙箱与上传实际读取该目录，成功输出经既有 staged moves
 回写原 job_dir；finish 只使用这批 refs，绝不重读漂移原路径或最新 secret revision。支持判定采用保守构造
-allowlist：仅声明 input 读取、声明 output 写入和已入键配置可静态证明时放行。目标外部计算另需显式
-`memoize_external_compute: true`，仅可识别的幂等 GET/POST 可支持，其他 mutation/未知构造仍 unsupported。
+allowlist：仅声明 input 读取、声明 output 写入和已入键配置可静态证明时放行，普通别名、绑定方法、
+OS/进程/文件副作用与未入键 service_config 均拒绝。目标外部计算另需显式
+`memoize_external_compute: true`，还须静态证明 endpoint、payload 与幂等效果；动态 URL、未知 payload、
+urlopen 和其他 mutation/未知构造仍 unsupported。
 quality replay、Agent、分片、RMW、material/shared_resources、零输出和未计入上下文/非确定性形态一律
 fail-closed。
 

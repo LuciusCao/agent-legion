@@ -55,7 +55,13 @@ def _store(conn: Any, lease: Any, node_run: Any, result: Any, node: Any) -> None
     )
     if code_text is None or hashlib.sha256(code_text.encode("utf-8")).hexdigest() != code_hash:
         return _unsupported(lease, "code_identity_unavailable")
-    support = memo_support(node, code_text)
+    connection = effective_config.get("connection")
+    support = memo_support(
+        node,
+        code_text,
+        connection_key=str(connection.get("key") or "") if isinstance(connection, dict) else "",
+        connection_identity_complete=isinstance(connection, dict),
+    )
     if not support.supported:
         return _unsupported(lease, support.reason)
     try:

@@ -80,7 +80,19 @@ def prepare_local_memo_execution(
             run = job_db.get_run(run_id)
             if run is None or quality_replay_pins(run.get("frozen_pins_json")):
                 return None
-        if not memo_support(node, context.node_code).supported:
+        connection_key = str(context.node_config.get("connection") or "")
+        if not connection_key:
+            properties = node.config_schema.get("properties") or {}
+            connection_property = properties.get("connection") or {}
+            connection_key = str(connection_property.get("default") or "")
+        if not memo_support(
+            node,
+            context.node_code,
+            connection_key=connection_key,
+            connection_identity_complete=isinstance(
+                context.node_config.get("connection_config"), dict
+            ),
+        ).supported:
             return None
         context.job_dir.mkdir(parents=True, exist_ok=True)
         directory = tempfile.TemporaryDirectory(prefix=".memo-inputs-", dir=context.job_dir)
