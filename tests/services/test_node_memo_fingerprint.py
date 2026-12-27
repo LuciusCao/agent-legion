@@ -202,6 +202,17 @@ def test_unsupported_shapes_fail_closed(node, code, replay, reason) -> None:
 def test_pure_opted_in_code_is_supported() -> None:
     assert memo_support(_node(), CODE).supported
     assert code_side_effect_reason("def run(ctx):\n    return ctx.config\n") == ""
+    assert code_side_effect_reason("def run(ctx):\n    return runtime['capability']\n") == ""
+    assert code_side_effect_reason("def run(ctx):\n    ctx.checkpoint()\n") == ""
+    assert (
+        code_side_effect_reason(
+            "import json\n"
+            "def run(ctx):\n"
+            "    return ctx.artifacts.write_text('out.json', json.dumps({'input': 'x'}))\n",
+            expected_outputs=("out.json",),
+        )
+        == ""
+    )
 
 
 @pytest.mark.parametrize(
@@ -287,6 +298,80 @@ def test_pure_opted_in_code_is_supported() -> None:
             "unsupported_urlopen",
             True,
         ),
+        (
+            "def run(ctx):\n    r: object = runtime\n    return r.get('job')['id']\n",
+            "unaccounted_runtime_context",
+            True,
+        ),
+        ("def run(ctx):\n    return (c := ctx).job_dir\n", "unsupported_binding", True),
+        (
+            "def run(ctx):\n    r, c = runtime, ctx\n    return r.get('job')['id']\n",
+            "unsupported_binding",
+            True,
+        ),
+        ("import os\ndef run(ctx):\n    return os.listdir('.')\n", "unsupported_call", True),
+        ("import os\ndef run(ctx):\n    return os.uname()\n", "unsupported_call", True),
+        (
+            "import os\ndef run(ctx):\n    return os.symlink('input.json', 'out.json')\n",
+            "unsupported_call",
+            True,
+        ),
+        (
+            "from pathlib import Path\ndef run(ctx):\n    return Path('.').glob('*')\n",
+            "unsupported_call",
+            True,
+        ),
+        (
+            "def run(ctx):\n    ctx = runtime\n    return ctx.get('job')['id']\n",
+            "unsupported_rebinding",
+            True,
+        ),
+        ("def run(ctx):\n    return runtime.items()\n", "unaccounted_runtime_context", True),
+        ("def run(ctx):\n    return runtime.copy()\n", "unaccounted_runtime_context", True),
+        (
+            "import os\ndef run(ctx: os.remove('input.json')):\n    return None\n",
+            "unaccounted_file_io",
+            True,
+        ),
+        (
+            "def run(ctx):\n    return ctx.artifacts.write_json('out.json', runtime)\n",
+            "unaccounted_runtime_context",
+            True,
+        ),
+        ("def run(ctx):\n    return str(ctx)\n", "unsupported_call", True),
+        (
+            "import requests\n"
+            "def run(ctx):\n"
+            "    response = requests.get('https://compute.invalid')\n"
+            "    return str(response)\n",
+            "unsupported_call",
+            True,
+        ),
+        ("import json\ndef run(ctx):\n    return str(json)\n", "unsupported_call", True),
+        ("def run(ctx):\n    return unknown_name\n", "unsupported_name", True),
+        (
+            "def run(ctx):\n    return str(runtime.get('cancellation'))\n",
+            "unsupported_call",
+            True,
+        ),
+        ("def run(ctx):\n    return str(ctx.artifacts)\n", "unsupported_call", True),
+        ("def run(ctx):\n    return str(ctx.logger)\n", "unsupported_call", True),
+        ("def run(ctx):\n    return str(ctx.checkpoint)\n", "unsupported_call", True),
+        (
+            "def run(ctx):\n    return ctx.artifacts.write_json('out.json', ctx)\n",
+            "unaccounted_context_value",
+            True,
+        ),
+        (
+            "def run(ctx):\n    return ctx.artifacts.write_json('out.json', runtime.get('cancellation'))\n",
+            "unaccounted_runtime_context",
+            True,
+        ),
+        ("def run(ctx):\n    return str(set(['a', 'b']))\n", "unsupported_call", True),
+        ("def run(ctx):\n    return str(enumerate(['x']))\n", "unsupported_call", True),
+        ("def run(ctx):\n    return '{}'.format(enumerate(['x']))\n", "unsupported_call", True),
+        ("def run(ctx):\n    return '%s' % enumerate(['x'])\n", "unsupported_expression", True),
+        ("def run(ctx):\n    return set(['x'])\n", "unsupported_call", True),
     ],
 )
 def test_unaccounted_context_and_side_effects_fail_closed(code, reason, external) -> None:
@@ -340,6 +425,119 @@ def test_service_config_and_external_compute_require_complete_identity() -> None
         ).reason
         == "unaccounted_service_config"
     )
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "ctx.service_config('other')",
+        "ctx.service_config(section='other')",
+        "ctx.service_config(section=section)",
+        "ctx.service_config()",
+        "ctx.service_config('cms', legacy_keys=())",
+        "ctx.service_config(section='cms', legacy_keys=())",
+        "ctx.service_config(**{'section': 'cms'})",
+    ],
+)
+def test_service_config_requires_exact_literal_section_signature(call: str) -> None:
+    code = f"def run(ctx, section):\n    return {call}\n"
+    assert (
+        memo_support(_node(), code, connection_key="cms", connection_identity_complete=True).reason
+        == "unaccounted_service_config"
+    )
+
+
+def test_service_config_keyword_and_annotated_assignment_are_supported() -> None:
+    assert memo_support(
+        _node(),
+        "def run(ctx):\n    return ctx.service_config(section='cms')\n",
+        connection_key="cms",
+        connection_identity_complete=True,
+    ).supported
+    assert memo_support(
+        _node(memoize_external_compute=True),
+        "import requests\n"
+        "def run(ctx):\n"
+        "    endpoint: str = 'https://compute.invalid'\n"
+        "    return requests.post(endpoint, json={'input': 'x'})\n",
+    ).supported
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"),
+    [
+        (
+            "import requests\n"
+            "def run(ctx, url):\n"
+            "    endpoint = 'https://compute.invalid'\n"
+            "    endpoint = url\n"
+            "    return requests.post(endpoint, json={'input': 'x'})\n",
+            "unsupported_rebinding",
+        ),
+        (
+            "import requests\n"
+            "def run(ctx, payload):\n"
+            "    body = {'input': 'x'}\n"
+            "    body = payload\n"
+            "    return requests.post('https://compute.invalid', json=body)\n",
+            "unsupported_rebinding",
+        ),
+        (
+            "import requests\n"
+            "def run(ctx):\n"
+            "    body = {'input': 'x'}\n"
+            "    body = {'delete': True}\n"
+            "    return requests.post('https://compute.invalid', json=body)\n",
+            "unsupported_rebinding",
+        ),
+        (
+            "import requests\n"
+            "def helper():\n"
+            "    endpoint = 'https://compute.invalid'\n"
+            "    return endpoint\n"
+            "def run(ctx):\n"
+            "    endpoint = ctx.config['url']\n"
+            "    return requests.post(endpoint, json={'input': 'x'})\n",
+            "unsupported_cross_scope_binding",
+        ),
+        (
+            "import requests\n"
+            "def helper():\n"
+            "    body = {'input': 'x'}\n"
+            "    return body\n"
+            "def run(ctx):\n"
+            "    body = ctx.config['payload']\n"
+            "    return requests.post('https://compute.invalid', json=body)\n",
+            "unsupported_cross_scope_binding",
+        ),
+        (
+            "import requests\n"
+            "def helper():\n"
+            "    endpoint = 'https://compute.invalid'\n"
+            "def run(ctx):\n"
+            "    return requests.post(endpoint, json={'input': 'x'})\n",
+            "unproven_endpoint",
+        ),
+        (
+            "import requests\n"
+            "def run(ctx, ready):\n"
+            "    if ready:\n"
+            "        endpoint = 'https://compute.invalid'\n"
+            "    return requests.post(endpoint, json={'input': 'x'})\n",
+            "unsupported_control_flow",
+        ),
+        (
+            "import requests\n"
+            "def run(ctx, urls):\n"
+            "    for endpoint in urls:\n"
+            "        pass\n"
+            "    return requests.post(endpoint, json={'input': 'x'})\n",
+            "unsupported_statement",
+        ),
+    ],
+)
+def test_assignment_flow_and_function_scope_proofs_fail_closed(code: str, reason: str) -> None:
+    assert memo_support(_node(memoize_external_compute=True), code).reason == reason
 
 
 def test_declared_artifact_paths_allow_only_statically_proven_names() -> None:

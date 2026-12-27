@@ -87,7 +87,9 @@ class SupportIO:
         self.aliases: dict[str, str] = {}
         self.values: dict[str, str] = {}
         self.payloads: set[str] = set()
+        self.payload_reasons: dict[str, str] = {}
         self.endpoints: set[str] = set()
+        self.responses: set[str] = set()
         self.dynamic: set[str] = set()
         self.service_error = ""
 
@@ -111,20 +113,23 @@ class SupportIO:
             return "undeclared_artifact_write"
         return ""
 
+    def declared_file_access(self, item: ast.Call, method: str) -> str | None:
+        if method.startswith("ctx.artifacts.") or not isinstance(item.func, ast.Attribute):
+            return None
+        receiver = unwrap_path(item.func.value)
+        return artifact_path(receiver, self.values, self.aliases, self.inputs, self.outputs)
+
     def file_io(self, item: ast.Call, method: str) -> str:
         if method.startswith("ctx.artifacts."):
             return ""
         operation = method.rpartition(".")[2]
-        if operation not in _FILE_METHODS:
-            return ""
-        receiver = unwrap_path(item.func.value) if isinstance(item.func, ast.Attribute) else None
-        access = (
-            artifact_path(receiver, self.values, self.aliases, self.inputs, self.outputs)
-            if receiver
-            else None
-        )
+        access = self.declared_file_access(item, method)
         if access is not None:
+            if operation not in _READ_METHODS | _WRITE_METHODS:
+                return "unsupported_file_operation"
             if operation in _WRITE_METHODS | _MUTATING_FILE_METHODS and access != "write":
                 return "undeclared_artifact_write"
             return ""
-        return "unaccounted_file_io"
+        if method in {"open", "Path", "pathlib.Path"} or operation in _FILE_METHODS:
+            return "unaccounted_file_io"
+        return ""

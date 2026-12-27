@@ -521,21 +521,25 @@ instance secret revision 同样入键，短效 token、明文和 ciphertext 均�
 改变执行字节或指纹，finish 只携带这批 refs。远端继续消费 DB manifest 的 dispatch-frozen refs。finish 不重读
 原输入或最新 secret revision。quality replay 完全绕过。
 
-支持判定采用保守构造 allowlist，而非只挡若干名字：仅允许纯计算、可静态证明为声明 input 的读取、声明
-output 的写入，以及已入键的 config/inputs/expected_outputs/capability。`ctx.job_dir`、未声明
-`ctx.artifacts`、job/run/material/shared_resources、普通赋值别名、绑定方法/动态 getattr、导入别名、
-直接/未知文件 IO、OS/进程状态（如 remove/getpid/hash）和外部 mutation 均 fail-closed。
-`ctx.service_config` 仅当完整 connection identity 已入键且参数与该 key 一致时才可放行。目标外部计算
-节点还须另行声明 `memoize_external_compute: true`，此时也仅静态证明 endpoint（字面量或已入键配置）、
-payload（声明输入/配置/良性静态数据）与幂等效果的 GET/POST 可支持；动态 URL、未知 payload/effect、
-urlopen、PUT/PATCH/DELETE 和其他无法证明的构造仍 unsupported。缺陷族闭合矩阵如下：
+支持判定按模块与函数词法作用域顺序扫描，采用保守 construction allowlist，而非只挡若干名字：仅允许列出的
+纯计算、声明 input 读取、声明 output 写入和已入键 config/inputs/expected_outputs/capability；未列出的
+import、调用、属性、表达式、OS/文件/Path 构造一律 unsupported。赋值只接受单名 Assign/AnnAssign 的一次
+绑定，参数同样不可重绑定；NamedExpr、tuple/unpack、多目标、AugAssign、循环/with 绑定、条件绑定和嵌套
+作用域均拒绝。endpoint、payload、HTTP response 与别名证明属于当前函数，任何重绑定或跨函数同名/引用都
+不能继承旧证明。普通别名与绑定方法只有解析到上述已证明构造时才可放行。
+
+`ctx.service_config` 只有在完整 connection identity 已入键时，接受恰好一个与该 connection key 相等的
+字面量 section（位置或 keyword 均可）；other/dynamic/无参、动态关键字及额外参数均拒绝。目标外部计算节点
+还须另行声明 `memoize_external_compute: true`，此时也仅静态证明 endpoint（字面量或已入键配置）、payload
+（声明输入/配置/良性静态数据）与幂等效果的 GET/POST 可支持；动态 URL、未知 payload/effect、urlopen、
+PUT/PATCH/DELETE 和其他无法证明的构造仍 unsupported。缺陷族闭合矩阵如下：
 
 | 族 | 执行身份协议 | 对抗证据 |
 | --- | --- | --- |
-| 配置 | 单次版本化结果同时给执行值与审计；per-pass 整体缓存；remote prepared response；prepared token 隔离获取、不读写共享 cache | 审计后/解密前轮换、stale memo、single/batch 新 token 先刷新与旧 response 后回写 |
+| 配置 | 单次版本化结果同时给执行值与审计；per-pass 整体缓存；remote prepared response；prepared token 隔离获取、不读写共享 cache | 审计后/解密前轮换、stale memo、single/batch 新 token 先刷新、旧 response 后使用且不回写 |
 | 输入 | 一次性不可变 copy+hash 视图就是沙箱实际输入 | 信号同步 writer-between-copy/read，原路径 second、执行 first |
 | 声明 | 名称、顺序、capability 全入键 | input 重命名/换序、output 重命名、capability 改变均 miss |
-| 支持构造 | allowlist + 显式外部幂等声明 + endpoint/payload/effect 静态证明 | 普通别名、绑定方法、OS/进程副作用、service_config 未入键、动态 URL/未知 payload/urlopen 全拒；完整身份的声明 POST 可支持 |
+| 支持构造 | 函数作用域 + 单次赋值流 + 默认拒绝 allowlist + 显式外部幂等声明 | AnnAssign 别名绕过、NamedExpr/unpack、未列出 OS/Path 调用、service_config 动态/keyword/无参、重绑定与跨函数同名全拒；完整身份的声明输入 JSON POST 可支持 |
 | 完成 | 同一 finish/direct/batch/roots 协议 | pending-spool 恢复前零 entry、validator 失败、finish_many 混合矩阵 |
 
 store 位于 `finish_lease` 既有 job-mutation 事务内，直连与 finish batch 共用同一臂，不另开连接或事务。
