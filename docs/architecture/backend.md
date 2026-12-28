@@ -542,8 +542,11 @@ server/app/
 | BatchAddJobLabelResponse | BaseModel | label: str, label_id: str, selected_count: int, added_count: int, existing_co... | app/routes/job_label_contracts.py |
 | JobsPageResponse | BaseModel | workspace_id: str, revision: int, total: int | None, stats: dict[str, int], j... | app/routes/job_list_contracts.py |
 | JobFacetsResponse | BaseModel | workspace_id: str, total: int, status_counts: dict[str, int], version_counts:... | app/routes/job_list_contracts.py |
+| NodeMemoEventResponse | BaseModel | event: Literal['memo_cache_miss', 'memo_cache_defer', 'memo_cache_publication... | app/routes/job_memo_view_contracts.py |
+| NodeMemoReuseResponse | BaseModel | entry_id: str, source_job_id: str, source_node_run_id: int, source_execution_... | app/routes/job_memo_view_contracts.py |
 | JobMutationResultResponse | BaseModel | job_id: str, operation: Literal['rerun', 'run_to', 'continue', 'delete', 'pac... | app/routes/job_operation_contracts.py |
 | BatchJobMutationResponse | BaseModel | results: list[JobMutationResultResponse] | app/routes/job_operation_contracts.py |
+| JobRerunRequest | BaseModel | force_recompute: bool | None | app/routes/job_operation_contracts.py |
 | UpgradeWorkflowRequest | BaseModel | mode: UpgradeMode | app/routes/job_operation_contracts.py |
 | RunToRequest | BaseModel | target_node_key: str, start_node_key: str | None | app/routes/job_operation_contracts.py |
 | ContinueJobRequest | BaseModel | — | app/routes/job_operation_contracts.py |
@@ -554,7 +557,7 @@ server/app/
 | StressEventRecord | BaseModel | job_id: str, kind: str | app/routes/job_stress_events.py |
 | StressEventBatchRequest | BaseModel | events: list[StressEventRecord] | app/routes/job_stress_events.py |
 | StressEventBatchResponse | BaseModel | recorded: int, recorded_at: float | app/routes/job_stress_events.py |
-| JobNodeSummaryResponse | BaseModel | node_key: str, label: str, status: str, error_message: str | app/routes/job_view_contracts.py |
+| JobNodeSummaryResponse | BaseModel | node_key: str, label: str, status: str, error_message: str, memoize: bool | N... | app/routes/job_view_contracts.py |
 | JobLabelDetailResponse | BaseModel | id: str, name: str, color: str | app/routes/job_view_contracts.py |
 | JobSummaryResponse | BaseModel | id: str, workspace_id: str, source_type: str, source_id: str, batch_id: str, ... | app/routes/job_view_contracts.py |
 | JobsResponse | BaseModel | jobs: list[JobSummaryResponse], truncated: bool | app/routes/job_view_contracts.py |

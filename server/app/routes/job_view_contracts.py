@@ -72,31 +72,31 @@ class HydrationDeferResponse(BaseModel):
     rerun_nodes: list[str] = Field(description="建议重跑以重新生成这些输入的生产节点 key")
 
 
-class JobNodeResponse(JobNodeSummaryResponse):
+class JobNodeResponse(BaseModel):
     id: int
     job_id: str
+    node_key: str
+    status: str
     stale_reason: str
+    error_message: str
     started_at: str | None = None
     finished_at: str | None = None
     created_at: str
+    label: str
     capability: str
     after: list[str]
     inputs: list[str]
     outputs: list[str]
     execution_type: Literal["code", "agent"] | None = None
-    executor_id: str | None = Field(
-        default=None,
-        description="Deprecated: use execution_type.",
-        json_schema_extra={"deprecated": True},
-    )
+    # fmt: off
+    executor_id: str | None = Field(default=None, description="Deprecated: use execution_type.", json_schema_extra={"deprecated": True})
+    # fmt: on
     # #731: retired executor vocabulary removed — the runtime projection only
     # ever produces "code" (implicit code pool) or None (agent nodes,
     # job_node_agent_projection); pi/openclaw retired with their runtimes (#75).
-    executor_kind: Literal["code"] | None = Field(
-        default=None,
-        description="Deprecated: use execution_type.",
-        json_schema_extra={"deprecated": True},
-    )
+    # fmt: off
+    executor_kind: Literal["code"] | None = Field(default=None, description="Deprecated: use execution_type.", json_schema_extra={"deprecated": True})
+    # fmt: on
     agent_id: str | None = None
     worker_id: str | None = None
     # PR #1085: the shared route decision (same as dispatch) says this node
@@ -104,6 +104,7 @@ class JobNodeResponse(JobNodeSummaryResponse):
     # Agent); execution_type, executor_kind and agent_id are then all None.
     route_error: str | None = None
     hydration_defer: HydrationDeferResponse | None = None
+    memoize: bool | None = None
     memo_event: NodeMemoEventResponse | None = None
 
 
