@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import random
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -208,6 +209,109 @@ def test_scoped_identity_union_matches_original_or_query(job_db, job_ids: tuple[
         assert len(actual) == 12
 
 
+def _seed_random_identity_dataset(conn: Any, rng: random.Random, now: datetime) -> list[str]:
+    job_ids = [f"j{index}" for index in range(4)]
+    conn.execute("insert into workspaces(id, name) values ('ws', 'ws')")
+    conn.executemany(
+        "insert into jobs(id, workspace_id, source_type, source_id) values (%s, 'ws', 's', %s)",
+        [(job_id, job_id) for job_id in job_ids],
+    )
+    runs: list[list[Any]] = []
+    for run_id in range(1, 9):
+        runs.append(
+            [
+                run_id,
+                rng.choice(job_ids),
+                f"run-node-{run_id}",
+                rng.choice(["running", "completed", "failed", "cancelled"]),
+                rng.randrange(3),
+            ]
+        )
+    leases: list[list[Any]] = []
+    for index in range(12):
+        run = runs[index] if index < 5 else rng.choice(runs)
+        exact = index < 5
+        if exact:
+            run[3] = "running" if index < 4 else "completed"
+        leases.append(
+            [
+                f"l{index}",
+                f"e{index}",
+                run[1] if exact else rng.choice(job_ids),
+                run[2] if exact else f"lease-node-{index}",
+                run[0],
+                ("active" if index < 4 else "released")
+                if exact
+                else rng.choice(["active", "active", "active", "released", "expired"]),
+                run[4] if exact else rng.randrange(3),
+            ]
+        )
+    conn.executemany(
+        "insert into node_runs(id, job_id, node_key, status, execution_generation, finished_at)"
+        " values (%s, %s, %s, %s, %s,"
+        " case when %s='running' then null else current_timestamp end)",
+        [(*run, run[3]) for run in runs],
+    )
+    _insert_leases(conn, leases, now + timedelta(hours=rng.choice([-1, 1])))
+
+    requests: list[tuple[Any, ...]] = []
+    used_execution_ids: set[str] = set()
+    for index in range(16):
+        linked = leases[index] if index < 5 else rng.choice(leases)
+        if index < 5:
+            execution_id = linked[1]
+            job_id = linked[2]
+            node_key = linked[3]
+            state = "reporting"
+            lease_id = linked[0]
+            node_run_id = linked[4]
+            generation = linked[6]
+        else:
+            execution_id = f"x{index}"
+            if linked[1] not in used_execution_ids and rng.random() < 0.55:
+                execution_id = linked[1]
+            job_id = linked[2] if rng.random() < 0.5 else rng.choice(job_ids)
+            node_key = f"request-node-{index}"
+            state = rng.choice(["queued", "claimed", "reporting", "done", "cancelled"])
+            lease_id = linked[0] if rng.random() < 0.6 else rng.choice([None, "", "missing"])
+            node_run_id = linked[4] if rng.random() < 0.55 else rng.choice([None, *range(1, 9)])
+            generation = linked[6] if rng.random() < 0.5 else rng.randrange(3)
+        used_execution_ids.add(execution_id)
+        requests.append((execution_id, job_id, node_key, state, lease_id, node_run_id, generation))
+    _insert_requests(conn, requests)
+    return job_ids
+
+
+def test_randomized_identity_differential_40_datasets_200_scopes(job_db) -> None:
+    now = datetime.now(UTC)
+    compared_rows = 0
+    with job_db.connect() as conn:
+        for dataset in range(40):
+            conn.execute("savepoint identity_dataset")
+            job_ids = _seed_random_identity_dataset(conn, random.Random(1695 + dataset), now)
+            scopes = [
+                [],
+                ["j0"],
+                ["j1"],
+                ["j0", "j2"],
+                random.Random(2695 + dataset).sample(job_ids, 1 + dataset % len(job_ids)),
+            ]
+            for job_scope in scopes:
+                expected = conn.execute(
+                    _ORIGINAL_OR_SQL,
+                    (job_scope, job_scope, job_scope, job_scope, now),
+                ).fetchall()
+                actual = conn.execute(
+                    REPORTING_CANDIDATES_SQL,
+                    (job_scope, job_scope, now),
+                ).fetchall()
+                assert _normalized(actual) == _normalized(expected), (dataset, job_scope)
+                compared_rows += len(actual)
+            conn.execute("rollback to savepoint identity_dataset")
+            conn.execute("release savepoint identity_dataset")
+    assert compared_rows > 1000
+
+
 def _seed_plan_history(
     conn: Any,
     *,
@@ -336,8 +440,14 @@ def test_candidate_plan_stays_indexed_when_global_history_and_active_leases_grow
         _add_active_leases(conn, 80, 64, "other")
         conn.execute("analyze agent_execution_requests, executor_leases, node_runs")
         second = _explain(conn)
+        _add_active_leases(conn, 144, 1024, "other")
+        conn.execute("analyze agent_execution_requests, executor_leases, node_runs")
+        third = _explain(conn)
+        _add_active_leases(conn, 1168, 7040, "other")
+        conn.execute("analyze agent_execution_requests, executor_leases, node_runs")
+        fourth = _explain(conn)
 
-        for plan in (first, second):
+        for plan in (first, second, third, fourth):
             work = _base_relation_work(plan)
             actual_work = sum(rows * loops for _relation, _index, rows, loops in work)
             assert 0 < actual_work <= 3 * 4016, work

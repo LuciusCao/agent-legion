@@ -1,4 +1,7 @@
-"""Job-scoped, index-joined reporting request/lease candidate discovery."""
+"""Job-scoped reporting candidates using correlated indexed identity probes.
+
+OFFSET 0 is a semantic no-op that prevents subquery pull-up into global joins.
+"""
 
 from __future__ import annotations
 
@@ -17,20 +20,22 @@ _REQUEST_LINKS = (
 def _lease_pairs(link: str) -> str:
     return (
         "select l.id as lease_id, r.execution_id as request_execution_id "
-        "from scoped_leases l join agent_execution_requests r on " + link
+        "from scoped_leases l cross join lateral ("
+        "select r.execution_id from agent_execution_requests r where " + link + " offset 0) r"
     )
 
 
 def _request_pairs(link: str) -> str:
     return (
         "select l.id as lease_id, r.execution_id as request_execution_id "
-        "from scoped_requests r join executor_leases l on " + link + " and l.status='active'"
+        "from scoped_requests r cross join lateral ("
+        "select l.id from executor_leases l where l.status='active' and " + link + " offset 0) l"
     )
 
 
 def _no_request_links(alias: str = "l") -> str:
     return "\n".join(
-        "  and not exists (select 1 from agent_execution_requests r where " + link + ")"
+        "  and not exists (select 1 from agent_execution_requests r where " + link + " offset 0)"
         for link in (
             f"r.lease_id={alias}.id",
             f"r.execution_id={alias}.execution_id",
@@ -43,7 +48,7 @@ def _no_lease_links() -> str:
     return "\n".join(
         "  and not exists (select 1 from executor_leases l where l.status='active' and "
         + link
-        + ")"
+        + " offset 0)"
         for link in (
             "l.id=r.lease_id",
             "l.execution_id=r.execution_id",
@@ -62,7 +67,7 @@ _CANDIDATE_BRANCHES = (
     + _no_lease_links()
     + """
   and (exists (
-    select 1 from node_runs nr where nr.id=r.node_run_id and nr.status='running'
+    select 1 from node_runs nr where nr.id=r.node_run_id and nr.status='running' offset 0
   ) or not exists (
     select 1 from executor_leases finished
     join node_runs finished_run on finished_run.id=finished.node_run_id
@@ -72,6 +77,7 @@ _CANDIDATE_BRANCHES = (
       and finished.execution_id=r.execution_id and finished.job_id=r.job_id
       and finished.node_key=r.node_key and finished.node_run_id=r.node_run_id
       and finished.execution_generation=r.execution_generation
+    offset 0
   ))""",
 )
 
@@ -123,9 +129,15 @@ from (
           and nr.node_key=l.node_key
           and nr.execution_generation=l.execution_generation) as run_identity_matches
   from candidates c
-  left join executor_leases l on l.id=c.lease_id
-  left join agent_execution_requests r on r.execution_id=c.request_execution_id
-  left join node_runs nr on nr.id=coalesce(l.node_run_id, r.node_run_id)
+  left join lateral (
+    select l.* from executor_leases l where l.id=c.lease_id offset 0
+  ) l on true
+  left join lateral (
+    select r.* from agent_execution_requests r where r.execution_id=c.request_execution_id offset 0
+  ) r on true
+  left join lateral (
+    select nr.* from node_runs nr where nr.id=coalesce(l.node_run_id, r.node_run_id) offset 0
+  ) nr on true
 ) identified
 order by job_id, execution_id, lease_id
 """
