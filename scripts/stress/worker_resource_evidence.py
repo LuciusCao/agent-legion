@@ -11,7 +11,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from scripts.stress.worker_resource_execution import ContractViolationError
 from scripts.stress.worker_resource_reporting import collect_host_metadata
+from server.app.services.job_artifact_gzip import content_stream
 
 
 class BacklogEvidence:
@@ -126,21 +128,22 @@ def measure_upload_backlog(
     return result
 
 
-def require_sandbox_ready(run: Any) -> None:
-    run.compose(
-        *[
-            "exec",
-            "-T",
-            "worker",
-            "/app/data/bin/velites",
-            "sandbox",
-            "wrap",
-            "--cwd",
-            "/tmp",
-            "--",
-            "/bin/true",
-        ]
-    )
+def require_code_node_result(run: Any, session: Any, iteration: str) -> dict[str, Any]:
+    """Run one real code job and verify its result bytes before sampling starts."""
+    try:
+        pending = run._create_run(session, "code", f"{iteration}-sandbox-preflight", 1)
+        evidence = run._await_run(session, "code", pending)
+        (artifact,) = evidence["artifacts"]
+        with content_stream(run.storage, artifact["authority_key"]) as stream:
+            result = json.load(stream)
+        expected = {"marker": "resource-code", "payload": "x" * run.args.artifact_chars}
+        if result != expected:
+            raise ContractViolationError("code-node preflight output content mismatch")
+        return {**evidence, "code_result_verified": True}
+    except Exception as exc:
+        raise ContractViolationError(
+            f"code-node sandbox preflight failed before measurement: {exc}"
+        ) from exc
 
 
 def ensure_measurement_bucket(run: Any) -> None:

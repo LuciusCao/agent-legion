@@ -221,11 +221,12 @@ manifest 与本地文件异常不经过该分类器：
 
 | 边界与故障 | 既有短重试后分类 | 当前交付语义 |
 | --- | --- | --- |
-| Worker PUT：连接失败、连接/读写超时（含 requests `ChunkedEncodingError` 响应体截断）、502/503/504 | `DirectUploadUnavailable` | 保留原 execution_dir 为持久 spool，经 heartbeat 刷新同一 key 的 presigned 规格并受控退避补传；不换 CAS、不重算、不 finish |
+| Worker PUT：连接失败、连接/读写超时（含 requests `ChunkedEncodingError` 响应体截断）、502/503/504 | `DirectUploadUnavailable` | 保留原 execution_dir 为持久 spool，经 heartbeat 刷新同一 lease key 的 presigned 规格并受控退避补传；不换 CAS、不重算、不 finish |
 | Worker PUT：500/408/425/429 | 非白名单 `DirectUploadError` | 只跑有界短重试，耗尽后诚实判败，零 CAS 上传 |
 | Worker PUT：401/403/404/412/413/416、其他确定性 4xx、畸形 spec | 立即 `DirectUploadError` | 不换轨、不无限重试，诚实判败且零 CAS 上传 |
 | Host HEAD/GET/copy：连接失败、连接/读写超时（含 botocore `ResponseStreamingError`）、502/503/504 | `RemoteArtifactUnavailable` | `/result` 返回 503；不执行 lease finish / `mark_done`，Worker 以既有续租重报交付同一 execution |
-| Host：401/403/404/412/413/416、500/408/425/429、spec/hash/size/name 错误 | 非 unavailable | 保持既有失败结果；不写部分清单、不把存储拒绝转成可重试 503 |
+| Host CopyObject：源 ETag 变化导致 PreconditionFailed/412 | `RemoteArtifactUnavailable`（仅此 copy 接缝） | 同样返回 503 并保持 active lease，恢复后重试；不能把 legacy 迟到覆盖固化进 authority |
+| Host：401/403/404/413/416、500/408/425/429、非 CopyObject 的 digest/validation 412、spec/hash/size/name 错误 | 非 unavailable | 保持既有失败结果；不写部分清单、不把存储拒绝转成可重试 503 |
 | Worker 本地 hash/stat/payload open/read：EACCES/ENOSPC 等 `OSError` | 脱敏 `DirectUploadError` | 恰好一次 failed report、零 CAS、pending 终态清理；socket/远端异常不经过本地分类 |
 | Host DB commit/ack、promote 编排与本地文件异常 | 保留原异常类别，非 remote unavailable | 不进入 remote 503；commit 已提交的重试收敛到一个有效清单，rollback 无部分有效清单 |
 
@@ -236,7 +237,13 @@ Worker 结果 spool 复用 execution_dir 与既有 `upload_pending.json`（v2）
 回传协议。marker 持久化 job/workspace/node/execution/lease/generation，以及每个产物的 name/key/size/
 SHA-256/spooled_at/attempt/uploaded；presigned URL 永不落盘。v1 marker 不猜测对象身份，继续走 legacy
 通道。协议 v10 在既有 single heartbeat 上增加可选 `artifact_uploads` 刷新：Host 在续租后重读同一 active
-row 并复核精确 lease，按持久 manifest 重建相同 staging key；Worker 拒绝 name/key 漂移。常规 batch
+row 并复核精确 lease 与 request/lease/job 三代次一致，按持久 manifest 重建同一 lease 的
+`jobs-staging/<ws>/<job>/<lease>/worker/<name>[.gz]`，同 lease 重试保持同 key，requeue 使用新命名空间。
+pre-M184 execution key 只作在途 drain；refresh 仅允许精确 legacy→当前 lease 迁移，先复制 upload spec
+与 spool record 两张 map，全部名称/spec/ref 校验后统一应用，pending spec/record 迁移、已上传 ref/spec
+保留旧 key，其他 drift 拒绝。全部 Worker 为 M184 后 pending legacy spool 无需提前 drain 即可升 Host；
+pre-M184 Worker × M184 Host 不受支持。legacy raw/gzip 始终流式 digest（包括 `spot_check=0`），并以 HEAD
+ETag 条件执行 CopyObject，关闭 HEAD 前污染与 GET→Copy 窗口。常规 batch
 heartbeat 与 supervisor relay 不携带 URL，上传退避时的按需 single 请求把响应直接交给 spool 所在进程。
 每个 direct 任务开始消费首个待传产物时先刷新，避免长期排队后首次 PUT 使用过期 claim URL；已上传的恢复产物不重复刷新或 PUT。
 恢复与在线任务在 submit 入队时即幂等注册或复用心跳，bulk 槽外 pending lease 同样续租，bulk 不重复注册或覆盖 ownership stop；submit 失败与终态均按 lease 清理。spool 退避使用 CombinedStop，ownership loss 立即返回 lost 并释放目录 handoff，shutdown 仍按 aborted 保留 marker。
@@ -245,15 +252,29 @@ Host 回滚出现 200 无刷新块、204、404 或 405 时，Worker 保持 persi
 续租并按有界退避重试刷新，只有 ownership loss 或 shutdown 才结束等待，不允许 marker 留下但 heartbeat
 被 prune 后由 Host 重跑计算。spool 字节账目仅允许真实 `FileNotFoundError` 减账；PermissionError 或其他
 OSError 保留旧账并进入不确定背压，启动重建同样不得放行 claim，直到后续成功 stat 证明实际大小。
+缺失/非 list `expected_outputs`、非字符串或空条目、绝对路径与 `..` 路径也不是零字节：marker 保留，
+对应 execution 计入 uncertain 并暂停新 claim。
 
-PUT 成功即先持久化 ref，再生成最终 result 并重报；崩溃于 PUT 后、report 前只重做传输，promote 后、
+PUT 成功且 ownership 仍有效才持久化 ref，再生成最终 result 并重报；PUT 返回时发现 lost 直接终止，不写 uploaded ref。崩溃于 PUT 后、report 前只重做传输，promote 后、
 finish 前重报仍走既有 lease/generation CAS，finish 后迟到 409 清理本 attempt spool。authority finish
 成功前节点不完成，因此下游不会越过暂存屏障。启动先按 marker 与实际产物重建本机字节账，再开放
 claim；`artifact_spool_max_bytes`（默认 4 × 64 MiB = 256 MiB）与
 `artifact_spool_min_free_bytes`（默认 64 MiB，0 = 关闭低水位检查）达水位时上传继续、新 claim
 及其 declared capacity 暂停。已 claim 工作仍可能形成有界在途超冲，水位不是文件系统硬配额。
-本期 spool 等待时 active reporting lease 使 rerun/run-to/upgrade 保持既有 `busy`；严格 spool-aware
-mutation 归后续 Build C。Worker 长期离线时 Host 无法代传仅存在于该 Worker execution_dir 的字节。
+Build C 以 request-driven 与 lease-driven 的保守 union 发现候选；可靠连接是 `request.lease_id` /
+`request.execution_id`，共享非空 `node_run_id` 和仍 running 的 lease-only 历史行只保留不确定候选。
+因此连接标识同时漂移或关联失败不等于无候选，settled reporting request 也不例外；只有全身份精确
+匹配的 released lease + settled run 才豁免为正常完成交接，且 run 的 job/node/generation 必须等于
+request/lease。settled lease-only 不阻塞，active exact 但 run settled 在 preview/commit 均 busy。
+显式 rerun 在 `job-mutation` 事务内按重置闭包撤销精确 execution/lease/generation 且 run 仍 running、
+run 的 job/node/generation 也一致的
+active reporting ownership（含已过 TTL 的 active 行），请求取消、lease 释放、历史 run 收尾与
+generation bump 原子提交；claimed、闭包外或身份不明的工作继续 `busy`。batch heartbeat 对 `done`
+返回 settled、对 `cancelled` 返回 lost，退避中的旧 spool 因而及时 ownership lost。新 attempt 接管前
+复核 v2 marker 全身份与 artifact key，旧延迟清理不得误删新 lease。pause 与 feeder-only run-batch
+cancel 不撤销有效 reporting spool，run-to/upgrade 也不接 rerun 的例外。Worker 长期离线时 Host 无法
+代传仅存在于该 Worker execution_dir 的字节；正常 S3 恢复仍只补传、不重算。完整交错矩阵见
+[execution-generation.md §2.8](execution-generation.md#28-产物字节与清单平面统一-promotion-协议)。
 
 节点 `inputs` 按 job 级产物名消费，生产者不必是显式直接父节点。A→B→Agent 中，只要 A 声明了所需
 output，Agent 声明同名 input，B 就无需为转发而重复声明或复制 A 的产物；简洁 YAML 见
@@ -377,8 +398,8 @@ fresh revalidate 与逐根 mutation 共用的唯一注册表。本阶段不做�
 | release `source_storage_key` | 临时：package=`queued/building` 且 item=`pending` | snapshot ready，或 package/item failed/cancelled；package ready 后不再读源 |
 | shared `source_storage_key` | 临时：version=`copying` | ready/failed；已发布版本只读自有对象 |
 | package-share `source_storage_key` | 临时：share=`copying` 且 item generation 是当前 share generation | ready/failed 或代次退役；历史 generation 不留根 |
-| 远端 staging | 临时：request=`queued/claimed/reporting`，精确匹配 workspace/job/execution_id | done/cancelled |
-| 本地 staging | 临时：lease=`active`，精确匹配 workspace/job/lease_id；过期但尚未 sweeper 翻转仍保守保留 | released/expired |
+| 当前远端/本地 lease staging | 临时：lease=`active`，精确匹配 workspace/job/lease_id；过期但尚未 sweeper 翻转仍保守保留 | released/expired；旧 lease 关闭后其 per-lease staging 不再保留 |
+| legacy 远端 execution staging | 临时：request=`queued/claimed/reporting`，精确匹配 workspace/job/execution_id，仅用于在途 drain | done/cancelled 后释放 request root |
 | `node_memo_object_refs.active_storage_key` | 持久：entry=`active` 且 ref `released_at IS NULL`；引用源 job 的一次性 `.v` 对象 | entry 失效/淘汰时同事务释放 ref，不直接删源字节 |
 
 删除族统一收口如下。派生源只造成延迟删除，不阻断 Job/包业务删除；反查失败一律扣下物理删除。

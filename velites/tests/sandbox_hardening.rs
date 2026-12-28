@@ -157,6 +157,24 @@ async fn process_gone(pid: i32) -> bool {
 }
 
 #[cfg(unix)]
+fn process_group_snapshot(pgid: i32) -> String {
+    let output = Command::new("ps")
+        .args(["-axo", "pid=,ppid=,pgid=,stat=,comm="])
+        .output()
+        .expect("ps must inspect a failed process-group assertion");
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| {
+            line.split_whitespace()
+                .nth(2)
+                .and_then(|value| value.parse::<i32>().ok())
+                == Some(pgid)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(unix)]
 async fn wait_for_file(path: &Path) {
     while !path.exists() {
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -242,12 +260,13 @@ async fn dropping_bash_future_during_post_exit_drain_kills_process_group() {
         .parse()
         .unwrap();
     let gone = process_group_gone(pgid).await;
+    let survivors = process_group_snapshot(pgid);
     if !gone {
         unsafe { libc::killpg(pgid, libc::SIGKILL) };
     }
     assert!(
         gone,
-        "ExitedUnreaped group {pgid} survived Drop during post-exit drain"
+        "ExitedUnreaped group {pgid} survived Drop during post-exit drain; members before cleanup:\n{survivors}"
     );
 }
 

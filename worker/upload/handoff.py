@@ -45,6 +45,7 @@ class UploadHandoff:
         lease_id: str,
         stop: threading.Event,
         ownership_lost: threading.Event | None = None,
+        execution_generation: int | None = None,
     ) -> bool:
         """Condemn a prior lease and wait through its complete filesystem teardown.
 
@@ -60,7 +61,10 @@ class UploadHandoff:
             if prior is None:
                 return not interrupted()
             done = prior.delivery_done
-            if prior.lease_id != lease_id:
+            if prior.lease_id != lease_id or (
+                execution_generation is not None
+                and prior.execution_generation != execution_generation
+            ):
                 prior.ownership_lost.set()
         while True:
             if interrupted():

@@ -138,8 +138,8 @@ def test_agent_claim_injects_object_channel(monkeypatch: pytest.MonkeyPatch) -> 
     manifest = _claim(client)
 
     uploads = manifest["artifact_uploads"]
-    assert uploads["out.json"]["storage_key"] == "jobs-staging/ws-1/job-1/exec-1/out.json"
-    assert uploads["out.json"]["url"].endswith("jobs-staging/ws-1/job-1/exec-1/out.json")
+    assert uploads["out.json"]["storage_key"] == "jobs-staging/ws-1/job-1/lease-1/worker/out.json"
+    assert uploads["out.json"]["url"].endswith("jobs-staging/ws-1/job-1/lease-1/worker/out.json")
     assert uploads["out.json"]["url"].startswith("https://s3.test/upload/")
     ref = manifest["input_artifacts"]["q.json"]
     assert ref["url"].endswith("jobs/ws-1/job-1/q.json")
@@ -208,7 +208,7 @@ def test_agent_claim_v4_worker_gets_gzip_specs(monkeypatch: pytest.MonkeyPatch) 
     manifest = _claim(client)
 
     assert manifest["artifact_uploads"]["out.json"]["storage_key"] == (
-        "jobs-staging/ws-1/job-1/exec-1/out.json.gz"
+        "jobs-staging/ws-1/job-1/lease-1/worker/out.json.gz"
     )
     ref = manifest["input_artifacts"]["q.json"]
     assert ref["url"].endswith("jobs/ws-1/job-1/q.json.gz")
@@ -241,7 +241,7 @@ def test_agent_claim_mixed_fleet_v3_worker_keeps_raw_specs(monkeypatch: pytest.M
     manifest = _claim(client)
 
     assert manifest["artifact_uploads"]["out.json"]["storage_key"] == (
-        "jobs-staging/ws-1/job-1/exec-1/out.json"
+        "jobs-staging/ws-1/job-1/lease-1/worker/out.json"
     )
     assert manifest["input_artifacts"] == {"q.json": f"sha256:{HASH}"}
     assert storage.presigned_gets == []  # 未为旧 worker 签发 .gz GET

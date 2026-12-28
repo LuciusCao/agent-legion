@@ -12,13 +12,25 @@ if TYPE_CHECKING:
     from server.app.agent_broker.broker import AgentExecutionBroker
 
 
+REQUEST_LEASE_IDENTITY_SQL = (
+    " and exists (select 1 from executor_leases l"
+    " where l.id=agent_execution_requests.lease_id"
+    " and l.execution_id=agent_execution_requests.execution_id"
+    " and l.job_id=agent_execution_requests.job_id"
+    " and l.node_key=agent_execution_requests.node_key"
+    " and l.node_run_id=agent_execution_requests.node_run_id"
+    " and l.execution_generation=agent_execution_requests.execution_generation)"
+)
+
+
 def claimed_payload(
     broker: AgentExecutionBroker, execution_id: str, worker_id: str
 ) -> dict[str, Any] | None:
     with read_connection(broker.database_dsn) as conn:
         row = conn.execute(
             "select manifest_json, lease_id, job_id, node_key from agent_execution_requests"
-            " where execution_id=%s and worker_id=%s and state in ('claimed', 'reporting')",
+            " where execution_id=%s and worker_id=%s and state in ('claimed', 'reporting')"
+            + REQUEST_LEASE_IDENTITY_SQL,
             (execution_id, worker_id),
         ).fetchone()
     if row is None:

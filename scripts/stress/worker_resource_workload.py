@@ -39,13 +39,10 @@ from scripts.stress.worker_resource_desktop import (  # noqa: E402
 from scripts.stress.worker_resource_evidence import (  # noqa: E402
     ensure_measurement_bucket,
     measure_upload_backlog,
-    require_sandbox_ready,
+    require_code_node_result,
     write_iteration_metadata,
 )
-from scripts.stress.worker_resource_host_code import (  # noqa: E402
-    HOST_CODE_SANDBOX_OVERRIDE,
-    host_code_sandbox_metadata,
-)
+from scripts.stress.worker_resource_host_code import HOST_CODE_SANDBOX_OVERRIDE  # noqa: E402
 from scripts.stress.worker_resource_identity import (  # noqa: E402
     ContractViolationError,
     ExecutionReadinessError,
@@ -69,6 +66,10 @@ from scripts.stress.worker_resource_restart import (  # noqa: E402
     enable_claim,
     require_pending_restart,
 )
+from scripts.stress.worker_resource_runtime_evidence import (  # noqa: E402
+    add_host_code_sandbox_metadata,
+)
+from scripts.stress.worker_resource_setuid_evidence import require_sandbox_ready  # noqa: E402
 from server.app.agent_control.register_tokens import AgentRegisterTokenStore  # noqa: E402
 from server.app.db.connection import close_database_pools  # noqa: E402
 from server.app.db.transaction import read_connection, write_transaction  # noqa: E402
@@ -480,16 +481,17 @@ class MeasurementRun:
         return enable_claim(self, token, session, previous_status)
 
     def _create_run(
-        self, session: requests.Session, scenario: str, iteration: str
+        self, session: requests.Session, scenario: str, iteration: str, job_count: int = 0
     ) -> dict[str, Any]:
         workspace_id = WORKSPACES[scenario]
+        expected_job_count = job_count or self.args.jobs_per_wave
         items = [
             {
                 "type": "ref",
                 "connection_key": "measurement-ref",
                 "external_id": f"measurement-{iteration}-{scenario}-{index}",
             }
-            for index in range(self.args.jobs_per_wave)
+            for index in range(expected_job_count)
         ]
         response = session.post(
             f"{self.host_url}/api/workspaces/{workspace_id}/runs",
@@ -502,12 +504,14 @@ class MeasurementRun:
             "workspace_id": workspace_id,
             "run_id": payload["run"]["id"],
             "job_ids": payload["job_ids"],
+            "expected_job_count": expected_job_count,
         }
 
     def _await_run(
         self, session: requests.Session, scenario: str, pending: dict[str, Any]
     ) -> dict[str, Any]:
-        if len(pending["job_ids"]) != self.args.jobs_per_wave:
+        expected_job_count = pending.get("expected_job_count", self.args.jobs_per_wave)
+        if len(pending["job_ids"]) != expected_job_count:
             raise ContractViolationError(f"{scenario} did not create the expected measurement wave")
 
         def completed() -> bool:
@@ -608,30 +612,6 @@ class MeasurementRun:
             session = ensure_admin_session(self.host_url)
             self.compose("up", "-d", "worker")
             require_sandbox_ready(self)
-            container = self.compose("ps", "-q", "worker", capture=True)
-            pid = int(
-                subprocess.run(
-                    ["docker", "inspect", "--format", "{{.State.Pid}}", container],
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                ).stdout.strip()
-            )
-            reader = self._wait("Worker cgroup reader", lambda: cgroup_reader(self, pid))
-            sampler = CgroupSampler(
-                reader,
-                iteration_dir / "samples.jsonl",
-                pids_interval_seconds=self.args.pids_interval_ms / 1000,
-                memory_interval_seconds=self.args.memory_interval_ms / 1000,
-            )
-            sampler.mark(iteration, "register")
-            sampler.start()
-            write_iteration_metadata(self, iteration_dir, iteration, container)
-            if self.args.code_concurrency == 0:
-                metadata_path = iteration_dir / "metadata.json"
-                metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-                metadata["measurement"]["host_code_sandbox"] = host_code_sandbox_metadata(self)
-                metadata_path.write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n")
             self._wait_http(f"{self.worker_url}/api/health")
             control_token = self._control_token()
             self.control_token = control_token
@@ -650,7 +630,27 @@ class MeasurementRun:
             self._enable_claim(control_token, session)
             for workspace_id in set(WORKSPACES.values()):
                 WorkspaceWorkerControl(self.dsn).resume(workspace_id)
+            result["sandbox_preflight"] = require_code_node_result(self, session, iteration)
+            container = self.compose("ps", "-q", "worker", capture=True)
+            pid = int(
+                subprocess.run(
+                    ["docker", "inspect", "--format", "{{.State.Pid}}", container],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+            )
+            reader = self._wait("Worker cgroup reader", lambda: cgroup_reader(self, pid))
+            sampler = CgroupSampler(
+                reader,
+                iteration_dir / "samples.jsonl",
+                pids_interval_seconds=self.args.pids_interval_ms / 1000,
+                memory_interval_seconds=self.args.memory_interval_ms / 1000,
+            )
             sampler.mark(iteration, "idle-registered")
+            sampler.start()
+            write_iteration_metadata(self, iteration_dir, iteration, container)
+            add_host_code_sandbox_metadata(self, iteration_dir)
             time.sleep(self.args.idle_seconds)
             for scenario in ("agent", "code", "mixed", "upload-backlog"):
                 sampler.mark(iteration, scenario)

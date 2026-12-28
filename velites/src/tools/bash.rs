@@ -143,8 +143,9 @@ async fn run_inner(args: &Value, ctx: &ToolContext) -> Result<ToolOutput, ToolEr
     let pid = child.id();
     let mut child = bash_proc::ChildGuard::new(child, pid);
 
-    let mut stdout_pipe = child.child.stdout.take().expect("stdout was piped");
-    let mut stderr_pipe = child.child.stderr.take().expect("stderr was piped");
+    let child_process = child.child.as_mut().expect("child is owned");
+    let mut stdout_pipe = child_process.stdout.take().expect("stdout was piped");
+    let mut stderr_pipe = child_process.stderr.take().expect("stderr was piped");
     // Phase 2 (#469): first output byte — the child's prelude (bash parsing,
     // an internal `<<EOF` heredoc write, interpreter startup) all happens
     // before the first byte lands in a pipe. Each reader records its own

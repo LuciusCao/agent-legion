@@ -91,8 +91,8 @@ def finish_staged(
     # promote below — only the latter are linked into the view (after
     # apply), so validation/shard-read/mirror see one unified dir.
     # #160 D12: dict-form refs mean the Worker uploaded straight to S3
-    # (per-execution staging keys); verify ALL refs, then promote +
-    # download + register (no half-applied state). Rejections flip the whole
+    # (per-lease staging keys; old execution keys only drain); verify ALL refs,
+    # then promote + download + register (no half-applied state). Rejections flip the whole
     # result to failed; unavailable storage propagates for a retryable 503.
     landed: dict[str, str] = {}  # #867: promote-phase digests of landed outputs
     remote_names, remote_failure = apply_worker_artifact_refs(

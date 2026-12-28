@@ -579,9 +579,8 @@ def test_batch_heartbeat_settled_items_emit_no_rejected_events(tmp_path, events)
     assert outcome["settled"] == [finished["execution_id"]]
     assert outcome["lost"] == [swept["execution_id"]]
 
-    # cancelled 终态同样走 settled（manifest_trim 的形态——result commit
-    # 对一切 outcome 写 done，故直接 SQL 置位）：同一执行从 queued 改为
-    # cancelled 后，下一拍从 lost 转入 settled、不再发事件。
+    # done 是幂等完成 followup；cancelled 则是 ownership 撤销，必须留在
+    # lost 并唤醒 pending-spool，不能静默降级为 settled。
     with write_transaction(app.state.job_db.dsn_identity) as conn:
         conn.execute(
             "update agent_execution_requests set state='cancelled' where execution_id=%s",
@@ -592,11 +591,12 @@ def test_batch_heartbeat_settled_items_emit_no_rejected_events(tmp_path, events)
         token,
         [{"execution_id": swept["execution_id"], "lease_id": swept["lease_id"]}],
     )
-    assert outcome2["settled"] == [swept["execution_id"]]
-    assert outcome2["lost"] == []
+    assert outcome2["settled"] == []
+    assert outcome2["lost"] == [swept["execution_id"]]
 
     rejected = _heartbeat_events(events)
-    # Only the queued sweep fired an event — the settled completion
-    # followups (done AND cancelled) are silent.
-    assert [event["execution_id"] for event in rejected] == [swept["execution_id"]]
-    assert rejected[0]["reason"] == "not_owned"
+    assert [event["execution_id"] for event in rejected] == [
+        swept["execution_id"],
+        swept["execution_id"],
+    ]
+    assert [event["reason"] for event in rejected] == ["not_owned", "not_owned"]

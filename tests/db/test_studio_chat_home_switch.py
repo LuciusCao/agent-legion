@@ -62,6 +62,7 @@ def test_v116_sessions_upgrade_with_home_and_startup_identity(job_db) -> None:
         125: "artifact_ref_release",
         126: "node_memo_foundation",
         127: "package_physical_lifecycle",
+        128: "reporting_candidate_indexes",
     }
 
 

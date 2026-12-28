@@ -274,9 +274,11 @@ Worker 机器侧：复制 `deploy/compose.worker.pull.example.yaml` 为
 需要内网私有 registry 时须自建 runner，不在本管道覆盖范围内。
 
 与 PR 门的分工：quality-gate 的 docker-build job 只做构建验证（push:
-false、仅 amd64）；实际发布只由 `worker-v*` tag 触发。协议升级顺序
-（Host first, Worker second）对镜像形态同样适用——升级即 pull 新版本 tag
-并重启容器。
+false、仅 amd64）；实际发布只由 `worker-v*` tag 触发。#1695 lease-staging
+升级顺序统一为 **Worker first**：先逐台 pull 新镜像并重启，新 Worker×旧
+Host 仍按 legacy execution key 恢复；全部 Worker 升级完成前保持旧 Host，
+完成后再升级 Host。pending legacy spool 不允许进入 pre-M184 Worker ×
+M184 Host 组合，矩阵见 [remote-execution-runbook.md §5](remote-execution-runbook.md#5-workers)。
 
 ### 一键安装（无仓库机器）
 
@@ -332,7 +334,7 @@ AGENT_WORKER_RESOURCE_LIMITS_MODE=default
 
 超出 reference envelope（agent>10、code>0 或 upload>4）时不得只继承 default limits：先评审实际内存与线程需求，再显式设置合适的 limits 并设 `AGENT_WORKER_RESOURCE_LIMITS_MODE=explicit`。明确接受无限额时使用 `AGENT_WORKER_MEM_LIMIT=0`、`AGENT_WORKER_PIDS_LIMIT=-1`，同样必须设 `explicit`。启动、控制台/API 写入前和配置文件热更共用同一 envelope guard：default 超 envelope 直接拒绝，不写配置、不静默 clamp；显式模式不自动改并发，也不承诺任意配置都安全。
 
-一键安装脚本把最终 mode/limits 幂等写入 `.env`，fresh 缺省补 256m/128/default；环境变量显式传 limits 时若未传 mode，会按显式评审持久化为 `explicit`。升级预检在任何 compose/.env 提交前，先用实际 Compose project 解析 `worker-control` 卷名并核查该卷，优先读取与运行时一致的控制副本 `/var/lib/agent-legion-worker-control/worker.yaml`，只有副本不存在才回退引导文件；卷不存在不创建空卷。解析复用目标 Worker 镜像中固定版本的 PyYAML 与 `validate_config`（`--network none`），不在宿主新增依赖；YAML 缩进、0x 整数、行内注释与重复键 last-wins 与 Worker 一致，引号数字等 Worker 本身不支持的类型会明确报错，而不是放宽成另一套语义。default 超 envelope、镜像/卷不可用或配置无法可靠解析都会保留旧文件并中止；运行后控制卷里的配置仍以运行时三道 guard 为准。升级或回滚版本不会重置显式 limits，也不会改写 `worker.yaml`、`worker-data` 或 `worker-control`，pending upload 标记与上传队列保留，容器/executor restart 继续按既有恢复语义完成未上传结果。需要回滚时同时回退 Host/Worker 镜像，并保留已评审的资源配置。
+一键安装脚本把最终 mode/limits 幂等写入 `.env`，fresh 缺省补 256m/128/default；环境变量显式传 limits 时若未传 mode，会按显式评审持久化为 `explicit`。升级预检在任何 compose/.env 提交前，先用实际 Compose project 解析 `worker-control` 卷名并核查该卷，优先读取与运行时一致的控制副本 `/var/lib/agent-legion-worker-control/worker.yaml`，只有副本不存在才回退引导文件；卷不存在不创建空卷。解析复用目标 Worker 镜像中固定版本的 PyYAML 与 `validate_config`（`--network none`），不在宿主新增依赖；YAML 缩进、0x 整数、行内注释与重复键 last-wins 与 Worker 一致，引号数字等 Worker 本身不支持的类型会明确报错，而不是放宽成另一套语义。default 超 envelope、镜像/卷不可用或配置无法可靠解析都会保留旧文件并中止；运行后控制卷里的配置仍以运行时三道 guard 为准。升级或回滚版本不会重置显式 limits，也不会改写 `worker.yaml`、`worker-data` 或 `worker-control`，pending upload 标记与上传队列保留，容器/executor restart 继续按既有恢复语义完成未上传结果。需要回滚时同时回退 Host/Worker 镜像，并保留已评审的资源配置；在线服务禁止回滚到 pre-M184。确需 legacy-only 灾难恢复时，先暂停全部 workspace 调度并禁用所有 Worker claims，完成受影响 lease-key 执行后仍不开放新 claim；恢复服务时先前滚到 M184+ Host 与 Worker，再恢复 claims 和 workspace 调度，不能仅凭 drain 就让旧协议接受新 claim。
 
 ### 出网代理（#444）
 
@@ -381,14 +383,26 @@ authority finish 前节点保持未完成，恢复后自动补传；finish 已�
 - `artifact_spool_min_free_bytes`：默认 64 MiB，低于或等于该可用空间时同样暂停新 claim；0 = 关闭
   这项低水位检查。已 claim 的执行仍可能写入结果，因此在途超冲是允许的，该机制不是文件系统硬配额。
 
-启动时先按 marker 与实际产物重建字节账，再开放 claim。当前期 spool 等待时 rerun/run-to/upgrade
-沿用 active lease 的 `busy` 结果，严格 spool-aware mutation 由后续 Build C 实现。Worker 长期离线时
-Host 无法代传仅存于该 Worker execution_dir 的字节；应恢复同一 Worker 及其 work_root，不要删除
-pending 目录。部署与回滚仍保持 Host first：协议 v10 Worker 需要 v10 Host，旧 Worker 的普通
-claim/heartbeat/result 继续由新 Host 接受。已注册 Worker 遇到 Host 回滚后的刷新 204/404/405 或响应缺少
+启动时先按 marker 与实际产物重建字节账，再开放 claim。显式 rerun 会在 Host 的同一原子事务里
+按重置闭包撤销精确 execution/lease/generation 的 reporting ownership（含过 TTL 的 active 行），
+旧请求取消、旧 lease 释放后才推进新代次；claimed、闭包外或身份不明的工作仍返回 `busy`。batch
+heartbeat 对 cancelled 返回 lost 并及时唤醒退避，旧 PUT 只有在 ownership 仍有效时才写 uploaded
+ref，登记与 finish 继续受共享 generation/lease 闸约束。崩溃后的目录接管复核 v2 marker 全身份与
+artifact key，无法复核时保留目录并放弃接管；旧 lease 的延迟清理不得删除新 marker。pause、run-batch
+cancel 与 run-to/upgrade 不接 rerun 的撤销例外，有效 reporting spool 继续补传。
+Worker 长期离线时 Host 无法代传仅存于该 Worker execution_dir 的字节；应恢复同一 Worker 及其
+work_root，不要删除 pending 目录。lease-staging 部署统一为 **Worker first**：pre-M184 Host 继续签发并接受 legacy execution key，新 Worker×旧 Host 可 same-key 恢复；全部 Worker 升级完成前保持旧 Host，完成后才升 Host。pending spool 中，已上传 ref 保留 legacy key 走 drain，待上传 spec/record 只能由新 Worker 精确迁移到 lease key；pre-M184 Worker × M184 Host 不受支持，操作员必须 hold Host 升级。在线服务禁止回滚到 pre-M184，drain alone 不能使旧协议重新安全签发共享 execution key。确需 legacy-only 灾难恢复时，先暂停全部 workspace 调度并禁用所有 Worker claims，完成受影响 lease-key 执行后继续保持无新 claim；恢复服务时先前滚到 M184+ Host 与 Worker，再恢复 claims 和 workspace 调度。已注册 Worker 遇到旧 Host 刷新 204/404/405 或响应缺少
 `artifact_uploads` 时保持 spool waiting：batch heartbeat 持续续租、按有界退避刷新，只有 ownership loss
 或 shutdown 才结束等待，不把已完成计算判失败或允许 Host 重跑；下一次注册的版本握手仍会 fail closed。
 spool stat 只有真实 FileNotFoundError 可以减账，PermissionError/其他 OSError 会保留旧账并触发保守背压。
+缺失/非 list `expected_outputs`、非字符串或空条目、绝对路径与 `..` 路径同样按未知字节处理：
+marker 保留、对应 execution 计入 uncertain 并暂停新 claim。rerun 以 request-driven 与
+lease-driven 的保守 union 发现候选；`request.lease_id` / `request.execution_id` 同时漂移时，
+共享非空 `node_run_id` 或仍 running 的 lease-only 历史行仍保留显式不确定候选。无可靠关联的
+reporting request 即使 run settled 也保持 unmatched；只有全身份精确匹配的 released lease + settled
+run 才豁免为正常完成交接。active owner 与该豁免都比较 `node_runs.job_id/node_key/execution_generation`
+和 request/lease，run 字段不匹配保留 uncertain/busy。settled lease-only 不阻塞。精确 owner 还要求
+run running；闭包内任何 active reporting 身份漂移（含过期）都返回 `busy` 并回滚所有相关行。
 
 ### code 节点执行池（协议 v2）
 
@@ -402,14 +416,14 @@ spool stat 只有真实 FileNotFoundError 可以减账，PermissionError/其他 
 **velites 二进制来源（Worker 自带沙箱）**：Worker 解析 velites 的顺序是「自带副本 `<仓库根>/data/bin/velites` 优先，PATH 兜底」，启动预检与 code 执行共用同一解析逻辑；两处都找不到才 fail-closed。worker 镜像**不含任何 agent runtime 执行器**（issue #381）——velites 与 pi 都由部署方以外挂二进制提供，本机装什么 runtime 就声明什么：
 
 - **Docker 部署**：从 GitHub Release（`velites-v*` tag，velites-release workflow 产出）下载与宿主机架构一致的 tarball，解出的 `velites` 放到 compose 的 `VELITES_BIN`（默认 `../velites-bin/velites`，按 `deploy/` 解析，即 `<仓库根>/velites-bin/velites`；一键安装形态为安装目录下的 `velites-bin/velites`）——compose 把它 bind mount 到容器内 `/app/data/bin/velites`（自带副本目录，优先于 PATH）。源文件缺失时 docker 会在该路径自动建空目录并照常启动容器，由下述期望 runtime 守卫让 Worker 启动失败（§3）。架构必须与 worker 镜像一致（x86_64 取 `*-x86_64-unknown-linux-gnu`，arm64 取 `*-aarch64-unknown-linux-gnu`）；挂载了错误架构的二进制能通过存在性探测，但执行时以 exec format error 失败——期望 runtime 守卫会把它转成启动失败（见下）。**防漏挂载守卫**：compose 默认注入 `AGENT_WORKER_EXPECT_RUNTIMES=velites`（`deploy/.env` 可覆盖：多值逗号分隔；显式置空禁用守卫，零 runtime 注册合法——零 runtime / 纯 code 池形态同时叠加 `deploy/compose.worker.zero-runtime.yaml` override 去掉 velites bind mount，否则无条件挂载会在 `velites-bin/` 下留一个无用的空目录），启动时探测不到期望 runtime、或期望 runtime 模型发现失败（含架构错配）即 fail-fast（退出码 2，supervisor 不自动重启、healthcheck 变 unhealthy）。**pi 在 docker 镜像内不可用**：pi 的入口是 npm 包脚本，依赖 node 运行时与包树，而 #381 已把它们移出镜像——pi 部署走裸机形态（PATH 或 `data/bin/`），需要在 docker 跑 pi 时自行构建含 node+pi 的镜像变体；
-- **裸机/开发部署**（直接跑 `worker.executor`，如 `make dev-worker`）：在**与 Worker 同 OS/架构**的机器上、仓库根执行 `./scripts/ensure-velites.sh --dest data/bin`，脚本按 velites/ 源码指纹决定是否需要 `cargo build --release`（指纹不变的重复执行直接跳过），产物原子安置到 `data/bin/velites`。无源码/工具链的纯执行节点可直接取 Release 产物安置到同一目录（此时不要跑 `make prod-up`——见下条升级语义）。**注意不要给 Release 产物手写 `.src-stamp`**：产物不带 stamp、Release 也不发布其构建 tree hash，而 velites 与仓库版本线解耦——产物源码往往旧于本 checkout，手写当前 HEAD 指纹（`git rev-parse HEAD:velites > data/bin/velites.src-stamp`）会给旧二进制伪造新鲜度，使 prod-up 永久跳过重建、启动对账（staleness）不再报漂移，比 #831 更彻底地静默。无 cargo 但需要刷新 `data/bin` 的合法出路只有两条：装 Rust 工具链重建，或在与本机同 OS/架构、同一仓库状态的机器上跑 `ensure-velites.sh --dest data/bin` 后**把二进制与 stamp 一起拷贝**（stamp 与产物同源才可信）。macOS 产物用 seatbelt、Linux 产物用 bubblewrap（Linux 主机需可用的 bwrap：setuid 或非特权 user namespace），沙箱后端不可用同样 fail-closed。裸机部署同样可设 `AGENT_WORKER_EXPECT_RUNTIMES`（如 systemd 单元的 `Environment=`）启用期望 runtime 守卫；不设时保持「探测到什么声明什么」的默认语义。
+- **裸机/开发部署**（直接跑 `worker.executor`，如 `make dev-worker`）：在**与 Worker 同 OS/架构**的机器上、仓库根执行 `./scripts/ensure-velites.sh --dest data/bin`，脚本按 velites/ 源码指纹决定是否需要 `cargo build --release`（指纹不变的重复执行直接跳过），产物原子安置到 `data/bin/velites`。无源码/工具链的纯执行节点可直接取 Release 产物安置到同一目录（此时不要跑 `make prod-up`——见下条升级语义）。**注意不要给 Release 产物手写 `.src-stamp`**：产物不带 stamp、Release 也不发布其构建 tree hash，而 velites 与仓库版本线解耦——产物源码往往旧于本 checkout，手写当前 HEAD 指纹（`git rev-parse HEAD:velites > data/bin/velites.src-stamp`）会给旧二进制伪造新鲜度，使 prod-up 永久跳过重建、启动对账（staleness）不再报漂移，比 #831 更彻底地静默。无 cargo 但需要刷新 `data/bin` 的合法出路只有两条：装 Rust 工具链重建，或在与本机同 OS/架构、同一仓库状态的机器上跑 `ensure-velites.sh --dest data/bin` 后**把二进制与 stamp 一起拷贝**（stamp 与产物同源才可信）。macOS 产物用 seatbelt、Linux 产物用 bubblewrap（Linux 主机需可用的 bwrap：root 直接 namespace 路径的 outer 进程需有效 `SYS_ADMIN`，私有 netns 还需 `NET_ADMIN`，并须另行验证 inner capability drop 使只读 bind 不可被 remount；非 root 路径需完整验证非特权 user namespace，bubblewrap 0.12 起不再支持 non-root setuid/file-capabilities），沙箱后端不可用同样 fail-closed。裸机部署同样可设 `AGENT_WORKER_EXPECT_RUNTIMES`（如 systemd 单元的 `Environment=`）启用期望 runtime 守卫；不设时保持「探测到什么声明什么」的默认语义。
 - **升级（#831）**：原生形态 `make prod-up` 对 velites 的两个安置点（PATH 与 `data/bin` 自带副本）**都**按源码指纹刷新，沙箱包装器 `velites-sandbox` 同批刷新；重建需要 cargo，新 worktree 首次 prod-up 无 cargo 即 fail-fast（合法出路见上一条）。`data/bin` 副本与源码漂移时 Host / Worker 启动日志打 WARNING（软告警，不 fail-closed）。planner 推导、家族级判鲜与启动对账的设计见 [architecture/agent-worker.md §3](architecture/agent-worker.md#3-velites-安置点与升级语义831)。
 
   运行时监督的灰度/回退开关（同 family 的 stdout 事件泵开关 `AGENT_WORKER_EVENT_PUMP` 一并适用）：`AGENT_WORKER_EXIT_WATCH=kqueue|pidfd|scan|auto`（默认 auto：macOS 选 kqueue、Linux 选 pidfd、都不可用回落 scan——单根 watcher 线程监听全部在飞子进程的退出；显式指定可用即遵守、不可用回落 scan 并打印原因）；`AGENT_WORKER_LANE_IDLE_TIMEOUT=<秒>`（默认 30，执行车道线程的空闲退出时限）。两者只在出现监督面异常时需要动——slots 心跳行会持续打印 `exit <mode>` 与 `lane <n>` 供核对。
 
 **secret 边界**：节点 secret 只经 claim 响应的 HTTPS 通道下发、Worker 仅内存持有，不落盘、不进日志，部署侧无需额外配置；实现见 [architecture/agent-worker.md §2](architecture/agent-worker.md#2-code-任务的-secret-边界)。
 
-**协议兼容与升级顺序**：当前协议版本、各版本能力、混合舰队兼容矩阵、结果上报头对反向代理的要求与 **Host first, Worker second** 升级纪律的权威出处是 [remote-execution-runbook.md §5](remote-execution-runbook.md#5-workers)。镜像形态同样适用：先升级部署机 Host 并确认健康，再逐台 pull 新 worker 镜像重启；回滚时 Host 与 Worker 一起退。
+**协议兼容与升级顺序**：当前协议版本、各版本能力、混合舰队兼容矩阵、结果上报头对反向代理的要求与 **Worker first, Host second（#1695 lease staging）** 升级纪律的权威出处是 [remote-execution-runbook.md §5](remote-execution-runbook.md#5-workers)。镜像形态同样适用：先逐台 pull 新 worker 镜像并确认恢复，全部 Worker 为 M184 后再升级 Host。pending legacy spool 无需提前 drain；全部 Worker 支持后按混合迁移继续，已上传 ref 保留 legacy key，pending spec/record 迁移到 lease key，pre-M184 Worker × M184 Host 不受支持。在线服务禁止回滚到 pre-M184——仅 drain 不足以保证安全，因为下一笔新 claim 会重新签发共享 execution key。确需 legacy-only 灾难恢复时，先暂停全部 workspace 调度并禁用所有 Worker claims，完成受影响 lease-key 执行后仍不开放新 claim；恢复服务时先前滚到 M184+ Host 与 Worker，再恢复 claims 和 workspace 调度。
 
 节点的 provider、model、thinking 和 prompt 可以继续在 workflow 编辑器中修改。只修改这些运行配置会更新当前 revision，而不会创建新版本；已创建但尚未领取的 Job 会在领取时使用其 revision 的最新运行配置。任务一旦领取，就固定使用领取时下发的配置。
 
@@ -555,13 +569,17 @@ Host 设置页顶部的「Worker 与 Worker 控制台」卡片、签发成功后
 
 `deploy/compose.worker.measurement.yaml` 与 `scripts/stress/worker_resource_workload.py` 是一次性真实测量栈，不是生产部署示例。Worker 明示保持当前 shipped 身份与权限：镜像默认 root、`SYS_ADMIN`、`seccomp:unconfined`；测量采样时 mem/pids 默认 unlimited，候选值只经显式输入注入并记录，不能用测量专用字段替代生产配置。工具不按核数、协议并发上限、历史 RSS 或 Docker Desktop 结果推导生产限制，生产 Compose 的限额来自独立 default 原生证据。
 
-Host 支持容器只在启动阶段以 root 安装 git 并初始化 `host-data` 卷，随后按 bind owner 用 `setpriv` 设置身份并以 `HOME=/tmp` 启动：原生 Linux 使用执行 seed 的宿主 UID/GID，Docker Desktop 的 root-owned 映射使用 0:0。skills 以只读方式挂到 `/tmp/.agents/skills`，使 Git 仓库 owner 与 SkillManager 读取 UID 一致。该测量专用对齐不配置 `safe.directory`，不修改生产 SkillManager，也不改变 Worker、模型或 velites 绑定身份；Desktop 的 0:0 只是功能兼容，不替代原生非 root 验证。仅 default code=0 时，workload 另生成 disposable Host override，安装 Debian `bubblewrap` 与诊断用 `strace` 并设置 Worker 同款 setuid，给 **Host 支持容器** 增加 `SYS_ADMIN` + `NET_ADMIN` + `SYS_PTRACE`、`seccomp:unconfined` 和 `apparmor:unconfined`，使 Host code 真走 OS sandbox。`NET_ADMIN` 由 loopback 探针要求；`SYS_PTRACE` 由 strace 证实的 non-root setuid bwrap 恢复 `REQUIRED_CAPS_0` 路径要求，不能只用执行前 CapEff=0 解释。base Compose 与 code>0 路径不加载此 override。每次执行前必须验证 `/usr/bin/bwrap` 可执行且 setuid，metadata 记录 apt 来源、版本、路径、mode 与 support 权限 delta，缺失即 fail-closed；这些 Host support 权限同样不是生产建议，绝不扩到生产 Host/Dockerfile 或 Worker。
+base Compose 的 Host 启动命令按 code>0（code 全在 Worker）设计：启动阶段以 root 安装 git 并初始化 `host-data` 卷，随后按 bind owner 用 `setpriv` 设置身份并以 `HOME=/tmp` 启动，原生 Linux 使用执行 seed 的宿主 UID/GID，Docker Desktop 的 root-owned 映射使用 0:0；此时 base Host 不安装或执行 bwrap，default code=0 则由下述 override 整体替换该命令。skills 以只读方式挂到 `/tmp/.agents/skills`。该身份对齐不修改生产 SkillManager，也不改变 Worker、模型或 velites 绑定身份。
+
+仅 default code=0 时，workload 另生成 disposable Host override，安装 Debian `bubblewrap`，并显式使用 **`user: 0:0`、real/effective uid 0、0755 non-setuid `/usr/bin/bwrap`、`SYS_ADMIN` + `NET_ADMIN`、`seccomp:unconfined`、`apparmor:unconfined**。这条 root direct-namespace 路径直接创建 mount/pid/net namespace，不创建非特权 user namespace；`NET_ADMIN` 用于私有 netns 的 loopback。Host 另在 `/usr/local/sbin/bwrap` 安置 measurement-only launcher，经 PATH 让真实 velites 调用 `/usr/bin/bwrap --cap-drop ALL`：outer 进程用 capabilities 建立 namespace，inner 节点执行前 `CapPrm` 与 `CapEff` 必须全部降为 0，避免 root 把只读 system bind 重新 remount 为可写。bubblewrap 0.12 起在 namespace 操作前拒绝 real uid != effective uid 的 setuid 路径，也拒绝 non-root file-capabilities 路径，因此旧 override 的 `setpriv` + mode4755 必然报 `setuid use of bubblewrap is not supported`；执行前 `CapEff=0` 是降权结果，增加 `SYS_PTRACE` 不能解除这个显式拒绝。新 override 去掉 setuid、`SYS_PTRACE` 与 strace，不把非特权 userns 当作隐式 fallback。若另行改用非 root，必须独立验证 0755 bwrap 的 unprivileged userns、uid/gid map、mount/proc、pid/net namespace 与 loopback 全链路，任何一步失败都 fail-closed。
+
+root Host 读取宿主 UID 拥有的 skill Git 仓库时，override 在 uvicorn 前以运行时 `HOME=/tmp` 执行 `HOME=/tmp git config --global --add safe.directory /tmp/.agents/skills/e2e-main-flow/stub-agent`，把这一精确测量仓库写进容器私有 `/tmp/.gitconfig`；uvicorn 继续使用同一 HOME，使 `SkillManager` 的真实 Git 调用读取该配置。配置不接受 wildcard，错误路径仍由 Git 拒绝，且不写 `/root/.gitconfig`、宿主配置、Worker 环境或生产配置。Host 启动在 uvicorn 前先断言 real/effective uid 0、backend 与 launcher 均为 0755、PATH 命中 launcher，并执行 `/usr/local/bin/velites-sandbox sandbox wrap --cwd /tmp -- /bin/true`；失败则容器启动失败。base Compose 与 code>0 路径不加载此 override。metadata 记录 apt 来源、版本、身份、launcher/backend 路径与 mode、精确 safe.directory 与 support 权限 delta；这些 Host support 权限不是生产建议，绝不扩到生产 Host/Dockerfile 或 Worker。
 
 优先通过限定 paths 的 PR 或手动 `workflow_dispatch` 在 GitHub Actions 运行 **Worker Resource Measurement**（原生 Ubuntu 24.04）。矩阵的 single / mixed / upload-backlog 是显式测量 envelope；default 则固定为当前 installer/Compose 的 agent=10、code=0、upload=4，code 节点合法回落 Host，upload-backlog 改用 Worker agent 产物以形成真实 Worker 上传队列，evidence 仍分别校验 Host code 与 Worker agent 身份。dispatch 可设置 cold/warm 重复次数与 pids/memory 采样间隔；`mem_limit` / `pids_limit` 仅用于候选值全链路复验，留空保持 unlimited，`fault_mem_limit` / `fault_pids_limit` 则在独立 disposable 容器中验证低于候选值时 OOM/pids 拒绝确实生效，不替代业务链路。原生 Linux 也可在仓库根执行：
 
 原生测量 workflow 显式设置 `MEASUREMENT_NET_ADMIN=NET_ADMIN`，因为 velites 的 bash 工具在私有 network namespace 配置 loopback 时需要该能力（#39）；否则 bwrap 按 fail-closed 启动失败。此 delta 仅限 measurement 场景，Compose 未设置该变量时仍重复 SYS_ADMIN、生产 Compose 仍只含 SYS_ADMIN；artifact 的 `functional_cap_override` 记录实际覆盖值，且不构成生产权限建议。生产 envelope 与该测量必要能力的收敛由 M128 后续处理。
 
-测量 Worker 还以 `apparmor:unconfined` 覆盖 Docker 默认 AppArmor，因为 `/` 的 slave mount propagation 也可能被默认 LSM profile 拒绝；该设置只作用于隔离测量容器，不修改生产 Compose 或宿主全局 AppArmor/sysctl。artifact 以 `shipped_apparmor=docker-default` 与 `functional_apparmor_override` 区分两层，和 NET_ADMIN 一样由 M128 收敛。每次 Worker 启动后、采样与首个 agent 之前，先执行真实 `velites sandbox wrap --cwd /tmp -- /bin/true`，同时验证私有 mount/pid/net namespace、mount propagation 与 loopback；预检失败立即终止测量，不降级、不伪造沙箱成功。
+测量 Worker 还以 `apparmor:unconfined` 覆盖 Docker 默认 AppArmor，因为 `/` 的 slave mount propagation 也可能被默认 LSM profile 拒绝；该设置只作用于隔离测量容器，不修改生产 Compose 或宿主全局 AppArmor/sysctl。artifact 以 `shipped_apparmor=docker-default` 与 `functional_apparmor_override` 区分两层，和 NET_ADMIN 一样由 M128 收敛。每次 Worker 启动后先执行真实 `velites sandbox wrap --cwd /tmp -- /bin/true`；default code=0 还读取 Host 的实际 `/proc/self/status`、AppArmor、bwrap mode 与 direct-namespace smoke，逐项要求 root、有效 `SYS_ADMIN`/`NET_ADMIN`、unconfined 和 0755，再执行 Host 的真实 `velites-sandbox sandbox wrap`。Docker Desktop 的 `/proc/self/attr/current` 可能返回 `EINVAL`；仅此读取不可用形态允许用 Docker inspect 中实际存在的 `apparmor:unconfined` 交叉验证并记为 `unconfined (inspect verified; attr unavailable)`，已读取到的 enforcing profile、其他错误及 inspect 缺项仍失败。Host 还执行 capability/remount 对抗预检：沙箱内 `CapPrm=CapEff=0`，`mount -o remount,rw,bind /etc` 必须被拒绝；若 remount 成功则写入 `/etc/sandbox-escape` 并判失败，outer 在任何结果下清理 marker，禁止该 marker 存在于测量继续之前。任一预检失败立即终止测量，不降级、不伪造沙箱成功。
 
 ```bash
 ./scripts/ensure-velites.sh --dest data/bin
@@ -574,13 +592,15 @@ uv run python scripts/stress/worker_resource_workload.py \
 
 Docker Desktop 只允许显式功能验收，不允许 sizing：准备与容器同为 Linux/arm64 或 Linux/amd64 的 velites 后，加 `--allow-docker-desktop`，例如 `--cold-repetitions 1 --warm-repetitions 0 --jobs-per-wave 2`（全场景最小波次；`<2` 会 fail-fast，因为 upload-backlog 无法同时形成 active 与 queued）。此模式用独立 sidecar 在 Docker VM 的 host PID namespace 读取同一组 cgroup 字段，metadata 标记 `docker-desktop-functional-only`；project、volumes、workdir 与 sidecar 都是 measurement 专用并会清理。Docker Desktop 的私有 netns loopback 还需显式 `MEASUREMENT_NET_ADMIN=NET_ADMIN`（#39），该 functional override 会写入 metadata，不改变 shipped 默认 capability，也不作为生产 privilege 建议。原生 Linux workflow 仍是资源数值的唯一验收来源。
 
-每次迭代都走真实 scoped-token register → claim → code sandbox / velites agent → presigned S3 upload → restart，并校验执行路由：非零 code envelope 的 agent/code 都属被测 Worker，默认 code=0 envelope 的 code 必须是 Host 本地执行而 agent 仍属被测 Worker；不使用 `simulate_agents.py` 代替 executor。身份校验按本波次 jobs、实际 DAG/job_nodes 和 current node_run 建立 `(workspace, job, node, kind, execution)` 精确集合，历史或重复行不能顶替另一 job 的缺失。Worker 路径先等 job completed，再等预期 done execution/outcome 可见；Host local code 不写 `agent_execution_requests`，改为逐项匹配 current node_run 对应的 released `executor_leases`，排除历史、重复和跨 job/代次覆盖。缺失是 readiness 等待，CAS 或错误证据是立即合约失败。
+每次迭代在 scoped-token register、启用 claim 与恢复 workspace 后，先单独提交一个 code-only preflight job。它必须完成真实 code sandbox、唯一的 current execution 身份、唯一 `code_output.json` authority object 及内容 SHA256 校验，并重新读取对象确认 `marker=resource-code` 与精确 payload；随后才创建 Worker cgroup reader、启动采样或提交测量波次。结果写入 `result.json` 的 `sandbox_preflight`，job 数固定为 1，不占用 `jobs_per_wave` 的业务波次合约。bwrap/namespace/执行路由/产物任一失败都以 `code-node sandbox preflight failed before measurement` 终止，避免把环境故障误报为业务测量失败。
+
+每次迭代的正式测量都走真实 scoped-token register → claim → code sandbox / velites agent → presigned S3 upload → restart，并校验执行路由：非零 code envelope 的 agent/code 都属被测 Worker，默认 code=0 envelope 的 code 必须是 Host 本地执行而 agent 仍属被测 Worker；不使用 `simulate_agents.py` 代替 executor。身份校验按本波次 jobs、实际 DAG/job_nodes 和 current node_run 建立 `(workspace, job, node, kind, execution)` 精确集合，历史或重复行不能顶替另一 job 的缺失。Worker 路径先等 job completed，再等预期 done execution/outcome 可见；Host local code 不写 `agent_execution_requests`，改为逐项匹配 current node_run 对应的 released `executor_leases`，排除历史、重复和跨 job/代次覆盖。缺失是 readiness 等待，CAS 或错误证据是立即合约失败。
 
 Worker 的每个 execution 的每个声明 output 都必须携带 direct 新形态 ref（`storage_key` / `size_bytes` / `content_hash` 及正确 staging key）；Host local code 则由唯一 lease execution_id 派生 staging key，并以 `job_artifacts` 的 size/hash/gzip form 重建 Host authority ref。两侧都逐项核对 promoted `job_artifacts` 行、同一 workspace/job/name 的 version/legacy authority key、staging→authority gzip form 一致、authority object 的 HEAD size 与（gzip 解压后的）内容 SHA256；无 spec、CAS 字符串、ref 缺失、跨 workspace/job key、form mismatch 或对象证据不符都会使测量失败，job completed/done 本身不算输出集合或上传通道证据。result 分别报告 `remote_execution_verified`、Worker `direct_upload_verified` 与 `host_authority_verified`，Host authority 不得冒称 Worker direct upload。
 
 场景包括 agent-only、code-only、mixed、upload/backlog、runtime pending-restart、executor restart 与 container restart。upload/backlog 把上传并发临时固定为 1，并暂停测量专用 SeaweedFS 容器作为受控上传屏障；波次使用不需要对象存储的预置 enabled ref connection 提交，轮询 Worker `/api/status`，必须在同一观测点看到 `upload_active_count >= 1` 与 `upload_queued_count >= 1`。观测次数、峰值和 UTC/monotonic 时间写入 result，逐次观测也写入 raw samples；`finally` 必须 unpause 并恢复上传并发，然后才等待 direct PUT 与最终证据链成功。零 backlog 或最终 CAS 回落均失败，异常路径同样恢复屏障，不污染后续场景。pending-restart 通过控制 API 短暂停用再恢复 velites：要求 PUT `restarted=true` 的响应暴露 PID/started_at 已前进的未注册新进程，并等待禁用期望 runtime 的新进程以 `exit_code=2`、`failed`、`worker_running=false`、`registered=false` 的启动预检拒绝终态收敛；不得用修改前 registered_runtimes 与修改后 disabled 配置拼接成功。恢复后必须相对该禁用代次验证新 PID、重新注册并完成后续 restart。pending 恢复、executor restart 与 container restart 只有在当前本地 `registered=true`、当前 `host_worker` 的 scope/runtime/capacity 完整且 PID/started_at 相对前代发生变化后才写 `observed=true`；result 同时保存 `observed_at`、前后 PID/started_at 与当前 Host `last_seen_at`，Host 旧登记行不能单独满足 readiness。cold 每次重建容器与命名卷，warm 复用镜像和命名卷；两者都运行完整场景。
 
-采样边界是 Worker 容器的整个 cgroup v2，而不是单个进程或 Docker stats 近似值：`memory.current/peak/max/stat` 包含全部子孙和 page cache，`pids.current/max/events` 按内核线程计数，pids 默认约 100ms、memory 默认 500ms 独立采样。每个迭代的 `samples.jsonl` 保留原始样本与场景 marker；`result.json` 的 `sample_counts` 与 `summary.json` 的 `all/all.sample_counts` 都直接表示全迭代 memory/pids 样本总数，场景分组只用于分场景统计，不能混作总数。`summary.json` 提供 nearest-rank p95、max、kernel peak、events 和相对**当前已有** cgroup limit 的 headroom。limit 为 `max` 时 headroom 为 `null`，`recommended_limits` 永远为 `null`；工具本身不推荐数值，生产默认值按下列原始证据与公式独立计算。
+采样边界是 Worker 容器的整个 cgroup v2，而不是单个进程或 Docker stats 近似值：`memory.current/peak/max/stat` 包含全部子孙和 page cache，`pids.current/max/events` 按内核线程计数，pids 默认约 100ms、memory 默认 500ms 独立采样。新运行的采样从预检完成后的 `idle-registered` 开始，单个 code-node preflight 不混入正式测量样本。每个迭代的 `samples.jsonl` 保留原始样本与场景 marker；`result.json` 的 `sample_counts` 与 `summary.json` 的 `all/all.sample_counts` 都直接表示全迭代 memory/pids 样本总数，场景分组只用于分场景统计，不能混作总数。`summary.json` 提供 nearest-rank p95、max、kernel peak、events 和相对**当前已有** cgroup limit 的 headroom。limit 为 `max` 时 headroom 为 `null`，`recommended_limits` 永远为 `null`；工具本身不推荐数值，生产默认值按下列原始证据与公式独立计算。
 
 生产默认值的 reference 证据来自原生 Linux run `40748230269` 的 default 三次 cold/warm 迭代（227 个 memory、1110 个 pids 原始样本，非生产数据），每波 20 jobs、artifact 1MiB。下表直接从 raw `memory.peak/current/stat` 与 100ms `pids.current` 合并计算；memory 单位为 MiB，var 为总体方差（memory 为 MiB²），不是标准差或 Docker stats 近似值：
 

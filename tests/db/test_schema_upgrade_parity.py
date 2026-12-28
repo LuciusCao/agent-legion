@@ -43,41 +43,18 @@ from server.app.db.schema import SCHEMA_VERSION, init_db
 from server.app.db.transaction import read_connection, write_transaction
 from tests.postgres_support import BASE_DATABASE_URL, TEST_DATABASE_URL, TEST_SCHEMA
 
-# Effects the newest migration (v127, package physical lifecycle) must leave
-# behind so the undo step rewinds a current-shape database to v126.
-_NEWEST_MIGRATION_TABLES: tuple[str, ...] = (
-    "package_lifecycle_object_releases",
-    "package_lifecycle_operations",
-)
-_NEWEST_MIGRATION_COLUMNS: tuple[tuple[str, str, str], ...] = (
-    ("workspace_packages", "tombstoned_at", "timestamp with time zone"),
-    ("workspace_packages", "tombstoned_by", "text"),
-    ("release_package_items", "object_released_at", "timestamp with time zone"),
-    ("package_share_items", "target_released_at", "timestamp with time zone"),
-    ("package_share_targets", "deleted_by", "text"),
-    ("package_share_targets", "deleted_at", "timestamp with time zone"),
-)
+# Effects the newest migration (v128, reporting candidate indexes) must leave
+# behind so the undo step rewinds a current-shape database to v127.
+_NEWEST_MIGRATION_TABLES: tuple[str, ...] = ()
+_NEWEST_MIGRATION_COLUMNS: tuple[tuple[str, str, str], ...] = ()
 _NEWEST_MIGRATION_INDEXES: tuple[str, ...] = (
-    "idx_package_lifecycle_operations_source",
-    "idx_package_lifecycle_release_key_status",
-    "idx_package_lifecycle_release_operation_status",
-    "idx_release_package_items_live_storage_key",
-    "idx_package_share_items_live_target_storage_key",
+    "idx_agent_requests_job",
+    "idx_agent_requests_lease",
+    "idx_executor_leases_active_node_run",
 )
-_NEWEST_MIGRATION_NAME = "package_physical_lifecycle"
+_NEWEST_MIGRATION_NAME = "reporting_candidate_indexes"
 _NEWEST_MIGRATION_COLUMNS_RESTORE: tuple[tuple[str, str], ...] = ()
-_NEWEST_MIGRATION_UNDO_DDL: tuple[str, ...] = (
-    "drop trigger if exists workspace_packages_source_tombstone on workspace_packages",
-    "drop trigger if exists release_package_items_object_release on release_package_items",
-    "drop trigger if exists package_share_items_target_release on package_share_items",
-    "drop function if exists package_lifecycle_intent_immutable()",
-    "drop function if exists package_release_intent_immutable()",
-    "drop function if exists package_source_tombstone_monotonic()",
-    "drop function if exists package_object_release_monotonic()",
-    "alter table package_share_targets drop constraint if exists package_share_targets_status_check",
-    "alter table package_share_targets add constraint package_share_targets_status_check"
-    " check(status in ('active', 'revoked'))",
-)
+_NEWEST_MIGRATION_UNDO_DDL: tuple[str, ...] = ()
 
 # (table, column, data_type) and (table, index, indexdef) triples.
 _CatalogColumns = set[tuple[str, str, str]]

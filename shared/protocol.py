@@ -66,8 +66,22 @@ Version history:
   declaration and run without the material, so these claims stay queued for them.
 - 10 (ARTIFACT_UPLOAD_REFRESH_PROTOCOL_VERSION, #1695): an upload spool may ask
   the existing single heartbeat for a freshly presigned copy of the same
-  execution-bound artifact upload specs. URLs exist only in the response and
+  lease-bound artifact upload specs. URLs exist only in the response and
   Worker memory; marker v2 persists identity, keys, hashes and attempts instead.
+  Refresh re-checks request/lease/job generations. A pre-lease execution-key
+  marker may migrate only its pending specs to the exact current lease key;
+  uploaded refs stay on the old key and arbitrary key drift remains rejected.
+  Roll out Workers before the Host for this change: pre-M184 Workers require
+  exact refresh-key equality and cannot migrate against the M184 Host, while
+  M184 Workers against a pre-M184 Host keep same-key recovery. Once every
+  Worker is M184, pending legacy spool needs no pre-upgrade drain. A serving
+  fleet must not roll back to pre-M184: a legacy-only disaster restore first
+  pauses all workspace schedules and Worker claims, finishes affected lease-key
+  executions, keeps new claims disabled, and rolls forward to M184+ before
+  re-enabling them; drain alone cannot make shared execution keys safe again.
+  Cancelled requests stay in
+  the existing lost family rather than the done-only settled followup, waking
+  spool backoff without a wire-shape change.
 
 Field-level deprecations ride without a version bump while the wire shape is
 unchanged; a deprecated field's removal rides without one too once no

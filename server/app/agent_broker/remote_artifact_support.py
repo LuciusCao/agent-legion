@@ -17,7 +17,7 @@ from server.app.services.job_artifact_gzip import GZIP_SUFFIX, is_gzip_key, read
 from server.app.services.job_artifact_objects import (
     DEFAULT_PRESIGN_EXPIRY_SECONDS,
     JobArtifactObjectStore,
-    artifact_staging_key,
+    artifact_lease_staging_key,
 )
 
 logger = logging.getLogger(__name__)
@@ -68,20 +68,24 @@ def presign_expiry_seconds(manifest: dict[str, Any]) -> int:
 
 
 def build_artifact_uploads(
-    store: JobArtifactObjectStore, manifest: dict[str, Any], *, gzip_uploads: bool = False
+    store: JobArtifactObjectStore,
+    manifest: dict[str, Any],
+    *,
+    lease_id: str,
+    gzip_uploads: bool = False,
 ) -> dict[str, dict[str, str]]:
-    """``name → {storage_key, presigned PUT url}`` on per-execution staging keys
-    (the Host promotes server-side after verification). ``gzip_uploads`` (#338,
-    v4+ Workers): the staging key carries the ``.gz`` form marker.
+    """Build stable same-lease upload specs; a requeue's new lease gets new keys.
+
+    ``gzip_uploads`` (#338, v4+ Workers) adds the ``.gz`` stored-form marker.
     """
     assert store.storage is not None
     expires = presign_expiry_seconds(manifest)
     uploads: dict[str, dict[str, str]] = {}
     for name in manifest.get("expected_outputs") or ():
-        storage_key = artifact_staging_key(
+        storage_key = artifact_lease_staging_key(
             str(manifest.get("workspace_id") or ""),
             str(manifest.get("job_id") or ""),
-            str(manifest.get("execution_id") or ""),
+            lease_id,
             str(name),
         )
         storage_key += GZIP_SUFFIX if gzip_uploads else ""

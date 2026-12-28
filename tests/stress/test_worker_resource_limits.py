@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from scripts.e2e._main_flow_seed import SKILL_KEY
 from scripts.stress.worker_resource_host_code import (
     HOST_CODE_SANDBOX_OVERRIDE,
     host_code_sandbox_metadata,
@@ -42,22 +43,108 @@ def test_measurement_compose_preserves_shipped_envelope_and_optional_limits() ->
     assert production["services"]["worker"]["cap_add"] == ["SYS_ADMIN"]
     assert production["services"]["worker"]["security_opt"] == ["seccomp:unconfined"]
     assert all(value not in yaml.safe_dump(production) for value in ("apparmor:", "SYS_PTRACE"))
+    assert "safe.directory" not in yaml.safe_dump(document)
+    assert "safe.directory" not in yaml.safe_dump(production)
     assert "--no-sandbox" not in yaml.safe_dump(document)
 
 
-def test_default_host_code_sandbox_is_disposable_and_probed() -> None:
+def test_default_host_code_sandbox_uses_root_direct_namespaces_and_is_probed() -> None:
     document = yaml.safe_load(HOST_CODE_SANDBOX_OVERRIDE)
     assert set(document["services"]) == {"host"}
     host = document["services"]["host"]
-    assert host["cap_add"] == ["SYS_ADMIN", "NET_ADMIN", "SYS_PTRACE"]
+    assert host["user"] == "0:0"
+    assert host["cap_add"] == ["SYS_ADMIN", "NET_ADMIN"]
     assert host["security_opt"] == ["seccomp:unconfined", "apparmor:unconfined"]
-    assert "bubblewrap" in host["command"][0] and "test -u /usr/bin/bwrap" in host["command"][0]
-    run = SimpleNamespace(compose=lambda *_args, **_kwargs: "bubblewrap 0.10.0\n4755")
+    startup = host["command"][0]
+    assert "chmod 0755 /usr/bin/bwrap" in startup
+    assert "exec /usr/bin/bwrap --cap-drop ALL" in startup
+    assert "test ! -u /usr/bin/bwrap" in startup
+    assert 'test "$(command -v bwrap)" = /usr/local/sbin/bwrap' in startup
+    assert "velites-sandbox sandbox wrap --cwd /tmp -- /bin/true" in startup
+    assert all(value not in startup for value in ("setpriv", "chmod u+s", "strace"))
+    assert "environment" not in host
+    assert (
+        f"HOME=/tmp git config --global --add safe.directory /tmp/.agents/skills/{SKILL_KEY}"
+    ) in startup
+    assert "GIT_CONFIG_" not in HOST_CODE_SANDBOX_OVERRIDE
+    assert startup.count("safe.directory") == 1
+    run = SimpleNamespace(compose=lambda *_args, **_kwargs: "0\nbubblewrap 0.12.0\n755")
     metadata = host_code_sandbox_metadata(run)
-    assert metadata["path"] == "/usr/bin/bwrap" and metadata["setuid"] is True
+    assert metadata["path"] == "/usr/local/sbin/bwrap" and metadata["setuid"] is False
+    assert metadata["backend_path"] == "/usr/bin/bwrap"
     assert metadata["security_opt"] == host["security_opt"]
-    assert metadata["support"] == "non-root setuid bwrap REQUIRED_CAPS_0"
+    assert metadata["cap_add"] == host["cap_add"]
+    assert metadata["support"] == "root direct namespaces; launcher adds --cap-drop ALL"
     assert metadata["production_recommendation"] is False
+
+
+def test_private_gitconfig_drives_real_skill_manager_and_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import subprocess
+
+    from server.app.skills.errors import SkillRepoError
+    from server.app.skills.manager import SkillManager
+
+    home = tmp_path / "home"
+    repo = tmp_path / "skills" / SKILL_KEY
+    home.mkdir()
+    repo.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    for name in tuple(os.environ):
+        if name.startswith("GIT_"):
+            monkeypatch.delenv(name, raising=False)
+    subprocess.run(["git", "-C", str(repo), "init", "--quiet"], check=True, capture_output=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=measurement",
+            "-c",
+            "user.email=measurement@example.invalid",
+            "commit",
+            "--allow-empty",
+            "--quiet",
+            "-m",
+            "init",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    expected = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD^{commit}"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    subprocess.run(
+        ["git", "config", "--global", "--add", "safe.directory", str(tmp_path / "other")],
+        check=True,
+        capture_output=True,
+    )
+    wrapper = tmp_path / "git-different-owner"
+    wrapper.write_text(
+        'export GIT_TEST_ASSUME_DIFFERENT_OWNER=1\nexport GIT_CONFIG_NOSYSTEM=1\nexec git "$@"\n',
+        encoding="utf-8",
+    )
+    manager = SkillManager(
+        store=SimpleNamespace(),
+        base_dir=repo.parent.parent,
+        runs_dir=tmp_path / "runs",
+        git_command=["/bin/sh", str(wrapper)],
+    )
+    with pytest.raises(SkillRepoError, match="dubious ownership"):
+        manager._rev_parse(repo, "HEAD")
+    subprocess.run(
+        ["git", "config", "--global", "--add", "safe.directory", str(repo)],
+        check=True,
+        capture_output=True,
+    )
+    assert manager._rev_parse(repo, "HEAD") == expected
+    assert (home / ".gitconfig").is_file()
 
 
 def test_workload_covers_real_execution_and_restart_scenarios() -> None:

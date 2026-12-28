@@ -33,18 +33,20 @@ def inject_artifact_object_block(
     manifest: dict[str, Any],
     *,
     worker_protocol_version: int = 1,
+    lease_id: str = "",
 ) -> None:
     """Add the object-storage artifact channel to a claim manifest (#160 D12).
 
     When object storage is configured the Worker uploads declared outputs
     straight to S3 (``artifact_uploads``: name → presigned PUT on a
-    per-execution staging key) and downloads upstream artifacts straight from
+    per-lease staging key) and downloads upstream artifacts straight from
     S3 (``input_artifacts`` value → ``{"url": presigned_get, "sha256":
     content_hash}``). Workers that see no ``artifact_uploads`` fall back to
     the legacy per-file POST channel. Presign TTLs derive from the node's
     resolved ``timeout_seconds`` so long-timeout nodes never hit an expired
     URL mid-run. ``worker_protocol_version`` (#338) selects the stored form:
-    v4+ Workers compress (``.gz`` keys), older Workers stay raw.
+    v4+ Workers compress (``.gz`` keys), older Workers stay raw. ``lease_id``
+    is the already validated claim lease, never a manifest/result-supplied id.
 
     Degradation is limited to artifact object-channel storage errors: they
     leave the manifest on the legacy per-file POST channel (all-or-nothing —
@@ -58,13 +60,15 @@ def inject_artifact_object_block(
     )
     if object_store is None or not object_store.enabled:
         return
-    if not str(manifest.get("execution_id") or ""):
-        # Staging keys are per-execution; a manifest without one cannot use
-        # the object channel (the Host would reject the reported keys).
+    if not str(manifest.get("execution_id") or "") or not lease_id:
+        # New specs are lease-bound. Without the validated claim lease, retain
+        # the legacy CAS channel instead of issuing a shared execution key.
         return
     gzip_capable = worker_protocol_version >= ARTIFACT_GZIP_PROTOCOL_VERSION
     try:
-        uploads = build_artifact_uploads(object_store, manifest, gzip_uploads=gzip_capable)
+        uploads = build_artifact_uploads(
+            object_store, manifest, lease_id=lease_id, gzip_uploads=gzip_capable
+        )
         inputs = upgrade_input_artifacts(object_store, manifest, gzip_capable=gzip_capable)
     except Exception:
         # #204 broad-except audit: deliberate degradation, verified against

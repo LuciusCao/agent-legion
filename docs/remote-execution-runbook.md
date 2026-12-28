@@ -214,7 +214,7 @@ mixed-fleet compatibility and upgrade order.
   downstream `input_artifacts` are unchanged. v10 adds optional lease-bound
   `artifact_uploads` refresh on the existing single heartbeat (#1695): a Worker
   holding an artifact spool can replace an expired presigned URL without
-  persisting it, while the Host rebuilds the same execution staging key.
+  persisting it, while the Host rebuilds the same lease staging key.
   The single execution endpoint remains available to older Workers, which
   never request the refresh field. Code capacity only requires protocol
   ≥ v2. Rolling-upgrade note: after the Host upgrade, pre-v6 Workers keep claiming
@@ -222,7 +222,36 @@ mixed-fleet compatibility and upgrade order.
   upgrades; pre-v7 Workers likewise keep claiming non-resource jobs while
   resource-bearing code claims queue for a v7 Worker. Pre-v9 Workers retain all
   other Agent claims, while declared Agent-material claims queue for a v9 Worker.
-  None of these gates needs a manual drain.
+  None of these gates needs a manual drain. Lease-bound artifact keys ride
+  without another protocol bump because the Worker treats the claim's key as
+  opaque: every newly issued claim/refresh spec uses
+  `jobs-staging/<workspace>/<job>/<lease>/worker/<name>[.gz]`, including older
+  protocol Workers. A same-lease retry or crash-recovery refresh reconstructs
+  the same key; requeue creates a new lease and therefore a new namespace.
+  In-flight results carrying the former execution-only key drain read-only:
+  the Host accepts only the exact legacy key for that execution and pins its
+  staging→authority `CopyObject` with the already verified source ETag. No new
+  claim or refresh issues that shared execution key. For a v2 spool, refresh
+  accepts only the exact legacy→current-lease migration: pending specs and
+  their records move to the lease key, while already uploaded refs and specs
+  stay on the old key. Arbitrary key drift still fails closed.
+
+  **Deployment exception for lease-bound staging (#1695): roll out Workers
+  BEFORE the Host.** Pre-M184 Workers require exact refresh-key equality and
+  cannot migrate a legacy spool against the new Host, so the usual Host-first
+  order is unsafe for those pending markers. The supported protocol-v10 matrix
+  is:
+
+  | Worker / Host | pre-M184 Host (execution keys) | M184 Host (lease keys) |
+  |---|---|---|
+  | pre-M184 Worker | Supported: same-key refresh/upload/result | Unsupported for pending legacy spool refresh; prevented by Worker-first rollout |
+  | M184 Worker | Supported: same-key refresh/upload/result | Supported: exact pending migration; uploaded refs stay on old keys |
+
+  Complete the Worker rollout before upgrading the Host so the unsupported
+  cell cannot occur. Once every Worker is M184, the Host upgrade may proceed
+  with pending legacy spool: no pre-upgrade drain is required; uploaded refs
+  stay on legacy keys while pending records migrate. This exception does not
+  change any other feature gate.
 
   **v5-only fleets and the material ETag gate (#1320).** A gate-hit job is
   unclaimable by pre-v6 Workers, so the Host's enqueue path checks the fleet
@@ -289,7 +318,8 @@ mixed-fleet compatibility and upgrade order.
   | **v0.9.0** (v7) | **broken** (#547) | **broken** (#547) | works; material-etag-gated jobs stay queued for pre-v6 Workers | works (v1 header shape; the #843 dual-shape read); material-etag-gated jobs stay queued for pre-v6 Workers | works (result metadata v2); material-etag-gated jobs stay queued for pre-v6 Workers | works (material ETag consumption-side verification); shared-resource code claims stay queued | works (material ETag verification plus exact-pinned shared resources) |
 
   The matrix above covers releases through v0.9.0/v7. Current source declares
-  protocol v10: a v10 Worker requires a v10 Host for artifact-spool refresh;
+  protocol v10: Workers use the Host's staging-key layout; a pre-M184 Host
+  keeps legacy keys, and Workers finish upgrading before the M184 Host;
   pre-v10 Workers keep their existing claims because only the new spool path
   requests the optional heartbeat field. On a v0.9.0+ Host, **every** pre-v7 Worker column also
   has `shared_resource_protocol_too_old` for resource-bearing code claims: those
@@ -333,16 +363,24 @@ mixed-fleet compatibility and upgrade order.
 
   The Host's `min_protocol_version` remains 1; raising it is an emergency
   escape hatch, not part of a normal upgrade.
-- **Upgrade order is Host first, then Workers** (same for pulled images:
-  confirm the Host is healthy, then restart Workers one by one). A v3+ Worker
+- **Upgrade order is Host first, then Workers, except for the lease-bound
+  artifact-staging change (#1695), which is Worker first** (see the mandatory
+  rolling matrix above). For every other change, confirm the Host is healthy,
+  then restart Workers one by one. A v3+ Worker
   treats a missing/older `host_protocol_version` as a terminal registration
   error and exits 2, so it cannot let an old Host erase model runtimes and
   misroute claims. For the Artifacts Release, pair Host v0.9.0 with
   worker-v0.9.0 and velites-v0.5.12; the v7 Worker cannot register against a v6
   Host. A v9 source Worker requires a v9 Host and a material-capable velites
-  binary; a v10 source Worker requires a v10 Host for spool refresh.
-  Roll back Host and Workers together from a matching full backup rather
-  than pointing old binaries at schema v112.
+  binary; a v10 source Worker against a pre-M184 Host keeps legacy keys and
+  migrates only after every Worker is upgraded and the M184 Host is enabled.
+  A serving fleet must not roll back to pre-M184: draining current objects is
+  insufficient because the next claim would issue shared execution keys again.
+  If a legacy-only disaster restore is unavoidable, first pause every workspace
+  schedule and disable all Worker claims, complete the affected lease-key
+  executions, and keep all new claims disabled. Restore service by rolling
+  forward to M184+ Host and Workers before re-enabling claims and schedules;
+  do not open claims merely because the old staging has drained.
 - **Result header (#748, v1 legacy shape — workers before worker-v0.7.19).**
   `X-Agent-Result` carries raw UTF-8 bytes (CJK error summaries are
   non-ASCII header values). Every reverse proxy / load balancer / gateway
@@ -392,6 +430,20 @@ mixed-fleet compatibility and upgrade order.
   v1 markers retain the legacy channel. A rolled-back Host answering 204/404/405
   or omitting the refresh block keeps the spool waiting with batch-heartbeat renewal and bounded refresh backoff; only ownership loss or shutdown ends that wait, never a prune that permits re-execution.
   PermissionError and other OSError during spool stat preserve the previous byte account and force conservative backpressure; only a genuine FileNotFoundError may release it.
+  Missing/non-list `expected_outputs`, non-string or empty entries, absolute
+  paths and `..` paths also preserve the marker as unknown bytes and pause new
+  claims. Candidate discovery is the conservative union of request-driven and
+  lease-driven rows. Reliable links use `request.lease_id` /
+  `request.execution_id`; a shared non-NULL `node_run_id` or an unresolved
+  running lease-only history preserves an explicitly uncertain candidate when
+  both connection identifiers drift. An unmatched reporting request stays a
+  candidate even after its run settles; only an exactly matching released
+  request/lease/run/generation identity with a settled run proves normal result
+  completion. Both that exemption and active ownership require the run's
+  job/node/execution_generation to match request/lease; a run-field mismatch
+  stays uncertain and busy. Settled lease-only rows stay non-blocking. Exact
+  ownership also requires a running run; any in-closure drift, expired included,
+  stays `busy` and rolls back all rows.
   HTTP 500/408/425/429 receive bounded retries only; 401/403/404/412/413/416, other deterministic 4xx and malformed
   specs fail fast without a CAS write. During Host HEAD/GET/copy, the same
   connection/timeout/502/503/504 whitelist answers `/result` with 503 before
@@ -406,9 +458,28 @@ mixed-fleet compatibility and upgrade order.
   pending cleanup, while socket/remote errors stay outside that local boundary.
   Startup rebuilds retained bytes before claims; `artifact_spool_max_bytes`
   (default 256 MiB) and `artifact_spool_min_free_bytes` (default 64 MiB)
-  pause new claims and declared capacity while uploads continue. Rerun during
-  a spool wait remains `busy` in this phase, and a long-offline Worker's local
-  bytes cannot be forwarded by the Host. The full matrix lives in
+  pause new claims and declared capacity while uploads continue. Explicit rerun
+  revokes only the reset closure's exact reporting execution/lease/generation in
+  the same job-mutation transaction, including expired active reporting rows;
+  claimed or out-of-scope work remains `busy`. Batch heartbeats classify `done`
+  as settled but `cancelled` as lost so spool backoff wakes promptly. Late PUT
+  registration and finish remain generation/lease fenced, and a successful PUT
+  whose ownership is already lost never becomes an uploaded ref or report. A
+  previous lease's still-valid PUT can write only its own lease namespace; the
+  current result verifier derives the expected prefix from the currently
+  validated lease, never from an arbitrary result-supplied prefix. During the
+  rolling drain, an old execution-only source additionally uses
+  `CopySourceIfMatch`, so a same-size overwrite after HEAD/GET fails the copy
+  instead of splitting authority bytes from the manifest hash. Legacy refs also
+  always stream their digest, even when sampling is zero, so pollution already
+  present before HEAD cannot take the trust-reported-hash shortcut. The active-lease
+  object-reference root retains only the current lease's staging; the old lease
+  key becomes GC-eligible after its lease closes, while legacy execution keys
+  retain their former request-active drain semantics until the request settles.
+  Restart takeover revalidates the complete v2 marker identity and artifact
+  specs; delayed old cleanup cannot remove a new lease's directory. Pause and
+  feeder-only run-batch cancellation preserve valid reporting spools, and a
+  long-offline Worker's local bytes cannot be forwarded by the Host. The full matrix lives in
   [materials-and-runs.md §4.4](architecture/materials-and-runs.md#44-job-产物exec-artifact-store-001--exec-artifact-worker-001).
 - **Result metadata v2 (#843, Host side and Worker side since v0.7.19).**
   When a report carries `X-Agent-Result-Format: 2`, the metadata JSON
@@ -624,6 +695,8 @@ into `workflow_revisions` / `workspace_workflow_drafts.definition_yaml`.
 | Worker claims steadily but concurrency "breathes" below configured capacity during recovery | Success-path claim pacing (#472) is adaptive: the wait after a successful claim is the last claim round-trip × 0.5, clamped to [10ms, 100ms] (the pre-0.7.0 fixed 0.2s wait is gone); since #546 one round-trip claims a batch (`claim_batch_limit`, default 32, hot) and pacing tracks the batch's equivalent per-claim RTT (batch RTT ÷ batch size); an empty queue resets to the floor, error paths keep the #437 exponential backoff | Expected behavior — the floor is a deliberate guard for claim-transaction lock contention. If recovery throughput still matters, check `worker claim pacing <N>ms` log lines for the current band; a cold-start burst can additionally be shaped with `ramp_up` (deployment doc §5) |
 | 高并发档位下运行容量规律性锯齿：贴满上限 → 数分钟一次掉 10%–20% 并一两分钟回满，worker 侧上传队列同时排队 | Host 单进程控制面在完成波下饱和（#521）：DAG 同相位节点成波报告，result commit 的 GIL 绑定工作（tar 解包、产物校验、写事务、events 后处理）打满单核，claim/心跳被饿死 | 运行画像（`/api/metrics/runtime-profile`）的 result 分段列（schema v80 起：`result_unpack / artifacts_verify / validate / artifacts_upload / lease_write / events / mark_done_seconds_total/max`）指认吃 CPU 的段；`result stages:` 日志行（超过 `AGENT_LEGION_SLOW_RESULT_MS`，默认 15s，升 WARNING）给单次分解。削峰 gate 默认已开（`agent_workers.max_concurrent_result_commits` = 16，instance settings 可调，0 = 关闭做 A/B）；gate 的排队等待是 result 总时长减去分段和的残差（spool 同在其中）——评估 gate 效果看这个数。调 gate 时注意连接池配比：events 段持读连接嵌套开写连接，gate 并发 × 2 逼近 `AGENT_LEGION_DB_POOL_MAX_SIZE`（默认 32）时 result 会在波峰 500（池超时），建议 gate ≤ pool/2；遗留绝对路径警告应已由一次性清理归零（启动报告 `report_absolute_db_paths` 全零），仍在刷说明有不可映射行留在库里 |
 | Worker 容器内 `Z` 态（僵尸）bwrap/velites 进程随 executor 异常退出累积，PPid 全是 1；或 supervisor 日志成批出现 `discarded unverifiable agent pgid record` | executor 被 SIGKILL（如 OOM killer）后其沙箱子进程被收养给容器 PID 1（`worker.service`）。#682 前 PID 1 不收割孤儿，孤儿进程组清理又依赖精简镜像里没有的 `ps` | 自 #682 起：作为 PID 1 时 supervisor 每 5 秒扫 `/proc` 收割被收养的僵尸（只 wait 已证明不属于任何 `subprocess.Popen` 的 pid：executor 登记豁免，同会话子进程须连续两轮仍为僵尸，日志 `PID 1 已收割 N 个孤儿僵尸进程`）；孤儿进程组身份改读 `/proc/<pid>/cmdline`（无 `/proc` 的 macOS 仍走 `ps`），杀完立即收割（日志 `reaped orphaned agent process group <pgid> (collected N)`）。旧版本的存量僵尸重启容器即清 |
+| default code=0 测量的 agent jobs 报 `git -C /tmp/.agents/skills/e2e-main-flow/stub-agent rev-parse HEAD^{commit}` / `fatal: detected dubious ownership` | root Host 读取宿主 UID 拥有的只读 bind-mounted skill 仓库；`SkillManager` 会清理 `GIT_*` 环境变量 | 使用 disposable Host override 在 uvicorn 前执行 `HOME=/tmp git config --global --add safe.directory /tmp/.agents/skills/e2e-main-flow/stub-agent`，并以同一 HOME 启动 Host；配置只落容器私有 `/tmp/.gitconfig`，精确路径之外的仓库仍失败关闭。保持 skill 仓库只读，禁止 wildcard、`chown`/`chmod`、Worker 无关环境变量与生产配置变更 |
+| 资源测量在采样前报 `Host code sandbox profile invalid before measurement` / `code-node sandbox preflight failed before measurement`，或旧 artifact 的 Host code 全部报 `bwrap: setuid use of bubblewrap is not supported` | bubblewrap 0.12 起拒绝 real uid != effective uid 的 setuid 路径；旧 measurement override 先 `setpriv` 降到 uid1001，再执行 mode4755 bwrap，因此 `cap_add` 与 seccomp/AppArmor unconfined 也无法绕过这条显式拒绝 | 使用修复后的 disposable measurement override：Host real/effective uid 0、bwrap 0755、`SYS_ADMIN` + `NET_ADMIN`、seccomp/AppArmor unconfined，PATH 经 `/usr/local/sbin/bwrap` launcher 加 `--cap-drop ALL`，并要求 inner `CapPrm=CapEff=0`、remount `/etc` 失败且无 outer marker；保留启动 wrapper 与单 code-node 结果预检；Docker Desktop 的 attr `EINVAL` 仅在 inspect 证明 `apparmor:unconfined` 且 bwrap smoke 成功时接受。不要恢复 setuid、`SYS_PTRACE` 或跳过预检；生产 EXEC-CODE-003 仍 fail-closed。非 root 形态必须另行验证 unprivileged userns、uid/gid map、mount/proc、pid/net namespace 和 loopback，不能把它当作自动 fallback |
 | Everything idle, nothing failing | Laptop asleep or offline | Workers recover on their own; enforce §2 item 5 |
 
 ### 7.1 Structured event codes (#490)
@@ -648,7 +721,7 @@ the two sides by `execution_id` / `worker_id`.
 | `claim.rejected` | Host | Stock present but this worker was not admitted — see the reason codes below; when every pool is at its cap the scan never runs and the live pool state is the evidence (`capacity_full`/`code_capacity_full` synthesized from it) |
 | `execution.started` | Host | Reserved name in the event namespace (the claim→run start is covered by `claim.granted` + Worker-side `execution.claimed`) |
 | `execution.finished` | Host | Terminal commit: `outcome` (`completed`/`failed`/… or `rejected` with `reason: not_owned`), `exit_code`, `wall_seconds` (claim → committed result; `null` when the post-commit read failed), 携带 `agent_stderr_tail` 的结果（崩溃/超时）另带 `stderr_tail_excerpt`（保留 tail 的末 200 字符——tail 保尾是因崩溃栈在流末尾） — committed outcomes are DEBUG rhythm, `outcome=rejected` is INFO (the last Host-side clue of that execution) |
-| `execution.heartbeat_rejected` | Host | Heartbeat refused: `reason: not_owned` or `lease_not_active` — the worker must stop beating. 完成态收尾（done/cancelled 执行的迟到心跳）不产生本事件：Host 在 beat 事务内分类后随 batch 响应的 `settled` 通道返回，Worker 静默摘除该租约（#590） |
+| `execution.heartbeat_rejected` | Host | Heartbeat refused: `reason: not_owned` or `lease_not_active` — the worker must stop beating. 只有 done 执行的迟到心跳按完成 followup 静默进 `settled`；cancelled 是 ownership 撤销，继续进 `lost` 并产生本事件，用来唤醒 pending-spool 退避（#590/#1695） |
 | `execution.lease_expired` | Host | The sweeper deleted an expired lease: `attempt`, `requeue_limit` (will it rerun here?) |
 | `deferring expired agent lease`（WARNING 日志行，非事件；`server.app.agent_broker.heartbeat_deferral`） | Host | #566 一期止血：claim 已越过 TTL 但 worker 控制面仍新鲜（claim 轮询在触活 `last_seen_at`）——执行面心跳饿死 ≠ worker 死亡，本次不删租约不重排，execution 续命等心跳恢复自愈；同一 execution 每跨一个 TTL 桶打一条。含义：该 worker 过载到心跳线程抢不到 GIL。心跳静默超过 2×TTL 后照常过期（此时才产生 `execution.lease_expired`）；它打断的是「过期 → 重排队 → 立即重 claim → 负载更高 → 再过期」的死亡螺旋放大器。盲区已于二期闭合：claim 循环虽只在领取预算为正时发 claim，但同循环的状态同步（`get_self`，每 `heartbeat_interval_seconds` 一拍）只要主循环存活就持续触活 `last_seen_at`；主循环整体饿死（executor 进程饱和）由 supervisor 进程内的租约心跳 relay（`worker/heartbeat_relay.py`）兜底——relay 按 executor 落的 `lease_snapshot.json` 发拍，同样触活 `last_seen_at`，让本延期在纯饱和场景也能生效 |
 | `worker.lease_reclaim_burst`（WARNING 单行 JSON，`server.app.agent_broker.lease_reclaim_audit`，默认级别可见） | Host | #681：一次清扫里同一 worker 被收回的租约数达到阈值（10）时按 worker 打一条，不再只散落在逐条 `execution.lease_expired` 里：`reclaimed`（本次收回数）及其按实际分支的拆分：`requeued`（重排待重跑）、`requeue_limit_exceeded`（当前代次且超过重排上限、直接判败）、`cancelled`（旧代次请求被代次重置取消，或节点已终态）；`deferred`（同一 worker 本次因控制面新鲜被 #566 延期的数）、`worker_last_seen_at`（该 worker 最后一次任意已认证交互）、`sample_execution_ids`（抽样，便于 grep 对齐）。`worker_last_seen_at` 与收回时刻同样陈旧 = 整机失联（executor 被杀/网络断）；之后若该 worker 在线却长时间无 `claim.granted`，先查 worker 侧 `claim_enabled`（控制台「在线·未领取」） |

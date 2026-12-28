@@ -30,6 +30,7 @@ from scripts.stress.worker_resource_local_code import (
 from server.app.db.transaction import read_connection
 from server.app.services.job_artifact_gzip import content_stream
 from server.app.services.job_artifact_objects import artifact_storage_key
+from server.app.services.job_artifact_remote import artifact_lease_staging_key, artifact_staging_key
 from server.app.storage import ObjectStorage
 
 _HASH = re.compile(r"^[0-9a-f]{64}$")
@@ -64,7 +65,7 @@ def require_restart_process_response(
 def require_direct_outputs(
     execution: Mapping[str, Any], expected_names: Iterable[str], workspace_id: str
 ) -> dict[str, dict[str, Any]]:
-    """Require every declared output to carry its complete direct staging ref."""
+    """Require lease-bound staging refs with explicit legacy execution-key drain."""
     outcome_raw = execution.get("outcome_json")
     outcome = json.loads(outcome_raw) if isinstance(outcome_raw, str) else outcome_raw
     if not isinstance(outcome, Mapping):
@@ -88,13 +89,13 @@ def require_direct_outputs(
         storage_key = ref.get("storage_key")
         size = ref.get("size_bytes")
         digest = ref.get("content_hash")
-        expected_key = (
-            f"jobs-staging/{workspace_id}/{execution['job_id']}/{execution['execution_id']}/{name}"
-        )
-        if not isinstance(storage_key, str) or storage_key not in {
-            expected_key,
-            expected_key + ".gz",
-        }:
+        job_id = execution["job_id"]
+        legacy_key = artifact_staging_key(workspace_id, job_id, execution["execution_id"], name)
+        if not (lease_id := execution.get("lease_id")):
+            raise ContractViolationError(f"execution {execution['execution_id']} missing lease")
+        lease_key = artifact_lease_staging_key(workspace_id, job_id, lease_id, name)
+        expected_keys = {legacy_key, legacy_key + ".gz", lease_key, lease_key + ".gz"}
+        if not isinstance(storage_key, str) or storage_key not in expected_keys:
             raise ContractViolationError(
                 f"execution {execution['execution_id']} output {name} has wrong staging key"
             )
@@ -203,7 +204,7 @@ def verify_remote_uploads(
             (job_ids,),
         ).fetchall()
         execution_rows = conn.execute(
-            "select execution_id, workspace_id, job_id, node_key, node_run_id,"
+            "select execution_id, lease_id, workspace_id, job_id, node_key, node_run_id,"
             " kind, worker_id, state, outcome_json from agent_execution_requests"
             " where job_id = any(%s)",
             (job_ids,),

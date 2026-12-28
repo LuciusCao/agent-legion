@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from server.app.agent_broker.broker_result_commit import REQUEST_LEASE_IDENTITY_SQL
 from server.app.agent_broker.worker_events import (
     HEARTBEAT_LEASE_NOT_ACTIVE,
     HEARTBEAT_NOT_OWNED,
@@ -58,15 +59,13 @@ def _renew_one(
     #590 review: a row miss is ambiguous between "lease swept/requeued" (the
     Worker must react) and "execution finished — the relay's snapshot entry
     is merely stale" (the benign completion followup). One extra primary-key
-    read inside the SAME transaction settles it: a row in a terminal state
-    (done/cancelled) is the followup and reports HEARTBEAT_SETTLED — the
-    Worker prunes the lease quietly; anything else (queued after a sweep,
-    unknown id, foreign worker) is the loud HEARTBEAT_NOT_OWNED."""
+    read inside the SAME transaction settles it: done is the followup and
+    reports HEARTBEAT_SETTLED. Cancelled is ownership revocation, so it stays
+    in the loud HEARTBEAT_NOT_OWNED family and wakes pending-spool backoff."""
     row = conn.execute(
         "select lease_id from agent_execution_requests"
         " where execution_id=%s and worker_id=%s and lease_id=%s"
-        " and state in ('claimed', 'reporting')"
-        " for update",
+        " and state in ('claimed', 'reporting')" + REQUEST_LEASE_IDENTITY_SQL + " for update",
         (execution_id, worker_id, lease_id),
     ).fetchone()
     if row is None:
@@ -74,7 +73,7 @@ def _renew_one(
             "select state from agent_execution_requests where execution_id=%s",
             (execution_id,),
         ).fetchone()
-        if state_row is not None and str(state_row["state"]) in ("done", "cancelled"):
+        if state_row is not None and str(state_row["state"]) == "done":
             return HEARTBEAT_SETTLED
         return HEARTBEAT_NOT_OWNED
     conn.execute(
@@ -98,13 +97,12 @@ def batch_heartbeat(
 
     Returns ``{'renewed': [...], 'lost': [...], 'settled': [...]}`` (execution
     ids). An item is lost when this Worker no longer owns the execution under
-    that exact lease AND it is not in a terminal state (unknown id, swept/
-    requeued lease, wrong worker) — the same 409 family the single heartbeat
-    reports, surfaced per item so the rest of the batch still renews.
-    ``settled`` (#590) carries the completion followup: the execution reached
-    a terminal state on the Host and the Worker's snapshot entry is merely
-    stale — the Worker prunes it quietly, and NO ``heartbeat_rejected`` event
-    fires (the event stream keeps meaning "investigate"). Duplicated
+    that exact lease (unknown id, swept/requeued lease, wrong worker, cancelled
+    request) — the same 409 family the single heartbeat reports, surfaced per
+    item so the rest of the batch still renews. ``settled`` (#590) is done-only:
+    the Host request is ``done`` and the Worker's snapshot entry is merely stale,
+    so the Worker prunes it quietly and NO ``heartbeat_rejected`` event fires
+    (the event stream keeps meaning "investigate"). Duplicated
     execution ids are collapsed to the last lease_id.
 
     Lock-order note (#5125358408 P1-B, #1449): this transaction locks THREE

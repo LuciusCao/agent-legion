@@ -82,6 +82,7 @@ def test_run_execution_rechecks_incoming_lease_after_upload_handoff(
             lease_id: str,
             stop: threading.Event,
             ownership_lost: threading.Event,
+            execution_generation: int | None = None,
         ) -> bool:
             ownership_lost.set()  # verdict races the old uploader's completion
             return True

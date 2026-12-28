@@ -1,7 +1,7 @@
 """Lease-aware filesystem cleanup for completed or moot upload tasks.
 
 #1174 F3 起本模块同时持有恢复入口的 marker 甄别（``restore_task_from_marker``
-——不可读丢弃 / 终态收尾已完成跳过）与 unlink 失败臂的 tombstone 记录；
+——不可读保留 / 终态收尾已完成跳过）与 unlink 失败臂的 tombstone 记录；
 终态 tombstone 的状态机与落点见 ``worker/upload/delivery_tombstone.py``。
 """
 
@@ -75,9 +75,9 @@ def restore_task_from_marker(child: Path, work_root: Path) -> UploadTask | None:
 
     两个 None 臂（#1174 F3 收口进本模块：marker 生命周期归 cleanup）：
 
-    - marker 不可读（截断 / 字段畸形 / IO 失败）：rmtree 丢弃该目录——
-      marker 经 atomic_write 落盘，读不出即真损坏而非半截写（语义原样
-      迁移自 queue.restore 的逐目录遏制臂）。
+    - marker 不可读（截断 / 字段畸形 / IO 失败）：保留目录并跳过本轮回
+      恢复——无法重新校验 execution/lease/generation 时不能证明字节可删，
+      留待人工核查，不让一个坏 marker 阻断其余待恢复结果。
     - 终态收尾已完成（tombstone 命中同 execution_id + lease_id）：跳过
       重投、best-effort 清目录——重投只会重放 Host 幂等应答（204 重复
       提交 / 409 租约拒绝），每重启一轮的重复是恢复噪声；目录不可写时
@@ -91,11 +91,9 @@ def restore_task_from_marker(child: Path, work_root: Path) -> UploadTask | None:
         # ——解码 ValueError、from_json 的 KeyError/TypeError（字段
         # 畸形）、read_text 的 OSError——统一语义是"marker 已损坏"。
         # 吞是对的：一个坏 marker 不得阻断其余待恢复结果重新入队；
-        # marker 经 atomic_write 落盘（tmp+fsync+replace），读不出
-        # 即真损坏而非半截写，rmtree 丢弃该目录是设计选择。日志
-        # 保全：print 记录 marker 路径与异常。
-        print(f"discarding unreadable upload marker {marker}: {exc}", flush=True)
-        shutil.rmtree(child, ignore_errors=True)
+        # 但身份不可重读也意味着无法证明其中的唯一字节可删——保留
+        # 整个目录交人工核查，不做无身份回收。日志保全异常与路径。
+        print(f"preserving unreadable upload marker {marker}: {exc}", flush=True)
         return None
     if marker_delivery_finalized(task):
         print(f"skipping re-queue of delivered upload marker {marker}", flush=True)
