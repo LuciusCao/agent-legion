@@ -157,6 +157,68 @@ describe('JobProgressPanel memo presentation', () => {
     expect(screen.queryByText('缓存命中')).not.toBeInTheDocument()
   })
 
+  it('does not attach a historical store failure to a later successful run', () => {
+    renderPanel(
+      {
+        ...baseNode,
+        memo_event: {
+          ...baseEvent,
+          event: 'memo_cache_store_failed',
+          reason: 'TimeoutError',
+          node_run_id: 10,
+          node_execution_started: true,
+          cache_write_attempted: true,
+        },
+      },
+      { ...baseRun, id: 11, runner: 'local' }
+    )
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText(/缓存写入失败/)).not.toBeInTheDocument()
+  })
+
+  it('does not attach a store failure with no run identity', () => {
+    renderPanel(
+      {
+        ...baseNode,
+        memo_event: {
+          ...baseEvent,
+          event: 'memo_cache_store_failed',
+          reason: 'TimeoutError',
+          node_run_id: null,
+          node_execution_started: true,
+          cache_write_attempted: true,
+        },
+      },
+      { ...baseRun, id: 11, runner: 'local' }
+    )
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('shows reason, age and occurrence count for the same run store failure', () => {
+    renderPanel(
+      {
+        ...baseNode,
+        memo_event: {
+          ...baseEvent,
+          event: 'memo_cache_store_failed',
+          reason: 'EntryCollision',
+          node_run_id: 11,
+          node_execution_started: true,
+          cache_write_attempted: true,
+          occurrence_count: 4,
+          last_seen_at: '2026-07-02T00:00:00Z',
+        },
+      },
+      { ...baseRun, id: 11, runner: 'local' }
+    )
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/EntryCollision/)
+    expect(screen.getByText(/最近记录：/)).toBeInTheDocument()
+    expect(screen.getByText(/同类 4 次/)).toBeInTheDocument()
+  })
+
   it('presents pre-dispatch defer with zero execution and event age', () => {
     renderPanel(
       {

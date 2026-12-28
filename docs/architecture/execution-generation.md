@@ -742,7 +742,10 @@ finish/store，只新增实际 frozen fingerprint 的 entry，旧 entry 不失�
 当前 Job 节点至多返回当前 generation 的最新一条，避免重试放大和无界历史。Job 删除级联删除其操作事件。
 
 预调度事件独立 best-effort 写入，失败只保留原 logger，不授权真实执行。store-failure 在节点真实完成事务内
-另用 savepoint 记录，普通事件写入错误不撤销完成，也不计为 memo cache write。`NodeRunResponse.memo_reuse`
+另用 savepoint 记录，普通事件写入错误不撤销完成，也不计为 memo cache write。rerun preview 对每个实际 planned
+target 复用 `rerun_reset_closure`，只在非空时投影 `memoize_eligible_node_keys`；前端 force 可见性完全由该只读
+投影决定，all-failures legacy 不请求 preview 且无 force 控件。store-failure 的 UI 归属必须满足
+`event.node_run_id === run.id`，并展示 reason/age/count，禁止把历史失败附到后续成功 run。`NodeRunResponse.memo_reuse`
 只从既有 `node_memo_reuse_provenance(config_snapshot_json)` 投影 entry/source Job/node_run/generation/fingerprint
 和零 Worker/沙箱/业务 HTTP 字段；`JobNodeResponse.memo_event` 只投影上述受限事件列。来源 Job/node_run 在 UI
 仅作纯文本追溯，跨 Job 或已删除历史不产生导航依赖。miss 不推断后续 store 成功，defer 显示发生时间和零执行，

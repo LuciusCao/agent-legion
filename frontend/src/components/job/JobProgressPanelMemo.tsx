@@ -80,7 +80,14 @@ function MemoOperationalEvent({
   if (!event || hasPublicMemoHit(run)) return null
   const time = eventTime(event)
   if (event.event === 'memo_cache_store_failed') {
-    if (node.status !== 'completed' || run?.status !== 'completed') return null
+    if (
+      event.node_run_id == null ||
+      event.node_run_id !== run?.id ||
+      node.status !== 'completed' ||
+      run.status !== 'completed'
+    ) {
+      return null
+    }
     return (
       <section
         className={`${styles.memoEvent} ${styles.memoEventError}`}
@@ -88,8 +95,8 @@ function MemoOperationalEvent({
       >
         <strong>真实执行完成 · 缓存写入失败</strong>
         <p>
-          {time}
-          。本次缓存未刷新，旧缓存条目保留；节点产物完成与缓存写入结果分开呈现。
+          {time}（{event.reason}
+          ）。本次缓存未刷新，旧缓存条目保留；节点产物完成与缓存写入结果分开呈现。
         </p>
       </section>
     )

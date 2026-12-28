@@ -6,12 +6,28 @@ import { makeJob } from '../testing/fixtures'
 import type { JobSummary, WorkflowDefinitionRecord } from '../types'
 import { TestQueryProvider } from '../testing/testQueryClient'
 import { fetchFailedNodeRuns } from '../api'
+import { previewBatchRerunJobs } from '../api/jobRerunPreviewApi'
 
 vi.mock('../api', () => ({
   fetchFailedNodeRuns: vi.fn(),
 }))
+vi.mock('../api/jobRerunPreviewApi', () => ({
+  previewBatchRerunJobs: vi.fn(),
+}))
 
 const mockFetchFailedNodeRuns = vi.mocked(fetchFailedNodeRuns)
+const mockPreview = vi.mocked(previewBatchRerunJobs)
+const previewResponse = {
+  total_count: 1,
+  eligible_count: 1,
+  plans: [
+    {
+      job_id: 'j1',
+      planned_targets: ['extract'],
+      memoize_eligible_node_keys: ['extract', 'generate'],
+    },
+  ],
+}
 const workflow: WorkflowDefinitionRecord = {
   key: 'question_content',
   label: 'Question Content',
@@ -60,6 +76,7 @@ function renderDialog(
       <JobRerunDialog
         open
         jobs={[memoJob('j1')]}
+        workspaceId="question_content"
         workflowDefinition={workflow}
         onConfirm={vi.fn().mockResolvedValue(undefined)}
         onClose={vi.fn()}
@@ -72,13 +89,14 @@ function renderDialog(
 describe('JobRerunDialog memoization', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockPreview.mockResolvedValue(previewResponse)
   })
 
   it('keeps the legacy request by default and sends named force options only on opt-in', async () => {
     const onConfirm = vi.fn().mockResolvedValue(undefined)
     renderDialog({ onConfirm })
 
-    const force = screen.getByRole('checkbox', {
+    const force = await screen.findByRole('checkbox', {
       name: '强制重算（忽略并刷新缓存）',
     })
     expect(force).not.toBeChecked()
@@ -111,18 +129,19 @@ describe('JobRerunDialog memoization', () => {
     const onConfirm = vi.fn().mockResolvedValue(undefined)
     const view = renderDialog({ onConfirm })
     const force = () =>
-      screen.getByRole('checkbox', { name: '强制重算（忽略并刷新缓存）' })
+      screen.findByRole('checkbox', { name: '强制重算（忽略并刷新缓存）' })
 
-    fireEvent.click(force())
+    fireEvent.click(await force())
     fireEvent.click(screen.getByTestId('rerun-chip-generate'))
-    expect(force()).not.toBeChecked()
+    expect(await force()).not.toBeChecked()
 
-    fireEvent.click(force())
+    fireEvent.click(await force())
     const closed = (
       <TestQueryProvider>
         <JobRerunDialog
           open={false}
           jobs={[memoJob('j1')]}
+          workspaceId="question_content"
           workflowDefinition={workflow}
           onConfirm={onConfirm}
           onClose={vi.fn()}
@@ -135,13 +154,14 @@ describe('JobRerunDialog memoization', () => {
         <JobRerunDialog
           open
           jobs={[memoJob('j1')]}
+          workspaceId="question_content"
           workflowDefinition={workflow}
           onConfirm={onConfirm}
           onClose={vi.fn()}
         />
       </TestQueryProvider>
     )
-    await waitFor(() => expect(force()).not.toBeChecked())
+    await waitFor(async () => expect(await force()).not.toBeChecked())
   })
 
   it('passes batch force in the sixth slot without moving job ids', async () => {
@@ -153,7 +173,9 @@ describe('JobRerunDialog memoization', () => {
     })
 
     fireEvent.click(
-      screen.getByRole('checkbox', { name: '强制重算（忽略并刷新缓存）' })
+      await screen.findByRole('checkbox', {
+        name: '强制重算（忽略并刷新缓存）',
+      })
     )
     await act(async () => {
       screen.getByRole('button', { name: '强制重算 · 重跑 2 个任务' }).click()
@@ -200,7 +222,9 @@ describe('JobRerunDialog memoization', () => {
     fireEvent.click(screen.getByTestId('rerun-category-technical'))
     fireEvent.click(screen.getByTestId('rerun-from-node-generate'))
     fireEvent.click(
-      screen.getByRole('checkbox', { name: '强制重算（忽略并刷新缓存）' })
+      await screen.findByRole('checkbox', {
+        name: '强制重算（忽略并刷新缓存）',
+      })
     )
     await act(async () => {
       screen
@@ -218,7 +242,7 @@ describe('JobRerunDialog memoization', () => {
     )
   })
 
-  it('keeps force aligned in the all-failures legacy mode', async () => {
+  it('hides force and preserves the exact all-failures legacy callback', async () => {
     const onConfirm = vi.fn().mockResolvedValue(undefined)
     renderDialog({
       allowFailedNodeMode: true,
@@ -227,35 +251,58 @@ describe('JobRerunDialog memoization', () => {
     })
 
     fireEvent.click(screen.getByTestId('rerun-chip-failed-node'))
-    fireEvent.click(
-      screen.getByRole('checkbox', { name: '强制重算（忽略并刷新缓存）' })
-    )
+    mockPreview.mockClear()
+    expect(
+      screen.queryByRole('checkbox', { name: '强制重算（忽略并刷新缓存）' })
+    ).not.toBeInTheDocument()
+    expect(mockPreview).not.toHaveBeenCalled()
     await act(async () => {
-      screen
-        .getByRole('button', { name: '强制重算 · 重跑 1 个失败任务' })
-        .click()
+      screen.getByRole('button', { name: '重跑 1 个失败任务' }).click()
     })
 
-    expect(onConfirm).toHaveBeenCalledWith(
-      null,
-      true,
-      undefined,
-      undefined,
-      undefined,
-      { forceRecompute: true }
-    )
+    expect(onConfirm).toHaveBeenCalledWith(null, true)
   })
 
-  it('hides the force control without a memoize declaration', () => {
-    renderDialog({
-      jobs: [
-        makeJob({
-          id: 'j1',
-          workspace_id: 'question_content',
-          node_summaries: [],
-        }),
+  it('rejects the any-node-summary heuristic for an upstream-only selection', async () => {
+    mockPreview.mockImplementation(async (_workspaceId, _target, mode) => ({
+      ...previewResponse,
+      plans: [
+        {
+          ...previewResponse.plans[0],
+          memoize_eligible_node_keys:
+            'nodeKey' in mode && mode.nodeKey === 'extract' ? ['extract'] : [],
+        },
       ],
+    }))
+    const onConfirm = vi.fn().mockResolvedValue(undefined)
+    renderDialog({ onConfirm })
+
+    fireEvent.click(
+      await screen.findByRole('checkbox', {
+        name: '强制重算（忽略并刷新缓存）',
+      })
+    )
+    fireEvent.click(screen.getByTestId('rerun-chip-generate'))
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('checkbox', { name: '强制重算（忽略并刷新缓存）' })
+      ).not.toBeInTheDocument()
+    )
+    await act(async () => {
+      screen.getByRole('button', { name: '确认重跑' }).click()
     })
+    expect(onConfirm).toHaveBeenCalledWith('generate', false)
+  })
+
+  it('hides the force control when preview proves no eligible reset node', async () => {
+    mockPreview.mockResolvedValue({
+      ...previewResponse,
+      plans: [{ ...previewResponse.plans[0], memoize_eligible_node_keys: [] }],
+    })
+    renderDialog({
+      jobs: [memoJob('j1')],
+    })
+    await waitFor(() => expect(mockPreview).toHaveBeenCalled())
     expect(
       screen.queryByRole('checkbox', { name: '强制重算（忽略并刷新缓存）' })
     ).not.toBeInTheDocument()

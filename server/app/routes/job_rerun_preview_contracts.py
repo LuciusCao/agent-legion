@@ -42,6 +42,7 @@ class JobBatchRerunPreviewRequest(JobSelectionMixin):
 class JobRerunPreviewPlanResponse(BaseModel):
     job_id: str
     planned_targets: list[str] = Field(default_factory=list)
+    memoize_eligible_node_keys: list[str] | None = None
 
 
 class BatchRerunPreviewResponse(BaseModel):

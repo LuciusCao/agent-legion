@@ -182,6 +182,7 @@
     "tests/routes/test_job_batch_operations_control.py",
     "tests/routes/test_job_memo_event_api.py",
     "tests/routes/test_job_memo_rerun.py",
+    "tests/routes/test_job_memo_rerun_preview.py",
     "tests/routes/test_jobs_route_contracts.py",
     "tests/routes/test_metrics.py",
     "tests/routes/test_misc.py",

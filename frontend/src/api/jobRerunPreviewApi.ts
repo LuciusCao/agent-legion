@@ -14,7 +14,7 @@ export async function previewBatchRerunJobs(
   mode:
     | { nodeKey: string }
     | { fromFailedNode: true }
-    | { failureCategory: string }
+    | { failureCategory: string; fromNodeKey?: string }
 ): Promise<BatchRerunPreviewResult> {
   const body: JobBatchRerunPreviewRequest = {
     ...targetBody(target),
@@ -22,7 +22,10 @@ export async function previewBatchRerunJobs(
   }
   if ('nodeKey' in mode) body.node_key = mode.nodeKey
   else if ('fromFailedNode' in mode) body.from_failed_node = true
-  else body.failure_category = mode.failureCategory
+  else {
+    body.failure_category = mode.failureCategory
+    if (mode.fromNodeKey) body.from_node_key = mode.fromNodeKey
+  }
   return api<BatchRerunPreviewResult>(
     `/api/workspaces/${encodeURIComponent(workspaceId)}/jobs/batch-rerun/preview`,
     { method: 'POST', body: JSON.stringify(body) }
