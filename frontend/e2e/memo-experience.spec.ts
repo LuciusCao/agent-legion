@@ -35,12 +35,31 @@ function detail(
     | 'miss'
     | 'historical'
     | 'ownStore'
+    | 'deferRunning'
+    | 'deferCompleted'
 ) {
   const pending = scenario === 'defer' || scenario === 'unknown'
-  const runId = scenario === 'historical' || scenario === 'ownStore' ? 11 : 1
+  const deferredRecovery =
+    scenario === 'deferRunning' || scenario === 'deferCompleted'
+  const running = scenario === 'miss' || scenario === 'deferRunning'
+  const runStartedAt = deferredRecovery
+    ? '2026-07-01T00:00:04Z'
+    : '2026-07-01T00:00:01Z'
+  const runFinishedAt = running
+    ? null
+    : deferredRecovery
+      ? '2026-07-01T00:00:05Z'
+      : '2026-07-01T00:00:02Z'
+  const runId =
+    scenario === 'historical' || scenario === 'ownStore' || deferredRecovery
+      ? 11
+      : 1
   const memoEventValue =
-    scenario === 'defer'
-      ? memoEvent('memo_cache_defer')
+    scenario === 'defer' || deferredRecovery
+      ? {
+          ...memoEvent('memo_cache_defer'),
+          reason: 'run_identity_unavailable',
+        }
       : scenario === 'store' ||
           scenario === 'historical' ||
           scenario === 'ownStore'
@@ -62,16 +81,17 @@ function detail(
     scenario === 'store' ||
     scenario === 'miss' ||
     scenario === 'historical' ||
-    scenario === 'ownStore'
+    scenario === 'ownStore' ||
+    deferredRecovery
   const node = {
     id: 1,
     job_id: JOB_ID,
     node_key: 'memo',
-    status: pending ? 'pending' : scenario === 'miss' ? 'running' : 'completed',
+    status: pending ? 'pending' : running ? 'running' : 'completed',
     stale_reason: '',
     error_message: '',
-    started_at: pending ? null : '2026-07-01T00:00:01Z',
-    finished_at: pending || scenario === 'miss' ? null : '2026-07-01T00:00:02Z',
+    started_at: pending ? null : runStartedAt,
+    finished_at: pending ? null : runFinishedAt,
     created_at: '2026-07-01T00:00:00Z',
     label: '复用节点',
     capability: 'memo',
@@ -92,7 +112,7 @@ function detail(
       title: 'Memo browser test',
       labels: [],
       label_details: [],
-      status: pending || scenario === 'miss' ? 'running' : 'completed',
+      status: pending || running ? 'running' : 'completed',
       storage_dir: '',
       error_message: '',
       created_at: '2026-07-01T00:00:00Z',
@@ -113,9 +133,9 @@ function detail(
           memoize: true,
         },
       ],
-      completed_nodes: pending ? 0 : 1,
+      completed_nodes: pending || running ? 0 : 1,
       total_nodes: 1,
-      active_node_key: pending ? 'memo' : null,
+      active_node_key: pending || running ? 'memo' : null,
       error_summary: '',
       packed: 0,
       execution_control: {
@@ -132,11 +152,11 @@ function detail(
             id: runId,
             job_id: JOB_ID,
             node_key: 'memo',
-            status: scenario === 'miss' ? 'running' : 'completed',
-            started_at: '2026-07-01T00:00:01Z',
-            finished_at: scenario === 'miss' ? null : '2026-07-01T00:00:02Z',
+            status: running ? 'running' : 'completed',
+            started_at: runStartedAt,
+            finished_at: runFinishedAt,
             command_json: '[]',
-            exit_code: scenario === 'miss' ? null : 0,
+            exit_code: running ? null : 0,
             log_path: '',
             error_message: '',
             run_dir: '',
@@ -303,6 +323,18 @@ test('memo hit and operational events keep execution and cache outcomes truthful
     page.getByText(/真实执行 0 · Worker 0 · 沙箱 0 · 业务外部 HTTP 0/)
   ).toBeVisible()
   await expect(page.getByText('缓存命中')).toHaveCount(0)
+
+  scenario = 'deferRunning'
+  await page.reload()
+  await expect(page.getByText('缓存状态未知 · 本次查询已延后')).toHaveCount(0)
+  await expect(page.getByText(/真实执行 0 · Worker/)).toHaveCount(0)
+  await expect(page.getByText('运行中', { exact: true }).first()).toBeVisible()
+
+  scenario = 'deferCompleted'
+  await page.reload()
+  await expect(page.getByText('缓存状态未知 · 本次查询已延后')).toHaveCount(0)
+  await expect(page.getByText(/真实执行 0 · Worker/)).toHaveCount(0)
+  await expect(page.getByText('已完成', { exact: true }).first()).toBeVisible()
 
   scenario = 'unknown'
   await page.reload()

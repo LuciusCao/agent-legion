@@ -986,7 +986,9 @@ keyset 上界，feeder 按 chunk 增量解析，不物化全量 id；在途执�
 代次的最新操作事件，包含 reason、公开计数、occurrence_count 和 first/last timestamps。`node_memo_events`
 不承载调度状态，独立写入失败只降级日志，事务内写入由单独 savepoint 隔离；跨 Job/已删除来源只作纯文本
 展示。store-failure 只在 `event.node_run_id === run.id` 时归属该 run 并展示 reason/age/count，历史或缺省 run id
-不附着到当前成功 run。miss/defer/publication_unknown/store-failure 不与 hit、缓存刷新成功或持久 defer 状态混用。所有前端
+不附着到当前成功 run。defer 仅在同 generation 没有 `started_at >= last_seen_at` 的 run 时保留未执行/等待展示；
+后续 run 使该事件 superseded 并回退真实 running/completed 状态，不回退露出更早事件，也不改变 publication_unknown 或同 run
+store-failure。miss/defer/publication_unknown/store-failure 不与 hit、缓存刷新成功或持久 defer 状态混用。所有前端
 transport types 均由标准 OpenAPI 脚本生成。
 
 ### Job Label 目录、关联写入与筛选（#1676，DB-JOB-LABEL-001）

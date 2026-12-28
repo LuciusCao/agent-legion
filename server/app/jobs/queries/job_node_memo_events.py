@@ -68,6 +68,15 @@ class JobNodeMemoEventQueriesMixin(ConnectionQueriesMixin):
                   order by e.last_seen_at desc, e.id desc limit 1
                 ) e
                 where n.job_id=%s
+                  and (
+                    e.event <> 'memo_cache_defer'
+                    or not exists (
+                      select 1 from node_runs r
+                      where r.job_id=e.job_id and r.node_key=e.node_key
+                        and r.execution_generation=e.execution_generation
+                        and r.started_at >= e.last_seen_at
+                    )
+                  )
                 order by n.id
                 """,
                 (job_id,),

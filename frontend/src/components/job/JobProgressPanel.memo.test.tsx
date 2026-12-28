@@ -241,6 +241,93 @@ describe('JobProgressPanel memo presentation', () => {
     expect(screen.getByText(/这不是持久的延后状态/)).toBeInTheDocument()
   })
 
+  it.each([
+    ['running', '运行中'],
+    ['completed', '已完成'],
+  ])(
+    'supersedes a historical defer when the current attempt is %s',
+    (status, statusLabel) => {
+      renderPanel(
+        {
+          ...baseNode,
+          status,
+          started_at: '2026-07-01T00:00:04Z',
+          finished_at: status === 'completed' ? '2026-07-01T00:00:05Z' : null,
+          memo_event: baseEvent,
+        },
+        {
+          ...baseRun,
+          id: 11,
+          status,
+          runner: 'local',
+          started_at: '2026-07-01T00:00:04Z',
+          finished_at: status === 'completed' ? '2026-07-01T00:00:05Z' : null,
+        }
+      )
+
+      expect(
+        screen.queryByText('缓存状态未知 · 本次查询已延后')
+      ).not.toBeInTheDocument()
+      expect(screen.queryByText(/真实执行 0 · Worker/)).not.toBeInTheDocument()
+      expect(screen.getByText(statusLabel)).toBeInTheDocument()
+    }
+  )
+
+  it('keeps defer when the available run predates the event', () => {
+    renderPanel(
+      { ...baseNode, status: 'pending', memo_event: baseEvent },
+      { ...baseRun, runner: 'local', started_at: '2026-07-01T00:00:02Z' }
+    )
+
+    expect(
+      screen.getByText('缓存状态未知 · 本次查询已延后')
+    ).toBeInTheDocument()
+  })
+
+  it('does not resolve publication ambiguity from a later run', () => {
+    renderPanel(
+      {
+        ...baseNode,
+        status: 'running',
+        memo_event: {
+          ...baseEvent,
+          event: 'memo_cache_publication_unknown',
+        },
+      },
+      {
+        ...baseRun,
+        id: 11,
+        status: 'running',
+        runner: 'local',
+        started_at: '2026-07-01T00:00:04Z',
+        finished_at: null,
+      }
+    )
+
+    expect(screen.getByText('缓存发布结果未知')).toBeInTheDocument()
+  })
+
+  it('does not hide a matching run store failure behind the defer guard', () => {
+    renderPanel(
+      {
+        ...baseNode,
+        memo_event: {
+          ...baseEvent,
+          event: 'memo_cache_store_failed',
+          node_run_id: 10,
+          node_execution_started: true,
+          cache_write_attempted: true,
+          last_seen_at: '2026-07-01T00:00:00Z',
+        },
+      },
+      { ...baseRun, runner: 'local' }
+    )
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      '真实执行完成 · 缓存写入失败'
+    )
+  })
+
   it('retains publication ambiguity instead of claiming durable pending', () => {
     renderPanel(
       {
