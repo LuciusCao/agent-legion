@@ -171,6 +171,7 @@ def seed_complete_root_set(conn: Any, *, release_source_key: str | None = None) 
         "package_share_items.copying_source_storage_key": (
             "release-packages/roots-ws/2/copying/raw"
         ),
+        "package_share_items.target_storage_key": ("roots-target/hash/v2g0/m_share/target.txt"),
         "node_memo_object_refs.active_storage_key": (
             "jobs/roots-ws/roots-job/.v/33333333333333333333333333333333/memo.json"
         ),
@@ -273,8 +274,13 @@ def seed_complete_root_set(conn: Any, *, release_source_key: str | None = None) 
     )
     conn.execute(
         "insert into package_share_items(id, share_id, generation, seq, item_kind,"
-        " source_storage_key, status) values ('share-item', 'share', 1, 1, 'artifact', %s, 'pending')",
+        " source_storage_key, status) values ('share-item', 'share', 1, 1, 'artifact', %s, 'pending'),"
+        " ('share-target-item', 'share', 1, 2, 'artifact', '', 'ready')",
         (keys["package_share_items.copying_source_storage_key"],),
+    )
+    conn.execute(
+        "update package_share_items set target_storage_key=%s where id='share-target-item'",
+        (keys["package_share_items.target_storage_key"],),
     )
     keys["agent_execution_requests.active_staging"] = seed_request_staging(conn)
     keys["executor_leases.active_staging"] = seed_lease_staging(conn)

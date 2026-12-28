@@ -59,7 +59,7 @@ def lock_share_target_tx(
                 """,
                 triple,
             ).fetchone()
-    elif activate and str(target["status"]) == "revoked":
+    elif activate and str(target["status"]) in {"revoked", "deleted"}:
         target = conn.execute(
             """
             update package_share_targets set status='active', generation=generation+1,
@@ -105,6 +105,7 @@ class PackageShareLifecycleQueries:
                 select t.*, p.package_manifest_hash,
                   p.id=(select id from workspace_packages
                         where workspace_id=%s and kind='immutable'
+                          and tombstoned_at is null
                           and status in ('ready', 'ready_with_failures')
                           and package_manifest_hash<>''
                         order by created_at desc, id desc limit 1) as latest_available,

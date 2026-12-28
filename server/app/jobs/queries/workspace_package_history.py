@@ -22,7 +22,7 @@ class WorkspacePackageHistoryQueriesMixin(WorkspacePackageItemQueriesMixin):
         q: str = "",
         cursor: tuple[datetime, int] | None = None,
     ) -> tuple[list[dict[str, Any]], bool]:
-        clauses = ["workspace_id=%s"]
+        clauses = ["workspace_id=%s", "tombstoned_at is null"]
         params: list[Any] = [workspace_id]
         exact_id = package_id_query(q)
         if exact_id is not None:
@@ -65,7 +65,7 @@ class WorkspacePackageHistoryQueriesMixin(WorkspacePackageItemQueriesMixin):
                 update workspace_packages
                 set name=coalesce(%s, name), locked=coalesce(%s, locked),
                     updated_at=current_timestamp
-                where workspace_id=%s and id=%s
+                where workspace_id=%s and id=%s and tombstoned_at is null
                 returning *
                 """,
                 (name, locked, workspace_id, package_id),

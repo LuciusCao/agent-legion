@@ -201,6 +201,8 @@ server/app/
 | GET | `/metrics/overview` | `get_metrics_overview` | routes/metrics.py |
 | GET | `/ops/storage` | `get_ops_storage` | routes/ops_storage.py |
 | POST | `/workspaces/{workspace_id}/jobs/clear-packed` | `clear_workspace_jobs_packed_status` | routes/package_clear_packed.py |
+| POST | `/workspaces/{workspace_id}/packages/{package_id:int}/share-targets/{target_workspace_id}/delete-operations` | `create_package_share_target_delete_operation` | routes/package_physical_lifecycle.py |
+| GET | `/workspaces/{workspace_id}/packages/{package_id:int}/share-target-operations/{operation_id}/physical` | `get_package_share_target_delete_operation` | routes/package_physical_lifecycle.py |
 | GET | `/workspaces/{workspace_id}/packages/{package_id:int}/share-targets` | `list_package_share_targets` | routes/package_share_lifecycle.py |
 | POST | `/workspaces/{workspace_id}/packages/{package_id:int}/share-targets/{target_workspace_id}/revoke-operations` | `create_package_share_revoke_operation` | routes/package_share_lifecycle.py |
 | GET | `/workspaces/{workspace_id}/packages/{package_id:int}/share-target-operations/{operation_id}` | `get_package_share_lifecycle_operation` | routes/package_share_lifecycle.py |
@@ -208,8 +210,9 @@ server/app/
 | POST | `/workspaces/{workspace_id}/packages/{package_id:int}/shares` | `share_package` | routes/package_shares.py |
 | GET | `/workspaces/{workspace_id}/packages/{package_id:int}/shares/{share_id}` | `get_package_share` | routes/package_shares.py |
 | GET | `/workspaces/{workspace_id}/materials/{material_id}/package-share-provenance` | `get_material_package_share_provenance` | routes/package_shares.py |
+| DELETE | `/workspaces/{workspace_id}/packages/{package_id:int}` | `delete_workspace_package_route` | routes/package_source_lifecycle.py |
+| GET | `/workspaces/{workspace_id}/packages/{package_id:int}/lifecycle-operations/{operation_id}` | `get_package_lifecycle_operation_route` | routes/package_source_lifecycle.py |
 | GET | `/workspaces/{workspace_id}/packages` | `list_workspace_packages` | routes/packages.py |
-| DELETE | `/workspaces/{workspace_id}/packages/{package_id:int}` | `delete_workspace_package_route` | routes/packages.py |
 | PATCH | `/workspaces/{workspace_id}/packages/{package_id:int}` | `update_workspace_package_route` | routes/packages.py |
 | GET | `/workspaces/{workspace_id}/packages/{filename:path}` | `download_workspace_package` | routes/packages.py |
 | GET | `/workspaces/{workspace_id}/preview-panel/published` | `get_published` | routes/preview_panels.py |
@@ -592,8 +595,9 @@ server/app/
 | WorkspacePackageUpdate | BaseModel | name: PackageName | None, locked: bool | None | app/routes/package_history_contracts.py |
 | WorkspacePackageItemResponse | BaseModel | id: int, kind: str, name: str, path: str, video_count: int, size_bytes: int, ... | app/routes/package_history_contracts.py |
 | WorkspacePackagesResponse | BaseModel | packages: list[WorkspacePackageItemResponse], next_cursor: str | None | app/routes/package_history_contracts.py |
-| WorkspacePackageDeleteResponse | BaseModel | deleted: bool | app/routes/package_history_contracts.py |
+| WorkspacePackageDeleteResponse | BaseModel | deleted: bool, operation: PackageLifecycleOperationRecord | None | app/routes/package_history_contracts.py |
 | WorkspacePackageUpdateResponse | BaseModel | id: int, name: str | None, locked: bool | None, updated_at: str | None | app/routes/package_history_contracts.py |
+| _StrictModel | BaseModel | — | app/routes/package_lifecycle_contracts.py |
 | PackageShareCreateRequest | BaseModel | target_workspace_id: str, idempotency_key: str | app/routes/package_share_contracts.py |
 | PackageShareBundleRecord | BaseModel | id: str, source_job_id: str, file_count: int | app/routes/package_share_contracts.py |
 | PackageShareReceipt | BaseModel | id: str, source_workspace_id: str, source_package_id: int, target_workspace_i... | app/routes/package_share_contracts.py |

@@ -157,6 +157,11 @@ _EFFECTING_WRITE_ROUTES: list[tuple[str, str, dict | None]] = [
     ),
     (
         "POST",
+        "/api/workspaces/{workspace_id}/packages/{package_id:int}/share-targets/{target_workspace_id}/delete-operations",
+        None,
+    ),
+    (
+        "POST",
         "/api/workspaces/{workspace_id}/packages/{package_id:int}/share-target-operations/{operation_id}/confirm",
         None,
     ),

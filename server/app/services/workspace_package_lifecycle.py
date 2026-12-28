@@ -59,17 +59,21 @@ class WorkspacePackageLifecycleMixin:
     def lock_workspace_package(self, workspace_id: str, package_id: int, locked: bool) -> None:
         self.update_workspace_package(workspace_id, package_id, locked=locked)
 
-    def delete_workspace_package(self, workspace_id: str, package_id: int) -> None:
-        with self.builder.package_lock(workspace_id, package_id):
-            package, package_path = self._resolve_workspace_package_path(workspace_id, package_id)
-            if package["locked"]:
-                raise WorkspacePackageLockedError("Package is locked")
-            keys = self.job_db.release_package_storage_keys(package_id)
-            self.job_db.delete_workspace_package(workspace_id, package_id)
-            if package.get("kind") != "immutable" and package_path is not None:
-                package_path.unlink(missing_ok=True)
-            self.builder._discard_zip_unlocked(workspace_id, package_id)
-            self.builder.objects.delete_package_objects(keys)
+    def delete_workspace_package(
+        self, workspace_id: str, package_id: int, *, requested_by: str = "system"
+    ) -> dict[str, Any]:
+        from server.app.services.package_source_lifecycle import delete_source_package
+
+        return delete_source_package(self, workspace_id, package_id, requested_by=requested_by)
+
+    def get_package_lifecycle_operation(
+        self, workspace_id: str, package_id: int, operation_id: str
+    ) -> dict[str, Any]:
+        from server.app.services.package_source_lifecycle import (
+            get_source_package_lifecycle_operation,
+        )
+
+        return get_source_package_lifecycle_operation(self, workspace_id, package_id, operation_id)
 
     def resolve_workspace_package_download(
         self, workspace_id: str, package_id: int

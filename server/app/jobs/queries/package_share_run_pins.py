@@ -24,6 +24,10 @@ from typing import Any
 
 from server.app.db.rowmap import parse_object
 from server.app.jobs.queries.connection import ConnectionQueriesMixin
+from server.app.jobs.queries.package_share_source_lifecycle import (
+    candidate_package_share_rows_tx,
+    lock_accept_source_packages_tx,
+)
 from server.app.jobs.queries.run_healing import deterministic_run_id
 
 PACKAGE_SHARE_PINS_KEY = "package_shares"
@@ -151,38 +155,6 @@ def _lock_targets_tx(conn: Any, target_ids: Iterable[str], *, for_update: bool) 
     ).fetchall()
 
 
-def _candidate_rows_tx(
-    conn: Any, workspace_id: str, inputs: list[dict[str, str]]
-) -> list[dict[str, Any]]:
-    if not inputs:
-        return []
-    rows = conn.execute(
-        """
-        with requested(type, id) as (
-          select * from unnest(%s::text[], %s::text[])
-        )
-        select distinct r.type, r.id, s.id as share_id, s.target_id,
-          s.target_generation, t.status as target_status, t.generation as current_generation
-        from requested r
-        join package_share_items i on (
-          (r.type='material' and i.target_material_id=r.id)
-          or (r.type='bundle' and i.target_bundle_id=r.id)
-        )
-        join package_shares s on s.id=i.share_id and s.generation=i.generation
-          and s.target_workspace_id=%s and s.status='ready'
-          and i.status in ('ready', 'reused')
-        join package_share_targets t on t.id=s.target_id
-        order by r.type, r.id, s.id
-        """,
-        (
-            [item["type"] for item in inputs],
-            [item["id"] for item in inputs],
-            workspace_id,
-        ),
-    ).fetchall()
-    return [dict(row) for row in rows]
-
-
 def resolve_current_package_share_pins_tx(
     conn: Any, workspace_id: str, inputs: Iterable[Mapping[str, Any]], *, lock: bool = True
 ) -> dict[str, Any]:
@@ -192,16 +164,19 @@ def resolve_current_package_share_pins_tx(
         return make_package_share_freeze([])
     if lock:
         _lock_input_namespaces_tx(conn, workspace_id, normalized)
-    rows = _candidate_rows_tx(conn, workspace_id, normalized)
+    rows = candidate_package_share_rows_tx(conn, workspace_id, normalized)
     if lock:
         _lock_targets_tx(conn, (str(row["target_id"]) for row in rows), for_update=False)
-        rows = _candidate_rows_tx(conn, workspace_id, normalized)
+        lock_accept_source_packages_tx(conn, rows)
+        rows = candidate_package_share_rows_tx(conn, workspace_id, normalized)
     grouped: dict[tuple[str, str], dict[str, Any]] = {
         (item["type"], item["id"]): {**item, "pins": []} for item in normalized
     }
     for row in rows:
-        if str(row["target_status"]) == "active" and int(row["current_generation"]) == int(
-            row["target_generation"]
+        if (
+            str(row["target_status"]) == "active"
+            and int(row["current_generation"]) == int(row["target_generation"])
+            and row["source_tombstoned_at"] is None
         ):
             grouped[(str(row["type"]), str(row["id"]))]["pins"].append(
                 {

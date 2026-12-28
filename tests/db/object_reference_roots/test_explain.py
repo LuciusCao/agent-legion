@@ -102,9 +102,10 @@ def _seed_index_pages(conn: Any, count: int = 10000) -> dict[str, str]:
     )
     conn.execute(
         "insert into package_share_items(id, share_id, generation, seq, item_kind,"
-        " source_storage_key, status)"
+        " source_storage_key, target_storage_key, status)"
         " select 'share-item-' || g, 'share', 1, g, 'artifact',"
-        " 'release-packages/source/' || g, 'pending' from generate_series(1, %s) g",
+        " 'release-packages/source/' || g, 'package-target/' || g, 'ready'"
+        " from generate_series(1, %s) g",
         (count,),
     )
     conn.execute(
@@ -144,7 +145,11 @@ def _seed_index_pages(conn: Any, count: int = 10000) -> dict[str, str]:
         " 1, repeat('e', 64) from generate_series(1, %s) g",
         (seed.WS, count),
     )
-    conn.execute("analyze")
+    conn.execute(
+        "analyze job_artifacts, materials, release_package_items, workspace_packages, "
+        "shared_resource_files, shared_resource_versions, package_share_items, package_shares, "
+        "agent_execution_requests, executor_leases, node_memo_object_refs, node_memo_entries"
+    )
     return {
         "job_artifacts.storage_key": "jobs/roots-ws/roots-job/.v/00000000000000000000000000000001/out.json",
         "materials.storage_key": "roots-ws/hash/v2g0/m_1/out.json",
@@ -153,6 +158,7 @@ def _seed_index_pages(conn: Any, count: int = 10000) -> dict[str, str]:
         "release_package_items.pending_source_storage_key": "jobs/source/1",
         "shared_resource_files.copying_source_storage_key": "materials/source/1",
         "package_share_items.copying_source_storage_key": "release-packages/source/1",
+        "package_share_items.target_storage_key": "package-target/1",
         "agent_execution_requests.active_staging": key,
         "executor_leases.active_staging": lease_key,
         "node_memo_object_refs.active_storage_key": (

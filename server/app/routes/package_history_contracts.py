@@ -1,6 +1,7 @@
 from pydantic import BaseModel
 
 from server.app.routes.package_contracts import PackageName
+from server.app.routes.package_lifecycle_contracts import PackageLifecycleOperationRecord
 
 
 class WorkspacePackageUpdate(BaseModel):
@@ -27,6 +28,7 @@ class WorkspacePackagesResponse(BaseModel):
 
 class WorkspacePackageDeleteResponse(BaseModel):
     deleted: bool
+    operation: PackageLifecycleOperationRecord | None = None
 
 
 class WorkspacePackageUpdateResponse(BaseModel):
