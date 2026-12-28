@@ -242,7 +242,7 @@ def test_completion_ack_unknown_reconciles_commit_halves_before_cleanup(
     assert _call(worker, target) is True
 
     new_keys = set(storage.objects) - source_keys
-    assert bool(new_keys) is committed
+    assert new_keys
     assert calls == {"worker": 0, "sandbox": 0, "http": 0}
     with job_db.read() as conn:
         rows = conn.execute(
@@ -260,9 +260,24 @@ def test_completion_ack_unknown_reconciles_commit_halves_before_cleanup(
         for record in caplog.records
         if hasattr(record, "event_metadata")
     ]
-    assert events[-1] == ("memo_cache_hit" if committed else "memo_cache_retry")
+    assert events[-1] == ("memo_cache_hit" if committed else "memo_cache_publication_unknown")
     assert "memo_cache_defer" not in events
     assert len(_entries(source)) == 1
+    if committed:
+        return
+
+    monkeypatch.setattr(worker.leases, "complete_memo_hit", original)
+    assert _call(worker, target) is True
+    retry_keys = set(storage.objects) - source_keys - new_keys
+    assert len(retry_keys) == 1
+    assert new_keys.issubset(storage.objects)
+    with job_db.read() as conn:
+        retry_rows = conn.execute(
+            "select storage_key from job_artifacts where job_id=%s", (target.job_id,)
+        ).fetchall()
+    assert len(retry_rows) == 1
+    assert retry_rows[0]["storage_key"] in retry_keys
+    assert target.job_db.get_job_node(target.job_id, target.node.key)["status"] == "completed"
 
 
 def test_active_worker_request_skips_lookup_and_hit_completion(

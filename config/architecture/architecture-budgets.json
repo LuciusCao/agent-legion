@@ -2263,7 +2263,7 @@
     "server/app/services/node_memo_hit.py": 155,
     "server/app/services/node_memo_inputs.py": 48,
     "server/app/services/node_memo_public_identity.py": 26,
-    "server/app/services/node_memo_publication.py": 106,
+    "server/app/services/node_memo_publication.py": 86,
     "server/app/services/node_memo_reuse.py": 64,
     "server/app/services/node_memo_support.py": 95,
     "server/app/services/node_memo_support_ast.py": 80,

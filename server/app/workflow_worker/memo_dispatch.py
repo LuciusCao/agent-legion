@@ -3,8 +3,8 @@
 Run identity and quality_replay_pins are checked before the force early
 return. Pre-publication defer leaves the target pending with zero Worker
 claim, sandbox, business HTTP/token and memo-entry mutation. Hit publishes
-through the lease transaction; reconciliation separates committed, rollback,
-superseded and still-unknown outcomes before any target-key compensation.
+through the lease transaction; reconciliation separates committed, explicitly
+rejected and otherwise unknown outcomes before any target-key compensation.
 """
 
 from __future__ import annotations
@@ -257,7 +257,6 @@ def try_reuse_code_memo(
             worker.job_db,
             hit,
             target_job_id=job_id,
-            expected_generation=execution_generation,
             hit_metadata=dict(decision.metadata),
             claim_rejected=True,
         )
@@ -271,14 +270,13 @@ def try_reuse_code_memo(
         return True
     except Exception:
         # #204 broad-except audit: a failed/unknown DB publication never falls
-        # back to execution. Reconcile before any compensation: committed hits
-        # stop, certain rollbacks use fresh keys later, and unknown keeps keys.
+        # back to execution. Only explicit rejection permits immediate cleanup;
+        # every other unpublished-looking state retains keys for guarded GC.
         logger.warning("node memo hit publication unavailable", exc_info=True)
         outcome = reconcile_memo_publication(
             worker.job_db,
             hit,
             target_job_id=job_id,
-            expected_generation=execution_generation,
             hit_metadata=dict(decision.metadata),
         )
     if outcome.cleanup_allowed:

@@ -1,4 +1,4 @@
-"""Post-publication reconciliation for commit, rollback and superseded hits."""
+"""Post-publication reconciliation for committed, rejected and unknown hits."""
 
 from __future__ import annotations
 
@@ -41,11 +41,10 @@ def reconcile_memo_publication(
     hit: MemoHit,
     *,
     target_job_id: str,
-    expected_generation: int,
     hit_metadata: dict[str, Any],
     claim_rejected: bool = False,
 ) -> MemoPublicationOutcome:
-    """Classify the two commit halves without deleting possible authority."""
+    """Preserve ambiguous attempts; only an explicit rejection is compensable."""
     try:
         state = job_db.read_node_memo_publication(
             target_job_id, hit.fingerprint.node_key, list(hit.target_keys)
@@ -83,25 +82,6 @@ def reconcile_memo_publication(
             _publication_metadata(hit, "memo_cache_superseded", target_job_id, "claim_rejected"),
             cleanup_allowed=True,
         )
-    if state is not None:
-        if (
-            int(state["execution_generation"]) == expected_generation
-            and state["node_status"] in {"pending", "ready", "stale"}
-            and not set(hit.target_keys).intersection(state["storage_keys"])
-        ):
-            return MemoPublicationOutcome(
-                "retry",
-                _publication_metadata(hit, "memo_cache_retry", target_job_id, "rolled_back"),
-                cleanup_allowed=True,
-            )
-        if int(state["execution_generation"]) != expected_generation or state[
-            "node_status"
-        ] not in {"pending", "ready", "stale"}:
-            return MemoPublicationOutcome(
-                "superseded",
-                _publication_metadata(hit, "memo_cache_superseded", target_job_id, "newer_state"),
-                cleanup_allowed=False,
-            )
     return MemoPublicationOutcome(
         "publication_unknown",
         _publication_metadata(
