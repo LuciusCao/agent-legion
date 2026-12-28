@@ -150,8 +150,11 @@ def build_effective_config_document(
     connection_key = _connection_key(schema, config)
     connection = _connection_document(identity, connection_key) if connection_key else None
     # Validate the complete document before it reaches the persisted audit.
-    canonical_json(document)
-    canonical_json(connection)
+    try:
+        canonical_json(document)
+        canonical_json(connection)
+    except (TypeError, ValueError) as exc:
+        raise MemoConfigError("non_canonical_config") from exc
     return {
         "config": document,
         "connection": connection,

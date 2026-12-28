@@ -5,9 +5,11 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 
+from server.app.agent_broker import claim_promote
 from server.app.db.transaction import write_transaction
 from server.app.services.node_codes import NodeCodeService
 from server.app.workflows.definition import workflow_definition_from_mapping
@@ -136,6 +138,39 @@ def _memoize_job(job_db) -> None:
 def _entries(job_db) -> list[dict]:
     with job_db.read() as conn:
         return [dict(row) for row in conn.execute("select * from node_memo_entries").fetchall()]
+
+
+def test_nonfinite_config_disables_memo_without_breaking_remote_claim(
+    job_db, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = _make_app(tmp_path)
+    _insert_code_job_rows(app.state.job_db, job_id="job-1", node_key="node_a")
+    _memoize_job(app.state.job_db)
+    _enqueue_code(app.state.agent_broker, job_id="job-1", node_key="node_a")
+    _declare_output(app, "out.json")
+    attach_audit = claim_promote.attach_remote_node_memo_audit
+
+    def inject_nonfinite_manifest(conn, selected, manifest, kind, snapshot_json):
+        manifest["config_schema"] = {
+            "type": "object",
+            "properties": {"value": {"type": "number"}},
+        }
+        manifest["config"] = {"value": float("inf")}
+        return attach_audit(conn, selected, manifest, kind, snapshot_json)
+
+    monkeypatch.setattr(claim_promote, "attach_remote_node_memo_audit", inject_nonfinite_manifest)
+    with TestClient(app) as client:
+        token = _register(client, protocol_version=2, max_code_concurrency=1)["worker_token"]
+        claimed = _claim(client, token)
+
+    assert claimed["kind"] == "code"
+    with app.state.job_db.read() as conn:
+        run = conn.execute(
+            "select config_snapshot_json from node_runs where job_id='job-1'"
+        ).fetchone()
+    audit = json.loads(run["config_snapshot_json"])["_node_memo"]
+    assert audit == {"version": 2, "supported": False, "reason": "non_canonical_config"}
+    assert _entries(app.state.job_db) == []
 
 
 def test_pending_spool_has_no_entry_until_same_execution_recovers(job_db, tmp_path: Path) -> None:

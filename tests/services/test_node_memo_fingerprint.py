@@ -114,6 +114,17 @@ def test_canonical_json_sorts_objects_preserves_arrays_and_rejects_nonfinite() -
             canonical_json(value)
 
 
+@pytest.mark.parametrize(
+    "value",
+    [float("inf"), -float("inf"), float("nan"), {"nested": [float("inf")]}, {"non-JSON"}],
+)
+def test_noncanonical_config_is_memo_error_and_cannot_be_fingerprinted(value) -> None:
+    with pytest.raises(MemoConfigError, match="non_canonical_config"):
+        build_effective_config_document(SCHEMA, {**_config(), "language": value}, _identity())
+    with pytest.raises((TypeError, ValueError)):
+        _fingerprint(effective_config=_trusted_document({"language": value}))
+
+
 def test_fingerprint_is_stable_and_every_semantic_component_changes_it() -> None:
     baseline = _fingerprint()
     assert baseline == _fingerprint(

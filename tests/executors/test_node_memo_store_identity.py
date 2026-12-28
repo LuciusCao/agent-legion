@@ -12,6 +12,7 @@ from server.app.services.node_memo import (
     attach_remote_node_memo_audit,
     frozen_node_memo_config,
 )
+from server.app.services.node_memo_config import materialize_versioned_node_config
 from server.app.services.vault import VaultService
 from tests.executors.node_memo_store_helpers import (
     SCHEMA,
@@ -29,6 +30,9 @@ READ_LANGUAGE = "def run(ctx):\n    ctx.artifacts.write_text('out.json', ctx.con
 READ_CONNECTION_CONFIG = (
     "def run(ctx):\n    ctx.artifacts.write_text('out.json', ctx.config['connection_config'])\n"
 )
+READ_VALUE_REPR = (
+    "def run(ctx):\n    ctx.artifacts.write_text('out.json', repr(ctx.config['language']))\n"
+)
 
 
 def _local_snapshot(case: MemoCase) -> str:
@@ -39,7 +43,7 @@ def _local_snapshot(case: MemoCase) -> str:
     return str(row["config_snapshot_json"])
 
 
-def _remote_snapshot(case: MemoCase) -> str:
+def _remote_snapshot(case: MemoCase, manifest: dict | None = None) -> str:
     job = case.job_db.get_job(case.job_id)
     assert job is not None
     selected = {
@@ -48,11 +52,12 @@ def _remote_snapshot(case: MemoCase) -> str:
         "node_key": case.node.key,
         "job_definition_snapshot_json": job["workflow_definition_snapshot_json"],
     }
-    manifest = {
-        "config_schema": SCHEMA,
-        "config": dict(case.effective_config),
-        "secret_config": {},
-    }
+    if manifest is None:
+        manifest = {
+            "config_schema": SCHEMA,
+            "config": dict(case.effective_config),
+            "secret_config": {},
+        }
     with case.job_db.read() as conn:
         return attach_remote_node_memo_audit(conn, selected, manifest, "code", "{}")
 
@@ -74,6 +79,42 @@ def test_unknown_execution_config_keeps_execution_but_skips_local_remote_and_sto
     assert "execution-visible" not in remote_snapshot
     assert case.effective_config["legacy_key"] == "execution-visible"
     assert case.repo.finish(case.claimed.lease_id, _result(case)) is True
+    assert _entries(case) == []
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(float("inf"), b"inf"), (-float("inf"), b"-inf"), (float("nan"), b"nan")],
+)
+def test_nonfinite_config_executes_and_skips_local_remote_frozen_store(
+    job_db: JobQueries, tmp_path: Path, value: float, expected: bytes
+) -> None:
+    case = _case(
+        job_db,
+        tmp_path,
+        code=READ_VALUE_REPR,
+        config_overrides={"language": value},
+    )
+    manifest = {
+        "config_schema": SCHEMA,
+        "config": dict(case.effective_config),
+        "secret_config": {},
+    }
+
+    local_snapshot = _local_snapshot(case)
+    remote_snapshot = _remote_snapshot(case, manifest)
+    for snapshot in (local_snapshot, remote_snapshot):
+        supported, reason, _ = frozen_node_memo_config(snapshot)
+        assert not supported and reason == "non_canonical_config"
+        assert "effective_config" not in json.loads(snapshot)["_node_memo"]
+    prepared = manifest["_memo_execution_resolution"]
+    materialized = materialize_versioned_node_config(prepared, case.job_db, {})
+    assert repr(case.effective_config["language"]) == expected.decode()
+    assert repr(materialized["language"]) == expected.decode()
+
+    payload = _execute(case, tmp_path, READ_VALUE_REPR)
+    assert payload == expected
+    _finish(case, payload)
     assert _entries(case) == []
 
 

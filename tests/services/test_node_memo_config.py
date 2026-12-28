@@ -8,10 +8,12 @@ import pytest
 from cryptography.fernet import Fernet
 
 from server.app.jobs import JobQueries
+from server.app.services import node_memo as memo_module
 from server.app.services.connection_adapters import AcquiredToken, ConnectionAdapter
 from server.app.services.connection_tokens import ConnectionTokenService
 from server.app.services.connections import ConnectionService
 from server.app.services.instance_vault import InstanceVaultService
+from server.app.services.node_codes import NodeCodeService
 from server.app.services.node_execution_config import merge_reserved_execution_schema
 from server.app.services.node_memo_config import (
     resolve_memo_dispatch_config,
@@ -21,6 +23,7 @@ from server.app.services.node_memo_config import (
 )
 from server.app.services.node_memo_fingerprint import build_fingerprint
 from server.app.services.vault import VaultService
+from server.app.workflow_worker.local_dispatch import decide_local_code_dispatch
 from server.app.workflows.definition import workflow_definition_from_mapping
 
 
@@ -149,6 +152,64 @@ def _config_fingerprint(document: dict) -> str:
         expected_outputs=("out.json",),
         capability="",
     ).fingerprint_hash
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(float("inf"), "inf"), (-float("inf"), "-inf"), (float("nan"), "nan")],
+)
+def test_nonfinite_config_keeps_local_dispatch_execution_but_disables_memo(
+    job_db: JobQueries, tmp_path, value: float, expected: str
+) -> None:
+    workspace_id = "memo-config-nonfinite"
+    with job_db.write() as conn:
+        conn.execute("insert into workspaces(id, name) values (%s, 'Memo')", (workspace_id,))
+    node = replace(
+        _node(workspace_id),
+        config_schema={"type": "object", "properties": {"value": {"type": "number"}}},
+        config={"value": value},
+    )
+    codes = NodeCodeService(job_db.dsn_identity)
+    codes.save_draft(
+        workspace_id, workspace_id, node.key, "def run(ctx):\n    return None\n", "test"
+    )
+    codes.publish(workspace_id, workspace_id, node.key)
+    worker = _worker(job_db)
+    worker.settings.executor_runtime = SimpleNamespace(
+        workflows=SimpleNamespace(custom_nodes_enabled=True)
+    )
+    worker.state.node_code_cache = {}
+    failures = []
+    worker.leases = SimpleNamespace(fail_without_lease=lambda *args: failures.append(args))
+
+    decision = decide_local_code_dispatch(
+        worker,
+        {"id": workspace_id, "node_config": {}},
+        {"id": "job-nonfinite"},
+        node,
+        workspace_id,
+        tmp_path / "node.log",
+    )
+
+    assert decision is not None
+    assert failures == []
+    assert repr(decision.node_config["value"]) == expected
+    audit = json.loads(decision.config_snapshot_json)["_node_memo"]
+    assert audit == {"version": 2, "supported": False, "reason": "non_canonical_config"}
+
+
+def test_canonical_fallback_does_not_hide_programming_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(*args, **kwargs):
+        raise ValueError("injected programming error")
+
+    monkeypatch.setattr(memo_module, "_properties", fail)
+    with pytest.raises(ValueError, match="injected programming error") as caught:
+        memo_module.build_effective_config_document(
+            _schema(_node("memo-config")), {"value": "x"}, {}
+        )
+    assert type(caught.value) is ValueError
 
 
 def test_per_pass_cache_does_not_reuse_public_result_after_schema_becomes_secret(
