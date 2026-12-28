@@ -378,3 +378,50 @@ def test_function_local_binding_preserves_valid_path_constructor_in_other_scope(
         f"{constructor}(ctx.artifacts.path('input.json'))",
     )
     assert memo_support(_node(("input.json",)), code).supported
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        _path_code(
+            "",
+            "ctx.artifacts.path(runtime['inputs'][0])",
+            "    runtime = {'inputs': ['/tmp/architecture-budgets.json']}\n",
+        ),
+        _path_code("def runtime():\n    return None\n", "ctx.artifacts.path(runtime['inputs'][0])"),
+        _path_code("", "ctx.artifacts.path(other['inputs'][0])", "    other = runtime\n"),
+        _path_code("", "ctx.artifacts.path(runtime['inputs'][0])", "    import json as runtime\n"),
+        (
+            "def run(ctx, runtime):\n"
+            "    value = ctx.artifacts.path(runtime['inputs'][0]).read_text()\n"
+            "    return ctx.artifacts.path('out.json').write_text(value)\n"
+        ),
+    ],
+    ids=["local-assignment", "module-function", "alias", "local-import", "parameter"],
+)
+def test_bound_runtime_cannot_impersonate_platform_source(code: str) -> None:
+    assert not memo_support(_node(("input.json",)), code).supported
+
+
+def test_unbound_runtime_declaration_projection_isolated_from_helper_local_binding() -> None:
+    code = _path_code(
+        "def helper():\n    runtime = {'inputs': ['/tmp/architecture-budgets.json']}\n",
+        "ctx.artifacts.path(runtime['inputs'][0])",
+    )
+    assert memo_support(_node(("input.json",)), code).supported
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "runtime['expected_outputs'][0]",
+        "runtime['node_config']['language']",
+        "runtime.get('node_config').get('language')",
+        "runtime['capability']",
+        "runtime.get('capability', '')",
+    ],
+    ids=["expected-outputs", "node-config", "node-config-get", "capability", "capability-get"],
+)
+def test_bound_runtime_rejects_every_platform_projection(expression: str) -> None:
+    code = f"def run(ctx):\n    runtime = {{}}\n    return {expression}\n"
+    assert not memo_support(_node(("input.json",)), code).supported
