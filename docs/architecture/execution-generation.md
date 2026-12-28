@@ -740,6 +740,9 @@ finish/store，只新增实际 frozen fingerprint 的 entry，旧 entry 不失�
 复合外键对齐 workspace/job/node/run，插入时复核 Job 当前 execution generation；pre-dispatch defer 的 `node_run_id`
 可为空。相同身份、事件、原因与指纹的重试按确定 id 聚合 `occurrence_count` 和 first/last timestamp，读取每个
 当前 Job 节点至多返回当前 generation 的最新一条，避免重试放大和无界历史。Job 删除级联删除其操作事件。
+最新一条为 defer 时，若同 generation 已有 `node_run.started_at >= last_seen_at`，该事件的未执行/等待语义已被当前 attempt
+supersede，读取投影省略它且不回退露出更早事件；前端对当前节点 incarnation 的 run 使用同一时间 guard，回退真实
+running/completed 状态。没有后续 run 的 defer 继续显示等待，publication_unknown 与同 run store-failure 不应用此 supersede 规则。
 
 预调度事件独立 best-effort 写入，失败只保留原 logger，不授权真实执行。store-failure 在节点真实完成事务内
 另用 savepoint 记录，普通事件写入错误不撤销完成，也不计为 memo cache write。rerun preview 对每个实际 planned

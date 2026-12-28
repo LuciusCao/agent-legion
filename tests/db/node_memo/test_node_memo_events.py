@@ -111,3 +111,42 @@ def test_event_composite_foreign_keys_reject_cross_owner_attachments(job_db) -> 
             " values (%s, %s, %s, %s, 0, %s, 'memo_cache_defer')",
             ("a" * 64, seed.OTHER_WS, seed.JOB_ID, seed.NODE_KEY, run_id),
         )
+
+
+def test_superseded_defer_does_not_reveal_or_resolve_other_events(job_db) -> None:
+    _seed(job_db)
+    assert persist_node_memo_event(
+        job_db,
+        _metadata("memo_cache_publication_unknown"),
+        job_id=seed.JOB_ID,
+        execution_generation=0,
+    )
+    assert persist_node_memo_event(job_db, _metadata(), job_id=seed.JOB_ID, execution_generation=0)
+    with job_db.write() as conn:
+        current_run = conn.execute(
+            "insert into node_runs(job_id, node_key, status, execution_generation)"
+            " values (%s, %s, 'running', 0) returning id",
+            (seed.JOB_ID, seed.NODE_KEY),
+        ).fetchone()
+
+    assert job_db.list_latest_job_node_memo_events(seed.JOB_ID) == []
+
+    with job_db.write() as conn:
+        conn.execute("delete from node_memo_events where event='memo_cache_defer'")
+    unknown = job_db.list_latest_job_node_memo_events(seed.JOB_ID)
+    assert [row["event"] for row in unknown] == ["memo_cache_publication_unknown"]
+
+    assert persist_node_memo_event(
+        job_db,
+        {
+            **_metadata("memo_cache_store_failed"),
+            "node_execution_started": True,
+            "cache_write_attempted": True,
+        },
+        job_id=seed.JOB_ID,
+        execution_generation=0,
+        node_run_id=current_run["id"],
+    )
+    store_failure = job_db.list_latest_job_node_memo_events(seed.JOB_ID)
+    assert [row["event"] for row in store_failure] == ["memo_cache_store_failed"]
+    assert store_failure[0]["node_run_id"] == current_run["id"]

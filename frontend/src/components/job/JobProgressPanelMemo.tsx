@@ -1,5 +1,6 @@
 import type { JobNode, NodeRun } from '../../types/jobTypes'
 import { formatDateTime } from '../../lib/formatters'
+import { runStartedAtOrAfter } from '../../lib/jobRuns'
 import { MaterialIcon } from '../MaterialIcon'
 import styles from './JobProgressPanelMemo.module.css'
 
@@ -113,6 +114,7 @@ function MemoOperationalEvent({
     )
   }
   if (event.event === 'memo_cache_defer') {
+    if (runStartedAtOrAfter(run, event.last_seen_at)) return null
     return (
       <section className={`${styles.memoEvent} ${styles.memoEventWarning}`}>
         <strong>缓存状态未知 · 本次查询已延后</strong>
