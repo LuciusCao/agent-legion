@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { JobProgressPanel } from './JobProgressPanel'
 import { TestQueryProvider } from '../../testing/testQueryClient'
@@ -84,7 +84,7 @@ describe('JobProgressPanel memo presentation', () => {
     )
   })
 
-  it('shows cache hit provenance as text without source navigation assumptions', () => {
+  it('prioritizes the result and reveals provenance only on request', () => {
     renderPanel(baseNode, {
       ...baseRun,
       memo_reuse: {
@@ -101,17 +101,31 @@ describe('JobProgressPanel memo presentation', () => {
       },
     })
 
-    expect(screen.getByText('缓存命中')).toBeInTheDocument()
+    expect(screen.getByText('缓存命中')).toBeVisible()
+    expect(screen.getByText('已复用缓存结果')).toBeVisible()
+    expect(screen.getByText('输入、代码与配置一致，已恢复产物。')).toBeVisible()
+    const detailsToggle = screen.getByText('查看来源与校验详情')
+    expect(detailsToggle.closest('details')).not.toHaveAttribute('open')
     expect(
       screen.getByText('deleted-cross-job-source-with-a-long-id')
-    ).toBeInTheDocument()
-    expect(screen.getByText('#44')).toBeInTheDocument()
-    expect(screen.getByTitle('a'.repeat(64))).toBeInTheDocument()
+    ).not.toBeVisible()
+    expect(screen.getByText('#44')).not.toBeVisible()
+    expect(screen.getByTitle('a'.repeat(64))).not.toBeVisible()
+    expect(screen.getByText(/Runner: memo_hit/)).not.toBeVisible()
+
+    fireEvent.click(detailsToggle)
+
+    expect(detailsToggle.closest('details')).toHaveAttribute('open')
+    expect(
+      screen.getByText('deleted-cross-job-source-with-a-long-id')
+    ).toBeVisible()
+    expect(screen.getByText('#44')).toBeVisible()
+    expect(screen.getByTitle('a'.repeat(64))).toBeVisible()
     expect(screen.getByText(/Runner: memo_hit/)).toHaveTextContent(
       'Worker 0 · 沙箱 0 · 业务外部 HTTP 0'
     )
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
-    expect(screen.getByText(/来源历史可能已删除/)).toBeInTheDocument()
+    expect(screen.getByText(/来源历史可能已删除/)).toBeVisible()
   })
 
   it('does not show a hit badge when runner and provenance disagree', () => {

@@ -43,3 +43,16 @@
   min-width: 0;
   overflow-y: auto;
 }
+
+@media (max-width: 600px) {
+  .columns {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .left,
+  .right {
+    flex: 0 0 auto;
+    overflow-y: visible;
+  }
+}

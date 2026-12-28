@@ -33,10 +33,25 @@ export function JobRerunDialogActions({
       ? `重跑 ${runnableCount} 个${itemLabel}`
       : '确认重跑'
   const confirmLabel = forceRecompute
-    ? `强制重算 · ${defaultLabel}`
+    ? `重新计算 · ${defaultLabel}`
     : defaultLabel
   return (
-    <DialogActions>
+    <DialogActions
+      sx={{
+        px: { xs: 2, sm: 1 },
+        py: { xs: 1.5, sm: 1 },
+        flexDirection: { xs: 'column-reverse', sm: 'row' },
+        alignItems: { xs: 'stretch', sm: 'center' },
+        gap: 1,
+        '& > :not(style) ~ :not(style)': {
+          ml: { xs: 0, sm: 1 },
+        },
+        '& .MuiButton-root': {
+          minHeight: 44,
+          whiteSpace: 'normal',
+        },
+      }}
+    >
       <Button variant="text" type="button" onClick={onClose} disabled={loading}>
         取消
       </Button>

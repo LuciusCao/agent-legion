@@ -17,9 +17,9 @@ export function JobRerunMemoizationControl({
     <section className={styles.memoizationBox} aria-label="节点结果复用">
       <div className={styles.memoizationTitle}>节点结果复用</div>
       <p className={styles.memoizationDescription}>
-        本次服务端实际重置闭包内，已显式开启复用的非分片 code
-        节点仅在输入内容、code_hash 与有效配置完全一致且执行资格审查通过时复用。
-        未开启节点不查询缓存，闭包外节点保留现有结果。
+        本次重跑范围内，已启用复用且输入、代码与配置一致、
+        通过校验的节点可复用缓存结果；其他节点按原流程执行，
+        范围外节点保留现有结果。
       </p>
       <FormControlLabel
         className={styles.memoizationControl}
@@ -28,14 +28,14 @@ export function JobRerunMemoizationControl({
             checked={checked}
             disabled={disabled}
             onChange={(event) => onChange(event.target.checked)}
-            inputProps={{ 'aria-label': '强制重算（忽略并刷新缓存）' }}
+            inputProps={{ 'aria-label': '重新计算可复用的节点' }}
           />
         }
-        label="强制重算（忽略并刷新缓存）"
+        label="重新计算可复用的节点"
       />
       {checked && (
         <Alert severity="warning" variant="outlined">
-          只有实际重置闭包内已开启复用的节点会忽略并刷新缓存；未开启节点仍按现有流程真实执行，闭包外节点不受影响。
+          本次重跑范围内，可复用的节点将重新执行并更新缓存；其他节点不受影响。
         </Alert>
       )}
     </section>

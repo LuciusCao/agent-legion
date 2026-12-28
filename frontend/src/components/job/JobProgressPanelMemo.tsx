@@ -25,47 +25,53 @@ export function JobProgressPanelMemoReuse({ run }: { run: MemoRun }) {
   if (!hasPublicMemoHit(run)) return null
   const reuse = run.memo_reuse!
   return (
-    <section className={styles.memoDetails} aria-label="缓存命中来源">
+    <section className={styles.memoDetails} aria-label="缓存复用结果">
       <div className={styles.memoDetailTitle}>
         <span className={styles.memoBadge}>
           <MaterialIcon name="inventory_2" className={styles.metaIcon} />
           缓存命中
         </span>
-        <span>产物复用完成，未真实执行节点</span>
+        <strong>已复用缓存结果</strong>
       </div>
-      <dl className={styles.memoFacts}>
-        <div>
-          <dt>来源 Job</dt>
-          <dd>
-            <code title={reuse.source_job_id}>{reuse.source_job_id}</code>
-          </dd>
+      <p className={styles.memoSummary}>输入、代码与配置一致，已恢复产物。</p>
+      <details className={styles.memoTrace}>
+        <summary>查看来源与校验详情</summary>
+        <div className={styles.memoTraceBody}>
+          <dl className={styles.memoFacts}>
+            <div>
+              <dt>来源 Job</dt>
+              <dd>
+                <code title={reuse.source_job_id}>{reuse.source_job_id}</code>
+              </dd>
+            </div>
+            <div>
+              <dt>来源 node_run</dt>
+              <dd>#{reuse.source_node_run_id}</dd>
+            </div>
+            <div>
+              <dt>来源 generation</dt>
+              <dd>{reuse.source_execution_generation}</dd>
+            </div>
+            <div>
+              <dt>精确指纹</dt>
+              <dd>
+                <code title={reuse.fingerprint_hash}>
+                  SHA-256 {fingerprintSummary(reuse.fingerprint_hash)}
+                </code>
+              </dd>
+            </div>
+          </dl>
+          <p className={styles.memoCopy}>
+            输入内容、code_hash
+            与有效配置完全匹配；仅恢复权威产物。来源标识用于追溯，来源历史可能已删除。
+          </p>
+          <p className={styles.memoZeroExecution}>
+            本次未真实执行节点 · Runner: memo_hit · Worker{' '}
+            {reuse.worker_claim_count} · 沙箱 {reuse.sandbox_start_count} ·
+            业务外部 HTTP {reuse.business_external_http_count}
+          </p>
         </div>
-        <div>
-          <dt>来源 node_run</dt>
-          <dd>#{reuse.source_node_run_id}</dd>
-        </div>
-        <div>
-          <dt>来源 generation</dt>
-          <dd>{reuse.source_execution_generation}</dd>
-        </div>
-        <div>
-          <dt>精确指纹</dt>
-          <dd>
-            <code title={reuse.fingerprint_hash}>
-              SHA-256 {fingerprintSummary(reuse.fingerprint_hash)}
-            </code>
-          </dd>
-        </div>
-      </dl>
-      <p className={styles.memoCopy}>
-        输入内容、code_hash
-        与有效配置完全匹配；仅恢复权威产物。来源标识用于追溯，来源历史可能已删除。
-      </p>
-      <p className={styles.memoZeroExecution}>
-        Runner: memo_hit · Worker {reuse.worker_claim_count} · 沙箱{' '}
-        {reuse.sandbox_start_count} · 业务外部 HTTP{' '}
-        {reuse.business_external_http_count}
-      </p>
+      </details>
     </section>
   )
 }

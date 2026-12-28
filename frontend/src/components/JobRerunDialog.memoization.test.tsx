@@ -102,7 +102,7 @@ describe('JobRerunDialog memoization', () => {
     renderDialog({ onConfirm })
 
     const force = await screen.findByRole('checkbox', {
-      name: '强制重算（忽略并刷新缓存）',
+      name: '重新计算可复用的节点',
     })
     expect(force).not.toBeChecked()
     await act(async () => {
@@ -114,10 +114,12 @@ describe('JobRerunDialog memoization', () => {
       force.click()
     })
     expect(
-      screen.getByText(/只有实际重置闭包内已开启复用的节点/)
+      screen.getByText(
+        '本次重跑范围内，可复用的节点将重新执行并更新缓存；其他节点不受影响。'
+      )
     ).toBeInTheDocument()
     await act(async () => {
-      screen.getByRole('button', { name: '强制重算 · 确认重跑' }).click()
+      screen.getByRole('button', { name: '重新计算 · 确认重跑' }).click()
     })
     expect(onConfirm).toHaveBeenNthCalledWith(
       2,
@@ -134,7 +136,7 @@ describe('JobRerunDialog memoization', () => {
     const onConfirm = vi.fn().mockResolvedValue(undefined)
     const view = renderDialog({ onConfirm })
     const force = () =>
-      screen.findByRole('checkbox', { name: '强制重算（忽略并刷新缓存）' })
+      screen.findByRole('checkbox', { name: '重新计算可复用的节点' })
 
     fireEvent.click(await force())
     fireEvent.click(screen.getByTestId('rerun-chip-generate'))
@@ -179,11 +181,11 @@ describe('JobRerunDialog memoization', () => {
 
     fireEvent.click(
       await screen.findByRole('checkbox', {
-        name: '强制重算（忽略并刷新缓存）',
+        name: '重新计算可复用的节点',
       })
     )
     await act(async () => {
-      screen.getByRole('button', { name: '强制重算 · 重跑 2 个任务' }).click()
+      screen.getByRole('button', { name: '重新计算 · 重跑 2 个任务' }).click()
     })
 
     expect(onConfirm).toHaveBeenCalledWith(
@@ -228,12 +230,12 @@ describe('JobRerunDialog memoization', () => {
     fireEvent.click(screen.getByTestId('rerun-from-node-generate'))
     fireEvent.click(
       await screen.findByRole('checkbox', {
-        name: '强制重算（忽略并刷新缓存）',
+        name: '重新计算可复用的节点',
       })
     )
     await act(async () => {
       screen
-        .getByRole('button', { name: '强制重算 · 重跑 1 个技术性失败' })
+        .getByRole('button', { name: '重新计算 · 重跑 1 个技术性失败' })
         .click()
     })
 
@@ -258,7 +260,7 @@ describe('JobRerunDialog memoization', () => {
     fireEvent.click(screen.getByTestId('rerun-chip-failed-node'))
     mockPreview.mockClear()
     expect(
-      screen.queryByRole('checkbox', { name: '强制重算（忽略并刷新缓存）' })
+      screen.queryByRole('checkbox', { name: '重新计算可复用的节点' })
     ).not.toBeInTheDocument()
     expect(mockPreview).not.toHaveBeenCalled()
     await act(async () => {
@@ -284,13 +286,13 @@ describe('JobRerunDialog memoization', () => {
 
     fireEvent.click(
       await screen.findByRole('checkbox', {
-        name: '强制重算（忽略并刷新缓存）',
+        name: '重新计算可复用的节点',
       })
     )
     fireEvent.click(screen.getByTestId('rerun-chip-generate'))
     await waitFor(() =>
       expect(
-        screen.queryByRole('checkbox', { name: '强制重算（忽略并刷新缓存）' })
+        screen.queryByRole('checkbox', { name: '重新计算可复用的节点' })
       ).not.toBeInTheDocument()
     )
     await act(async () => {
@@ -328,12 +330,12 @@ describe('JobRerunDialog memoization', () => {
         .find((query) => query.queryKey[0] === 'job-rerun-memoization-preview')
         ?.state
     const forceControl = () =>
-      screen.queryByRole('checkbox', { name: '强制重算（忽略并刷新缓存）' })
+      screen.queryByRole('checkbox', { name: '重新计算可复用的节点' })
 
     const view = render(dialog(true))
     fireEvent.click(
       await screen.findByRole('checkbox', {
-        name: '强制重算（忽略并刷新缓存）',
+        name: '重新计算可复用的节点',
       })
     )
     view.rerender(dialog(false))
@@ -383,7 +385,7 @@ describe('JobRerunDialog memoization', () => {
     })
     await waitFor(() => expect(mockPreview).toHaveBeenCalled())
     expect(
-      screen.queryByRole('checkbox', { name: '强制重算（忽略并刷新缓存）' })
+      screen.queryByRole('checkbox', { name: '重新计算可复用的节点' })
     ).not.toBeInTheDocument()
   })
 })
