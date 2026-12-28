@@ -3,6 +3,7 @@
 from server.app.db.migration_entry import SchemaMigration
 from server.app.db.migrations import job_label_catalog, job_labels, package_share_lifecycle
 from server.app.db.migrations import package_physical_lifecycle as ppl
+from server.app.db.migrations import reporting_candidate_indexes as rci
 from server.app.db.migrations import studio_agent_action_request_keys as ak
 from server.app.db.migrations import studio_agent_authoring_action_kinds as aa
 from server.app.db.migrations import studio_agent_node_code_acceptance_cascade as nc
@@ -19,9 +20,7 @@ AUTHORING_MIGRATIONS: list[SchemaMigration] = [
     # v114 (#1636): admit five immutable target-authoring intents; no rows move.
     SchemaMigration(114, "studio_agent_authoring_action_kinds", aa.migrate_studio_agent_authoring_action_kinds),
     # v115 (#1636): node-code acceptance commits with its versioned entity.
-    SchemaMigration(
-        115, "studio_agent_node_code_acceptances", na.migrate_studio_agent_node_code_acceptances
-    ),
+    SchemaMigration(115, "studio_agent_node_code_acceptances", na.migrate_studio_agent_node_code_acceptances),
     # v116 (#1636): entity deletion also removes its transaction acceptance.
     SchemaMigration(116, "studio_agent_node_code_acceptance_cascade", nc.migrate_studio_agent_node_code_acceptance_cascade),
     # v117 (#1636): durable Home identity, monotonic generation and replay-safe intents.
@@ -44,5 +43,7 @@ AUTHORING_MIGRATIONS: list[SchemaMigration] = [
     SchemaMigration(123, "job_label_catalog", job_label_catalog.migrate_job_label_catalog),
     # v124-v127: object references, memo foundation and package physical lifecycle.
     *ppl.OBJECT_LIFECYCLE_MIGRATIONS,
+    # v128 (#1695): index job-scoped reporting candidate identity links.
+    SchemaMigration(128, "reporting_candidate_indexes", rci.migrate_reporting_candidate_indexes),
 ]
 # fmt: on

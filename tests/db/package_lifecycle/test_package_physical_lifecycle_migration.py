@@ -46,8 +46,11 @@ def _seed_history(job_db) -> None:
 
 
 def test_v127_fresh_upgrade_restart_preserves_history(job_db) -> None:
-    assert SCHEMA_VERSION == 127
-    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (127, "package_physical_lifecycle")
+    assert SCHEMA_VERSION == 128
+    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (
+        128,
+        "reporting_candidate_indexes",
+    )
     _seed_history(job_db)
     with job_db.read() as conn:
         before = conn.execute(

@@ -74,6 +74,14 @@ active reporting 必须撤销，否则旧请求会继续占每节点唯一 activ
 upgrade / delete 不接这条例外；pause 与 run-batch cancel 只暂停新 dispatch / feeder，不撤销
 仍有权的 reporting spool。
 
+候选发现 SQL 位于 `agent_broker/reporting_candidate_sql.py`：active lease 与 request 分别先按 job
+作用域锚定，三条身份连接各自 join，完全未命中时走独立反连接分支，再按
+`(lease_id, request_execution_id)` 主键对 `UNION` 后投影上述标志。这保留跨 job 身份漂移与原整行
+union 的去重语义，不会因拆分 left join 增加空候选。schema v128 为 `requests.job_id`、
+`requests.lease_id` 与 active `leases.node_run_id` 建索引；
+`tests/db/test_reporting_candidate_queries.py` 以原 OR 查询逐行对拍，并用真实大规模历史的
+`EXPLAIN (ANALYZE)` 钉住全局历史与活跃 lease 增长时的有界索引计划。
+
 同一身份族在 artifact refresh、single/batch heartbeat、release-slot、result `claimed_payload` 与
 `mark_done` 的 request↔lease join 上都要求 execution/job/node/node_run/generation 相等；sweeper 的
 候选扫描与锁内重读还要求 `node_runs.job_id/node_key/execution_generation` 与 request/lease 一致，

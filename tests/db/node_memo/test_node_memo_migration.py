@@ -46,8 +46,11 @@ def _historical_ciphertexts(job_db) -> dict[str, str]:
 
 
 def test_v126_fresh_and_existing_upgrade_backfill_random_revisions(job_db) -> None:
-    assert SCHEMA_VERSION == 127
-    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (127, "package_physical_lifecycle")
+    assert SCHEMA_VERSION == 128
+    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (
+        128,
+        "reporting_candidate_indexes",
+    )
     with job_db.read() as conn:
         assert (
             conn.execute("select to_regclass('node_memo_entries') as table").fetchone()["table"]
