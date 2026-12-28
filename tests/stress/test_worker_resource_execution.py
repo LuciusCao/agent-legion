@@ -57,7 +57,8 @@ def test_wait_retries_compose_readiness_failures(monkeypatch: pytest.MonkeyPatch
 
 
 DIGEST = hashlib.sha256(b"abc").hexdigest()
-STAGING_KEY = "jobs-staging/resource_code/job1/exec1/code_output.json"
+STAGING_KEY = "jobs-staging/resource_code/job1/lease1/worker/code_output.json"
+LEGACY_STAGING_KEY = "jobs-staging/resource_code/job1/exec1/code_output.json"
 AUTHORITY_KEY = "jobs/resource_code/job1/.v/attempt/code_output.json"
 
 
@@ -68,6 +69,7 @@ def _direct_ref() -> dict:
 def _execution(ref: object) -> dict:
     return {
         "execution_id": "exec1",
+        "lease_id": "lease1",
         "job_id": "job1",
         "outcome_json": json.dumps({"output_artifacts": {"code_output.json": ref}}),
     }
@@ -108,6 +110,37 @@ def test_direct_output_and_authority_object_evidence_passes() -> None:
     assert evidence["object_verified"] is True
     assert evidence["direct_ref"]["storage_key"] == STAGING_KEY
     assert evidence["authority_key"] == AUTHORITY_KEY
+
+
+@pytest.mark.parametrize(
+    "storage_key",
+    [STAGING_KEY, STAGING_KEY + ".gz", LEGACY_STAGING_KEY, LEGACY_STAGING_KEY + ".gz"],
+    ids=["lease-raw", "lease-gzip", "legacy-raw", "legacy-gzip"],
+)
+def test_direct_output_accepts_lease_and_legacy_drain_layouts(storage_key: str) -> None:
+    ref = {**_direct_ref(), "storage_key": storage_key}
+    refs = require_direct_outputs(_execution(ref), ["code_output.json"], "resource_code")
+    assert refs["code_output.json"]["storage_key"] == storage_key
+
+
+@pytest.mark.parametrize(
+    ("storage_key", "lease_id"),
+    [
+        ("jobs-staging/resource_code/job1/other/worker/code_output.json", "lease1"),
+        ("jobs-staging/other/job1/lease1/worker/code_output.json", "lease1"),
+        ("jobs-staging/resource_code/other/lease1/worker/code_output.json", "lease1"),
+        ("jobs-staging/resource_code/job1/lease1/worker/other.json", "lease1"),
+        (LEGACY_STAGING_KEY, None),
+    ],
+    ids=["lease", "workspace", "job", "name", "missing-lease"],
+)
+def test_direct_output_rejects_wrong_or_missing_identity(
+    storage_key: str, lease_id: str | None
+) -> None:
+    execution = _execution({**_direct_ref(), "storage_key": storage_key})
+    execution["lease_id"] = lease_id
+    with pytest.raises(ContractViolationError, match="wrong staging key|missing lease"):
+        require_direct_outputs(execution, ["code_output.json"], "resource_code")
 
 
 def test_cas_fallback_and_missing_output_refs_fail() -> None:
@@ -349,16 +382,17 @@ def test_legal_multi_node_and_multi_output_identities_pass() -> None:
     )
     execution = {
         "execution_id": "e11",
+        "lease_id": "lease-e11",
         "job_id": "job1",
         "outcome_json": {
             "output_artifacts": {
                 "a.json": {
                     **_direct_ref(),
-                    "storage_key": "jobs-staging/resource_mixed/job1/e11/a.json",
+                    "storage_key": "jobs-staging/resource_mixed/job1/lease-e11/worker/a.json",
                 },
                 "b.json": {
                     **_direct_ref(),
-                    "storage_key": "jobs-staging/resource_mixed/job1/e11/b.json",
+                    "storage_key": "jobs-staging/resource_mixed/job1/lease-e11/worker/b.json",
                 },
             }
         },
@@ -503,6 +537,98 @@ def test_worker_and_host_execution_ids_must_be_globally_disjoint() -> None:
     inputs["host_done"][("job1", "first", 11)]["execution_id"] = "e12"
     with pytest.raises(ContractViolationError, match="not disjoint"):
         require_exclusive_execution_routes(**inputs)
+
+
+def _remote_upload_result(
+    monkeypatch: pytest.MonkeyPatch, storage_key: str, *, lease_id: str | None = "lease1"
+) -> dict:
+    from contextlib import contextmanager
+
+    suffix = ".gz" if storage_key.endswith(".gz") else ""
+    payload = gzip.compress(b"abc") if suffix else b"abc"
+    execution = _execution(
+        {**_direct_ref(), "storage_key": storage_key, "size_bytes": len(payload)}
+    )
+    execution.update(
+        {
+            "lease_id": lease_id,
+            "workspace_id": "resource_code",
+            "node_key": "only",
+            "node_run_id": 1,
+            "kind": "code",
+            "worker_id": "resource-measurement-worker",
+            "state": "done",
+        }
+    )
+    artifact = {
+        **_authority_row(),
+        "job_id": "job1",
+        "node_key": "only",
+        "name": "code_output.json",
+        "storage_key": AUTHORITY_KEY + suffix,
+        "size_bytes": len(payload),
+    }
+
+    class Conn:
+        def execute(self, sql: str, _params: object) -> object:
+            if " from agent_execution_requests" in sql:
+                assert "select execution_id, lease_id, workspace_id" in sql
+            rows = {
+                " from jobs ": [{"id": "job1", "workspace_id": "resource_code"}],
+                " from job_nodes ": [{"job_id": "job1", "node_key": "only"}],
+                " from node_runs ": [{"id": 1, "job_id": "job1", "node_key": "only"}],
+                " from agent_execution_requests": [execution],
+                " from job_artifacts ": [artifact],
+            }
+            for fragment, result in rows.items():
+                if fragment in sql:
+                    return SimpleNamespace(fetchall=lambda result=result: result)
+            raise AssertionError(f"unexpected SQL: {sql}")
+
+    @contextmanager
+    def fake_connection(_dsn: str):
+        yield Conn()
+
+    monkeypatch.setattr("scripts.stress.worker_resource_identity.read_connection", fake_connection)
+    return verify_remote_uploads(
+        dsn="dsn",
+        storage=_Storage(data=payload),
+        workspace_id="resource_code",
+        nodes={"only": {"type": "code", "outputs": ["code_output.json"]}},
+        job_ids=["job1"],
+        worker_id="resource-measurement-worker",
+    )
+
+
+@pytest.mark.parametrize(
+    "storage_key",
+    [STAGING_KEY, STAGING_KEY + ".gz", LEGACY_STAGING_KEY, LEGACY_STAGING_KEY + ".gz"],
+    ids=["lease-raw", "lease-gzip", "legacy-raw", "legacy-gzip"],
+)
+def test_verify_remote_uploads_accepts_lease_and_legacy_drain_layouts(
+    monkeypatch: pytest.MonkeyPatch, storage_key: str
+) -> None:
+    result = _remote_upload_result(monkeypatch, storage_key)
+    assert result["direct_upload_verified"] is True
+    assert result["artifacts"][0]["direct_ref"]["storage_key"] == storage_key
+
+
+@pytest.mark.parametrize(
+    ("storage_key", "lease_id"),
+    [
+        ("jobs-staging/resource_code/job1/other/worker/code_output.json", "lease1"),
+        ("jobs-staging/other/job1/lease1/worker/code_output.json", "lease1"),
+        ("jobs-staging/resource_code/other/lease1/worker/code_output.json", "lease1"),
+        ("jobs-staging/resource_code/job1/lease1/worker/other.json", "lease1"),
+        (LEGACY_STAGING_KEY, None),
+    ],
+    ids=["lease", "workspace", "job", "name", "missing-lease"],
+)
+def test_verify_remote_uploads_rejects_wrong_or_missing_identity(
+    monkeypatch: pytest.MonkeyPatch, storage_key: str, lease_id: str | None
+) -> None:
+    with pytest.raises(ContractViolationError, match="wrong staging key|missing lease"):
+        _remote_upload_result(monkeypatch, storage_key, lease_id=lease_id)
 
 
 def test_verify_remote_uploads_rejects_conflicting_worker_row_on_host_key(
