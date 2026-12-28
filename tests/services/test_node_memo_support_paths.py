@@ -312,3 +312,69 @@ def test_bound_path_constructor_cannot_bypass_argument_proof() -> None:
         "    constructor = Path\n",
     )
     assert not memo_support(_node(("input.json",)), code).supported
+
+
+@pytest.mark.parametrize(
+    ("prefix", "constructor"),
+    [
+        (
+            "from pathlib import Path\ndef Path(path):\n    return path / '/tmp/unkeyed.txt'\n",
+            "Path",
+        ),
+        (
+            "def Path(path):\n    return path / '/tmp/unkeyed.txt'\nfrom pathlib import Path\n",
+            "Path",
+        ),
+        (
+            "from pathlib import PurePath\ndef PurePath(path):\n    return path / '/tmp/unkeyed.txt'\n",
+            "PurePath",
+        ),
+        (
+            "from pathlib import Path as P\ndef P(path):\n    return path / '/tmp/unkeyed.txt'\n",
+            "P",
+        ),
+        (
+            "import pathlib as p\ndef p(path):\n    return path / '/tmp/unkeyed.txt'\n",
+            "p.Path",
+        ),
+        (
+            "import pathlib\ndef pathlib(path):\n    return path / '/tmp/unkeyed.txt'\n",
+            "pathlib.Path",
+        ),
+    ],
+    ids=[
+        "function-after",
+        "function-before",
+        "pure-path",
+        "import-alias",
+        "module-alias",
+        "plain-module",
+    ],
+)
+def test_module_function_shadowing_invalidates_path_constructor(
+    prefix: str, constructor: str
+) -> None:
+    code = _path_code(prefix, f"{constructor}(ctx.artifacts.path('input.json'))")
+    support = memo_support(_node(("input.json",)), code)
+    assert not support.supported
+    assert support.reason == "unaccounted_file_io"
+
+
+@pytest.mark.parametrize(
+    ("prefix", "helper_body", "constructor"),
+    [
+        ("from pathlib import Path\n", "    len = str\n", "Path"),
+        ("from pathlib import Path\n", "    Path = str\n", "Path"),
+        ("import pathlib\n", "    pathlib = str\n", "pathlib.Path"),
+        ("from pathlib import Path\n", "    from pathlib import PurePath as Path\n", "Path"),
+    ],
+    ids=["unrelated-name", "local-path", "local-plain-module", "local-re-import"],
+)
+def test_function_local_binding_preserves_valid_path_constructor_in_other_scope(
+    prefix: str, helper_body: str, constructor: str
+) -> None:
+    code = _path_code(
+        prefix + "def helper():\n" + helper_body,
+        f"{constructor}(ctx.artifacts.path('input.json'))",
+    )
+    assert memo_support(_node(("input.json",)), code).supported

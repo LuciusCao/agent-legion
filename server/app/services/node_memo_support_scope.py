@@ -25,6 +25,7 @@ from server.app.services.node_memo_support_json import SupportJson
 from server.app.services.node_memo_support_names import (
     decorator_reason,
     function_shadowed_names,
+    module_rebound_imports,
     module_shadowed_names,
 )
 from server.app.workflows.validation_view import safe_relative
@@ -176,6 +177,7 @@ class SupportScan(SupportJson):
         self.response_calls: set[ast.AST] = set()
 
     def module(self, tree: ast.Module) -> tuple[str, list[ast.FunctionDef]]:
+        rebound_imports = module_rebound_imports(tree)
         self.shadowed.update(module_shadowed_names(tree))
         functions: list[ast.FunctionDef] = []
         function_names: set[str] = set()
@@ -196,10 +198,16 @@ class SupportScan(SupportJson):
                 continue
             else:
                 return "unsupported_module_statement", []
+        for name in rebound_imports:
+            self.aliases[name] = ""
         return "", functions
 
     def function(self, item: ast.FunctionDef) -> str:
-        self.shadowed.update(function_shadowed_names(item))
+        local_names = function_shadowed_names(item)
+        self.shadowed.update(local_names)
+        for name in local_names.intersection(self.aliases):
+            self.aliases[name] = ""
+            self.bound.discard(name)
         arguments = item.args
         if (
             arguments.vararg
