@@ -14,6 +14,13 @@ export type JobRerunConfirmArgs = [
   options?: JobRerunRequestOptions,
 ]
 
+export function forceRecomputeOptions(
+  available: boolean,
+  checked: boolean
+): JobRerunRequestOptions | undefined {
+  return available && checked ? { forceRecompute: true } : undefined
+}
+
 export function withRerunOptions(
   args: JobRerunConfirmArgs,
   options: JobRerunRequestOptions | undefined
@@ -23,6 +30,18 @@ export function withRerunOptions(
   while (padded.length < 5) padded.push(undefined)
   padded.push(options)
   return padded
+}
+
+export function nodeRerunConfirmArgs(
+  allowFailedNodeMode: boolean,
+  nodeKey: string,
+  jobs: { id: string }[],
+  options: JobRerunRequestOptions | undefined
+): JobRerunConfirmArgs {
+  const args: JobRerunConfirmArgs = allowFailedNodeMode
+    ? [nodeKey, false, jobs.map((job) => job.id)]
+    : [nodeKey, false]
+  return withRerunOptions(args, options)
 }
 
 export function failureCategoryConfirmArgs(

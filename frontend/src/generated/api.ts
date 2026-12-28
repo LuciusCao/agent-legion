@@ -6685,6 +6685,8 @@ export interface components {
     JobRerunPreviewPlanResponse: {
       /** Job Id */
       job_id: string
+      /** Memoize Eligible Node Keys */
+      memoize_eligible_node_keys?: string[] | null
       /** Planned Targets */
       planned_targets?: string[]
     }

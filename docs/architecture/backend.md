@@ -552,7 +552,7 @@ server/app/
 | ContinueJobRequest | BaseModel | — | app/routes/job_operation_contracts.py |
 | JobRerunByFailureRequest | BaseModel | category: Literal['technical', 'business', 'unknown'], strategy: Literal['aut... | app/routes/job_rerun_by_failure_contracts.py |
 | JobRerunByFailureResponse | BaseModel | results: list[JobRerunByFailureResultResponse] | app/routes/job_rerun_by_failure_contracts.py |
-| JobRerunPreviewPlanResponse | BaseModel | job_id: str, planned_targets: list[str] | app/routes/job_rerun_preview_contracts.py |
+| JobRerunPreviewPlanResponse | BaseModel | job_id: str, planned_targets: list[str], memoize_eligible_node_keys: list[str... | app/routes/job_rerun_preview_contracts.py |
 | BatchRerunPreviewResponse | BaseModel | total_count: int, eligible_count: int, plans: list[JobRerunPreviewPlanResponse] | app/routes/job_rerun_preview_contracts.py |
 | StressEventRecord | BaseModel | job_id: str, kind: str | app/routes/job_stress_events.py |
 | StressEventBatchRequest | BaseModel | events: list[StressEventRecord] | app/routes/job_stress_events.py |
@@ -975,12 +975,18 @@ keyset 上界，feeder 按 chunk 增量解析，不物化全量 id；在途执�
 `JobRerunService`，202 分支把它与 category/strategy/from_node_key 等一并冻结进 operation params，feeder
 按命名参数回放，实际重置闭包仍由 M180 服务决定，前端不推算同名产物收敛。
 
+`POST /workspaces/{workspace_id}/jobs/batch-rerun/preview` 的每个 plan 可在非空时携带
+`memoize_eligible_node_keys`：服务端按当前 mode/target 对每个 planned target 调用同一 `rerun_reset_closure`，
+只读返回闭包内符合基本形状的 opt-in 节点，preview 的选择与 exclusions 必须与确认一致。UI 仅在该投影
+非空时显示 force，加载/失败/空投影均隐藏；all-failures legacy 不请求 preview，保持 `[null, true]` 回调且无控件。
+
 `JobNodeSummaryResponse` / `JobNodeResponse` 的可选 `memoize` 只表示符合基本形状的 code opt-in 声明，不承诺
 运行支持。`NodeRunResponse.memo_reuse` 由既有 `node_memo_reuse_provenance` 读取并白名单投影，仅含 entry、
 来源 Job/node_run/generation/fingerprint 与零 Worker/沙箱/业务 HTTP；`JobNodeResponse.memo_event` 是当前
 代次的最新操作事件，包含 reason、公开计数、occurrence_count 和 first/last timestamps。`node_memo_events`
 不承载调度状态，独立写入失败只降级日志，事务内写入由单独 savepoint 隔离；跨 Job/已删除来源只作纯文本
-展示。miss/defer/publication_unknown/store-failure 不与 hit、缓存刷新成功或持久 defer 状态混用。所有前端
+展示。store-failure 只在 `event.node_run_id === run.id` 时归属该 run 并展示 reason/age/count，历史或缺省 run id
+不附着到当前成功 run。miss/defer/publication_unknown/store-failure 不与 hit、缓存刷新成功或持久 defer 状态混用。所有前端
 transport types 均由标准 OpenAPI 脚本生成。
 
 ### Job Label 目录、关联写入与筛选（#1676，DB-JOB-LABEL-001）

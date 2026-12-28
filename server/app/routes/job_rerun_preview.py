@@ -21,6 +21,7 @@ def create_batch_rerun_preview_router(
     @router.post(
         "/workspaces/{workspace_id}/jobs/batch-rerun/preview",
         response_model=BatchRerunPreviewResponse,
+        response_model_exclude_none=True,
         # The job guard's scoped effecting short-circuit assumes every POST
         # under job_group refuses scoped tokens (red-team R8 P2-2 on #745):
         # without this dependency a scoped token skips the workspace

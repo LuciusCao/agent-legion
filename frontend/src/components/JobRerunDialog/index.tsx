@@ -3,22 +3,21 @@ import { Dialog } from '@mui/material'
 import type { JobSummary } from '../../types'
 import type { NodeCatalog } from '../../lib/nodeCatalog'
 import { type WorkflowNodesByKey } from '../../lib/workflowNodes'
-import { useJobRerunDialog } from './useJobRerunDialog'
-import { useFailureCategories } from './useFailureCategories'
+import { useJobRerunDialogController } from './useJobRerunDialogController'
 import type {
   FailureCategoryContext,
   JobRerunConfirmArgs,
   JobRerunRequestOptions,
 } from './useFailureCategories'
 import { JobRerunDialogContent } from './JobRerunDialogContent'
-import { useJobRerunDialogSafety } from './useJobRerunDialogSafety'
-import { withRerunOptions } from './rerunConfirmOptions'
+import { submitJobRerun } from './submitJobRerun'
 
 export type { JobRerunConfirmArgs, JobRerunRequestOptions, WorkflowNodesByKey }
 
 export type JobRerunDialogProps = {
   open: boolean
   jobs: JobSummary[]
+  workspaceId?: string
   workflowDefinition?: NodeCatalog | null
   workflowNodesByKey?: WorkflowNodesByKey | null
   itemLabel?: string
@@ -31,6 +30,7 @@ export type JobRerunDialogProps = {
 export function JobRerunDialog({
   open,
   jobs,
+  workspaceId,
   workflowDefinition,
   workflowNodesByKey,
   itemLabel = '任务',
@@ -39,45 +39,41 @@ export function JobRerunDialog({
   onConfirm,
   onClose,
 }: JobRerunDialogProps) {
+  const controller = useJobRerunDialogController({
+    open,
+    jobs,
+    workspaceId,
+    workflowDefinition,
+    workflowNodesByKey,
+    failureContext,
+  })
   const {
-    setSelectedNodeKey,
     failedMode,
-    setFailedMode,
     effectiveNodeKey,
-    failedJobs,
-    nonFailedJobs,
-    excluded,
+    failure,
     runnableJobs,
-    notStartedJobs,
-    runningJobs,
-  } = useJobRerunDialog({ jobs, workflowDefinition, workflowNodesByKey })
-  const failure = useFailureCategories(failedMode, failureContext, failedJobs)
+    fullScreen,
+    memoizationAvailable,
+  } = controller
 
   const [loading, setLoading] = useState(false)
-  const { forceRecompute, setForceRecompute, fullScreen } =
-    useJobRerunDialogSafety(open)
-  const memoizationAvailable = jobs.some((job) =>
-    job.node_summaries?.some((node) => node.memoize === true)
-  )
 
   if (!open) return null
 
   const handleConfirm = async () => {
     if (!failedMode && !effectiveNodeKey) return
-    const options =
-      memoizationAvailable && forceRecompute
-        ? { forceRecompute: true }
-        : undefined
     setLoading(true)
     try {
-      if (failedMode) {
-        await onConfirm(...failure.confirmArgs(options))
-      } else {
-        const args: JobRerunConfirmArgs = allowFailedNodeMode
-          ? [effectiveNodeKey, false, runnableJobs.map((job) => job.id)]
-          : [effectiveNodeKey, false]
-        await onConfirm(...withRerunOptions(args, options))
-      }
+      await submitJobRerun({
+        onConfirm,
+        failedMode,
+        effectiveNodeKey: effectiveNodeKey!,
+        allowFailedNodeMode,
+        runnableJobs,
+        failure,
+        memoizationAvailable,
+        forceRecompute: controller.forceRecompute,
+      })
     } catch {
       // Keep the dialog open on failure; the store already surfaced a toast.
       return
@@ -111,27 +107,17 @@ export function JobRerunDialog({
       }}
     >
       <JobRerunDialogContent
+        {...controller}
         jobs={jobs}
         workflowDefinition={workflowDefinition}
         workflowNodesByKey={workflowNodesByKey}
         itemLabel={itemLabel}
         allowFailedNodeMode={allowFailedNodeMode}
-        failedMode={failedMode}
-        setFailedMode={setFailedMode}
-        effectiveNodeKey={effectiveNodeKey}
-        setSelectedNodeKey={setSelectedNodeKey}
-        failedJobs={failedJobs}
-        nonFailedJobs={nonFailedJobs}
-        excluded={excluded}
-        runnableJobs={runnableJobs}
-        notStartedJobs={notStartedJobs}
-        runningJobs={runningJobs}
-        failure={failure}
         canConfirm={canConfirm}
         loading={loading}
-        memoizationAvailable={memoizationAvailable}
-        forceRecompute={memoizationAvailable && forceRecompute}
-        setForceRecompute={setForceRecompute}
+        forceRecompute={
+          controller.memoizationAvailable && controller.forceRecompute
+        }
         onConfirm={handleConfirm}
         onClose={onClose}
       />

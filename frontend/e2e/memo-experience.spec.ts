@@ -26,25 +26,43 @@ function memoEvent(event: string) {
 }
 
 function detail(
-  scenario: 'idle' | 'hit' | 'defer' | 'store' | 'unknown' | 'miss'
+  scenario:
+    | 'idle'
+    | 'hit'
+    | 'defer'
+    | 'store'
+    | 'unknown'
+    | 'miss'
+    | 'historical'
+    | 'ownStore'
 ) {
   const pending = scenario === 'defer' || scenario === 'unknown'
+  const runId = scenario === 'historical' || scenario === 'ownStore' ? 11 : 1
   const memoEventValue =
     scenario === 'defer'
       ? memoEvent('memo_cache_defer')
-      : scenario === 'store'
+      : scenario === 'store' ||
+          scenario === 'historical' ||
+          scenario === 'ownStore'
         ? {
             ...memoEvent('memo_cache_store_failed'),
-            node_run_id: 1,
+            reason: scenario === 'ownStore' ? 'EntryCollision' : 'TimeoutError',
+            node_run_id: scenario === 'historical' ? 10 : runId,
             node_execution_started: true,
             cache_write_attempted: true,
+            occurrence_count: scenario === 'ownStore' ? 4 : 1,
           }
         : scenario === 'unknown'
           ? memoEvent('memo_cache_publication_unknown')
           : scenario === 'miss'
             ? memoEvent('memo_cache_miss')
             : null
-  const run = scenario === 'hit' || scenario === 'store' || scenario === 'miss'
+  const run =
+    scenario === 'hit' ||
+    scenario === 'store' ||
+    scenario === 'miss' ||
+    scenario === 'historical' ||
+    scenario === 'ownStore'
   const node = {
     id: 1,
     job_id: JOB_ID,
@@ -111,7 +129,7 @@ function detail(
     runs: run
       ? [
           {
-            id: 1,
+            id: runId,
             job_id: JOB_ID,
             node_key: 'memo',
             status: scenario === 'miss' ? 'running' : 'completed',
@@ -150,6 +168,24 @@ function detail(
 }
 
 async function installMemoRoutes(page: Page, scenario: () => string) {
+  await page.route(
+    `**/api/workspaces/${WORKSPACE_ID}/jobs/batch-rerun/preview`,
+    async (route) => {
+      await route.fulfill({
+        json: {
+          total_count: 1,
+          eligible_count: 1,
+          plans: [
+            {
+              job_id: JOB_ID,
+              planned_targets: ['memo'],
+              memoize_eligible_node_keys: ['memo'],
+            },
+          ],
+        },
+      })
+    }
+  )
   await page.route(`**/api/jobs/${JOB_ID}/runs/**`, async (route) => {
     await route.fulfill({
       json: { job_id: JOB_ID, run_id: 1, usage: null, reason: 'none' },
@@ -280,6 +316,16 @@ test('memo hit and operational events keep execution and cache outcomes truthful
   )
   await expect(page.getByText(/旧缓存条目保留/)).toBeVisible()
   await expect(page.getByText('缓存命中')).toHaveCount(0)
+
+  scenario = 'historical'
+  await page.reload()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByText(/缓存写入失败/)).toHaveCount(0)
+
+  scenario = 'ownStore'
+  await page.reload()
+  await expect(page.getByRole('alert')).toContainText(/EntryCollision/)
+  await expect(page.getByText(/同类 4 次/)).toBeVisible()
 
   scenario = 'miss'
   await page.reload()
