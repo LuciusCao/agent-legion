@@ -18,11 +18,10 @@ HOST_CODE_SANDBOX_OVERRIDE = """services:
     user: "0:0"
     security_opt: [seccomp:unconfined, apparmor:unconfined]
     cap_add: [SYS_ADMIN, NET_ADMIN]
-    # Root Git accepts only this exact measurement repository, never a wildcard.
-    environment: {GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "safe.directory", GIT_CONFIG_VALUE_0: "/tmp/.agents/skills/e2e-main-flow/stub-agent"}
     command:
       - |
         apt-get update && apt-get install -y --no-install-recommends git bubblewrap && \
+        HOME=/tmp git config --global --add safe.directory /tmp/.agents/skills/e2e-main-flow/stub-agent && \
         chmod 0755 /usr/bin/bwrap && \
         printf '%s\\n' '#!/bin/sh' 'exec /usr/bin/bwrap --cap-drop ALL "$@"' > /usr/local/sbin/bwrap && \
         chmod 0755 /usr/local/sbin/bwrap && \
@@ -44,7 +43,7 @@ def host_code_sandbox_metadata(run: Any) -> dict[str, Any]:
         'test "$(id -ru)" -eq 0 && test "$(id -u)" -eq 0 && '
         "test -x /usr/local/sbin/bwrap && test ! -u /usr/bin/bwrap && "
         'test "$(command -v bwrap)" = /usr/local/sbin/bwrap && '
-        "id -u && printf '%s\\n' \"$GIT_CONFIG_VALUE_0\" && bwrap --version && "
+        "id -u && HOME=/tmp git config --global --get-all safe.directory && bwrap --version && "
         "dpkg-query -W -f='${Package} ${Version}\\n' bubblewrap && "
         "stat -c '%a %A %U %G' /usr/bin/bwrap /usr/local/sbin/bwrap",
         capture=True,
