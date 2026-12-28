@@ -1,19 +1,26 @@
 """Single versioned execution-config resolution for local and remote code nodes.
 
-Identity-closure matrix: (A) one canonical, deeply isolated pre-authentication
-public identity supplies runtime public values and memo audit while per-pass
-caches bind the complete revision-frozen node, canonical schema and effective
-config through a memory-only digest, keep execution values whole and attach
-each run's own timeout snapshot; adapters receive a separate deep copy, and
-acquired tokens stay in a separate in-memory channel. Endpoint/application
-identifiers are admitted only as real strings; composite values make prepared
-audit and final store non_scalar_public_config.
-(B) executors separately provide
-an immutable input view; (C) declarations and their order enter the fingerprint;
-(D) a conservative construction allowlist rejects everything unproven;
-(E) direct/batch/pending-spool/validator paths share the same store gate.
-Prepared connection tokens use isolated acquisition and never touch the shared
-key-only cache; external compute requires endpoint/payload/effect proof.
+Configuration-channel matrix (execution value / public identity / trust / memo):
+- declared public: canonical value / same value / frozen schema + config / supported.
+- declared secret: resolved plaintext or legacy plaintext / empty or ref+canonical
+  UUID / one versioned vault pair / plaintext is unsupported but still executes.
+- unknown: unchanged or Vault-resolved value / none / no schema declaration /
+  unscoped_config; execution continues.
+- versioned connection: public values + secrets + token, injected after the builder /
+  versioned document / DB row + adapter + versioned vault / invalid fields unsupported.
+- caller legacy connection_config: retained only without a versioned connection /
+  none / no trusted projection / unscoped_config. A versioned connection overwrites
+  it, so only then is the caller block excluded from identity.
+- internal connection_config injection: post-builder execution only / never public
+  config / prepared connection / direct fingerprints reject it in the config channel.
+- old frozen audit: execution already happened / no new identity / no fixed-resolver
+  provenance / audit_unsupported_version. Audit and fingerprint v2 carry explicit
+  versioned_resolver_v2 provenance; v1 never stores another entry.
+
+Per-pass caches bind the complete revision-frozen node, canonical schema and
+effective config through a memory-only digest. Adapters and acquired tokens use
+isolated deep copies and channels. Direct/batch/pending-spool/validator paths
+share the same store gate; external compute requires endpoint/payload/effect proof.
 """
 
 from __future__ import annotations

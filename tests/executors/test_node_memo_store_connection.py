@@ -444,13 +444,13 @@ def test_composite_base_url_finish_rejects_stale_supported_audit(
         snapshot = conn.execute(
             "select config_snapshot_json from node_runs where id=%s", (case.claimed.node_run_id,)
         ).fetchone()["config_snapshot_json"]
-    _, _, document = frozen_node_memo_config(snapshot)
-    from server.app.services.node_memo import attach_node_memo_audit
+    document = json.loads(snapshot)["_node_memo"]["effective_config"]
+    from server.app.services.node_memo import MEMO_AUDIT_VERSION, attach_node_memo_audit
 
     stale = attach_node_memo_audit(
         "{}",
         {
-            "version": 1,
+            "version": MEMO_AUDIT_VERSION,
             "supported": True,
             "reason": "",
             "effective_config": document,

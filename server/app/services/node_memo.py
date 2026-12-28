@@ -20,6 +20,7 @@ from server.app.services.connection_adapters import get_adapter
 from server.app.services.node_memo_fingerprint import (
     MEMO_AUDIT_KEY,
     MEMO_AUDIT_VERSION,
+    MEMO_CONFIG_PROVENANCE,
     NodeMemoFingerprint,
     canonical_json,
     validate_config_secret_revisions,
@@ -123,8 +124,12 @@ def build_effective_config_document(
     revisions = identity.get("workspace_revisions") or {}
     document: dict[str, Any] = {}
     for key in sorted(config):
-        if key == TIMEOUT_KEY or key == "connection_config":
+        if key == TIMEOUT_KEY:
             continue
+        if key == "connection_config":
+            if identity.get("versioned_connection") is not None:
+                continue
+            raise MemoConfigError("unscoped_config")
         if key not in properties:
             raise MemoConfigError("unscoped_config")
         value = config[key]
@@ -147,7 +152,11 @@ def build_effective_config_document(
     # Validate the complete document before it reaches the persisted audit.
     canonical_json(document)
     canonical_json(connection)
-    return {"config": document, "connection": connection}
+    return {
+        "config": document,
+        "connection": connection,
+        "identity_provenance": MEMO_CONFIG_PROVENANCE,
+    }
 
 
 def freeze_node_memo_audit(
@@ -227,8 +236,10 @@ def frozen_node_memo_config(snapshot_json: str) -> tuple[bool, str, Mapping[str,
     except json.JSONDecodeError:
         return False, "audit_invalid", {}
     audit = snapshot.get(MEMO_AUDIT_KEY) if isinstance(snapshot, dict) else None
-    if not isinstance(audit, Mapping) or audit.get("version") != MEMO_AUDIT_VERSION:
+    if not isinstance(audit, Mapping):
         return False, "audit_missing", {}
+    if audit.get("version") != MEMO_AUDIT_VERSION:
+        return False, "audit_unsupported_version", {}
     if audit.get("supported") is not True:
         return False, str(audit.get("reason") or "audit_unsupported"), {}
     document = audit.get("effective_config")
@@ -236,8 +247,8 @@ def frozen_node_memo_config(snapshot_json: str) -> tuple[bool, str, Mapping[str,
         return False, "audit_invalid", {}
     try:
         validate_config_secret_revisions(document)
-    except ValueError:
-        return False, "secret_revision_missing", {}
+    except ValueError as exc:
+        return False, str(exc), {}
     return True, "", document
 
 

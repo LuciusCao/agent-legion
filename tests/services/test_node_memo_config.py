@@ -383,6 +383,49 @@ def test_unmarked_secret_ref_binds_execution_value_to_each_immutable_revision(
     assert "second-plaintext" not in json.dumps(second.audit)
 
 
+def test_caller_legacy_connection_config_is_execution_visible_but_memo_unsupported(
+    job_db: JobQueries, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AGENT_LEGION_VAULT_MASTER_KEY", Fernet.generate_key().decode())
+    monkeypatch.delenv("AGENT_LEGION_VAULT_MASTER_KEY_FILE", raising=False)
+    workspace_id = "memo-caller-connection-config"
+    with job_db.write() as conn:
+        conn.execute("insert into workspaces(id, name) values (%s, 'Memo')", (workspace_id,))
+    node = _node(workspace_id)
+    vault = VaultService(job_db, {})
+    vault.set(workspace_id, "connection-config-token", "first-connection-plaintext")
+    effective = {"connection_config": {"secret_ref": "connection-config-token"}}
+
+    first = resolve_versioned_node_config(
+        job_db,
+        {},
+        node=node,
+        config_schema=_schema(node),
+        effective_config=effective,
+        workspace_id=workspace_id,
+    )
+    vault.set(workspace_id, "connection-config-token", "second-connection-plaintext")
+    second = resolve_versioned_node_config(
+        job_db,
+        {},
+        node=node,
+        config_schema=_schema(node),
+        effective_config=effective,
+        workspace_id=workspace_id,
+    )
+
+    assert first.config == {"connection_config": "first-connection-plaintext"}
+    assert second.config == {"connection_config": "second-connection-plaintext"}
+    for audit, plaintext in (
+        (first.audit, "first-connection-plaintext"),
+        (second.audit, "second-connection-plaintext"),
+    ):
+        assert audit["supported"] is False
+        assert audit["reason"] == "unscoped_config"
+        assert "effective_config" not in audit
+        assert plaintext not in json.dumps(audit)
+
+
 def test_connection_secret_ref_outside_adapter_keys_binds_revision_without_plaintext_audit(
     job_db: JobQueries, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -425,8 +468,16 @@ def test_connection_secret_ref_outside_adapter_keys_binds_revision_without_plain
         "revision": first_revision,
     }
     assert second.document["config"]["legacy"]["revision"] == second_revision
-    first_document = {"config": {}, "connection": first.document}
-    second_document = {"config": {}, "connection": second.document}
+    first_document = {
+        "config": {},
+        "connection": first.document,
+        "identity_provenance": "versioned_resolver_v2",
+    }
+    second_document = {
+        "config": {},
+        "connection": second.document,
+        "identity_provenance": "versioned_resolver_v2",
+    }
     assert _config_fingerprint(first_document) != _config_fingerprint(second_document)
     assert "first-connection-plaintext" not in json.dumps(first.document)
     assert "second-connection-plaintext" not in json.dumps(second.document)

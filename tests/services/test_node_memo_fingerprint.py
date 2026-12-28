@@ -9,8 +9,10 @@ import yaml
 from server.app.services.node_execution_config import merge_reserved_execution_schema
 from server.app.services.node_memo import (
     MemoConfigError,
+    attach_node_memo_audit,
     build_effective_config_document,
     definite_miss_or_defer,
+    frozen_node_memo_config,
 )
 from server.app.services.node_memo_fingerprint import (
     build_fingerprint,
@@ -32,6 +34,7 @@ SECRET_REVISION = "0f7b79f0-8a2c-4a0f-9e20-3c234e2ac14a"
 OTHER_REVISION = "8e4ba70f-c6fc-4eb4-a26a-e44c94f0704b"
 CODE = "def run(ctx):\n    return None\n"
 CODE_HASH = hashlib.sha256(CODE.encode()).hexdigest()
+TRUSTED_PROVENANCE = "versioned_resolver_v2"
 SCHEMA = merge_reserved_execution_schema(
     {
         "type": "object",
@@ -75,6 +78,14 @@ def _config() -> dict:
 
 def _document() -> dict:
     return build_effective_config_document(SCHEMA, _config(), _identity())
+
+
+def _trusted_document(config: dict, connection: dict | None = None) -> dict:
+    return {
+        "config": config,
+        "connection": connection,
+        "identity_provenance": TRUSTED_PROVENANCE,
+    }
 
 
 def _fingerprint(**changes):
@@ -188,16 +199,95 @@ def test_secret_ref_without_schema_marker_still_binds_revision_to_fingerprint() 
     [
         {"config": {"legacy": {"secret_ref": "shared"}}, "connection": None},
         {"config": {}, "connection": {"config": {"legacy": {"secret_ref": "shared"}}}},
+        {
+            "config": {"legacy": {"secret_ref": "shared", "revision": SECRET_REVISION}},
+            "connection": None,
+        },
     ],
 )
-def test_fingerprint_rejects_legacy_top_level_secret_ref_without_revision(document) -> None:
-    with pytest.raises(ValueError, match="immutable revisions"):
+def test_fingerprint_rejects_legacy_documents_without_trusted_provenance(document) -> None:
+    with pytest.raises(ValueError, match="audit_identity_untrusted"):
+        _fingerprint(effective_config=document)
+
+
+@pytest.mark.parametrize(
+    "revision",
+    [None, "", "not-a-uuid", 17, True, [], {}, SECRET_REVISION.upper()],
+)
+def test_fingerprint_requires_canonical_uuid_in_trusted_projection(revision) -> None:
+    document = _trusted_document({"legacy": {"secret_ref": "shared", "revision": revision}})
+    with pytest.raises(ValueError, match="secret_revision_invalid"):
+        _fingerprint(effective_config=document)
+
+
+def test_fingerprint_rejects_connection_config_even_with_trusted_provenance() -> None:
+    document = _trusted_document(
+        {"connection_config": {"secret_ref": "shared", "revision": SECRET_REVISION}}
+    )
+    with pytest.raises(ValueError, match="unscoped_config"):
         _fingerprint(effective_config=document)
 
 
 def test_fingerprint_allows_nested_literal_secret_ref_as_an_ordinary_public_value() -> None:
-    document = {"config": {"payload": {"nested": {"secret_ref": "literal"}}}, "connection": None}
+    document = _trusted_document({"payload": {"nested": {"secret_ref": "literal"}}})
     assert _fingerprint(effective_config=document).fingerprint_hash
+
+
+def test_caller_connection_config_without_versioned_connection_fails_closed() -> None:
+    identity = _identity()
+    identity["workspace_revisions"]["caller-connection"] = SECRET_REVISION
+    with pytest.raises(MemoConfigError, match="unscoped_config"):
+        build_effective_config_document(
+            SCHEMA,
+            {"connection_config": {"secret_ref": "caller-connection"}},
+            identity,
+        )
+
+
+def test_versioned_connection_overwrites_caller_block_after_identity_projection() -> None:
+    identity = _identity()
+    prepared = {
+        "key": "cms",
+        "type": "static_bearer",
+        "enabled": True,
+        "config": {"base_url": "https://service.invalid"},
+    }
+    identity["versioned_connection"] = prepared
+    document = build_effective_config_document(
+        SCHEMA,
+        {**_config(), "connection_config": {"secret_ref": "caller-connection"}},
+        identity,
+    )
+
+    assert document["identity_provenance"] == TRUSTED_PROVENANCE
+    assert document["connection"] == prepared
+    assert "connection_config" not in document["config"]
+
+
+@pytest.mark.parametrize("revision", ["not-a-uuid", 17, None])
+def test_frozen_v2_rejects_invalid_revision_shapes(revision) -> None:
+    document = _trusted_document({"language": {"secret_ref": "legacy-token", "revision": revision}})
+    snapshot = attach_node_memo_audit(
+        "{}",
+        {"version": 2, "supported": True, "reason": "", "effective_config": document},
+    )
+
+    supported, reason, _ = frozen_node_memo_config(snapshot)
+    assert not supported and reason == "secret_revision_invalid"
+
+
+def test_frozen_legacy_v1_rejects_even_random_canonical_uuid() -> None:
+    document = {
+        "config": {"language": {"secret_ref": "legacy-token", "revision": SECRET_REVISION}},
+        "connection": None,
+    }
+    snapshot = attach_node_memo_audit(
+        "{}",
+        {"version": 1, "supported": True, "reason": "", "effective_config": document},
+    )
+
+    supported, reason, _ = frozen_node_memo_config(snapshot)
+    assert not supported and reason == "audit_unsupported_version"
 
 
 def _node(**changes) -> WorkflowNode:

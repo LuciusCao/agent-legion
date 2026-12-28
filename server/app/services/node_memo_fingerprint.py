@@ -18,11 +18,13 @@ from typing import Any
 
 from server.app.workflows.validation_view import safe_relative
 
-FINGERPRINT_VERSION = 1
+FINGERPRINT_VERSION = 2
 MEMO_AUDIT_KEY = "_node_memo"
-MEMO_AUDIT_VERSION = 1
+MEMO_AUDIT_VERSION = 2
+MEMO_CONFIG_PROVENANCE = "versioned_resolver_v2"
 _HASH = re.compile(r"[0-9a-f]{64}")
 _REF = re.compile(r"sha256:([0-9a-f]{64})")
+_REVISION = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
 @dataclass(frozen=True)
@@ -121,21 +123,28 @@ def declared_names_in_order(inputs: Iterable[str]) -> tuple[str, ...]:
 
 
 def validate_config_secret_revisions(document: Mapping[str, Any]) -> None:
-    """Reject legacy supported audits whose top-level vault identity is incomplete."""
+    """Require the fixed resolver's provenance and canonical secret identities."""
+    if document.get("identity_provenance") != MEMO_CONFIG_PROVENANCE:
+        raise ValueError("audit_identity_untrusted")
+    config = document.get("config")
+    if isinstance(config, Mapping) and "connection_config" in config:
+        raise ValueError("unscoped_config")
     connection = document.get("connection")
-    containers = [document.get("config")]
-    if isinstance(connection, Mapping):
-        containers.append(connection.get("config"))
+    containers = [config, connection.get("config") if isinstance(connection, Mapping) else None]
     for container in containers:
         if not isinstance(container, Mapping):
             continue
         for value in container.values():
+            if not isinstance(value, Mapping) or "secret_ref" not in value:
+                continue
+            if "revision" not in value:
+                raise ValueError("secret_revision_missing")
             if (
-                isinstance(value, Mapping)
-                and "secret_ref" in value
-                and (set(value) != {"secret_ref", "revision"} or not value.get("revision"))
+                set(value) != {"secret_ref", "revision"}
+                or not isinstance(value["revision"], str)
+                or _REVISION.fullmatch(value["revision"]) is None
             ):
-                raise ValueError("memo secret references require immutable revisions")
+                raise ValueError("secret_revision_invalid")
 
 
 def build_fingerprint(
