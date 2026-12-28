@@ -8,8 +8,9 @@
 //!   KILL, so a background process can neither hang the tool call nor
 //!   outlive it;
 //! - early tool-future Drop (#469): ChildGuard synchronously KILLs the saved
-//!   process group before its owned Child drops, without waiting. Processes
-//!   that escaped with setsid are outside that group and are not targeted;
+//!   process group, then retains its Child through a bounded deferred KILL
+//!   before dropping it, without blocking the caller. Processes that escaped
+//!   with setsid are outside that group and are not targeted;
 //! - the bounded pipe reader (#637 capture cap, #469 first-byte offset).
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,8 +35,8 @@ pub(super) type Reader = tokio::task::JoinHandle<std::io::Result<PipeCapture>>;
 pub(super) type ReaderResult = Result<std::io::Result<PipeCapture>, tokio::task::JoinError>;
 
 /// After the final group KILL, how long the readers may take to see EOF
-/// before they are stopped (only a process that left the group can still
-/// hold the pipes by then).
+/// before they are stopped. Early Drop uses the same bounded settle window
+/// before its deferred group KILL and Child drop.
 const KILL_SETTLE: Duration = Duration::from_millis(500);
 
 /// Signal the child's process group (spawned with process_group(0), so
@@ -64,22 +65,25 @@ pub enum ChildState {
 
 /// Owns the child until after the final group KILL and successful reap, or
 /// until ECHILD proves that its group identity is lost. If the tool future
-/// is dropped early, Drop signals the still-owned group synchronously; the
-/// Child's kill_on_drop remains the direct-child backup.
-pub struct ChildGuard<'a, C = tokio::process::Child> {
-    pub(super) child: C,
+/// is dropped early, Drop signals the still-owned group synchronously, then
+/// keeps the Child alive through a delayed second KILL without blocking the
+/// caller. The deferred pass catches a descendant published by an in-flight
+/// fork after the first group traversal; the unreaped leader reserves the
+/// pgid until that last signal.
+pub struct ChildGuard<C: Send + 'static = tokio::process::Child> {
+    pub(super) child: Option<C>,
     pub(super) pid: Option<u32>,
     pub state: ChildState,
-    pub signal: &'a (dyn Fn(Option<u32>, libc::c_int) -> std::io::Result<()> + Sync),
+    pub signal: Arc<dyn Fn(Option<u32>, libc::c_int) -> std::io::Result<()> + Send + Sync>,
 }
 
-impl<'a, C> ChildGuard<'a, C> {
+impl<C: Send + 'static> ChildGuard<C> {
     pub fn new(child: C, pid: Option<u32>) -> Self {
         Self {
-            child,
+            child: Some(child),
             pid,
             state: ChildState::Running,
-            signal: &signal_group,
+            signal: Arc::new(signal_group),
         }
     }
 
@@ -90,7 +94,7 @@ impl<'a, C> ChildGuard<'a, C> {
         match &result {
             Ok(_) => self.state = ChildState::Reaped,
             Err(error) if error.raw_os_error() == Some(libc::ECHILD) => {
-                self.state = ChildState::IdentityLost;
+                self.state = ChildState::IdentityLost
             }
             Err(_) => {}
         }
@@ -98,18 +102,27 @@ impl<'a, C> ChildGuard<'a, C> {
     }
 }
 
-impl ChildGuard<'_, tokio::process::Child> {
+impl ChildGuard<tokio::process::Child> {
     /// Reap or lost identity disarms; other errors retain group cleanup.
     pub async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
-        let result = self.child.wait().await;
+        let result = self.child.as_mut().expect("child is owned").wait().await;
         self.record_wait_result(result)
     }
 }
 
-impl<C> Drop for ChildGuard<'_, C> {
+impl<C: Send + 'static> Drop for ChildGuard<C> {
     fn drop(&mut self) {
         if matches!(self.state, ChildState::Running | ChildState::ExitedUnreaped) {
             let _ = (self.signal)(self.pid, libc::SIGKILL);
+            let (pid, signal) = (self.pid, self.signal.clone());
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                let child = self.child.take();
+                runtime.spawn(async move {
+                    tokio::time::sleep(KILL_SETTLE).await;
+                    let _ = signal(pid, libc::SIGKILL);
+                    drop(child);
+                });
+            }
         }
     }
 }
@@ -258,15 +271,10 @@ mod tests {
 
     async fn read_all(data: &[u8], boundary: Arc<AtomicBool>, cap: usize) -> PipeCapture {
         let mut pipe: &[u8] = data;
-        read_with_first_byte(
-            &mut pipe,
-            Instant::now(),
-            boundary,
-            cap,
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap()
+        let stop = CancellationToken::new();
+        read_with_first_byte(&mut pipe, Instant::now(), boundary, cap, stop)
+            .await
+            .unwrap()
     }
 
     #[tokio::test]

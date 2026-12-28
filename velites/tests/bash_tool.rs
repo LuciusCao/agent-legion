@@ -4,7 +4,7 @@
 //! path. The #637 per-stream capture-cap cases live in the sibling
 //! `bash_tool_capture_cap.rs` (split at 800 lines, #689 codex round 3).
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use velites::tools::bash::{ChildGuard, ChildState};
@@ -678,25 +678,32 @@ async fn bash_timing_heredoc_prelude_is_measured() {
     assert!(timing.spawn_ms.is_some());
 }
 
-struct ChildSpy<'a>(&'a Mutex<Vec<&'static str>>);
+struct ChildSpy(Arc<Mutex<Vec<&'static str>>>);
 
-impl Drop for ChildSpy<'_> {
+impl Drop for ChildSpy {
     fn drop(&mut self) {
         self.0.lock().unwrap().push("child-drop");
     }
 }
 
-#[test]
-fn child_guard_signals_before_child_drop() {
-    let events = Mutex::new(Vec::new());
-    let signal = |_, _| {
-        events.lock().unwrap().push("killpg");
+#[tokio::test]
+async fn child_guard_defers_reap_until_after_second_signal() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let signal_events = events.clone();
+    let mut guard = ChildGuard::new(ChildSpy(events.clone()), Some(42));
+    guard.signal = Arc::new(move |_, _| {
+        signal_events.lock().unwrap().push("killpg");
         Ok(())
-    };
-    let mut guard = ChildGuard::new(ChildSpy(&events), Some(42));
-    guard.signal = &signal;
+    });
     drop(guard);
-    assert_eq!(events.lock().unwrap().as_slice(), &["killpg", "child-drop"]);
+    assert_eq!(events.lock().unwrap().as_slice(), &["killpg"]);
+
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    tokio::task::yield_now().await;
+    assert_eq!(
+        events.lock().unwrap().as_slice(),
+        &["killpg", "killpg", "child-drop"]
+    );
 }
 
 #[cfg(unix)]
@@ -712,13 +719,13 @@ fn true_child() -> (tokio::process::Child, u32) {
 #[tokio::test]
 async fn child_guard_successful_wait_disarms_drop_signal() {
     let (child, pid) = true_child();
-    let calls = Mutex::new(Vec::new());
-    let signal = |pid, signal| {
-        calls.lock().unwrap().push((pid, signal));
-        Ok(())
-    };
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let signal_calls = calls.clone();
     let mut guard = ChildGuard::new(child, Some(pid));
-    guard.signal = &signal;
+    guard.signal = Arc::new(move |pid, signal| {
+        signal_calls.lock().unwrap().push((pid, signal));
+        Ok(())
+    });
     guard.wait().await.unwrap();
     drop(guard);
     assert!(calls.lock().unwrap().is_empty());
@@ -728,13 +735,13 @@ async fn child_guard_successful_wait_disarms_drop_signal() {
 #[tokio::test]
 async fn child_guard_wait_echild_after_reap_must_not_signal() {
     let (child, pid) = true_child();
-    let calls = Mutex::new(Vec::new());
-    let signal = |pid, signal| {
-        calls.lock().unwrap().push((pid, signal));
-        Ok(())
-    };
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let signal_calls = calls.clone();
     let mut guard = ChildGuard::new(child, Some(pid));
-    guard.signal = &signal;
+    guard.signal = Arc::new(move |pid, signal| {
+        signal_calls.lock().unwrap().push((pid, signal));
+        Ok(())
+    });
     let reaped = tokio::task::spawn_blocking(move || unsafe {
         libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), 0)
     })
@@ -753,15 +760,15 @@ async fn child_guard_wait_echild_after_reap_must_not_signal() {
 #[test]
 fn child_guard_drop_covers_states_and_wait_errors() {
     use ChildState::{ExitedUnreaped, IdentityLost, Reaped, Running};
-    let calls = Mutex::new(Vec::new());
+    let calls = Arc::new(Mutex::new(Vec::new()));
     for state in [Running, ExitedUnreaped, Reaped, IdentityLost] {
-        let signal = |pid, signal| {
-            calls.lock().unwrap().push((pid, signal));
-            Err(std::io::Error::from_raw_os_error(libc::ESRCH))
-        };
+        let signal_calls = calls.clone();
         let mut guard = ChildGuard::new((), Some(42));
         guard.state = state;
-        guard.signal = &signal;
+        guard.signal = Arc::new(move |pid, signal| {
+            signal_calls.lock().unwrap().push((pid, signal));
+            Err(std::io::Error::from_raw_os_error(libc::ESRCH))
+        });
         if state == Running {
             let error = guard
                 .record_wait_result(Err(std::io::Error::from_raw_os_error(libc::EINTR)))
@@ -770,6 +777,8 @@ fn child_guard_drop_covers_states_and_wait_errors() {
         }
         drop(guard);
     }
-    let expected = vec![(Some(42), libc::SIGKILL); 2];
-    assert_eq!(calls.into_inner().unwrap(), expected);
+    assert_eq!(
+        calls.lock().unwrap().as_slice(),
+        &[(Some(42), libc::SIGKILL), (Some(42), libc::SIGKILL)]
+    );
 }
