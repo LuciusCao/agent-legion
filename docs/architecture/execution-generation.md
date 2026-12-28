@@ -683,7 +683,7 @@ P1b 仍只接 P1a 静态支持矩阵中的显式 opt-in 非分片 code 节点；
 local 与 Worker-eligible 候选在 Worker enqueue、lease/沙箱和业务 HTTP 之前共用 `memo_dispatch`：一次版本化配置解析只准备公开身份与
 secret revision，不物化连接 token；输入先复制到临时私有视图并计算 frozen refs。空 active-entry 集才是确定 miss，随后走原有执行路径。
 DB 读取失败、active entry/ref 不完整、存储未配置、HEAD/GET/CopyObject 失败、源或目标 size/SHA-256 不匹配、复制结果不完整以及完成结果未知，
-在 publication 前全部产生 `memo_cache_defer`，不执行 miss fallback、不改旧 entry/ref；publication 后改用只读 reconciliation 区分 hit、rollback retry、superseded 与 publication_unknown。临时输入视图无论结果如何均清理。
+在 publication 前全部产生 `memo_cache_defer`，不执行 miss fallback、不改旧 entry/ref；publication 后仅在完整 committed manifest+provenance 匹配时记 hit，明确 complete_memo_hit=False 才允许 superseded 补偿，其余 generic 结果统一 publication_unknown、cleanup_allowed=False。临时输入视图无论结果如何均清理。
 
 lookup 按 `(workspace_id, node_key, fingerprint_version, fingerprint_hash)` 读取 active entries 及同一快照中的 refs，并复核 entry 的
 code/input/effective-config hash、来源 Job/node_run/generation、输出全集、不可变 `.v` key、size 和 content hash。entry+unreleased refs 是来源
@@ -716,9 +716,9 @@ finish/store，只新增实际 frozen fingerprint 的 entry，旧 entry 不失�
 | fingerprint / entry | `node_memo_entries` 持有 workspace/node/version/hash、code/input/config hashes 与来源 Job/node_run/generation；secret 只有 ref+revision | `active → invalidated/evicted` 只走既有关闭 API；hit、defer、force 失败均不改 entry；force 成功只插入实际 fingerprint 的新 entry |
 | source run / 当前清单 | source `node_runs` 是不可变 provenance；`job_artifacts` 只在 store 时证明当前输出 | source rerun/delete 可退役或删除当前行，不回写历史 entry；来源 Job 删除不级联删除 entry |
 | source refs / roots | `node_memo_object_refs` 持有不可变 key、stored size、uncompressed hash；active+unreleased ref 注册永久 root | entry 关闭才释放 ref；released ref 永不复用；root 删除安全由每次物理删除前的 fresh revalidation 决定 |
-| target copy | attempt UUID 拥有 `.v/{uuid}` 新 key；发布前没有 target manifest authority | 复制失败、明确 claim 拒绝或 reconciliation 证实同代次 rollback 才可补偿；commit/ack 仍未知、清理失败或 crash 残留保留，不猜状态 |
+| target copy | attempt UUID 拥有 `.v/{uuid}` 新 key；发布前没有 target manifest authority | 复制失败、明确 pre-claim 拒绝或 complete_memo_hit=False 才可补偿；generic pending/ready/stale/零行读取、commit/ack 未知、清理失败或 crash 残留保留，不猜状态 |
 | target execution | `jobs.execution_generation=G`、当前 node/lease/attempt 共同拥有执行写权 | `pending(G) → claim+register+finish(G)` 在一个事务；任何 pre-commit 失败回滚；`G+1` reset/upgrade 使旧 G 永远不能登记或翻转 |
-| decision / provenance | 调度进程持有临时 decision；目标 node_run 持有安全 `_node_memo.reuse` | miss 在执行前记录，pre-publication defer 在身份/存储未知时记录；publication 后经 reconciliation 记录 hit/retry/superseded/publication_unknown；审计随目标事务提交，不含明文/ciphertext/token |
+| decision / provenance | 调度进程持有临时 decision；目标 node_run 持有安全 `_node_memo.reuse` | miss 在执行前记录，pre-publication defer 在身份/存储未知时记录；publication 后经 reconciliation 记录 hit/superseded/publication_unknown，generic pending/zero-row 不授权清理；审计随目标事务提交，不含明文/ciphertext/token |
 
 **来源状态与复用判定。** `pending spool` 在 P1a store 闸外，正常不会产生 entry；若人为造成 entry/ref 不完整则按未知 defer。
 来源当前 `job_artifacts` 行退役或来源 Job 删除不等于来源字节失效：完整 active entry+unreleased refs 已接管复用 authority 和删除保护。
@@ -760,7 +760,7 @@ Worker 已有 active/in-flight request 时不再 lookup/hit；M179 的 reporting
 | normal hit | 完整复制+`G` 事务提交 | 目标 completed 后下游经 manifest hydration 读新 key；Worker/沙箱/业务 HTTP 为 0 |
 | pre-publication defer | 任一身份或存储未知 | 节点 pending，零 Worker/沙箱/业务 HTTP/token/缓存写入；恢复后重试 |
 | publication_unknown | publication 与 reconciliation 都无法判定 | 可能是完整 commit 或完整 rollback；保留 key、停止本 attempt，不把 pending 当持久事实 |
-| rollback retry / superseded | 同代次 pending 且本 attempt 无行，或重复赢家/新代次/明确 claim 拒绝 | 前者清理本次 key 后以新 UUID 重试；后者不冒充 storage defer，只有明确未发布的 attempt 才可清理 |
+| superseded / publication_unknown | 明确 complete_memo_hit=False，或 generic 异常后的 pending/ready/stale/零行读取 | 仅前者允许补偿本次 key 并以新 UUID 重试；后者保留 key、停止本 attempt，不把零行探针当回滚证明或冒充 storage defer |
 | force rerun | 节点属于本次实际重置闭包且带 force 标记 | 只对这些节点绕过 lookup；圈外不标记、不刷新；真实终态 finish 或普通 reset 才清除标记 |
 | force 失败/取消/超时/spool | 真实执行未成功完成 | 旧 entry/refs 不变，无新 entry、无部分目标 authority |
 | quality replay | frozen quality pins | lookup 与 write 全部绕过，始终真实执行 |
@@ -768,8 +768,7 @@ Worker 已有 active/in-flight request 时不再 lookup/hit；M179 的 reporting
 | reset 已提交在 hit 之后 | hit 已在 G 完整提交 | 新 G 按既有 reset 规则退役目标；旧 response 不再写，也不删除新 authority |
 
 **crash、DB/S3 与 response 边界。** copy 前 crash 无目标对象；copy 后 commit 前 crash 只有无 manifest 新 key；DB pre-commit rollback
-没有新 claim/run/manifest；只读 reconciliation 若证实同代次 pending 且本 attempt 无行，可清理并以新 key 重试。commit/ack 仍未知可能对应 rollback half（无行）或 commit half
-（完整行+completed），此时保留 key，禁止盲删。commit 后 response/broadcast crash 不重放完成事务，下一调度看到 terminal 状态即停止，
+没有新 claim/run/manifest；generic 异常后的 pending/ready/stale 和零行读取都不能证明 rollback，统一 publication_unknown 并保留 key。只有明确 complete_memo_hit=False 才补偿本次 fresh key；延迟 original commit 落地后，其 manifest 对应字节必须仍可读取。commit 后 response/broadcast crash 不重放完成事务，下一调度看到 terminal 状态即停止，
 事件可能缺失但 node_run provenance 已持久化。S3 确定性 4xx、5xx、timeout 在 lookup/copy 阶段都未进入目标事务，统一 defer；
 源 HEAD/GET/CopyObject 属内部允许流量，不等于业务外部 HTTP。
 
@@ -785,7 +784,7 @@ Worker 已有 active/in-flight request 时不再 lookup/hit；M179 的 reporting
 | 部分 copy、GET/HEAD/CopyObject、同尺寸目标 hash、gzip 源 hash、released refs、DB timeout | `tests/executors/test_node_memo_hit_failures.py` |
 | finish 后异常回滚 claim+manifest+completion | `tests/executors/test_node_memo_hit.py` |
 | local/Worker-eligible hit/defer 零 Worker/沙箱/业务 HTTP；恢复后命中 | `tests/workflow_worker/test_node_memo_dispatch.py` |
-| commit/ack 经 reconciliation：commit half 保留并记 hit，rollback half 清理并记 retry；仍未知保留 | 同上 `test_completion_ack_unknown_reconciles_commit_halves_before_cleanup`、`test_reconciliation_failure_is_publication_unknown_and_preserves_keys` |
+| commit/ack 经 reconciliation：完整 committed manifest+provenance 记 hit；明确 False 才补偿；generic pending/zero-row 记 publication_unknown 且保留；延迟提交不 stranded | 同上 `test_reconciliation_failure_is_publication_unknown_and_preserves_keys` 与 `tests/executors/test_node_memo_hit_concurrency.py::test_delayed_commit_after_unknown_probe_cannot_be_stranded_by_cleanup` |
 | GC 先删拒绝发布；writer 持锁使 GC deferred；同 fingerprint 多 Job 与同目标 duplicate | `tests/executors/test_node_memo_hit_gc.py`、`tests/executors/test_node_memo_hit_concurrency.py` 与 dispatch 的 superseded 用例 |
 | source HEAD/GET、CopyObject、target HEAD/GET 的 4xx/5xx/timeout/truncated；未知不 fallback | `tests/executors/test_node_memo_hit_storage_matrix.py` |
 | force 实际闭包、圈外保留、成功同/改 actual fingerprint、失败/取消/timeout/spool 旧 entry 保留、孤儿恢复继续 force、store failure 保留新 authority | `tests/jobs/test_node_memo_force_rerun.py`；force×missing-run/replay 另见 `tests/workflow_worker/test_node_memo_dispatch.py` |
@@ -795,7 +794,7 @@ Worker 已有 active/in-flight request 时不再 lookup/hit；M179 的 reporting
 | 目标 GC lock/revalidate 移除、replay guard 弱化、commit-unknown 盲删、duplicate→defer、recovery 清 force、未知 S3 fallback 六种 mutation | 分别由 GC 两项、malformed replay、commit half、duplicate、orphan recovery、双 entry timeout 用例失败证明；恢复后 8 个关联用例全部通过 |
 
 Quality Impact：上述矩阵覆盖 raw/gzip、本地与 Worker-eligible 调度、来源删除保护、目标 key 新鲜性、部分复制、源/目标
-hash 故障、DB 故障、复制后 reset、finish 后回滚、零 Worker/沙箱/业务 HTTP defer、存储恢复、commit/ack 两种 half、force
+hash 故障、DB 故障、复制后 reset、finish 后回滚、零 Worker/沙箱/业务 HTTP defer、存储恢复、commit/ack unknown 与延迟提交、force
 闭包及成功/失败/取消/spool 旧 entry 保留。有效 mutation 覆盖 entry authority 校验、目标 hash、defer→miss、目标 GC lock/revalidate、replay guard、commit-unknown 清理、duplicate 事件、recovery force 生命周期与未知 S3 fallback，均由对应测试捕获后恢复；恢复关联用例通过。
 
 ## 3. 对抗审查 checklist
