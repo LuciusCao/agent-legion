@@ -97,17 +97,13 @@ def batch_rerun_preview(
     for job_id in ids:
         targets = planned.get(job_id, [])
         job = jobs.get(job_id)
-        plans.append(
-            {
-                "job_id": job_id,
-                "planned_targets": targets,
-                "memoize_eligible_node_keys": (
-                    memoize_eligible_node_keys(definitions.for_job(job), targets) or None
-                    if job is not None
-                    else None
-                ),
-            }
+        plan = {"job_id": job_id, "planned_targets": targets}
+        eligible_node_keys = (
+            memoize_eligible_node_keys(definitions.for_job(job), targets) if job is not None else []
         )
+        if eligible_node_keys:
+            plan["memoize_eligible_node_keys"] = eligible_node_keys
+        plans.append(plan)
     eligible = sum(bool(targets) for targets in planned.values())
     return {"total_count": len(ids), "eligible_count": eligible, "plans": plans}
 

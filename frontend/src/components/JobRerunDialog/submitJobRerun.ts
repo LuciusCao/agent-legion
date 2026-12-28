@@ -13,7 +13,7 @@ export async function submitJobRerun({
   allowFailedNodeMode,
   runnableJobs,
   failure,
-  memoizationAvailable,
+  canSubmitForceRecompute,
   forceRecompute,
 }: {
   onConfirm: (...args: JobRerunConfirmArgs) => void | Promise<void>
@@ -21,11 +21,14 @@ export async function submitJobRerun({
   effectiveNodeKey: string
   allowFailedNodeMode: boolean
   runnableJobs: JobSummary[]
-  failure: FailureCategoryState
-  memoizationAvailable: boolean
+  failure: Pick<FailureCategoryState, 'confirmArgs'>
+  canSubmitForceRecompute: () => boolean
   forceRecompute: boolean
 }) {
-  const options = forceRecomputeOptions(memoizationAvailable, forceRecompute)
+  const options = forceRecomputeOptions(
+    canSubmitForceRecompute(),
+    forceRecompute
+  )
   if (failedMode) {
     await onConfirm(...failure.confirmArgs(options))
     return

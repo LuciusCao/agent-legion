@@ -1,12 +1,17 @@
 import { useState } from 'react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { JobRerunDialog } from './JobRerunDialog'
 import { makeJob } from '../testing/fixtures'
 import type { JobSummary, WorkflowDefinitionRecord } from '../types'
-import { TestQueryProvider } from '../testing/testQueryClient'
+import {
+  createTestQueryClient,
+  TestQueryProvider,
+} from '../testing/testQueryClient'
 import { fetchFailedNodeRuns } from '../api'
 import { previewBatchRerunJobs } from '../api/jobRerunPreviewApi'
+import { submitJobRerun } from './JobRerunDialog/submitJobRerun'
 
 vi.mock('../api', () => ({
   fetchFailedNodeRuns: vi.fn(),
@@ -292,6 +297,80 @@ describe('JobRerunDialog memoization', () => {
       screen.getByRole('button', { name: '确认重跑' }).click()
     })
     expect(onConfirm).toHaveBeenCalledWith('generate', false)
+  })
+
+  it('invalidates cached eligibility during a reopen refetch and after its 500', async () => {
+    const queryClient = createTestQueryClient()
+    let rejectRefetch!: (error: Error) => void
+    mockPreview.mockResolvedValueOnce(previewResponse).mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectRefetch = reject
+        })
+    )
+    const onConfirm = vi.fn().mockResolvedValue(undefined)
+    const dialog = (open: boolean) => (
+      <QueryClientProvider client={queryClient}>
+        <JobRerunDialog
+          open={open}
+          jobs={[memoJob('j1')]}
+          workspaceId="question_content"
+          workflowDefinition={workflow}
+          onConfirm={onConfirm}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+    const previewState = () =>
+      queryClient
+        .getQueryCache()
+        .getAll()
+        .find((query) => query.queryKey[0] === 'job-rerun-memoization-preview')
+        ?.state
+    const forceControl = () =>
+      screen.queryByRole('checkbox', { name: '强制重算（忽略并刷新缓存）' })
+
+    const view = render(dialog(true))
+    fireEvent.click(
+      await screen.findByRole('checkbox', {
+        name: '强制重算（忽略并刷新缓存）',
+      })
+    )
+    view.rerender(dialog(false))
+    view.rerender(dialog(true))
+
+    await waitFor(() => expect(mockPreview).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(previewState()?.fetchStatus).toBe('fetching'))
+    expect(forceControl()).not.toBeInTheDocument()
+    await act(async () => {
+      rejectRefetch(new Error('preview 500'))
+    })
+    await waitFor(() => expect(previewState()?.status).toBe('error'))
+    expect(forceControl()).not.toBeInTheDocument()
+
+    await act(async () => {
+      screen.getByRole('button', { name: '确认重跑' }).click()
+    })
+    expect(onConfirm).toHaveBeenCalledWith('extract', false)
+  })
+
+  it('rechecks fresh preview eligibility independently at submission', async () => {
+    const onConfirm = vi.fn().mockResolvedValue(undefined)
+    const canSubmitForceRecompute = vi.fn(() => false)
+
+    await submitJobRerun({
+      onConfirm,
+      failedMode: false,
+      effectiveNodeKey: 'extract',
+      allowFailedNodeMode: false,
+      runnableJobs: [memoJob('j1')],
+      failure: { confirmArgs: vi.fn() },
+      canSubmitForceRecompute,
+      forceRecompute: true,
+    })
+
+    expect(canSubmitForceRecompute).toHaveBeenCalledOnce()
+    expect(onConfirm).toHaveBeenCalledWith('extract', false)
   })
 
   it('hides the force control when preview proves no eligible reset node', async () => {
