@@ -1,4 +1,4 @@
-"""Hysteresis for read-only host watermarks; this module never gates execution."""
+"""Host watermark classification shared by ops observation and claim admission."""
 
 from __future__ import annotations
 
@@ -12,12 +12,16 @@ class GuardDecision:
     state: str
     alerts: list[dict[str, str]]
     resumed: bool = False
+    identity_degraded: bool = False
 
 
 class StorageGuard:
     def __init__(self, config: StorageMetricsConfig) -> None:
         self._config = config
         self._watermark_state = "normal"
+
+    def require_resume(self) -> None:
+        self._watermark_state = "hard"
 
     def classify(
         self,

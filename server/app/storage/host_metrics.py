@@ -44,6 +44,17 @@ class HostStorageSample:
     docker_disk_image_allocated_bytes: int | None = None
     docker_disk_image_logical_bytes: int | None = None
 
+    @property
+    def metrics_complete(self) -> bool:
+        return all(
+            metric is not None
+            for metric in (
+                self.host_filesystem_available_bytes,
+                self.docker_disk_image_allocated_bytes,
+                self.docker_disk_image_logical_bytes,
+            )
+        )
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "schema_version": HOST_SAMPLE_SCHEMA_VERSION,
@@ -71,12 +82,6 @@ class HostStorageSample:
             raise HostSampleError("invalid host sample identity")
         sampled_at = _parse_timestamp(value.get("sampled_at"))
         metrics = {key: _optional_nonnegative_int(value.get(key)) for key in _METRIC_KEYS}
-        if (
-            profile == "docker_desktop"
-            and collector_up
-            and any(metric is None for metric in metrics.values())
-        ):
-            raise HostSampleError("incomplete host metrics")
         if not collector_up and any(metric is not None for metric in metrics.values()):
             raise HostSampleError("failed host sample carries metrics")
         return cls(

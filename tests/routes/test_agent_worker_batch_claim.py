@@ -9,13 +9,26 @@ is gone (batch claim shipped in 0.7.4, the mixed-fleet window closed).
 
 from __future__ import annotations
 
+import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
+from server.app.executors.models import ExecutionResult
+from server.app.storage.host_metrics import HostStorageSample, write_host_sample
 from shared.protocol import PROTOCOL_VERSION
+from tests.executors.leases.helpers import (
+    _claim_request,
+    _create_job_in_workspace,
+    _setup_workspace,
+)
 from tests.helpers.agent_worker_api import (
     authenticate_admin,
+    empty_archive,
     enqueue_code,
     insert_code_job_rows,
     make_app,
@@ -279,3 +292,197 @@ def test_claim_response_carries_actual_host_lease_ttl(tmp_path: Path) -> None:
 
     assert response.status_code == 200, response.text
     assert response.json()["claims"][0]["lease_ttl_seconds"] == 42
+
+
+def _host_sample(tmp_path: Path, available: int) -> None:
+    write_host_sample(
+        tmp_path / "host-metrics" / "sample.json",
+        HostStorageSample(
+            "docker_desktop",
+            True,
+            datetime.now(UTC),
+            available,
+            2048,
+            4096,
+        ),
+    )
+
+
+def _storage_env(monkeypatch) -> None:
+    monkeypatch.setenv("AGENT_LEGION_S3_BUCKET", "bucket")
+    monkeypatch.setenv("AGENT_LEGION_S3_ENDPOINT", "http://seaweedfs:8333")
+    monkeypatch.setenv("AGENT_LEGION_STORAGE_WARNING_AVAILABLE_BYTES", "100")
+    monkeypatch.setenv("AGENT_LEGION_STORAGE_HARD_AVAILABLE_BYTES", "50")
+    monkeypatch.setenv("AGENT_LEGION_STORAGE_RESUME_AVAILABLE_BYTES", "150")
+
+
+def test_low_host_pauses_only_new_remote_claims(tmp_path: Path, monkeypatch) -> None:
+    _storage_env(monkeypatch)
+    _host_sample(tmp_path, 500)
+    app = make_app(tmp_path)
+    seed_request(app.state.job_db, job_id="job-storage-1", limit=10)
+    seed_request(app.state.job_db, job_id="job-storage-2", limit=10)
+
+    with TestClient(app) as client:
+        token = register(client)["worker_token"]
+        first = _batch_claim(client, token, {"limit": 1})
+        assert first.status_code == 200, first.text
+        claimed = first.json()["claims"][0]
+
+        _host_sample(tmp_path, 50)
+        blocked = _batch_claim(client, token, {"limit": 1})
+        assert blocked.status_code == 503, blocked.text
+        assert blocked.json() == {"detail": "storage_backpressure"}
+        assert int(blocked.headers["Retry-After"]) > 0
+
+        heartbeat = client.post(
+            f"/api/agent-executions/{claimed['execution_id']}/heartbeat",
+            headers={"X-Agent-Worker-Token": token, "X-Agent-Lease-Id": claimed["lease_id"]},
+        )
+        assert heartbeat.status_code == 204, heartbeat.text
+        report = client.post(
+            f"/api/agent-executions/{claimed['execution_id']}/result",
+            headers={
+                "X-Agent-Worker-Token": token,
+                "X-Agent-Lease-Id": claimed["lease_id"],
+                "X-Agent-Result": json.dumps({"status": "failed", "exit_code": 1}),
+            },
+            content=empty_archive(),
+        )
+        assert report.status_code == 204, report.text
+
+        _host_sample(tmp_path, 149)
+        assert _batch_claim(client, token, {"limit": 1}).status_code == 503
+        _host_sample(tmp_path, 150)
+        resumed = _batch_claim(client, token, {"limit": 1})
+        assert resumed.status_code == 200, resumed.text
+
+
+def test_low_host_pauses_local_code_claims_but_not_heartbeat_or_finish(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _storage_env(monkeypatch)
+    _host_sample(tmp_path, 500)
+    app = make_app(tmp_path)
+    workspace_id, job_id = _setup_workspace(
+        app.state.job_db, "storage-backpressure-local", local_limit=None
+    )
+    other_job = _create_job_in_workspace(app.state.job_db, workspace_id)
+    first_request = _claim_request(workspace_id, job_id, local_node_limit=None)
+    other_request = _claim_request(workspace_id, other_job, local_node_limit=None)
+    lease = app.state.executor_leases.try_claim(first_request)
+    assert lease is not None
+
+    _host_sample(tmp_path, 50)
+    assert app.state.executor_leases.heartbeat(lease.lease_id, 60) is True
+    assert app.state.executor_leases.try_claim(other_request) is None
+    assert app.state.executor_leases.try_claim_many([other_request]) == [None]
+    assert app.state.executor_leases.finish(
+        lease.lease_id, ExecutionResult(status="completed", exit_code=0)
+    )
+
+    _host_sample(tmp_path, 149)
+    assert app.state.executor_leases.try_claim(other_request) is None
+    _host_sample(tmp_path, 150)
+    assert app.state.executor_leases.try_claim(other_request) is not None
+
+
+@pytest.mark.parametrize("first_read", ["claim", "ops"])
+def test_ops_and_claim_share_hysteresis(tmp_path: Path, monkeypatch, first_read: str) -> None:
+    _storage_env(monkeypatch)
+    monkeypatch.setattr(
+        "server.app.services.ops_metrics.storage.collect_seaweedfs_volumes",
+        lambda *args, **kwargs: [],
+    )
+    app = make_app(tmp_path)
+    seed_request(app.state.job_db, job_id="job-ops-hysteresis", limit=10)
+
+    with TestClient(app) as client:
+        token = register(client)["worker_token"]
+        if first_read == "claim":
+            _host_sample(tmp_path, 50)
+            assert _batch_claim(client, token, {"limit": 1}).status_code == 503
+            _host_sample(tmp_path, 120)
+            ops = client.get("/api/ops/storage")
+            assert ops.status_code == 200, ops.text
+            assert ops.json()["storage_guard_state"] == "hard"
+            assert _batch_claim(client, token, {"limit": 1}).status_code == 503
+        else:
+            _host_sample(tmp_path, 50)
+            ops = client.get("/api/ops/storage")
+            assert ops.status_code == 200, ops.text
+            assert ops.json()["storage_guard_state"] == "hard"
+            _host_sample(tmp_path, 120)
+            assert _batch_claim(client, token, {"limit": 1}).status_code == 503
+            assert client.get("/api/ops/storage").json()["storage_guard_state"] == "hard"
+
+        _host_sample(tmp_path, 150)
+        resumed = _batch_claim(client, token, {"limit": 1})
+        assert resumed.status_code == 200, resumed.text
+        recovered = client.get("/api/ops/storage")
+        assert recovered.status_code == 200, recovered.text
+        assert recovered.json()["storage_guard_state"] == "normal"
+
+
+def test_delayed_ops_cannot_overwrite_newer_hard_sample(tmp_path: Path, monkeypatch) -> None:
+    _storage_env(monkeypatch)
+    monkeypatch.setattr(
+        "server.app.services.ops_metrics.storage.collect_seaweedfs_volumes",
+        lambda *args, **kwargs: [],
+    )
+    from server.app.storage import storage_backpressure as backpressure
+
+    read_started = threading.Event()
+    release_read = threading.Event()
+    release_old_evaluate = threading.Event()
+    original_read = backpressure.read_host_storage
+    original_evaluate = backpressure.HostStorageBackpressure.evaluate
+
+    def controlled_read(config, *, local_storage, now):
+        reading = original_read(config, local_storage=local_storage, now=now)
+        available = (
+            reading.sample.host_filesystem_available_bytes if reading.sample is not None else None
+        )
+        if available == 150:
+            read_started.set()
+            assert release_read.wait(timeout=10)
+        return reading
+
+    def controlled_evaluate(self, host=None):
+        available = (
+            host.sample.host_filesystem_available_bytes
+            if host is not None and host.sample is not None
+            else None
+        )
+        if available == 150:
+            assert release_old_evaluate.wait(timeout=10)
+        return original_evaluate(self) if host is None else original_evaluate(self, host)
+
+    monkeypatch.setattr(backpressure, "read_host_storage", controlled_read)
+    monkeypatch.setattr(
+        "server.app.services.ops_metrics.storage.read_host_storage",
+        controlled_read,
+        raising=False,
+    )
+    monkeypatch.setattr(backpressure.HostStorageBackpressure, "evaluate", controlled_evaluate)
+    app = make_app(tmp_path)
+    seed_request(app.state.job_db, job_id="job-ops-race", limit=10)
+
+    with TestClient(app) as client:
+        token = register(client)["worker_token"]
+        _host_sample(tmp_path, 150)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            get_future = pool.submit(client.get, "/api/ops/storage")
+            assert read_started.wait(timeout=10)
+            _host_sample(tmp_path, 50)
+            first_claim = pool.submit(_batch_claim, client, token, {"limit": 1})
+            release_read.set()
+            assert first_claim.result(timeout=10).status_code == 503
+            release_old_evaluate.set()
+            ops = get_future.result(timeout=10)
+            assert ops.status_code == 200, ops.text
+            assert ops.json()["storage_guard_state"] == "normal"
+
+        _host_sample(tmp_path, 120)
+        current = _batch_claim(client, token, {"limit": 1})
+        assert current.status_code == 503, current.text

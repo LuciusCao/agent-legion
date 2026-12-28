@@ -18,7 +18,7 @@ import requests
 
 from shared.protocol import PROTOCOL_VERSION
 from worker import executor as agent_worker
-from worker.host.errors import HostResponseError
+from worker.host.errors import HostResponseError, StorageBackpressureError
 from worker.registration.retry import register_with_retry
 
 
@@ -416,6 +416,15 @@ def test_client_claim_batch_error_family_matches_single_claim() -> None:
     with pytest.raises(HostResponseError, match="Agent claim failed: HTTP 500"):
         client.claim_batch("w1", 70, 4, limit=8, agent_limit=5, code_limit=3)
     assert issubclass(HostResponseError, RuntimeError)
+
+
+def test_client_claim_maps_storage_backpressure_to_retryable_family() -> None:
+    client = agent_worker.Client("http://unused")
+    client.request = lambda *a, **k: (503, b'{"detail":"storage_backpressure"}')  # type: ignore[method-assign]
+    with pytest.raises(StorageBackpressureError, match="storage_backpressure") as caught:
+        client.claim_batch("w1", limit=1, agent_limit=1, code_limit=1)
+    assert isinstance(caught.value, requests.RequestException)
+    assert isinstance(caught.value, agent_worker.HOST_UNAVAILABLE_ERRORS)
 
 
 @pytest.mark.parametrize(

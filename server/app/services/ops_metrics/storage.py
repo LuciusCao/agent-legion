@@ -1,4 +1,4 @@
-"""Aggregated host/container/SeaweedFS observation for the admin ops API (#1696 P1)."""
+"""Aggregated storage observation using the admission watermark (#1696 P1/P2)."""
 
 from __future__ import annotations
 
@@ -7,13 +7,12 @@ import os
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from server.app.configuration.storage_metrics import StorageMetricsConfig
-from server.app.services.ops_metrics.storage_guard import GuardDecision, StorageGuard
+from server.app.services.ops_metrics.storage_guard import GuardDecision
 from server.app.services.seaweedfs_collection import (
     SeaweedCollectionError,
     collect_seaweedfs_volumes,
@@ -21,20 +20,13 @@ from server.app.services.seaweedfs_collection import (
     resolve_master_url,
 )
 from server.app.settings import Settings
-from server.app.storage.host_metrics import HostSampleError, HostStorageSample, read_host_sample
+from server.app.storage.storage_backpressure import (
+    HostStorageBackpressure,
+    HostStorageReading,
+    get_storage_backpressure,
+)
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class _HostReading:
-    applicable: bool = False
-    recognized: bool = True
-    up: bool | None = None
-    stale: bool = False
-    age_seconds: float | None = None
-    sampled_at: str | None = None
-    sample: HostStorageSample | None = None
 
 
 class StorageMetricsService:
@@ -49,6 +41,7 @@ class StorageMetricsService:
         statvfs: Callable[[Path], Any] = os.statvfs,
         fetch_json: Callable[[str], Any] | None = None,
         cache_ttl_seconds: float = 5.0,
+        backpressure: HostStorageBackpressure | None = None,
     ) -> None:
         self._settings = settings
         self._config = config
@@ -67,38 +60,26 @@ class StorageMetricsService:
         self._container_metrics_applicable = (
             self._env.get("AGENT_LEGION_HOST_RUNTIME", "").strip() == "docker"
         )
-        self._guard = StorageGuard(config)
+        self._backpressure = backpressure or get_storage_backpressure(settings.data_dir)
         self._lock = threading.Lock()
-        self._cached_at = 0.0
-        self._cached: dict[str, Any] | None = None
+        self._seaweed_cached_at = 0.0
+        self._seaweed_cached: tuple[bool | None, list[dict[str, int]] | None] | None = None
         self._alert_signature: tuple[Any, ...] | None = None
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
-            monotonic = self._monotonic()
-            if self._cached is not None and monotonic - self._cached_at < self._cache_ttl_seconds:
-                return self._cached
             result, decision = self._collect()
-            self._cached = result
-            self._cached_at = monotonic
             self._log_transition(result, decision)
             return result
 
     def _collect(self) -> tuple[dict[str, Any], GuardDecision]:
         now = self._now().astimezone(UTC)
-        host = self._read_host(now)
+        host, decision = self._backpressure.observe()
+        identity_degraded = decision.identity_degraded
+        metrics_applicable = host.applicable or identity_degraded
+        host_up = False if identity_degraded else host.up
         container_up, container_available = self._read_container()
         seaweed_up, volumes = self._read_seaweed()
-        guard_applicable = self._local_storage and (host.applicable or not host.recognized)
-        decision = self._guard.classify(
-            available_bytes=(
-                host.sample.host_filesystem_available_bytes if host.sample is not None else None
-            ),
-            applicable=guard_applicable,
-            recognized=host.recognized,
-            collector_up=host.up,
-            stale=host.stale,
-        )
         alerts = list(decision.alerts)
         if container_up is False:
             alerts.append({"kind": "container_collector_unavailable", "severity": "warning"})
@@ -106,8 +87,8 @@ class StorageMetricsService:
             alerts.append({"kind": "seaweedfs_collector_unavailable", "severity": "warning"})
 
         health: list[bool] = []
-        if host.applicable:
-            health.append(host.up is True and not host.stale)
+        if metrics_applicable:
+            health.append(host_up is True and not host.stale and host.metrics_complete)
         elif self._local_storage and not host.recognized:
             health.append(False)
         if container_up is not None:
@@ -115,12 +96,12 @@ class StorageMetricsService:
         if seaweed_up is not None:
             health.append(seaweed_up)
         host_collector_up = None
-        if host.up is not None:
-            host_collector_up = host.up and not host.stale
+        if host_up is not None:
+            host_collector_up = host_up and not host.stale and host.metrics_complete
         result = {
-            "deployment": self._deployment(host),
+            "deployment": self._deployment(host, identity_degraded),
             "storage_backend": self._storage_backend(),
-            "host_metrics_applicable": host.applicable,
+            "host_metrics_applicable": metrics_applicable,
             "collector_up": all(health) if health else None,
             "host_collector_up": host_collector_up,
             "container_collector_up": container_up,
@@ -146,32 +127,6 @@ class StorageMetricsService:
         }
         return result, decision
 
-    def _read_host(self, now: datetime) -> _HostReading:
-        expected = self._config.host_profile == "docker-desktop"
-        if not self._local_storage or self._config.host_profile == "off":
-            return _HostReading()
-        try:
-            sample = read_host_sample(self._config.sample_file)
-        except (OSError, HostSampleError):
-            return _HostReading(
-                applicable=expected,
-                recognized=expected,
-                up=False if expected else None,
-            )
-        if sample.profile == "unsupported":
-            return _HostReading(applicable=expected, up=False if expected else None)
-        delta_seconds = (now - sample.sampled_at).total_seconds()
-        age = max(0.0, delta_seconds)
-        stale = delta_seconds < 0 or age >= self._config.stale_after_seconds
-        return _HostReading(
-            applicable=True,
-            up=sample.collector_up,
-            stale=stale,
-            age_seconds=age,
-            sampled_at=sample.sampled_at.isoformat(),
-            sample=sample,
-        )
-
     def _read_container(self) -> tuple[bool | None, int | None]:
         if not self._local_storage or not self._container_metrics_applicable:
             return None, None
@@ -187,18 +142,27 @@ class StorageMetricsService:
     def _read_seaweed(self) -> tuple[bool | None, list[dict[str, int]] | None]:
         if self._master_url is None:
             return None, None
+        monotonic = self._monotonic()
+        if (
+            self._seaweed_cached is not None
+            and monotonic - self._seaweed_cached_at < self._cache_ttl_seconds
+        ):
+            return self._seaweed_cached
+        result: tuple[bool | None, list[dict[str, int]] | None]
         try:
             kwargs = {"fetch": self._fetch_json} if self._fetch_json is not None else {}
-            volumes = collect_seaweedfs_volumes(self._master_url, self._bucket, **kwargs)
-            return True, volumes
+            result = (True, collect_seaweedfs_volumes(self._master_url, self._bucket, **kwargs))
         except SeaweedCollectionError:
-            return False, None
+            result = (False, None)
+        self._seaweed_cached = result
+        self._seaweed_cached_at = monotonic
+        return result
 
-    def _deployment(self, host: _HostReading) -> str:
+    def _deployment(self, host: HostStorageReading, identity_degraded: bool = False) -> str:
         if not self._bucket:
             return "unconfigured"
         if self._local_storage:
-            if host.applicable:
+            if host.applicable or identity_degraded:
                 return "docker_desktop"
             if not host.recognized:
                 return "unknown"
@@ -214,7 +178,7 @@ class StorageMetricsService:
         return backend if backend in {"seaweedfs", "rustfs"} else "unknown"
 
     @staticmethod
-    def _host_metric(host: _HostReading, name: str) -> int | None:
+    def _host_metric(host: HostStorageReading, name: str) -> int | None:
         return getattr(host.sample, name) if host.sample is not None else None
 
     def _log_transition(self, result: dict[str, Any], decision: GuardDecision) -> None:

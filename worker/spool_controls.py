@@ -1,4 +1,4 @@
-"""Spool-specific configuration and claim-budget adapters."""
+"""Spool and native-host storage configuration and claim-budget adapters."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from shared.concurrency_limits import MAX_DYNAMIC_CONCURRENCY
+from worker.host.storage import host_storage_blocked, host_storage_config
 from worker.upload.spool import byte_budget
 
 
@@ -27,7 +28,7 @@ def normalize_spool_config(config: dict[str, Any]) -> int:
     return upload
 
 
-def load_spool_controls(config: dict[str, Any]) -> dict[str, int]:
+def load_spool_controls(config: dict[str, Any]) -> dict[str, Any]:
     from worker.upload.spool import (
         DEFAULT_ARTIFACT_SPOOL_MAX_BYTES,
         DEFAULT_ARTIFACT_SPOOL_MIN_FREE_BYTES,
@@ -43,6 +44,7 @@ def load_spool_controls(config: dict[str, Any]) -> dict[str, int]:
             "artifact_spool_min_free_bytes",
             allow_zero=True,
         ),
+        "host_storage": host_storage_config(config),
     }
 
 
@@ -59,6 +61,12 @@ def pass_budget_with_spool(
     from worker.claim_budget import pass_budget
 
     uploads, work_root, transfer = spool
+    host_blocked = transfer.host_storage is not None and host_storage_blocked(transfer.host_storage)
+    spool_blocked = uploads.spool_backpressure(
+        work_root,
+        max_bytes=transfer.artifact_spool_max_bytes,
+        min_free_bytes=transfer.artifact_spool_min_free_bytes,
+    )
     return pass_budget(
         active,
         active_kinds,
@@ -68,9 +76,6 @@ def pass_budget_with_spool(
         pool_deferred=pool_deferred,
         upload_depth=uploads.depth,
         backlog=transfer.upload_backlog_limit,
-        artifact_spool_blocked=uploads.spool_backpressure(
-            work_root,
-            max_bytes=transfer.artifact_spool_max_bytes,
-            min_free_bytes=transfer.artifact_spool_min_free_bytes,
-        ),
+        artifact_spool_blocked=spool_blocked,
+        host_storage_blocked=host_blocked,
     )

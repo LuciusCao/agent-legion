@@ -74,6 +74,23 @@ def test_sample_round_trip_is_atomic_and_sanitized(tmp_path: Path) -> None:
     assert str(tmp_path) not in path.read_text()
 
 
+def test_sample_reader_preserves_identity_with_incomplete_metrics(tmp_path: Path) -> None:
+    value = HostStorageSample("docker_desktop", True, _NOW, 100, 200, 300).to_dict()
+    value["docker_disk_image_allocated_bytes"] = None
+    path = tmp_path / "sample.json"
+    path.write_text(json.dumps(value))
+
+    sample = read_host_sample(path)
+
+    assert sample.profile == "docker_desktop"
+    assert sample.host_filesystem_available_bytes == 100
+    assert sample.docker_disk_image_allocated_bytes is None
+    assert not sample.metrics_complete
+    round_trip = tmp_path / "round-trip.json"
+    write_host_sample(round_trip, sample)
+    assert read_host_sample(round_trip) == sample
+
+
 @pytest.mark.parametrize(
     "patch",
     [
