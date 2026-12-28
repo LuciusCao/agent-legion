@@ -1,5 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { previewBatchRerunJobs } from '../../api/jobRerunPreviewApi'
+import type { BatchRerunPreviewResult } from '../../types/jobTypes'
+import { hasFreshMemoizationEligibility } from './memoizationPreviewEligibility'
 import type { FailureCategoryState } from './useFailureCategories'
 import type { JobSummary } from '../../types'
 
@@ -20,6 +22,7 @@ export function useJobRerunMemoizationPreview({
   runnableJobs: JobSummary[]
   failedJobs: JobSummary[]
 }) {
+  const queryClient = useQueryClient()
   const legacyAllFailures = failedMode && failure.selection === 'all'
   const jobIds = (failedMode ? failedJobs : runnableJobs).map((job) => job.id)
   const enabled =
@@ -34,16 +37,26 @@ export function useJobRerunMemoizationPreview({
         fromNodeKey: failure.fromNodeKey ?? undefined,
       }
     : { nodeKey: effectiveNodeKey ?? '' }
+  const queryKey = ['job-rerun-memoization-preview', workspaceId, jobIds, mode]
   const query = useQuery({
-    queryKey: ['job-rerun-memoization-preview', workspaceId, jobIds, mode],
+    queryKey,
     queryFn: () => previewBatchRerunJobs(workspaceId!, { jobIds }, mode),
     enabled,
     staleTime: 0,
   })
-  const memoizationAvailable = Boolean(
-    (query.data?.plans ?? []).some(
-      (plan) => (plan.memoize_eligible_node_keys?.length ?? 0) > 0
-    )
-  )
-  return { memoizationAvailable, legacyAllFailures }
+  const canSubmitForceRecompute = () => {
+    if (!enabled) return false
+    const current = queryClient.getQueryState<BatchRerunPreviewResult>(queryKey)
+    return hasFreshMemoizationEligibility({
+      data: current?.data,
+      status: current?.status ?? 'pending',
+      fetchStatus: current?.fetchStatus ?? 'fetching',
+      isPlaceholderData: query.isPlaceholderData,
+    })
+  }
+  return {
+    memoizationAvailable: enabled && hasFreshMemoizationEligibility(query),
+    canSubmitForceRecompute,
+    legacyAllFailures,
+  }
 }

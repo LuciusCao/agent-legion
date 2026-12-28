@@ -114,6 +114,7 @@
     "frontend/src/components/JobRerunDialog/failureCategoryCounts.ts": 104,
     "frontend/src/components/JobRerunDialog/index.tsx": 121,
     "frontend/src/components/JobRerunDialog/jobRerunSelectionReset.ts": 39,
+    "frontend/src/components/JobRerunDialog/memoizationPreviewEligibility.ts": 27,
     "frontend/src/components/JobRerunDialog/rerunConfirmOptions.ts": 44,
     "frontend/src/components/JobRerunDialog/rerunEligibility.ts": 39,
     "frontend/src/components/JobRerunDialog/submitJobRerun.ts": 50,

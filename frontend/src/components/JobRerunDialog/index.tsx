@@ -53,7 +53,7 @@ export function JobRerunDialog({
     failure,
     runnableJobs,
     fullScreen,
-    memoizationAvailable,
+    canSubmitForceRecompute,
   } = controller
 
   const [loading, setLoading] = useState(false)
@@ -71,7 +71,7 @@ export function JobRerunDialog({
         allowFailedNodeMode,
         runnableJobs,
         failure,
-        memoizationAvailable,
+        canSubmitForceRecompute,
         forceRecompute: controller.forceRecompute,
       })
     } catch {

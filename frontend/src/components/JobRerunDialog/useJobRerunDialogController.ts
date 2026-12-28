@@ -33,15 +33,22 @@ export function useJobRerunDialogController({
     dialog.failedJobs
   )
   const safety = useJobRerunDialogSafety(open)
-  const { memoizationAvailable } = useJobRerunMemoizationPreview({
-    workspaceId:
-      workspaceId ?? failureContext?.workspaceId ?? workflowDefinition?.key,
-    open,
-    failedMode: dialog.failedMode,
-    effectiveNodeKey: dialog.effectiveNodeKey,
+  const { memoizationAvailable, canSubmitForceRecompute } =
+    useJobRerunMemoizationPreview({
+      workspaceId:
+        workspaceId ?? failureContext?.workspaceId ?? workflowDefinition?.key,
+      open,
+      failedMode: dialog.failedMode,
+      effectiveNodeKey: dialog.effectiveNodeKey,
+      failure,
+      runnableJobs: dialog.runnableJobs,
+      failedJobs: dialog.failedJobs,
+    })
+  return {
+    ...dialog,
+    ...safety,
     failure,
-    runnableJobs: dialog.runnableJobs,
-    failedJobs: dialog.failedJobs,
-  })
-  return { ...dialog, ...safety, failure, memoizationAvailable }
+    memoizationAvailable,
+    canSubmitForceRecompute,
+  }
 }
