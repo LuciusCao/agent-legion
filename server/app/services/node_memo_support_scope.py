@@ -178,7 +178,8 @@ class SupportScan(SupportJson):
 
     def module(self, tree: ast.Module) -> tuple[str, list[ast.FunctionDef]]:
         rebound_imports = module_rebound_imports(tree)
-        self.shadowed.update(module_shadowed_names(tree))
+        bound_names = module_shadowed_names(tree)
+        self.shadowed.update(bound_names)
         functions: list[ast.FunctionDef] = []
         function_names: set[str] = set()
         for item in tree.body:
@@ -198,14 +199,14 @@ class SupportScan(SupportJson):
                 continue
             else:
                 return "unsupported_module_statement", []
-        for name in rebound_imports:
+        for name in rebound_imports | ({"runtime"} & bound_names):
             self.aliases[name] = ""
         return "", functions
 
     def function(self, item: ast.FunctionDef) -> str:
         local_names = function_shadowed_names(item)
         self.shadowed.update(local_names)
-        for name in local_names.intersection(self.aliases):
+        for name in local_names.intersection(self.aliases) | ({"runtime"} & local_names):
             self.aliases[name] = ""
             self.bound.discard(name)
         arguments = item.args

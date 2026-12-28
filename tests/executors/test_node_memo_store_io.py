@@ -23,7 +23,12 @@ from workspace_libs.node_sdk import NodeContext
 
 class _SourceExecutor:
     def execute(self, context: ExecutionContext) -> ExecutionResult:
-        runtime = {"node_config": dict(context.node_config), "capability": context.capability}
+        runtime = {
+            "node_config": dict(context.node_config),
+            "capability": context.capability,
+            "inputs": list(context.inputs),
+            "expected_outputs": list(context.expected_outputs),
+        }
         node_context = NodeContext({"id": context.job_id}, context.job_dir, runtime)
         run = _load_run_from_source(context.node_code or "")
         run.__globals__["runtime"] = runtime
@@ -359,6 +364,180 @@ def test_function_local_path_shadow_preserves_valid_cross_scope_store(
         "def run(ctx):\n"
         "    value = Path(ctx.artifacts.path('input.json')).read_text()\n"
         "    return Path(ctx.artifacts.path('out.json')).write_text(value)\n"
+    )
+    case = _case(job_db, tmp_path, code=code, inputs=("input.json",))
+    context = _context(case, tmp_path, code)
+    context.job_dir.mkdir(parents=True)
+    context.job_dir.joinpath("input.json").write_text("memo-input")
+    _authority(case, payload=b"memo-input")
+
+    result = ExecutionRuntime(case.repo, _SourceExecutor()).run(case.claimed, context)
+
+    assert result is not None and result.status == "completed"
+    assert context.job_dir.joinpath("out.json").read_text() == "memo-input"
+    assert result.node_memo_input_refs == (
+        ("input.json", "sha256:" + hashlib.sha256(b"memo-input").hexdigest()),
+    )
+    assert _counts(case) == (1, 1)
+
+
+def _runtime_path_code(template: str, external: Path, projection: str = "") -> str:
+    projection = projection or "runtime['inputs'][0]"
+    body = (
+        f"    value = ctx.artifacts.path({projection}).read_text()\n"
+        "    return ctx.artifacts.path('out.json').write_text(value)\n"
+    )
+    return template.replace("{body}", body).replace("{external}", repr(str(external)))
+
+
+@pytest.mark.parametrize(
+    ("template", "uses_external", "projection"),
+    [
+        (
+            "def run(ctx):\n    runtime = {'inputs': [{external}]}\n{body}",
+            True,
+            "",
+        ),
+        (
+            "def run(ctx):\n    runtime: dict = {'inputs': [{external}]}\n{body}",
+            True,
+            "",
+        ),
+        (
+            "def run(ctx):\n    runtime = (lambda: {'inputs': [{external}]})()\n{body}",
+            True,
+            "",
+        ),
+        (
+            "def run(ctx):\n    runtime, _ = {'inputs': [{external}]}, None\n{body}",
+            True,
+            "",
+        ),
+        (
+            "def run(ctx):\n    (runtime := {'inputs': [{external}]})\n{body}",
+            True,
+            "",
+        ),
+        (
+            "def run(ctx):\n    for runtime in [{'inputs': [{external}]}]:\n        pass\n{body}",
+            True,
+            "",
+        ),
+        (
+            "def run(ctx):\n"
+            "    class Context:\n"
+            "        def __enter__(self):\n            return {'inputs': [{external}]}\n"
+            "        def __exit__(self, exc_type, exc, tb):\n            return None\n"
+            "    with Context() as runtime:\n        pass\n{body}",
+            True,
+            "",
+        ),
+        (
+            "def run(ctx):\n    import json as runtime\n"
+            "    runtime = {'inputs': [{external}]}\n{body}",
+            True,
+            "",
+        ),
+        (
+            "def run(ctx):\n    runtime = {'inputs': [{external}]}\n    other = runtime\n{body}",
+            True,
+            "other['inputs'][0]",
+        ),
+        (
+            "def run(ctx):\n    other = runtime\n{body}",
+            False,
+            "other['inputs'][0]",
+        ),
+        (
+            "def run(ctx, runtime={'inputs': [{external}]}):\n{body}",
+            True,
+            "",
+        ),
+        (
+            "def runtime():\n    return None\n"
+            "runtime.get = lambda key: {'inputs': [{external}]}[key]\n"
+            "def run(ctx):\n{body}",
+            False,
+            "runtime.get('inputs')[0]",
+        ),
+        ("runtime = {'inputs': [{external}]}\ndef run(ctx):\n{body}", False, ""),
+        (
+            "class Meta(type):\n"
+            "    def __getitem__(cls, key):\n        return {'inputs': [{external}]}[key]\n"
+            "class runtime(metaclass=Meta):\n    pass\n"
+            "def run(ctx):\n{body}",
+            False,
+            "",
+        ),
+        (
+            "import json as runtime\nruntime = {'inputs': [{external}]}\ndef run(ctx):\n{body}",
+            False,
+            "",
+        ),
+    ],
+    ids=[
+        "local-assignment",
+        "local-annotated",
+        "local-lambda",
+        "local-unpack",
+        "local-walrus",
+        "local-for-target",
+        "local-with-target",
+        "local-import-binding",
+        "bound-alias",
+        "unbound-alias",
+        "parameter-default",
+        "module-function-get",
+        "module-assignment",
+        "module-class",
+        "module-import-binding",
+    ],
+)
+def test_bound_runtime_never_stores_external_architecture_bytes(
+    job_db: JobQueries,
+    tmp_path: Path,
+    template: str,
+    uses_external: bool,
+    projection: str,
+) -> None:
+    external = tmp_path / "architecture-budgets.json"
+    code = _runtime_path_code(template, external, projection)
+    expected_refs = (("input.json", "sha256:" + hashlib.sha256(b"memo-input").hexdigest()),)
+    runs = []
+    workspace_id = None
+    for payload in (b'{"external":"first"}', b'{"external":"second"}'):
+        external.write_bytes(payload)
+        expected = payload if uses_external else b"memo-input"
+        case, result = _run_unsupported_path_case(
+            job_db,
+            tmp_path,
+            code,
+            expected,
+            workspace_id=workspace_id,
+            reuse_workspace=workspace_id is not None,
+            check_counts=False,
+        )
+        runs.append((case, result))
+        workspace_id = case.workspace_id
+
+    first_case, first_result = runs[0]
+    second_case, second_result = runs[1]
+    assert first_result.node_memo_input_refs == second_result.node_memo_input_refs
+    assert _result_fingerprint(first_case, code, expected_refs) == _result_fingerprint(
+        second_case, code, expected_refs
+    )
+    assert _counts(second_case) == (0, 0)
+
+
+def test_unbound_runtime_declarations_store_with_helper_local_shadow(
+    job_db: JobQueries, tmp_path: Path
+) -> None:
+    code = (
+        "def helper():\n"
+        "    runtime = {'inputs': ['/tmp/architecture-budgets.json']}\n"
+        "def run(ctx):\n"
+        "    value = ctx.artifacts.path(runtime['inputs'][0]).read_text()\n"
+        "    return ctx.artifacts.path(runtime['expected_outputs'][0]).write_text(value)\n"
     )
     case = _case(job_db, tmp_path, code=code, inputs=("input.json",))
     context = _context(case, tmp_path, code)
