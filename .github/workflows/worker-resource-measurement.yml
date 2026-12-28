@@ -107,17 +107,86 @@ jobs:
 
       - run: uv sync
 
-      - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
-        with:
-          toolchain: stable
+      - name: Check the measurement runtime contract
+        run: uv run pytest -q tests/ci/test_worker_resource_measurement_runtime.py
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: velites
-          shared-key: worker-resource-measurement
+      - name: Build the external velites runtime on Bookworm
+        run: |
+          set -euo pipefail
+          mkdir -p data/bin
+          docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            -e CARGO_HOME=/tmp/cargo \
+            -e CARGO_TARGET_DIR=/tmp/velites-target \
+            -v "$PWD:/src" \
+            -w /src \
+            rust:1-bookworm \
+            bash -euo pipefail -c '
+              cargo build --release --locked --manifest-path velites/Cargo.toml
+              cp /tmp/velites-target/release/velites data/bin/velites
+            '
 
-      - name: Build the external velites runtime
-        run: ./scripts/ensure-velites.sh --dest data/bin
+      - name: Verify the external runtime in the Bookworm Worker
+        run: |
+          set -euo pipefail
+          docker build --target worker --tag agent-legion-worker:measurement .
+          docker run --rm -i \
+            --cap-add SYS_ADMIN \
+            --cap-add NET_ADMIN \
+            --security-opt seccomp:unconfined \
+            --security-opt apparmor:unconfined \
+            --entrypoint bash \
+            -v "$PWD/data/bin/velites:/app/data/bin/velites:ro" \
+            agent-legion-worker:measurement \
+            -euo pipefail -s <<'BOOKWORM'
+          apt-get update
+          apt-get install -y --no-install-recommends binutils
+          python3 - <<'PY'
+          import re
+          import subprocess
+
+          binary = "/app/data/bin/velites"
+          symbols = subprocess.run(
+              ["readelf", "--dyn-syms", "--wide", binary],
+              check=True,
+              capture_output=True,
+              text=True,
+          ).stdout
+          needed = {
+              tuple(int(part) for part in match.group(1).split("."))
+              for line in symbols.splitlines()
+              if " UND " in line
+              for match in [re.search(r"GLIBC_(\d+(?:\.\d+)*)", line)]
+              if match is not None
+          }
+          if not needed:
+              raise SystemExit("no versioned GLIBC imports found in the external velites binary")
+          runtime_output = subprocess.run(
+              ["ldd", "--version"], check=True, capture_output=True, text=True
+          ).stdout
+          runtime_match = re.search(r"\d+(?:\.\d+)+", runtime_output.splitlines()[0])
+          if runtime_match is None:
+              raise SystemExit("could not determine the Worker GLIBC version")
+          runtime = tuple(int(part) for part in runtime_match.group(0).split("."))
+          max_needed = max(needed)
+          print(f"Worker GLIBC {runtime}; external velites maximum requirement {max_needed}")
+          if max_needed > runtime:
+              raise SystemExit("external velites requires a newer GLIBC than the Bookworm Worker")
+          PY
+          rm -rf /tmp/bookworm-code-smoke
+          mkdir -p /tmp/bookworm-code-smoke
+          /app/data/bin/velites --version
+          /app/data/bin/velites sandbox wrap --cwd /tmp/bookworm-code-smoke -- \
+            python3 -c 'from pathlib import Path; Path("code-smoke.json").write_text("{\"status\": \"bookworm-ok\"}", encoding="utf-8")'
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          result = json.loads(Path("/tmp/bookworm-code-smoke/code-smoke.json").read_text())
+          assert result == {"status": "bookworm-ok"}
+          print("Bookworm sandboxed code smoke passed")
+          PY
+          BOOKWORM
 
       - name: Measure the real Worker container
         run: >-
