@@ -335,6 +335,15 @@ EOF
   authority 对象，blob 物理回收仍只走既有零引用 + grace orphan GC
   （`scripts/gc_artifacts.py` 默认 dry-run）。safe nested raw/gzip 输入可从 authority
   回源，quality replay 只向隔离 target 水合，源 job_dir 不写入。
+- **本地物理 unlink 原子性（#1695/#1696）**：CAS `put` / `add_ref` / orphan GC
+  共用按 hash 分片的 `FileLock`（最多 256 个锁文件）。GC 提交零引用 catalog 删除后
+  在锁内把旧 inode 原子移入
+  `artifacts/.trash/<digest>.<uuid>`，锁外只删该私有副本；同 hash 重建因此不会
+  被旧 unlink 命中，重断言 `put` 会重新开始 grace，quarantine 残留由后续 GC 清理。
+  Host job_dir 容量淘汰的全缓存扫描不持 job 锁；每个文件在
+  `job-mutation → artifact-manifest` 短 guard 内以同一 DB 连接重查当前 ownership
+  与 manifest，再复核本地 size/hash/inode 并 unlink。claim/rerun 先于 guard 即
+  令淘汰跳过，后于 guard 则等旧缓存删除后写新文件；锁或探针失败均保留本地文件。
 - **TTL**：材料过期由实例设置 `materials_ttl_days`（admin 全局设置 →
   实例设置，或 `PUT /api/admin/instance-settings`）治理，非负整数天，
   默认 `0` = 关闭。开启后：`complete` 标记 `ready` 时按当前 TTL 写

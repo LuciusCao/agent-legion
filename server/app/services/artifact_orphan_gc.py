@@ -6,9 +6,9 @@ never written (lost result report, crashed Worker, pre-claim job cleanup)
 stay invisible to that path and accumulate forever. This module scans the
 whole catalog for zero-reference rows — keyset-paginated by hash so a long
 scan neither re-reads nor skips rows under concurrent puts/deletes — and
-reclaims them through ``ArtifactStore.delete_unreferenced``, which
-transactionally re-checks refcounts and the in-flight grace window before
-unlinking any blob.
+reclaims them through ``ArtifactStore.delete_unreferenced``, which serializes
+same-hash writers with its transactional refcount/grace recheck and quarantines
+the old inode before unlinking only that private copy.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 
 from server.app.db.transaction import read_connection
+from server.app.services.artifact_authority_cas import recover_quarantined_artifacts
 from server.app.services.artifact_store import ArtifactStore, _as_utc
 
 logger = logging.getLogger(__name__)
@@ -67,7 +68,8 @@ def orphan_stats(store: ArtifactStore, *, now: datetime | None = None) -> tuple[
 
 
 def gc_orphans(store: ArtifactStore) -> int:
-    """Reclaim every zero-reference blob past grace; returns the reclaimed count."""
+    """Recover private trash even with no candidates, then reclaim past-grace orphans."""
+    recover_quarantined_artifacts(store.root)
     reclaimed = 0
     for batch in _orphan_batches(store):
         reclaimed += store.delete_unreferenced([str(row["hash"]) for row in batch])

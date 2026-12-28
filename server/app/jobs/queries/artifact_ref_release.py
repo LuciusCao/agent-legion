@@ -14,6 +14,7 @@ from typing import Any
 
 from server.app.executors._lease_control import lock_job_mutation_and_read_generation
 from server.app.jobs.queries.artifact_manifest_lock import lock_artifact_manifest_jobs
+from server.app.jobs.queries.artifact_ref_release_cache import ArtifactCacheEvictionQueriesMixin
 from server.app.jobs.queries.artifact_ref_release_scan import ArtifactRefReleaseScanQueriesMixin
 
 _LATEST_AUTHORITY = """
@@ -50,7 +51,9 @@ _ELIGIBLE = """
 """
 
 
-class ArtifactRefReleaseQueriesMixin(ArtifactRefReleaseScanQueriesMixin):
+class ArtifactRefReleaseQueriesMixin(
+    ArtifactCacheEvictionQueriesMixin, ArtifactRefReleaseScanQueriesMixin
+):
     def delete_redundant_cas_ref_after_head(
         self,
         candidate: dict[str, Any],

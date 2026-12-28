@@ -1,14 +1,16 @@
 """Job artifact maintenance：reconciler 行新鲜度 + 淘汰 size 防线（#160 P1-2）。
 
 rerun 产出新字节而上传失败时，旧 (job_id,node_key,name) 清单行不得永久
-压制重传（reconciler 比对 size+hash 后 upsert 刷新），也不得过凭旧行
-淘汰本地新文件（eviction 只认 size 相符的行）。
+压制重传（reconciler 比对 size+hash 后 upsert 刷新），也不得凭旧行淘汰
+本地新文件（eviction 在 ownership guard 内重新认证当前行的 size/hash/inode）。
 """
 
 from __future__ import annotations
 
 import gzip
 import hashlib
+import os
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +20,7 @@ import pytest
 
 from server.app.db.schema import init_db
 from server.app.db.transaction import read_connection, write_transaction
+from server.app.executors._lease_control import lock_job_mutation_and_read_generation
 from server.app.jobs.queries import JobQueries
 from server.app.services import job_artifact_maintenance
 from server.app.services.job_artifact_maintenance import (
@@ -82,6 +85,7 @@ def _job_db(job: dict[str, Any]) -> Any:
         fetch_jobs_by_ids=lambda ids: [dict(job)] if job["id"] in ids else [],
         list_recent_completed_node_keys=real.list_recent_completed_node_keys,
         job_artifact_rows_for_jobs=real.job_artifact_rows_for_jobs,
+        job_cache_eviction_guard=real.job_cache_eviction_guard,
         read=_read,
     )
 
@@ -299,6 +303,7 @@ def test_eviction_removes_confirmed_files(tmp_path: Path) -> None:
 
     assert evict_cache_to_capacity(store, _job_db(job), _settings(tmp_path), max_bytes=0) == 1
     assert not confirmed.exists()
+    assert evict_cache_to_capacity(store, _job_db(job), _settings(tmp_path), max_bytes=0) == 0
 
 
 def test_eviction_skips_same_size_hash_mismatch_when_reupload_fails(
@@ -411,6 +416,163 @@ def test_eviction_rechecks_precondition_before_every_unlink(
     assert calls == 2
     remaining = [path for path in job_dir.iterdir() if path.is_file()]
     assert len(remaining) == 1
+
+
+@pytest.mark.parametrize("drift", ["manifest", "content"])
+def test_eviction_revalidates_current_manifest_and_content_after_recheck(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drift: str
+) -> None:
+    job = _complete_job()
+    store, confirmed = _confirmed_cache_file(tmp_path)
+    original_recheck = job_artifact_maintenance._job_still_evictable
+
+    def drift_then_recheck(job_db, job_id):
+        if drift == "manifest":
+            with write_transaction(TEST_DATABASE_URL) as conn:
+                conn.execute("delete from job_artifacts where job_id='job-1'")
+        else:
+            confirmed.write_bytes(b"new-bytes")
+        return original_recheck(job_db, job_id)
+
+    monkeypatch.setattr(job_artifact_maintenance, "_job_still_evictable", drift_then_recheck)
+    assert evict_cache_to_capacity(store, _job_db(job), _settings(tmp_path), max_bytes=0) == 0
+    expected = OLD_PAYLOAD if drift == "manifest" else b"new-bytes"
+    assert confirmed.read_bytes() == expected
+
+
+def test_eviction_lock_failure_is_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = _complete_job()
+    store, confirmed = _confirmed_cache_file(tmp_path)
+    job_db = _job_db(job)
+
+    def fail_guard(job_id, name):
+        raise RuntimeError("simulated eviction lock failure")
+
+    monkeypatch.setattr(job_db, "job_cache_eviction_guard", fail_guard)
+    with pytest.raises(RuntimeError, match="simulated eviction lock failure"):
+        evict_cache_to_capacity(store, job_db, _settings(tmp_path), max_bytes=0)
+    assert confirmed.read_bytes() == OLD_PAYLOAD
+
+
+def test_eviction_final_probe_failure_is_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = _complete_job()
+    store, confirmed = _confirmed_cache_file(tmp_path)
+    original_probe = job_artifact_maintenance.manifest_authenticated_cache_file
+    calls = 0
+
+    def fail_final_probe(path, rows):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("simulated final probe failure")
+        return original_probe(path, rows)
+
+    monkeypatch.setattr(
+        job_artifact_maintenance, "manifest_authenticated_cache_file", fail_final_probe
+    )
+    assert evict_cache_to_capacity(store, _job_db(job), _settings(tmp_path), max_bytes=0) == 0
+    assert confirmed.read_bytes() == OLD_PAYLOAD
+
+
+@pytest.mark.parametrize(
+    "rerun_payload",
+    [b"new-bytes", OLD_PAYLOAD],
+    ids=["changed-hash-new-inode", "same-hash-new-inode"],
+)
+def test_eviction_unlink_serializes_with_claim_and_rerun_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rerun_payload: bytes
+) -> None:
+    job = _complete_job()
+    store, confirmed = _confirmed_cache_file(tmp_path)
+    job_db = _job_db(job)
+    unlink_entered = threading.Event()
+    allow_unlink = threading.Event()
+    writer_first_attempt_done = threading.Event()
+    real_unlink = Path.unlink
+
+    def gated_unlink(path, *args, **kwargs):
+        if path == confirmed and not unlink_entered.is_set():
+            unlink_entered.set()
+            if not allow_unlink.wait(timeout=15):
+                raise TimeoutError("timed out waiting to resume cache unlink")
+        return real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", gated_unlink)
+    results = []
+    errors = []
+
+    def run_eviction():
+        try:
+            results.append(evict_cache_to_capacity(store, job_db, _settings(tmp_path), max_bytes=0))
+        except Exception as exc:
+            errors.append(exc)
+
+    def claim_and_replace(conn) -> None:
+        run_id = conn.execute("select id from node_runs where job_id='job-1'").fetchone()["id"]
+        conn.execute("update jobs set status='running' where id='job-1'")
+        conn.execute(
+            "insert into executor_leases("
+            " id, execution_id, executor_id, workspace_id, job_id,"
+            " node_key, node_run_id, status, acquired_at, heartbeat_at, expires_at)"
+            " values ('lease-race', 'exec-race', 'code', 'ws-1', 'job-1', 'n1', %s,"
+            " 'active', now(), now(), now() + make_interval(hours => 1))",
+            (run_id,),
+        )
+        staging = confirmed.with_name("rerun.staging")
+        staging.write_bytes(rerun_payload)
+        os.replace(staging, confirmed)
+
+    def run_claim_and_write():
+        acquired = False
+        try:
+            with write_transaction(TEST_DATABASE_URL) as conn:
+                row = conn.execute(
+                    "select pg_try_advisory_xact_lock(hashtext(%s)) as acquired",
+                    ("job-mutation:job-1",),
+                ).fetchone()
+                acquired = bool(row["acquired"])
+                if acquired:
+                    claim_and_replace(conn)
+        except Exception as exc:
+            errors.append(exc)
+            writer_first_attempt_done.set()
+            return
+        writer_first_attempt_done.set()
+        try:
+            if not allow_unlink.wait(timeout=15):
+                raise TimeoutError("timed out waiting to finish claim write")
+            if not acquired:
+                with write_transaction(TEST_DATABASE_URL) as conn:
+                    lock_job_mutation_and_read_generation(conn, "job-1")
+                    claim_and_replace(conn)
+        except Exception as exc:
+            errors.append(exc)
+
+    eviction_thread = threading.Thread(target=run_eviction)
+    writer_thread: threading.Thread | None = None
+    eviction_thread.start()
+    try:
+        assert unlink_entered.wait(timeout=15)
+        writer_thread = threading.Thread(target=run_claim_and_write)
+        writer_thread.start()
+        assert writer_first_attempt_done.wait(timeout=15)
+    finally:
+        allow_unlink.set()
+    eviction_thread.join(timeout=15)
+    if writer_thread is not None:
+        writer_thread.join(timeout=15)
+        assert not writer_thread.is_alive()
+    assert not eviction_thread.is_alive()
+    assert not errors
+    assert results == [1]
+    assert confirmed.read_bytes() == rerun_payload
+
+    assert evict_cache_to_capacity(store, job_db, _settings(tmp_path), max_bytes=0) == 0
+    assert confirmed.read_bytes() == rerun_payload
 
 
 def test_reconciler_skips_job_without_active_revision(
