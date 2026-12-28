@@ -8,7 +8,10 @@ import pytest
 from server.app.executors.models import ExecutionContext, ExecutionResult
 from server.app.executors.runtime import ExecutionRuntime
 from server.app.jobs import JobQueries
+from server.app.services.node_memo import build_effective_config_document
+from server.app.services.node_memo_fingerprint import build_fingerprint
 from tests.executors.node_memo_store_helpers import (
+    SCHEMA,
     MemoCase,
     _authority,
     _case,
@@ -108,7 +111,8 @@ def _run_unsupported_path_case(
     *,
     workspace_id: str | None = None,
     reuse_workspace: bool = False,
-) -> MemoCase:
+    check_counts: bool = True,
+) -> tuple[MemoCase, ExecutionResult]:
     case = _case(
         job_db,
         tmp_path,
@@ -126,8 +130,9 @@ def _run_unsupported_path_case(
 
     assert result is not None and result.status == "completed"
     assert context.job_dir.joinpath("out.json").read_bytes() == expected_output
-    assert _counts(case) == (0, 0)
-    return case
+    if check_counts:
+        assert _counts(case) == (0, 0)
+    return case, result
 
 
 def test_absolute_path_override_changes_legacy_output_without_memo_entries(
@@ -143,7 +148,7 @@ def test_absolute_path_override_changes_legacy_output_without_memo_entries(
     workspace_id = None
     for payload in (b"external-first", b"external-second"):
         external.write_bytes(payload)
-        case = _run_unsupported_path_case(
+        case, _ = _run_unsupported_path_case(
             job_db,
             tmp_path,
             code,
@@ -226,3 +231,146 @@ def test_unproven_path_construction_executes_without_storing(
     )
 
     _run_unsupported_path_case(job_db, tmp_path, code, expected)
+
+
+def _result_fingerprint(case: MemoCase, code: str, input_refs: tuple[tuple[str, str], ...]) -> str:
+    document = build_effective_config_document(SCHEMA, case.effective_config, {})
+    return build_fingerprint(
+        workspace_id=case.workspace_id,
+        node_key=case.node.key,
+        code_hash=hashlib.sha256(code.encode()).hexdigest(),
+        input_refs=input_refs,
+        effective_config=document,
+        declared_inputs=tuple(case.node.inputs),
+        expected_outputs=tuple(case.node.outputs),
+        capability="",
+    ).fingerprint_hash
+
+
+def _shadowed_path_code(module: str, external: Path) -> str:
+    module = module.replace("{import}", "from pathlib import Path\n")
+    module = module.replace("{external}", repr(str(external)))
+    return (
+        module
+        + "def run(ctx):\n"
+        + "    value = Path(ctx.artifacts.path('input.json')).read_text()\n"
+        + "    return ctx.artifacts.path('out.json').write_text(value)\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("module", "uses_external"),
+    [
+        ("{import}def Path(path):\n    return path / {external}\n", True),
+        ("def Path(path):\n    return path / {external}\n{import}", False),
+        (
+            "{import}def external_path(path):\n    return path / {external}\n"
+            "Path = external_path\n",
+            True,
+        ),
+        (
+            "{import}def external_path(path):\n    return path / {external}\n"
+            "Path: object = external_path\n",
+            True,
+        ),
+        ("{import}Path = lambda path: path / {external}\n", True),
+        (
+            "{import}class Path:\n    def __new__(cls, path):\n        return path / {external}\n",
+            True,
+        ),
+        (
+            "{import}def external_path(path):\n    return path / {external}\n"
+            "for Path in [external_path]:\n    pass\n",
+            True,
+        ),
+        (
+            "{import}def external_path(path):\n    return path / {external}\n"
+            "class Context:\n"
+            "    def __enter__(self):\n        return external_path\n"
+            "    def __exit__(self, exc_type, exc, tb):\n        return None\n"
+            "with Context() as Path:\n    pass\n",
+            True,
+        ),
+        (
+            "{import}def external_path(path):\n    return path / {external}\n"
+            "(Path := external_path)\n",
+            True,
+        ),
+        (
+            "{import}def external_path(path):\n    return path / {external}\n"
+            "Path, _ = external_path, None\n",
+            True,
+        ),
+        ("{import}{import}", False),
+    ],
+    ids=[
+        "function-after-import",
+        "function-before-import",
+        "assignment",
+        "annotated-assignment",
+        "lambda",
+        "class",
+        "for-target",
+        "with-target",
+        "walrus",
+        "unpack",
+        "re-import",
+    ],
+)
+def test_module_shadowed_path_constructor_never_stores(
+    job_db: JobQueries, tmp_path: Path, module: str, uses_external: bool
+) -> None:
+    external = tmp_path / "unkeyed.txt"
+    code = _shadowed_path_code(module, external)
+    expected_refs = (("input.json", "sha256:" + hashlib.sha256(b"memo-input").hexdigest()),)
+    runs = []
+    workspace_id = None
+    for payload in (b"external-first", b"external-second"):
+        external.write_bytes(payload)
+        expected = payload if uses_external else b"memo-input"
+        case, result = _run_unsupported_path_case(
+            job_db,
+            tmp_path,
+            code,
+            expected,
+            workspace_id=workspace_id,
+            reuse_workspace=workspace_id is not None,
+            check_counts=False,
+        )
+        runs.append((case, result))
+        workspace_id = case.workspace_id
+
+    first_case, first_result = runs[0]
+    second_case, second_result = runs[1]
+    assert first_result.node_memo_input_refs == second_result.node_memo_input_refs
+    assert _result_fingerprint(first_case, code, expected_refs) == _result_fingerprint(
+        second_case, code, expected_refs
+    )
+    assert _counts(second_case) == (0, 0)
+
+
+def test_function_local_path_shadow_preserves_valid_cross_scope_store(
+    job_db: JobQueries, tmp_path: Path
+) -> None:
+    code = (
+        "from pathlib import Path\n"
+        "def helper():\n"
+        "    Path = str\n"
+        "def run(ctx):\n"
+        "    value = Path(ctx.artifacts.path('input.json')).read_text()\n"
+        "    return Path(ctx.artifacts.path('out.json')).write_text(value)\n"
+    )
+    case = _case(job_db, tmp_path, code=code, inputs=("input.json",))
+    context = _context(case, tmp_path, code)
+    context.job_dir.mkdir(parents=True)
+    context.job_dir.joinpath("input.json").write_text("memo-input")
+    _authority(case, payload=b"memo-input")
+
+    result = ExecutionRuntime(case.repo, _SourceExecutor()).run(case.claimed, context)
+
+    assert result is not None and result.status == "completed"
+    assert context.job_dir.joinpath("out.json").read_text() == "memo-input"
+    assert result.node_memo_input_refs == (
+        ("input.json", "sha256:" + hashlib.sha256(b"memo-input").hexdigest()),
+    )
+    assert _counts(case) == (1, 1)
