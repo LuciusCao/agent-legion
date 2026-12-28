@@ -509,9 +509,9 @@ def test_restore_arms_every_pending_lease_before_bulk_slots(
         assert refresh_unavailable.wait(5)
         assert {(entry.execution_id, entry.lease_id) for entry in registry.snapshot()} == expected
         assert sorted(registrations) == sorted(expected)
-        _wait_for(lambda: len(client.batch_calls) >= 1)
+        _wait_for(lambda: all(lease in renewed_at for lease in expected))
         client.now += client.lease_ttl + 1
-        _wait_for(lambda: len(client.batch_calls) >= 2)
+        _wait_for(lambda: all(renewed_at.get(lease) == client.now for lease in expected))
         expired = [
             execution_id
             for execution_id, lease_id in expected
