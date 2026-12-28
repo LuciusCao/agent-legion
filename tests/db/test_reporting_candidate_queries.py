@@ -10,9 +10,11 @@ from typing import Any
 import pytest
 
 from server.app.agent_broker.reporting_candidate_sql import REPORTING_CANDIDATES_SQL
+from server.app.db.migration_registry import MIGRATIONS
 from server.app.db.migrations.reporting_candidate_indexes import (
     migrate_reporting_candidate_indexes,
 )
+from server.app.db.schema import SCHEMA_VERSION, init_db
 
 _ORIGINAL_OR_SQL = """
 with candidates as (
@@ -488,3 +490,39 @@ def test_reporting_candidate_index_migration_is_idempotent(job_db) -> None:
         "idx_agent_requests_lease",
         "idx_executor_leases_active_node_run",
     }
+
+
+@pytest.mark.fresh_schema
+def test_reporting_candidate_index_upgrade_from_v127(job_db) -> None:
+    assert SCHEMA_VERSION == 128
+    assert [(migration.version, migration.name) for migration in MIGRATIONS[-2:]] == [
+        (127, "package_physical_lifecycle"),
+        (128, "reporting_candidate_indexes"),
+    ]
+    indexes = {
+        "idx_agent_requests_job",
+        "idx_agent_requests_lease",
+        "idx_executor_leases_active_node_run",
+    }
+    with job_db.connect() as conn:
+        for index in sorted(indexes):
+            conn.execute(f"drop index if exists {index}")
+        conn.execute("delete from schema_migrations where version=128")
+
+    init_db(job_db.dsn_identity)
+    init_db(job_db.dsn_identity)
+
+    with job_db.connect() as conn:
+        rows = conn.execute(
+            "select indexname from pg_indexes where schemaname=current_schema()"
+            " and indexname = any(%s)",
+            (list(indexes),),
+        ).fetchall()
+        applied = conn.execute(
+            "select version, name from schema_migrations where version >= 127 order by version"
+        ).fetchall()
+    assert {row["indexname"] for row in rows} == indexes
+    assert [(row["version"], row["name"]) for row in applied] == [
+        (127, "package_physical_lifecycle"),
+        (128, "reporting_candidate_indexes"),
+    ]
