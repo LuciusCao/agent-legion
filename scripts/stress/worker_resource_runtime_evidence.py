@@ -140,6 +140,7 @@ def inspect_security(run: Any, service: str) -> dict[str, Any]:
 
 def process_evidence(run: Any, service: str) -> dict[str, Any]:
     command = ["exec", "-T", service, "python3", "-c", _RUNTIME_PROBE]
+    command += ["/proc", "/usr/local/sbin/bwrap" if service == "host" else "/usr/bin/bwrap"]
     evidence = json.loads(run.compose(*command, capture=True))
     if not isinstance(evidence, dict):
         raise RuntimeError(f"invalid {service} runtime probe shape")

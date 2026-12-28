@@ -6,12 +6,21 @@ import json
 from pathlib import Path
 from typing import Any
 
-from scripts.stress.worker_resource_host_code import _READ_LOG
 from scripts.stress.worker_resource_log_path import _DATA_ROOT
 from scripts.stress.worker_resource_log_path import _log_path as _log_path
 from scripts.stress.worker_resource_measurement import sanitize_log_text
 from scripts.stress.worker_resource_runtime_evidence import _bounded
 from server.app.db.transaction import read_connection
+
+_READ_LOG = (
+    "import functools,os,stat,sys; "
+    "fd=os.open(sys.argv[2],os.O_RDONLY|os.O_DIRECTORY); parts=sys.argv[1].split('/'); "
+    "assert parts[:3]==['logs','jobs','by-job'] and len(parts)==6; fd=functools.reduce(lambda current,part: (os.open(part,os.O_RDONLY|os.O_NOFOLLOW|os.O_DIRECTORY,dir_fd=current), "
+    "os.close(current))[0], parts[:-1], fd); "
+    "leaf=os.open(parts[-1],os.O_RDONLY|os.O_NOFOLLOW,dir_fd=fd); os.close(fd); "
+    "assert stat.S_ISREG(os.fstat(leaf).st_mode); "
+    "sys.stdout.buffer.write(os.read(leaf,65536)); os.close(leaf)"
+)
 
 
 def write_host_code_diagnostics(run: Any, iteration_dir: Path) -> None:

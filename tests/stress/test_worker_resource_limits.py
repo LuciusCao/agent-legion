@@ -54,8 +54,10 @@ def test_default_host_code_sandbox_uses_root_direct_namespaces_and_is_probed() -
     assert host["cap_add"] == ["SYS_ADMIN", "NET_ADMIN"]
     assert host["security_opt"] == ["seccomp:unconfined", "apparmor:unconfined"]
     startup = host["command"][0]
-    assert "chmod u-s /usr/bin/bwrap" in startup
+    assert "chmod 0755 /usr/bin/bwrap" in startup
+    assert "exec /usr/bin/bwrap --cap-drop ALL" in startup
     assert "test ! -u /usr/bin/bwrap" in startup
+    assert 'test "$(command -v bwrap)" = /usr/local/sbin/bwrap' in startup
     assert "velites-sandbox sandbox wrap --cwd /tmp -- /bin/true" in startup
     assert all(value not in startup for value in ("setpriv", "chmod u+s", "strace"))
     environment = host["environment"]
@@ -64,11 +66,11 @@ def test_default_host_code_sandbox_uses_root_direct_namespaces_and_is_probed() -
     assert environment["GIT_CONFIG_VALUE_0"] != "*"
     run = SimpleNamespace(compose=lambda *_args, **_kwargs: "0\nbubblewrap 0.12.0\n755")
     metadata = host_code_sandbox_metadata(run)
-    assert metadata["path"] == "/usr/bin/bwrap" and metadata["setuid"] is False
+    assert metadata["path"] == "/usr/local/sbin/bwrap" and metadata["setuid"] is False
+    assert metadata["backend_path"] == "/usr/bin/bwrap"
     assert metadata["security_opt"] == host["security_opt"]
     assert metadata["cap_add"] == host["cap_add"]
-    assert metadata["support"] == "root direct namespaces; no setuid or unprivileged userns"
-    assert metadata["skill_safe_directory"] == environment["GIT_CONFIG_VALUE_0"]
+    assert metadata["support"] == "root direct namespaces; launcher adds --cap-drop ALL"
     assert metadata["production_recommendation"] is False
 
 

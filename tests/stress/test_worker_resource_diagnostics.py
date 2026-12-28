@@ -399,8 +399,10 @@ def test_runtime_evidence_uses_actual_compose_identity_and_allowlisted_inspect(
     assert [call[-1] for call in inspect_calls] == ["host-id", "worker-id"]
     exec_calls = [call for call in calls if call[0] == "exec"]
     assert exec_calls[0][2:4] == ("host", "python3")
+    assert exec_calls[0][-2:] == ("/proc", "/usr/local/sbin/bwrap")
     worker_exec = next(call for call in exec_calls if call[2] == "worker")
     assert worker_exec[3] == "python3"
+    assert worker_exec[-2:] == ("/proc", "/usr/bin/bwrap")
     assert all("setpriv" not in call for call in exec_calls)
 
 

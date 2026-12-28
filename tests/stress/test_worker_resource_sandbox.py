@@ -100,7 +100,13 @@ def test_sandbox_preflight_checks_worker_then_actual_host_profile_and_wrapper() 
     )
     assert calls[0] == worker_wrap
     assert calls[1][:4] == ("exec", "-T", "host", "python3")
+    assert calls[1][-2:] == ("/proc", "/usr/local/sbin/bwrap")
     assert calls[2] == host_wrap
+    assert calls[3][:5] == ("exec", "-T", "host", "sh", "-c")
+    confinement = calls[3][5]
+    assert "CapPrm" in confinement and "CapEff" in confinement
+    assert "mount -o remount,rw,bind /etc" in confinement
+    assert "/etc/sandbox-escape" in confinement
     assert all("--no-sandbox" not in call for call in calls)
 
 
@@ -112,6 +118,19 @@ def test_sandbox_preflight_wraps_worker_failure_with_environment_attribution() -
 
     run.compose = compose
     with pytest.raises(RuntimeError, match="worker velites sandbox wrap preflight failed"):
+        require_sandbox_ready(run)
+
+
+def test_host_confinement_failure_is_loud_before_measurement() -> None:
+    run = SimpleNamespace(args=SimpleNamespace(code_concurrency=0))
+
+    def compose(*arguments: str, **_kwargs: object) -> str:
+        if any("sandbox-escape" in argument for argument in arguments):
+            raise subprocess.CalledProcessError(1, arguments, stderr="remount succeeded")
+        return json.dumps(_profile()) if "python3" in arguments else ""
+
+    run.compose = compose
+    with pytest.raises(RuntimeError, match="Host capability/remount preflight failed"):
         require_sandbox_ready(run)
 
 

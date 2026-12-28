@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import shlex
 import subprocess
 from collections.abc import Mapping
 from typing import Any
 
 from scripts.stress.worker_resource_execution import ContractViolationError
+from scripts.stress.worker_resource_host_code import HOST_CONFINEMENT_PROBE
 from scripts.stress.worker_resource_runtime_evidence import process_evidence
 
 _CAP_NET_ADMIN = 1 << 12
 _CAP_SYS_ADMIN = 1 << 21
+_REQUIRED_CAPS = _CAP_NET_ADMIN | _CAP_SYS_ADMIN
+_APPARMOR_OK = {"unconfined", "unconfined (inspect verified; attr unavailable)"}
+_WRAP_ARGS = ("sandbox", "wrap", "--cwd", "/tmp", "--", "/bin/true")
 
 
 def require_host_namespace_profile(evidence: Mapping[str, Any]) -> None:
@@ -23,19 +28,11 @@ def require_host_namespace_profile(evidence: Mapping[str, Any]) -> None:
         effective_caps = int(str(status.get("CapEff", "0")), 16)
     except ValueError:
         effective_caps = 0
-    missing = [
-        name
-        for name, mask in (("SYS_ADMIN", _CAP_SYS_ADMIN), ("NET_ADMIN", _CAP_NET_ADMIN))
-        if effective_caps & mask == 0
-    ]
-    if missing:
-        failures.append(f"Host CapEff lacks {','.join(missing)}")
+    if effective_caps & _REQUIRED_CAPS != _REQUIRED_CAPS:
+        failures.append("Host CapEff lacks SYS_ADMIN,NET_ADMIN")
     if str(status.get("Seccomp")) != "0":
         failures.append("Host seccomp must be unconfined")
-    if evidence.get("app_armor_current") not in {
-        "unconfined",
-        "unconfined (inspect verified; attr unavailable)",
-    }:
+    if evidence.get("app_armor_current") not in _APPARMOR_OK:
         failures.append("Host AppArmor must be unconfined")
     bwrap = evidence.get("bwrap") or {}
     if bwrap.get("setuid") is not False or bwrap.get("mode") != "0755":
@@ -50,24 +47,25 @@ def require_host_namespace_profile(evidence: Mapping[str, Any]) -> None:
 
 
 def _require_wrap(run: Any, service: str, binary: str) -> None:
-    arguments = (
-        "exec",
-        "-T",
-        service,
-        binary,
-        "sandbox",
-        "wrap",
-        "--cwd",
-        "/tmp",
-        "--",
-        "/bin/true",
-    )
     try:
-        run.compose(*arguments)
+        run.compose("exec", "-T", service, binary, *_WRAP_ARGS)
     except subprocess.CalledProcessError as exc:
         raise RuntimeError(
             f"{service} velites sandbox wrap preflight failed before measurement"
         ) from exc
+
+
+def _require_host_confinement(run: Any) -> None:
+    command = (
+        "rm -f /etc/sandbox-escape && "
+        "/usr/local/bin/velites-sandbox sandbox wrap --cwd /tmp -- /bin/sh -c "
+        + shlex.quote(HOST_CONFINEMENT_PROBE)
+        + '; rc=$?; rm -f /etc/sandbox-escape; test "$rc" -eq 0'
+    )
+    try:
+        run.compose("exec", "-T", "host", "sh", "-c", command)
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError("Host capability/remount preflight failed before measurement") from exc
 
 
 def require_sandbox_ready(run: Any) -> None:
@@ -75,3 +73,4 @@ def require_sandbox_ready(run: Any) -> None:
     if run.args.code_concurrency == 0:
         require_host_namespace_profile(process_evidence(run, "host"))
         _require_wrap(run, "host", "/usr/local/bin/velites-sandbox")
+        _require_host_confinement(run)
