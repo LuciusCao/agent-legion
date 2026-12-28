@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { ensureAdminSession } from './helpers'
 
 const JOB_ID = 'memo-job'
@@ -218,6 +218,57 @@ async function installMemoRoutes(page: Page, scenario: () => string) {
   })
 }
 
+async function expectUsableAction(button: Locator, minimumHeight: number) {
+  await button.scrollIntoViewIfNeeded()
+  const geometry = await button.evaluate((element) => {
+    const bounds = element.getBoundingClientRect()
+    const hit = document.elementFromPoint(
+      bounds.left + bounds.width / 2,
+      bounds.top + bounds.height / 2
+    )
+    return {
+      left: bounds.left,
+      right: bounds.right,
+      top: bounds.top,
+      bottom: bounds.bottom,
+      height: bounds.height,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      hitTarget: hit === element || element.contains(hit),
+    }
+  })
+  expect(geometry.left).toBeGreaterThanOrEqual(0)
+  expect(geometry.right).toBeLessThanOrEqual(geometry.viewportWidth)
+  expect(geometry.top).toBeGreaterThanOrEqual(0)
+  expect(geometry.bottom).toBeLessThanOrEqual(geometry.viewportHeight)
+  expect(geometry.height).toBeGreaterThanOrEqual(minimumHeight)
+  expect(geometry.hitTarget).toBe(true)
+  return geometry
+}
+
+async function memoGeometry(region: Locator) {
+  return region.evaluate((element) => ({
+    left: element.getBoundingClientRect().left,
+    right: element.getBoundingClientRect().right,
+    width: element.getBoundingClientRect().width,
+    clientWidth: element.clientWidth,
+    scrollWidth: element.scrollWidth,
+    viewportWidth: window.innerWidth,
+  }))
+}
+
+function expectMemoWithinViewport(geometry: {
+  left: number
+  right: number
+  clientWidth: number
+  scrollWidth: number
+  viewportWidth: number
+}) {
+  expect(geometry.left).toBeGreaterThanOrEqual(0)
+  expect(geometry.right).toBeLessThanOrEqual(geometry.viewportWidth)
+  expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth + 1)
+}
+
 test('memo rerun keeps legacy default, sends force and handles mobile focus', async ({
   page,
 }) => {
@@ -248,7 +299,7 @@ test('memo rerun keeps legacy default, sends force and handles mobile focus', as
     dialog.getByRole('heading', { name: '选择重跑节点' })
   ).toBeFocused()
   const force = dialog.getByRole('checkbox', {
-    name: '强制重算（忽略并刷新缓存）',
+    name: '重新计算可复用的节点',
   })
   await expect(force).not.toBeChecked()
   await dialog.getByRole('button', { name: '确认重跑' }).click()
@@ -257,10 +308,12 @@ test('memo rerun keeps legacy default, sends force and handles mobile focus', as
 
   await rerun.click()
   dialog = page.getByRole('dialog')
-  await dialog
-    .getByRole('checkbox', { name: '强制重算（忽略并刷新缓存）' })
-    .check()
-  await dialog.getByRole('button', { name: '强制重算 · 确认重跑' }).click()
+  await dialog.getByRole('checkbox', { name: '重新计算可复用的节点' }).check()
+  const desktopConfirm = dialog.getByRole('button', {
+    name: '重新计算 · 确认重跑',
+  })
+  const desktopAction = await expectUsableAction(desktopConfirm, 36)
+  await desktopConfirm.click()
   await expect(dialog).toBeHidden()
   expect(bodies).toEqual([null, JSON.stringify({ force_recompute: true })])
 
@@ -276,7 +329,7 @@ test('memo rerun keeps legacy default, sends force and handles mobile focus', as
   await page.getByRole('menuitem', { name: '重跑', exact: true }).click()
   dialog = page.getByRole('dialog')
   await expect(
-    dialog.getByRole('checkbox', { name: '强制重算（忽略并刷新缓存）' })
+    dialog.getByRole('checkbox', { name: '重新计算可复用的节点' })
   ).not.toBeChecked()
   await expect(dialog).toHaveClass(/MuiDialog-paperFullScreen/)
   const dialogFitsViewport = await dialog.evaluate((element) => {
@@ -291,6 +344,15 @@ test('memo rerun keeps legacy default, sends force and handles mobile focus', as
   ).toBeFocused()
   await dialog.getByRole('heading', { name: '选择重跑节点' }).press('Enter')
   expect(bodies).toHaveLength(2)
+  await dialog.getByRole('checkbox', { name: '重新计算可复用的节点' }).check()
+  const mobileAction = await expectUsableAction(
+    dialog.getByRole('button', { name: '重新计算 · 确认重跑' }),
+    44
+  )
+  console.info(
+    '[memo-action-geometry]',
+    JSON.stringify({ desktop: desktopAction, mobile: mobileAction })
+  )
   await dialog.getByRole('heading', { name: '选择重跑节点' }).press('Escape')
   await expect(dialog).toBeHidden()
   const overflow = await page.evaluate(
@@ -307,14 +369,62 @@ test('memo hit and operational events keep execution and cache outcomes truthful
   await installMemoRoutes(page, () => scenario)
   await page.goto(`/workspaces/${WORKSPACE_ID}/jobs/${JOB_ID}`)
 
-  const provenance = page.getByRole('region', { name: '缓存命中来源' })
+  const provenance = page.getByRole('region', { name: '缓存复用结果' })
   await expect(provenance.getByText('缓存命中')).toBeVisible()
+  await expect(provenance.getByText('已复用缓存结果')).toBeVisible()
+  await expect(
+    provenance.getByText('输入、代码与配置一致，已恢复产物。')
+  ).toBeVisible()
+  await expect(provenance.getByText('deleted-cross-job-source')).toBeHidden()
+  const detailsToggle = provenance.locator('summary')
+  await expect(detailsToggle).toHaveText('查看来源与校验详情')
+  await detailsToggle.focus()
+  await detailsToggle.press('Enter')
   await expect(provenance.getByText('deleted-cross-job-source')).toBeVisible()
   await expect(provenance.getByText('#44')).toBeVisible()
   await expect(provenance.getByText(/Runner: memo_hit/)).toContainText(
     'Worker 0 · 沙箱 0 · 业务外部 HTTP 0'
   )
   expect(await provenance.getByRole('link').count()).toBe(0)
+  const desktopMemo = await memoGeometry(provenance)
+  expectMemoWithinViewport(desktopMemo)
+  const desktopFactColumns = await provenance
+    .locator('dl > div')
+    .first()
+    .evaluate((element) => getComputedStyle(element).gridTemplateColumns)
+  expect(desktopFactColumns.split(' ').filter(Boolean)).toHaveLength(2)
+  await detailsToggle.press('Space')
+  await expect(provenance.getByText('deleted-cross-job-source')).toBeHidden()
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.reload()
+  await expect(provenance.getByText('已复用缓存结果')).toBeVisible()
+  await expect(provenance.getByText('deleted-cross-job-source')).toBeHidden()
+  const mobileMemo = await memoGeometry(provenance)
+  expectMemoWithinViewport(mobileMemo)
+  expect(mobileMemo.width).toBeGreaterThan(mobileMemo.viewportWidth * 0.7)
+  await detailsToggle.press('Space')
+  await expect(provenance.getByText('deleted-cross-job-source')).toBeVisible()
+  const mobileFactColumns = await provenance
+    .locator('dl > div')
+    .first()
+    .evaluate((element) => getComputedStyle(element).gridTemplateColumns)
+  expect(mobileFactColumns.split(' ').filter(Boolean)).toHaveLength(1)
+  const expandedMobileMemo = await memoGeometry(provenance)
+  expectMemoWithinViewport(expandedMobileMemo)
+  console.info(
+    '[memo-card-geometry]',
+    JSON.stringify({
+      desktop: desktopMemo,
+      mobile: mobileMemo,
+      expandedMobile: expandedMobileMemo,
+    })
+  )
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth
+    )
+  ).toBe(true)
 
   scenario = 'defer'
   await page.reload()

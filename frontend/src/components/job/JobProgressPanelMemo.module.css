@@ -58,10 +58,24 @@
   margin: 0;
 }
 
+.memoSummary,
 .memoCopy,
 .memoZeroExecution,
 .memoEvent p {
   margin: 0;
+}
+
+.memoTrace summary {
+  cursor: pointer;
+  color: #374151;
+  font-weight: 500;
+}
+
+.memoTraceBody {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
 }
 
 .memoZeroExecution {
@@ -90,4 +104,20 @@
   width: 14px;
   height: 14px;
   color: inherit;
+}
+
+@media (max-width: 600px) {
+  .memoDetails {
+    gap: 4px;
+    padding: 8px;
+  }
+
+  .memoDetailTitle {
+    gap: 4px;
+  }
+
+  .memoFacts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
 }
