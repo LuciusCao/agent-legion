@@ -462,9 +462,13 @@ vacuum/compact/fstrim 或执行生产维护。
 
 ### 4.9 节点结果 memo P1a（#1697）
 
-显式 `memoize: true` 的非分片 code 节点在真实执行成功后可写入精确 memo。指纹 v1 绑定 workspace/node、
+显式 `memoize: true` 的非分片 code 节点在真实执行成功后可写入精确 memo。指纹 v2 绑定 workspace/node、
 capability、不可变 `code_hash`、**保序的** input/output 声明、不可变输入 refs 与解压后 SHA-256、有效配置及
 公开连接身份；canonical JSON 键排序、数组顺序、浮点与空值语义稳定，只有 `timeout_seconds` 不入键。
+审计 v2 显式携带 `identity_provenance=versioned_resolver_v2`；v1 frozen supported audit 一律禁止续写，
+v2 secret marker 必须绑定 canonical lowercase UUID revision。per-pass 缓存键绑定完整冻结节点、canonical
+config_schema 与 effective_config。执行可见的 unknown config 与无可信 versioned connection 的 caller
+`connection_config` 均 fail-closed 为零 memo、真实执行继续；builder 后内部 connection 注入不得进入公开身份。
 一次版本化解析同时提供执行明文、workspace/instance revision 和公开 connection identity；本地 per-pass
 缓存物化执行值与 memo audit、每次附加当次 snapshot_json，远端 single/batch claim 以 memory-only prepared
 交给 response，response 不再读最新值；首次 timeout value/source 不会复用到后续 run。

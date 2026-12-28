@@ -500,11 +500,18 @@ fingerprint 设唯一约束：同一 fingerprint 可以保留多个来源，刷�
 代码、输入和有效配置只保存 SHA-256 身份；secret 由 vault 的 `secret_ref + revision UUID` 表示，revision
 每次 set 都随机更换，delete/recreate 不会复活旧身份。数据库不保存携带 secret 的 fingerprint payload。
 
-P1a 只接显式 `memoize: true` 的非分片 code 节点。指纹 v1 固定包含 workspace、node、capability、不可变
+P1a 只接显式 `memoize: true` 的非分片 code 节点。指纹 v2 固定包含 workspace、node、capability、不可变
 代码的精确 `code_hash`、**保序的** input/output 声明、不可变输入的 normalized refs 与解压后 SHA-256、
 有效配置和公开连接身份；声明名称、顺序或 capability 变化都会 miss。canonical JSON 对对象键排序、保留
 数组顺序、拒绝 NaN/Infinity，并区分 null/bool/int/float；仅剔除 `timeout_seconds`，其他 runtime_mutable
 业务值与 `sandbox_network` 都入键。
+
+审计 v2 显式携带 `identity_provenance=versioned_resolver_v2`。v1 frozen supported audit 一律
+`audit_unsupported_version`，即使携带 canonical UUID 也不能续写；v2 config/connection 顶层 secret marker
+必须是精确双键且 revision 为 canonical lowercase UUID。per-pass 缓存键绑定完整冻结 WorkflowNode、canonical
+config_schema 与 effective_config，避免 public→secret 或跨 revision 污染。执行可见的 unknown config 与无可信
+versioned connection 的 caller `connection_config` 统一 `unscoped_config`，真实节点继续执行但不写 memo；
+builder 后内部 connection 注入永不进入公开身份，混入 fingerprint 即拒绝。
 
 配置由一次版本化解析同时产出执行明文、workspace/instance revision 与公开 connection identity，三者不可
 拆分。`get_versioned` 让旧 per-pass secret memo 也缓存同一份明文+revision；memo dispatch 再按有效配置缓存
