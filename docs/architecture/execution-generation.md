@@ -493,33 +493,119 @@ manifest 按 legacy 消耗规则兜底：Worker 按排序后键序物化、同�
 对口径：行 `content_hash` 恒为未压缩内容 sha256（gzip 行同，#338），
 与 dispatch CAS digest 同基准，直接可比。
 
-### 2.12 节点 memo 持久化基础（#1697，schema v126）
+### 2.12 节点 memo 持久化与 P1a 成功 store（#1697，schema v126）
 
-本切片只提供后续执行核心的持久化协议。`node_memo_entries` 以 `(workspace_id, node_key,
-fingerprint_version, fingerprint_hash)` 检索，但不对 fingerprint 设唯一约束：同一 fingerprint 可以保留
-多个来源，刷新写入新 entry，旧 entry 独立失效或淘汰。代码、输入和有效配置只保存 SHA-256 身份；secret
-由 vault 的 `secret_ref + revision UUID` 表示，revision 每次 set 都随机更换，delete/recreate 不会复活旧
-身份。数据库不保存携带 secret 的 fingerprint payload。
+`node_memo_entries` 以 `(workspace_id, node_key, fingerprint_version, fingerprint_hash)` 检索，但不对
+fingerprint 设唯一约束：同一 fingerprint 可以保留多个来源，刷新写入新 entry，旧 entry 独立失效或淘汰。
+代码、输入和有效配置只保存 SHA-256 身份；secret 由 vault 的 `secret_ref + revision UUID` 表示，revision
+每次 set 都随机更换，delete/recreate 不会复活旧身份。数据库不保存携带 secret 的 fingerprint payload。
 
-`create_node_memo_entry_tx` 可在后续 finish 的同一事务内复用。它在任何写入前依次锁定并复核 source
-job 的当前 execution generation、completed source node run 和当前 `job_artifacts` 行；来源必须是同一
-workspace/job 下带内容 hash 的一次性 `.v` 对象，且至少有一个输出。source job/run id 仅作审计来源，
-不让 memo 随 source job 删除而级联消失。对象引用通过复合外键归属于同 workspace 的 entry。
+P1a 只接显式 `memoize: true` 的非分片 code 节点。指纹 v2 固定包含 workspace、node、capability、不可变
+代码的精确 `code_hash`、**保序的** input/output 声明、不可变输入的 normalized refs 与解压后 SHA-256、
+有效配置和公开连接身份；声明名称、顺序或 capability 变化都会 miss。canonical JSON 对对象键排序、保留
+数组顺序、拒绝 NaN/Infinity，并区分 null/bool/int/float；仅剔除 `timeout_seconds`，其他 runtime_mutable
+业务值与 `sandbox_network` 都入键。
+
+审计 v2 显式携带 `identity_provenance=versioned_resolver_v2`。v1 frozen supported audit 一律
+`audit_unsupported_version`，即使携带 canonical UUID 也不能续写；v2 config/connection 顶层 secret marker
+必须是精确双键且 revision 为 canonical lowercase UUID。per-pass 缓存键绑定完整冻结 WorkflowNode、canonical
+config_schema 与 effective_config，避免 public→secret 或跨 revision 污染。执行可见的 unknown config 与无可信
+versioned connection 的 caller `connection_config` 统一 `unscoped_config`，真实节点继续执行但不写 memo；
+builder 后内部 connection 注入永不进入公开身份，混入 fingerprint 即拒绝。
+
+配置由一次版本化解析同时产出执行明文、workspace/instance revision 与公开 connection identity，三者不可
+拆分。`get_versioned` 让旧 per-pass secret memo 也缓存同一份明文+revision；memo dispatch 再按有效配置缓存
+完整执行配置+审计。远端 single/batch claim 在事务内备妥同一个 `VersionedNodeConfig`，仅以 memory-only
+`_memo_execution_resolution` 交给 response，response 复用该 prepared 值获取短效 token，不再读取最新
+secret/public config；prepared token 直接由 prepared adapter 隔离取得，绝不读取或回写 key-only 共享
+`connection_tokens` cache，普通 `get_token` 的 single-flight/cache 语义保持不变。状态分为三条通道：
+递归规范化的认证前 public identity（键排序、数组与标量类型保留，audit/fingerprint/runtime 共用同一值语义）、
+stored versioned secret references、独立 acquired in-memory token。adapter 只消费独立深拷贝，不能改写审计或
+公开执行值；token/expires 不进入公共身份文档。该字段不会写入
+`manifest_json`、审计或日志。per-pass 缓存只保存物化执行值和 memo audit，每次调用重新附加当次
+`snapshot_json`，首次 timeout value/source 不得泄漏给后续 run。只有安全的 `_node_memo` 审计落
+`node_runs.config_snapshot_json`：secret 只带 `secret_ref + revision UUID`，公开 connection config 与
+instance secret revision 同样入键，短效 token、明文和 ciphertext 均不进入审计。
+
+本地输入以一次性 copy+hash 写入每次执行的私有不可变目录，沙箱和本地产物上传实际读取该目录；成功输出
+再经既有 `staged_file_moves` 在 finish generation gate 回写原 job_dir。producer 在 copy 后改写原路径不会
+改变执行字节或指纹，finish 只携带这批 refs。远端继续消费 DB manifest 的 dispatch-frozen refs。finish 不重读
+原输入或最新 secret revision。quality replay 完全绕过。
+
+支持判定按模块与函数词法作用域顺序扫描，采用保守 construction allowlist，而非只挡若干名字：仅允许列出的
+纯计算、声明 input 读取、声明 output 写入和已入键 config/inputs/expected_outputs/capability；未列出的
+import、调用、属性、表达式、OS/文件/Path 构造一律 unsupported。赋值只接受单名 Assign/AnnAssign 的一次
+绑定，参数同样不可重绑定；NamedExpr、tuple/unpack、多目标、AugAssign、循环/with 绑定、条件绑定和嵌套
+作用域均拒绝。endpoint、payload、HTTP response 与别名证明属于当前函数，任何重绑定或跨函数同名/引用都
+不能继承旧证明。普通别名与绑定方法只有解析到上述已证明构造时才可放行。
+
+`timeout_seconds` 虽只用于 executor 自身决策并剔出指纹，`ctx.config`、`runtime['node_config']` 及其 `.get`
+形态仍不得暴露它。配置容器不能作为整体值返回、序列化或再绑定，只允许字面量且非 `timeout_seconds` 的键
+下标/`.get` 投影；动态键、整个 config 与所有 timeout 路径均 fail-closed。`ctx.service_config` 只有在完整
+connection identity 已入键时，接受恰好一个与该 connection key 相等的字面量 section（位置或 keyword 均可）；
+other/dynamic/无参、动态关键字及额外参数均拒绝，其合并结果同样只允许上述非 timeout 键投影。
+所有配置派生值统一解析为 ROOT + 完整字面量 KEY PATH：root 只能是 `ctx.config`、runtime 的两种
+`node_config` 入口或 `ctx.service_config`，每次字面量下标/`.get` 都追加一项，任意混合链与 `.get` 字面量默认值
+均不得重置 root 或已有路径；动态键/参数及后续投影 fail-closed。普通业务配置只接受单层非 timeout 投影。
+`node_config` 下的 `connection_config` 只允许精确两项路径上的实际字符串端点/应用标识（`base_url/app_id/login_url/auth_url/token_url`）；
+dict/list/null/bool/number 等复合标识在 prepared audit 与最终 store 统一以 `non_scalar_public_config`
+拒绝且不零 entry/ref。动态签发的 token、secret/session/credential、client_params/nonce 与其他复合或未知键、
+整个 mapping、嵌套别名、动态下标、展开与迭代均 fail-closed。公开值的 origin 会随下标/.get/别名传播，再次
+嵌套、dict/items/json、getattr 与排序/迭代同样拒绝。token 明文和不稳定 token 值不进入 fingerprint、DB、
+audit 或日志。canonical public identity 同时递归规范运行时映射，插入顺序差异不得产生不同结果；直接 map
+序列化/迭代仍不支持。公开标量字段和已证明 ASR helper 正例保留。
+
+JSON 序列化按调用签名证明：`dumps`/`loads` 与 `JSONEncoder` 不允许 `default=str`、自定义 `cls`、object_hook、
+parse_* 或其他无法确定 callback/hook；只有无 callback 的 dumps/loads 及受跟踪的无 hook Encoder encode/
+iterencode 可放行，iterator/match 等对象不能借 `default=str` 重新引入进程地址。其他 callback 参数同样按
+签名证明：`sorted`/`min`/`max` 的 `key=` 仅接受缺省、None 或经词法作用域证明未被赋值、别名、参数、
+循环、函数定义或 import 遮蔽的内建 `len`；后置绑定也计入遮蔽。`str` 与所有无法对可构造值保证确定的
+回调均拒绝；`re.sub`/`re.subn` 的 repl 仅接受字面量文本，filter/map/reduce/lambda 等无法证明的回调一律
+fail-closed。heap 空闲槽变化导致的地址排序差异也必须零 entry/ref，无 key 与 `key=len` 正例正常入库。
+该词法身份证明同时覆盖每一个普通 pure-builtin 调用：只要 `len`/`sorted`/`min`/`max` 或其他内建名在
+当前作用域被重绑定，就不得以源码拼写放行；其他函数的局部遮蔽与已解析的 import alias 不误伤。
+目标外部计算节点还须另行
+声明 `memoize_external_compute: true`，此时也仅静态证明 endpoint（字面量或已入键配置）、payload（声明输入/
+配置/良性静态数据）与幂等效果的 GET/POST 可支持；动态 URL、未知 payload/effect、urlopen、PUT/PATCH/DELETE
+和其他无法证明的构造仍 unsupported。缺陷族闭合矩阵如下：
+
+| 族 | 执行身份协议 | 对抗证据 |
+| --- | --- | --- |
+| 配置 | 单次版本化结果同时给执行值与审计；per-pass 整体缓存；remote prepared response；prepared token 隔离获取、不读写共享 cache | 审计后/解密前轮换、stale memo、single/batch 新 token 先刷新、旧 response 后使用且不回写 |
+| 输入 | 一次性不可变 copy+hash 视图就是沙箱实际输入 | 信号同步 writer-between-copy/read，原路径 second、执行 first |
+| 声明 | 名称、顺序、capability 全入键 | input 重命名/换序、output 重命名、capability 改变均 miss |
+| 支持构造 | 函数作用域 + 单次赋值流 + 默认拒绝 allowlist + 显式外部幂等声明 | AnnAssign 别名绕过、NamedExpr/unpack、未列出 OS/Path 调用、service_config 动态/keyword/无参、重绑定与跨函数同名全拒；完整身份的声明输入 JSON POST 可支持 |
+| 完成 | 同一 finish/direct/batch/roots 协议 | pending-spool 恢复前零 entry、validator 失败、finish_many 混合矩阵 |
+
+store 位于 `finish_lease` 既有 job-mutation 事务内，直连与 finish batch 共用同一臂，不另开连接或事务。
+只有 `completed`、输出校验完成、声明输出集合被 `produced_artifacts` 精确证明、全部一次性 `.v` authority
+rows/size/hash 就绪且 `uploaded_at` 不早于本次 node run 启动时才调用 `create_node_memo_entry_tx`。失败、取消、超时、stale generation、输出校验失败、
+authority 不完整及 pending spool 均不写。`create_node_memo_entry_tx` 再依次锁定并复核 source job 的当前
+execution generation、completed source node run 和当前 `job_artifacts` 行；source job/run id 仅作审计来源，
+不让 memo 随 source job 删除而级联消失。整个 preparation + entry/refs 写入由 `SAVEPOINT node_memo_store`
+隔离，任何 store 异常回滚该 savepoint，不留下半条 entry/ref，也不翻转已经成功的节点。
 
 active 且未释放的 `node_memo_object_refs` 注册进共享 `OBJECT_REFERENCE_ROOTS`。来源删除先提交则创建
 复核失败；创建先提交则来源 owner cleanup 和 S3 GC 的 fresh revalidate 看到 memo root。失效/淘汰在
 一个事务内关闭 entry 并释放 refs，不直接删除源字节；后续既有有界 GC 处理失去全部根的对象。
 
-后续执行核心的 MVP 只接显式 opt-in 的非分片 code 节点精确 `content_hash`；quality replay 完全绕过，
-Agent、分片、RMW、零输出以及时间/随机/外部可变副作用形态 fail-closed。命中时从不可变源复制到目标
-job 的新一次性 `.v` key 并流式验 hash，只允许实例 S3 HEAD/GET/CopyObject，不派 Worker、不启动沙箱、
-不发起业务外部 HTTP。上述命中与写入编排不属于本切片。
+P1a 另提供供后续 hit 复用的确定 miss/defer 判定与 `memo_cache_miss`、`memo_cache_defer`、
+`memo_cache_unsupported`、`memo_cache_store`、`memo_cache_store_failed` 事件元数据。它不查询后恢复产物，
+不跳过 Worker/沙箱，不实现 force、缓存管理 API/UI 或历史 backfill。后续命中才从不可变源复制到目标 job
+的新一次性 `.v` key 并流式验 hash，只允许实例 S3 HEAD/GET/CopyObject，不派 Worker、不启动沙箱、不发起
+业务外部 HTTP；自动保留期 sweeper 同样留给后续切片。
 
-Quality Impact：迁移测试覆盖 fresh、v123→v125→v126 升级、历史 secret 不解密 backfill、重启幂等与失败回滚；facade
-测试覆盖多来源、跨 workspace、零输出/legacy key fail-closed 和约束；真实 PostgreSQL 阻塞测试覆盖
-source delete/supersede 两侧；roots 状态矩阵、逐根移除 mutation、1000-key EXPLAIN 与 GC 删除面覆盖
-存活和释放。当前没有执行态、产物字节或清单运行写面，故不登记 EXEC-GENERATION-002；调度读写、命中
-复制、UI/API、自动保留期 sweeper 均留给后续切片。
+Quality Impact：迁移/facade/roots 继续覆盖 fresh、升级、多来源、跨 workspace、约束、source delete/supersede、
+1000-key EXPLAIN 与 GC 删除面；纯测试覆盖 canonical 稳定矩阵、声明名称/顺序/capability 和全部支持构造。
+真实 PostgreSQL 覆盖成功 store、authority 门槛、失败/取消/spool、输出证明不足、quality replay、stale
+generation、重复 finish、finish/rerun 锁序、savepoint 回滚、finish_many 成功/失败混合和 GC root 释放。
+本地/远端一致性用例证明 secret/connection revision 与执行值不可拆分，per-pass 内旧值自洽、reset 后新值
+自洽，single/batch prepared 在轮换后仍与审计一致且不读 latest，明文/ciphertext 不落库。真实
+ExecutionRuntime 以信号同步 producer 改写证明沙箱读取不可变副本；真实 Worker `/result` 覆盖 pending-spool
+恢复前零 entry、恢复后单 entry、重复 409 不增，以及 validator 失败零 entry。有效 mutation 去掉 secret
+revision、authority 门槛或 `.get` 的符号路径/origin 分类必须让对应测试失败；最后者在 local、remote single/batch
+实际产生 entry/ref，恢复后重新归零。finish 复用 EXEC-GENERATION-002 已登记的 `finish_lease` 写面，
+注册表备注标明同事务 `create_node_memo_entry_tx`，没有第二套执行写面。
 
 ## 3. 对抗审查 checklist
 

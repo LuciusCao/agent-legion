@@ -11,10 +11,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from cryptography.fernet import InvalidToken
-
 from server.app.db.dialect import ConnectSource
 from server.app.db.transaction import read_connection, write_transaction
+from server.app.services.node_memo_vault import (
+    VersionedSecrets,
+    resolve_versioned_config,
+    resolve_versioned_secrets,
+    versioned_secret_names,
+)
 from server.app.services.vault import _MAX_NAME_LENGTH, VaultError, _fernet
 
 
@@ -63,30 +67,26 @@ class InstanceVaultService:
         ).fetchone()
         return str(row["revision"])
 
+    def get_versioned(self, name: str) -> VersionedSecrets:
+        """Return one instance secret's plaintext and revision from the same row."""
+        row = self._read_row(name)
+        if row is None:
+            return VersionedSecrets({name: None}, {})
+        return resolve_versioned_secrets({name: {"secret_ref": name}}, [row], self._settings_config)
+
     def get(self, name: str) -> str | None:
         """Return the decrypted plaintext, or None when the entry is missing.
 
         Callers must keep the plaintext in memory only: never persist it and
         never include it in an API response.
         """
-        row = self._read_row(name)
-        if row is None:
-            return None
-        try:
-            return (
-                _fernet(self._settings_config)
-                .decrypt(str(row["ciphertext"]).encode("utf-8"))
-                .decode("utf-8")
-            )
-        except InvalidToken as exc:
-            raise VaultError(
-                f"instance secret {name!r} cannot be decrypted with the configured master key"
-            ) from exc
+        value = self.get_versioned(name).values[name]
+        return str(value) if value is not None else None
 
     def _read_row(self, name: str) -> Any:
         with read_connection(self._dsn) as conn:
             return conn.execute(
-                "select ciphertext, revision from instance_secrets where name=%s", (name,)
+                "select name, ciphertext, revision from instance_secrets where name=%s", (name,)
             ).fetchone()
 
     def get_revision(self, name: str) -> str | None:
@@ -102,6 +102,28 @@ class InstanceVaultService:
     def delete_in(conn: Any, name: str) -> None:
         # Delete an entry inside the caller's transaction.
         conn.execute("delete from instance_secrets where name=%s", (name,))
+
+    def resolve_secret_refs_versioned(self, config: dict[str, Any]) -> VersionedSecrets:
+        secrets: dict[str, VersionedSecrets] = {}
+
+        def get_once(name: str) -> VersionedSecrets:
+            if name not in secrets:
+                secrets[name] = self.get_versioned(name)
+            return secrets[name]
+
+        return resolve_versioned_config(config, get_once)
+
+    @staticmethod
+    def resolve_secret_refs_versioned_tx(
+        conn: Any, config: dict[str, Any], settings_config: dict[str, Any] | None
+    ) -> VersionedSecrets:
+        from server.app.jobs.queries.node_memo_execution import NodeMemoExecutionQueriesMixin
+
+        names = versioned_secret_names(config)
+        if not names:
+            return VersionedSecrets(dict(config), {})
+        rows = NodeMemoExecutionQueriesMixin.read_instance_secret_versions_tx(conn, names)
+        return resolve_versioned_secrets(config, rows, settings_config)
 
     def resolve_secret_refs(self, config: dict[str, Any]) -> dict[str, Any]:
         """Return a copy with ``{"secret_ref": name}`` values replaced by plaintext."""

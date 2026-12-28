@@ -3,8 +3,11 @@
 Split from ``code_dispatch.py`` when the #389 shard changes outgrew the
 parent's size budget. These two functions are the enqueue/claim halves of
 the CONFIG-MANIFEST-001 contract: the queued manifest carries only
-non-secret keys plus vault ``secret_ref`` markers, and the claim response
-resolves the plaintext in memory only.
+non-secret keys plus vault ``secret_ref`` markers. A memoized claim arrives
+with a memory-only VersionedNodeConfig prepared in the claim transaction;
+the response materializes that exact result without rereading latest secrets.
+The prepared connection token is acquired in isolation and never reads or writes
+the shared key-only token cache. Other claims resolve plaintext in memory only.
 """
 
 from __future__ import annotations
@@ -74,13 +77,29 @@ def resolve_code_manifest_config(
     transaction committed: the resolved plaintext crosses the existing HTTPS
     channel to the Worker and is never persisted.
     """
-    config = {**manifest.get("config", {}), **manifest.get("secret_config", {})}
-    schema = manifest.get("config_schema") or {}
+    source = dict(manifest)
+    prepared = source.pop("_memo_execution_resolution", None)
+    if prepared is not None:
+        from server.app.services.node_memo_config import (
+            VersionedNodeConfig,
+            materialize_versioned_node_config,
+        )
+
+        if not isinstance(prepared, VersionedNodeConfig):
+            raise ValueError("invalid prepared code execution config")
+        resolved = {
+            **source,
+            "config": materialize_versioned_node_config(prepared, database_dsn, settings_config),
+        }
+        resolved.pop("secret_config", None)
+        return resolved
+    config = {**source.get("config", {}), **source.get("secret_config", {})}
+    schema = source.get("config_schema") or {}
     vault = VaultService(database_dsn, settings_config)
     config = vault.resolve_secret_refs(config, str(manifest.get("workspace_id") or ""))
     config = inject_connection_config(
         config, schema, ConnectionTokenService(database_dsn, settings_config)
     )
-    resolved = {**manifest, "config": config}
+    resolved = {**source, "config": config}
     resolved.pop("secret_config", None)
     return resolved

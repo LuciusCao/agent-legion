@@ -4,6 +4,7 @@ import logging
 import threading
 from dataclasses import replace
 
+from server.app.executors._memo_inputs import prepare_local_memo_execution
 from server.app.executors.cancellation import CancellationToken
 from server.app.executors.contracts import Executor, LeaseRepository
 from server.app.executors.models import (
@@ -60,9 +61,11 @@ class ExecutionRuntime:
             daemon=True,
         )
         heartbeat_thread.start()
+        memo = prepare_local_memo_execution(context, getattr(self.leases, "job_db", None))
+        execution_context = memo.context if memo is not None else context
 
         try:
-            result = executor.execute(context)
+            result = executor.execute(execution_context)
         except Exception as exc:
             # #204 broad-except audit: this is the deliberate boundary between
             # the executor adapter layer and the lease finish path. Adapters
@@ -91,7 +94,13 @@ class ExecutionRuntime:
         if lease_lost_event.is_set():
             result = _failed_result(context, "lease was lost during execution")
 
-        self.leases.finish(claim.lease_id, result)
+        if memo is not None:
+            result = memo.attach(result)
+        try:
+            self.leases.finish(claim.lease_id, result)
+        finally:
+            if memo is not None:
+                memo.close()
         return result
 
     def cancel(self, execution_id: str) -> None:

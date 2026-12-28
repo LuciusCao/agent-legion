@@ -2,8 +2,7 @@
 
 One place for the full chain: frozen intake snapshot (overlaid with a live
 re-resolution of ``runtime_mutable`` keys, CONFIG-RUNTIME-MUTABLE-001, plus
-the ``timeout_seconds`` decision, CONFIG-RUNTIME-TIMEOUT-001; falling back to live resolution) → workspace vault secret_ref resolution →
-instance-level external connection injection. Everything here is in-memory
+the ``timeout_seconds`` decision, CONFIG-RUNTIME-TIMEOUT-001; falling back to live resolution) → ONE versioned secret/connection resolution whose plaintext and revisions cannot diverge → in-memory connection token injection. Memoized nodes cache that complete execution+audit result once per pass. Everything here is in-memory
 only: frozen payloads keep secret refs, and the injected connection block
 (endpoint config + plaintext token) is never persisted (VAULT-SECRET-001)
 and never reaches agent manifests (CONFIG-MANIFEST-001).
@@ -29,6 +28,7 @@ from server.app.services.node_execution_config import (
     merge_reserved_execution_schema,
     node_config_reserved_defaults,
 )
+from server.app.services.node_memo_config import resolve_memo_dispatch_config
 from server.app.services.runtime_reserved_config import run_audit_json
 from server.app.services.vault import VaultService
 from server.app.workflows.definition import WorkflowNode
@@ -58,6 +58,16 @@ def resolve_dispatch_node_config(
         config_schema, node, workflow_key, workspace, run_payload, fallback_defaults
     )
     snapshot_json = run_audit_json(manifest_safe_config(config_schema, node_config), decided)
+    quality_replay = isinstance(run_payload, Mapping) and "quality_replay" in run_payload
+    if node.memoize and not quality_replay:
+        return resolve_memo_dispatch_config(
+            worker,
+            node=node,
+            config_schema=config_schema,
+            effective_config=node_config,
+            snapshot_json=snapshot_json,
+            workspace_id=workspace_id,
+        )
     # Per-pass memo (issue #124): one scheduling pass re-reads each
     # secret_ref once no matter how many claimed nodes reference it.
     vault = VaultService(worker.job_db, worker.settings.config, memo=worker.state.secret_memo)

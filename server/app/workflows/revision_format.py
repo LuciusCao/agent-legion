@@ -6,10 +6,10 @@ import logging
 from dataclasses import asdict
 from typing import Any
 
-from server.app.workflows import agent_material
 from server.app.workflows.definition import WorkflowDefinition, workflow_definition_from_dict
 from server.app.workflows.revision_echo import definition_to_yaml as definition_to_yaml
 from server.app.workflows.shared_resources import validate_definition_shared_resources
+from server.app.workflows.snapshot_defaults import strip_optional_node_defaults
 from server.app.workflows.start_text_input import text_input_payload
 from server.app.workflows.workflow_node_execution import node_execution_payload
 
@@ -20,13 +20,7 @@ def serialize_definition(definition: WorkflowDefinition) -> str:
     validate_definition_shared_resources(definition)
     payload = asdict(definition)
     for node in payload["nodes"].values():
-        if not node["shared_resources"]:
-            node.pop("shared_resources")
-        if not node["on_failure"]:
-            node.pop("on_failure")
-        if not node["failure_default"]:
-            node.pop("failure_default")
-        agent_material.strip_material_snapshot(node)
+        strip_optional_node_defaults(node)
     return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 

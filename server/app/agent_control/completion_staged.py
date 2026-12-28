@@ -19,6 +19,7 @@ from server.app.agent_broker.remote_artifact_promote import discard_staging_refs
 from server.app.agent_broker.remote_artifacts import apply_worker_artifact_refs
 from server.app.agent_broker.result_timing import mark as mark_result_stage
 from server.app.agent_broker.result_unpack import safe_relative_dir
+from server.app.agent_control.completion_memo import reported_remote_landing_names
 from server.app.agent_control.completion_moves import gate_safe_staged_moves
 from server.app.agent_control.completion_preflight import find_landing_conflict
 from server.app.agent_control.completion_ref_registration import register_reported_output_refs
@@ -26,6 +27,7 @@ from server.app.agent_control.completion_view import link_into_view
 from server.app.executors._shard_contract import read_shard_output
 from server.app.executors.artifact_mirror import upload_produced_artifacts
 from server.app.executors.models import ExecutionResult
+from server.app.services.node_memo_fingerprint import manifest_input_refs
 from server.app.workflows.worker_output_validation import validate_worker_outputs
 
 if TYPE_CHECKING:
@@ -60,15 +62,7 @@ def finish_staged(
     # 突的归档 moves（node.log 等）照常随失败 finish 落盘——冲突 move
     # 不挂，其 staging source 不再被抢先消耗，同名观测 move 随之能真正
     # 落盘而不是被误当重放跳过（codex #774 P2）。
-    remote_landing_names = (
-        ()
-        if cancelled
-        else tuple(
-            name
-            for name, ref in outcome.output_artifacts.items()
-            if isinstance(ref, dict) and name in expected
-        )
-    )
+    remote_landing_names = reported_remote_landing_names(outcome, expected, cancelled)
     conflict = find_landing_conflict(
         job_dir=job_dir,
         view_dir=view_dir,
@@ -231,6 +225,7 @@ def finish_staged(
             # #759 review P1-1: the file promotion rides the finish
             # generation gate; a stale completion never lands a byte.
             staged_file_moves=tuple((str(target), str(source)) for target, source in staged_moves),
+            node_memo_input_refs=manifest_input_refs(manifest),
         ),
         stage_timer=stage_timer,
     )

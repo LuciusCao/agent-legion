@@ -36,6 +36,7 @@ checks parse ``expires_at`` from text. Legacy frozen-node hooks live in
 from __future__ import annotations
 
 import logging
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -47,6 +48,7 @@ from server.app.services.connection_adapters import ConnectionAdapterError
 from server.app.services.connection_gate import lock_connection_gate
 from server.app.services.connections import ConnectionService
 from server.app.services.job_errors import InvalidOperationError, NotFoundError
+from server.app.services.node_memo_public_identity import canonical_public_value
 from server.app.services.vault import _fernet
 
 logger = logging.getLogger(__name__)
@@ -88,6 +90,18 @@ class ConnectionTokenService:
         if cached is not None:
             return cached
         return self._refresh_token(key)
+
+    def runtime_config_resolved(self, prepared: Any) -> dict[str, Any]:
+        """Acquire from independent deep copies, preserving canonical public identity."""
+        runtime_public = canonical_public_value(prepared.public_config)
+        auth_config = canonical_public_value(prepared.public_config)
+        try:
+            acquired = prepared.adapter.authenticate(auth_config, deepcopy(prepared.secrets))
+        except ConnectionAdapterError as exc:
+            raise InvalidOperationError(
+                f"connection {prepared.key!r} 获取 token 失败: {exc}"
+            ) from exc
+        return {**runtime_public, "token": acquired.token}
 
     def _refresh_token(self, key: str) -> str:
         """Single-flight refresh: one credential exchange per connection.

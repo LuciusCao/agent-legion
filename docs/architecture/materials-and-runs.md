@@ -460,7 +460,55 @@ vacuum/compact/fstrim 或执行生产维护。
   覆盖源 tombstone、目标零引用/多引用、run-only pins、新旧 generation、崩溃恢复、跨 workspace 与真实回执。
   高风险清理由 fresh reviewer 独立对抗复验。
 
-### 4.9 发布包物理生命周期（#1664，schema v127）
+### 4.9 节点结果 memo P1a（#1697）
+
+显式 `memoize: true` 的非分片 code 节点在真实执行成功后可写入精确 memo。指纹 v2 绑定 workspace/node、
+capability、不可变 `code_hash`、**保序的** input/output 声明、不可变输入 refs 与解压后 SHA-256、有效配置及
+公开连接身份；canonical JSON 键排序、数组顺序、浮点与空值语义稳定，只有 `timeout_seconds` 不入键。
+审计 v2 显式携带 `identity_provenance=versioned_resolver_v2`；v1 frozen supported audit 一律禁止续写，
+v2 secret marker 必须绑定 canonical lowercase UUID revision。per-pass 缓存键绑定完整冻结节点、canonical
+config_schema 与 effective_config。执行可见的 unknown config 与无可信 versioned connection 的 caller
+`connection_config` 均 fail-closed 为零 memo、真实执行继续；builder 后内部 connection 注入不得进入公开身份。
+一次版本化解析同时提供执行明文、workspace/instance revision 和公开 connection identity；本地 per-pass
+缓存物化执行值与 memo audit、每次附加当次 snapshot_json，远端 single/batch claim 以 memory-only prepared
+交给 response，response 不再读最新值；首次 timeout value/source 不会复用到后续 run。
+`node_runs.config_snapshot_json` 只保存安全 `_node_memo` 审计，secret 仅包含 `secret_ref + revision UUID`，
+不保存明文/ciphertext/短效 token。prepared token 直接由 prepared adapter 隔离取得，不读取或回写
+key-only 共享 `connection_tokens` cache，普通 token cache 路径保持原语义。
+
+本地输入以一次性 copy+hash 写入私有不可变目录，沙箱与上传实际读取该目录，成功输出经既有 staged moves
+回写原 job_dir；finish 只使用这批 refs，绝不重读漂移原路径或最新 secret revision。支持判定按函数作用域和
+单次赋值流采用保守 construction allowlist：仅列出的纯计算、声明 IO 和已入键配置可放行，未列出的导入、
+调用、属性、OS/文件/Path 构造均拒绝；重绑定、跨函数同名/证明继承、动态或复杂绑定一律 unsupported。
+`service_config` 只接受恰好一个字面量且已入键的 section 参数。配置容器不可整体返回或序列化，只允许
+字面量非 timeout 键投影，所有可观察 `timeout_seconds` 的构造均拒绝。JSON 只允许签名可证明的无 callback
+dumps/loads 与无 hook Encoder，default/cls/object_hook/parse_* 等均拒绝。`sorted`/`min`/`max` 的 key 仅接受
+缺省/None/经当前词法作用域证明未遮蔽的内建 `len`，其他回调无法证明即拒绝；`re.sub*` 仅接受字面量 repl，filter/map/reduce/lambda fail-closed。
+所有普通 pure-builtin 调用也要求相同的词法内建身份。配置派生值统一保留 ROOT + 完整字面量 KEY PATH，
+任意 `.get`/下标混合链及 `.get` 字面量默认值都不会重置 origin；普通业务配置仅接受单层非 timeout 投影，
+连接配置仅接受精确两项路径上的已入键公开字符串字段，动态键及更深投影 fail-closed。
+acquired token、secret/session/credential、client_params/nonce 与其他复合或未知键、mapping 整体、别名与
+动态/展开访问均拒绝，明文 token 不进入 fingerprint、DB、audit 或日志。端点/应用标识必须是实际字符串，
+复合值在 prepared audit 与 finish 统一为 non_scalar_public_config；公开值 origin 随别名传播，二次嵌套与
+dict/items/json/迭代均拒绝。认证前 public identity 递归规范化并深拷贝给 runtime/audit，adapter 另获独立副本；
+运行时键序与 canonical 指纹一致。目标外部计算另需显式
+`memoize_external_compute: true`，还须在当前函数赋值流中静态证明 endpoint、payload 与幂等效果；动态 URL、
+未知 payload、urlopen 和其他 mutation/未知构造仍 unsupported。
+quality replay、Agent、分片、RMW、material/shared_resources、零输出和未计入上下文/非确定性形态一律
+fail-closed。
+
+只有 completed、输出校验完成、声明输出被精确证明且全部一次性 `.v` authority rows/size/hash 就绪并属于
+当前 node run 启动后的写入时，`finish_lease` 才在同一 job-mutation 事务内复用
+`create_node_memo_entry_tx` 写 entry+refs；失败、取消、
+超时、stale generation、输出校验失败、authority 不完整与 pending spool 不写。store 由独立 savepoint 隔离，
+异常不留下半条 entry/ref，也不翻转成功节点。active refs 就是 §4.8 的持久根，来源 rerun/supersede/job delete
+与 S3 GC 的 fresh revalidate 都会保护对象；entry 失效/淘汰只释放 refs，物理字节仍由既有有界 GC 回收。
+
+本切片只提供确定 miss/defer 判定和事件元数据，不实现 cache hit、产物恢复、Worker/沙箱跳过、force、
+缓存管理 API/UI、历史 backfill 或自动保留期 sweeper。完整指纹/事务协议与测试矩阵见
+[execution-generation.md §2.12](execution-generation.md)。
+
+### 4.10 发布包物理生命周期（#1664，schema v127）
 
 源包 `DELETE` 不再级联删除不可变包历史。`workspace_packages.tombstoned_at` 隐藏普通读取并拒绝新 Share
 和新 run accept，既有 ready receipt、已接受 copying Share、历史 job 与 quality replay 保持原语义；

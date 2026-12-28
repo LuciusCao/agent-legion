@@ -10,6 +10,8 @@ from server.app.workflows.node_config_schema import (
     load_node_config,
     load_node_config_schema,
 )
+from server.app.workflows.node_memo import load_node_memo_fields
+from server.app.workflows.node_terminal import load_node_terminal as _load_terminal
 from server.app.workflows.schema import (
     WorkflowCondition,
     WorkflowDefinition,
@@ -19,7 +21,6 @@ from server.app.workflows.schema import (
     WorkflowNodeExecution,
     WorkflowReduceSpec,
     WorkflowShardSpec,
-    WorkflowTerminal,
 )
 from server.app.workflows.shared_resources import load_shared_resources
 from server.app.workflows.start_node import ensure_start_node, load_start_fields
@@ -46,18 +47,6 @@ def _string_list(value: Any, field_name: str, node_key: str) -> list[str]:
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise WorkflowDefinitionError(f"{node_key}.{field_name} must be a list of strings")
     return list(value)
-
-
-def _load_terminal(raw_node: dict[str, Any], node_key: str) -> WorkflowTerminal | None:
-    raw_terminal = raw_node.get("terminal")
-    if raw_terminal is None:
-        return None
-    if not isinstance(raw_terminal, dict):
-        raise WorkflowDefinitionError(f"Node {node_key}.terminal must be a mapping")
-    outcome = raw_terminal.get("outcome")
-    if not isinstance(outcome, str) or not outcome:
-        raise WorkflowDefinitionError(f"Node {node_key}.terminal.outcome is required")
-    return WorkflowTerminal(outcome=outcome)
 
 
 def _positive_int(value: Any, field_name: str, node_key: str) -> int:
@@ -190,6 +179,11 @@ def _load_nodes(raw_nodes: dict[str, Any]) -> dict[str, WorkflowNode]:
             raise WorkflowDefinitionError(
                 "Node field 'agent' was removed; invocation details belong to Executor capabilities."
             )
+        if "resources" in raw_node:
+            raise WorkflowDefinitionError(
+                "Node field 'resources' was removed; configure CMS access on the "
+                "node's config_schema (workspace node config + vault)."
+            )
 
         node_label = raw_node.get("label", node_key)
         if not isinstance(node_label, str) or not node_label:
@@ -213,11 +207,7 @@ def _load_nodes(raw_nodes: dict[str, Any]) -> dict[str, WorkflowNode]:
             raise WorkflowDefinitionError(f"Node {node_key}.tools is only valid on an agent node")
 
         inputs = _string_list(raw_node.get("inputs"), "inputs", node_key)
-        if "resources" in raw_node:
-            raise WorkflowDefinitionError(
-                "Node field 'resources' was removed; configure CMS access on the "
-                "node's config_schema (workspace node config + vault)."
-            )
+        memo_fields = load_node_memo_fields(raw_node, node_key)
         node = WorkflowNode(
             key=node_key,
             label=node_label,
@@ -240,6 +230,8 @@ def _load_nodes(raw_nodes: dict[str, Any]) -> dict[str, WorkflowNode]:
             node_type=node_type,
             accepted_item_types=accepted_item_types,
             text_input=text_input,
+            memoize=memo_fields["memoize"],
+            memoize_external_compute=memo_fields["memoize_external_compute"],
         )
         # #933: self-contained profile fields (execution.runtime,
         # requires_labels) are agent-only and the runtime must be known.

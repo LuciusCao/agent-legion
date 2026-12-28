@@ -63,16 +63,12 @@ async function chooseLabelFilter(page: Page, name: string) {
     .click()
 }
 
-async function failNextFacets(page: Page) {
+async function failFacetsUntilRecovered(page: Page) {
   const pattern = '**/jobs/facets*'
   let injected = false
   await page.route(pattern, async (route) => {
-    if (!injected) {
-      injected = true
-      await route.abort('failed')
-      return
-    }
-    await route.continue()
+    injected = true
+    await route.abort('failed')
   })
   return async () => {
     expect(injected).toBe(true)
@@ -456,7 +452,7 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
     name: '添加标签',
     exact: true,
   })
-  const confirmBatchFacetsFailure = await failNextFacets(page)
+  const recoverBatchFacets = await failFacetsUntilRecovered(page)
   await batchDialog
     .getByRole('button', { name: '向所选任务添加标签 待复核' })
     .click()
@@ -468,10 +464,15 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
     hasText: '标签已保存，但列表刷新失败：Facets refresh failed',
   })
   await expect(refreshWarning).toBeVisible()
-  await expect(
-    refreshWarning.getByRole('button', { name: '重试刷新', exact: true })
-  ).toBeVisible()
-  await confirmBatchFacetsFailure()
+  const retryRefresh = refreshWarning.getByRole('button', {
+    name: '重试刷新',
+    exact: true,
+  })
+  await expect(retryRefresh).toBeVisible()
+  await recoverBatchFacets()
+  await retryRefresh.click()
+  await expect(refreshWarning).toHaveCount(0)
+  await expect(batchSuccessAlert).toBeVisible()
   await batchDialog.getByRole('button', { name: '完成', exact: true }).click()
   await page.getByRole('button', { name: '退出', exact: true }).click()
 

@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from server.app.workflows.execution_schema import WorkflowNodeExecution
+
 
 #: Every item type a start node may declare (D1). ``bundle`` (#156) is
 #: opt-in: it is never part of the default contract below.
@@ -31,30 +33,6 @@ class WorkflowCondition:
 @dataclass(frozen=True)
 class WorkflowTerminal:
     outcome: str
-
-
-@dataclass(frozen=True)
-class WorkflowNodeExecution:
-    provider: str = ""
-    model: str = ""
-    thinking: str = ""
-    # Node-level only (the top-level block rejects it): empty means the
-    # platform auto-assembles the default node instructions; a non-empty
-    # value joins the run prompt per ``prompt_mode`` (#513).
-    prompt: str = ""
-    # ``append`` (default): the custom prompt is APPENDED after the
-    # auto-assembled default instructions — both run. ``overwrite``: the
-    # custom prompt REPLACES the default instructions wholesale. The
-    # platform envelope itself is never coverable in either mode; empty
-    # string = append (the YAML default, kept unpersisted like ``prompt``).
-    prompt_mode: str = ""
-    # Self-contained agent execution profile (#933, EXEC-AGENT-PROFILE-001):
-    # an ``agent`` node declares its own runtime (one of ``AGENT_RUNTIMES``)
-    # and dispatches from its own profile; publish requires it since #935.
-    # Empty = legacy path (capability → the one published Agent), reachable
-    # only from stored snapshots that never declared a runtime. Manifest
-    # builders drop the empty key so legacy manifests stay byte-identical.
-    runtime: str = ""
 
 
 @dataclass(frozen=True)
@@ -121,6 +99,10 @@ class WorkflowNode:
     after: list[str] = field(default_factory=list)
     inputs: list[str] = field(default_factory=list)
     outputs: list[str] = field(default_factory=list)
+    # Explicit opt-in to exact result memoization; unsupported shapes stay fail-closed.
+    memoize: bool = False
+    # Separate declaration that recognizable GET/POST calls are idempotent compute.
+    memoize_external_compute: bool = False
     terminal: WorkflowTerminal | None = None
     execution: WorkflowNodeExecution = field(default_factory=WorkflowNodeExecution)
     config: dict[str, Any] = field(default_factory=dict)
