@@ -160,6 +160,46 @@ def test_secret_plaintext_and_missing_revision_fail_closed_without_leaking() -> 
         build_effective_config_document(SCHEMA, _config(), identity)
 
 
+@pytest.mark.parametrize("plaintext", ["first", "second"])
+def test_unknown_execution_visible_config_fails_closed_without_leaking(plaintext: str) -> None:
+    with pytest.raises(MemoConfigError, match="unscoped_config") as caught:
+        build_effective_config_document(SCHEMA, {"legacy_key": plaintext}, _identity())
+    assert plaintext not in str(caught.value)
+
+
+def test_secret_ref_without_schema_marker_still_binds_revision_to_fingerprint() -> None:
+    config = {"language": {"secret_ref": "legacy-language"}}
+    identity = _identity()
+    identity["workspace_revisions"]["legacy-language"] = SECRET_REVISION
+    first = build_effective_config_document(SCHEMA, config, identity)
+    identity["workspace_revisions"]["legacy-language"] = OTHER_REVISION
+    second = build_effective_config_document(SCHEMA, config, identity)
+
+    assert first["config"]["language"] == {
+        "secret_ref": "legacy-language",
+        "revision": SECRET_REVISION,
+    }
+    assert second["config"]["language"]["revision"] == OTHER_REVISION
+    assert _fingerprint(effective_config=first) != _fingerprint(effective_config=second)
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"config": {"legacy": {"secret_ref": "shared"}}, "connection": None},
+        {"config": {}, "connection": {"config": {"legacy": {"secret_ref": "shared"}}}},
+    ],
+)
+def test_fingerprint_rejects_legacy_top_level_secret_ref_without_revision(document) -> None:
+    with pytest.raises(ValueError, match="immutable revisions"):
+        _fingerprint(effective_config=document)
+
+
+def test_fingerprint_allows_nested_literal_secret_ref_as_an_ordinary_public_value() -> None:
+    document = {"config": {"payload": {"nested": {"secret_ref": "literal"}}}, "connection": None}
+    assert _fingerprint(effective_config=document).fingerprint_hash
+
+
 def _node(**changes) -> WorkflowNode:
     values = {
         "key": "step",
@@ -578,6 +618,11 @@ def test_memoize_declaration_round_trips_and_default_does_not_change_snapshot() 
                 "memoize": True,
                 "memoize_external_compute": True,
                 "outputs": ["out.json"],
+                "config_schema": {
+                    "type": "object",
+                    "properties": {"api_token": {"type": "string", "secret": True}},
+                },
+                "config": {"api_token": {"secret_ref": "node:wf:step:api_token"}},
             },
         },
         "edges": [{"from": "_start", "to": "step"}],
@@ -586,7 +631,12 @@ def test_memoize_declaration_round_trips_and_default_does_not_change_snapshot() 
     echoed = yaml.safe_load(definition_to_yaml(definition))
     assert echoed["nodes"]["step"]["memoize"] is True
     assert echoed["nodes"]["step"]["memoize_external_compute"] is True
-    assert workflow_definition_from_mapping(echoed).nodes["step"].memoize is True
+    assert echoed["nodes"]["step"]["config_schema"] == raw["nodes"]["step"]["config_schema"]
+    assert echoed["nodes"]["step"]["config"] == raw["nodes"]["step"]["config"]
+    reparsed = workflow_definition_from_mapping(echoed).nodes["step"]
+    assert reparsed.memoize is True
+    assert reparsed.config_schema == raw["nodes"]["step"]["config_schema"]
+    assert reparsed.config == raw["nodes"]["step"]["config"]
     assert '"memoize":true' in serialize_definition(definition)
     assert '"memoize_external_compute":true' in serialize_definition(definition)
     raw["nodes"]["step"].pop("memoize")

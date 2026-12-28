@@ -22,6 +22,7 @@ from server.app.services.node_memo_fingerprint import (
     MEMO_AUDIT_VERSION,
     NodeMemoFingerprint,
     canonical_json,
+    validate_config_secret_revisions,
 )
 from server.app.services.runtime_reserved_config import TIMEOUT_KEY
 from server.app.services.workflow_revision_format import definition_from_job_snapshot
@@ -113,15 +114,22 @@ def build_effective_config_document(
     config: Mapping[str, Any],
     identity: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Project the pre-vault effective config into a secret-safe exact identity."""
+    """Project a secret-safe exact identity; unknown execution keys fail closed.
+
+    Every top-level vault marker carries its immutable revision, regardless of
+    whether the schema property was explicitly marked secret.
+    """
     properties = _properties(schema)
     revisions = identity.get("workspace_revisions") or {}
     document: dict[str, Any] = {}
     for key in sorted(config):
-        if key == TIMEOUT_KEY or key == "connection_config" or key not in properties:
+        if key == TIMEOUT_KEY or key == "connection_config":
             continue
+        if key not in properties:
+            raise MemoConfigError("unscoped_config")
         value = config[key]
-        if not _is_secret(properties.get(key)):
+        secret_ref = isinstance(value, Mapping) and "secret_ref" in value
+        if not _is_secret(properties.get(key)) and not secret_ref:
             document[key] = value
             continue
         if value is None or value == "":
@@ -226,6 +234,10 @@ def frozen_node_memo_config(snapshot_json: str) -> tuple[bool, str, Mapping[str,
     document = audit.get("effective_config")
     if not isinstance(document, Mapping):
         return False, "audit_invalid", {}
+    try:
+        validate_config_secret_revisions(document)
+    except ValueError:
+        return False, "secret_revision_missing", {}
     return True, "", document
 
 

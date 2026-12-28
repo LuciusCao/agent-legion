@@ -2,10 +2,12 @@
 
 Identity-closure matrix: (A) one canonical, deeply isolated pre-authentication
 public identity supplies runtime public values and memo audit while per-pass
-caches keep execution values whole and attach each run's own timeout snapshot;
-adapters receive a separate deep copy, and acquired tokens stay in a separate
-in-memory channel. Endpoint/application identifiers are admitted only as real
-strings; composite values make prepared audit and final store non_scalar_public_config.
+caches bind the complete revision-frozen node, canonical schema and effective
+config through a memory-only digest, keep execution values whole and attach
+each run's own timeout snapshot; adapters receive a separate deep copy, and
+acquired tokens stay in a separate in-memory channel. Endpoint/application
+identifiers are admitted only as real strings; composite values make prepared
+audit and final store non_scalar_public_config.
 (B) executors separately provide
 an immutable input view; (C) declarations and their order enter the fingerprint;
 (D) a conservative construction allowlist rejects everything unproven;
@@ -16,7 +18,8 @@ key-only cache; external compute requires endpoint/payload/effect proof.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import hashlib
+from dataclasses import asdict, dataclass
 from typing import Any, cast
 
 from server.app.jobs.queries.node_memo_execution import NodeMemoExecutionQueriesMixin
@@ -89,7 +92,9 @@ def _versioned_connection(
     }
     safe_config: dict[str, Any] = {}
     for field, value in stored.items():
-        if field not in adapter.secret_keys:
+        if field not in adapter.secret_keys and not (
+            isinstance(value, dict) and "secret_ref" in value
+        ):
             safe_config[field] = value
             continue
         name = str(value["secret_ref"])
@@ -205,8 +210,10 @@ def resolve_memo_dispatch_config(
 ) -> tuple[dict[str, Any], str]:
     """Cache execution values and memo audit, attaching each run's own snapshot."""
     try:
-        cache_key = canonical_json(effective_config)
-    except ValueError:
+        cache_key = hashlib.sha256(
+            canonical_json((asdict(node), config_schema, effective_config)).encode("utf-8")
+        ).hexdigest()
+    except (TypeError, ValueError):
         cache_key = ""
     cache = worker.state.secret_memo
     key = (workspace_id, node.key, "versioned_dispatch", cache_key)

@@ -120,6 +120,24 @@ def declared_names_in_order(inputs: Iterable[str]) -> tuple[str, ...]:
     return tuple(names)
 
 
+def validate_config_secret_revisions(document: Mapping[str, Any]) -> None:
+    """Reject legacy supported audits whose top-level vault identity is incomplete."""
+    connection = document.get("connection")
+    containers = [document.get("config")]
+    if isinstance(connection, Mapping):
+        containers.append(connection.get("config"))
+    for container in containers:
+        if not isinstance(container, Mapping):
+            continue
+        for value in container.values():
+            if (
+                isinstance(value, Mapping)
+                and "secret_ref" in value
+                and (set(value) != {"secret_ref", "revision"} or not value.get("revision"))
+            ):
+                raise ValueError("memo secret references require immutable revisions")
+
+
 def build_fingerprint(
     *,
     workspace_id: str,
@@ -133,6 +151,7 @@ def build_fingerprint(
 ) -> NodeMemoFingerprint:
     if not workspace_id or not node_key:
         raise ValueError("memo fingerprints require workspace and node identities")
+    validate_config_secret_revisions(effective_config)
     normalized_inputs = normalize_input_refs(input_refs)
     input_declarations = declared_names_in_order(declared_inputs)
     output_declarations = declared_names_in_order(expected_outputs)

@@ -68,6 +68,10 @@ def _declare_output(app: Any, name: str) -> None:
         manifest["execution_id"] = row["execution_id"]
         manifest["workspace_id"] = "test-workspace"
         manifest["expected_outputs"] = [name]
+        manifest["config_schema"] = {
+            "type": "object",
+            "properties": {"mode": {"type": "string"}},
+        }
         conn.execute(
             "update agent_execution_requests set manifest_json=%s where job_id='job-1'",
             (json.dumps(manifest),),

@@ -16,6 +16,7 @@ from server.app.services.node_memo import (
     freeze_node_memo_audit,
 )
 from server.app.services.node_memo_fingerprint import build_fingerprint
+from server.app.services.vault import VaultService
 from server.app.workflows.definition import workflow_definition_from_mapping
 from server.app.workflows.revision_format import serialize_definition
 from workspace_libs.code_loader import _load_run_from_source
@@ -51,6 +52,8 @@ def _case(
     timeout_seconds: int = 600,
     workspace_id: str | None = None,
     reuse_workspace: bool = False,
+    config_overrides: dict | None = None,
+    vault_values: dict[str, str] | None = None,
 ) -> MemoCase:
     suffix = uuid.uuid4().hex[:12]
     workspace_id = workspace_id or f"memo-{suffix}"
@@ -93,7 +96,10 @@ def _case(
         "language": "zh",
         "timeout_seconds": timeout_seconds,
         "sandbox_network": False,
+        **(config_overrides or {}),
     }
+    for name, plaintext in (vault_values or {}).items():
+        VaultService(job_db, {}).set(workspace_id, name, plaintext)
     audit = freeze_node_memo_audit(
         job_db,
         node=node,
