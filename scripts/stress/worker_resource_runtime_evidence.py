@@ -7,9 +7,13 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from scripts.stress.worker_resource_host_code import _bounded
+from scripts.stress.worker_resource_host_code import host_code_sandbox_metadata
 from scripts.stress.worker_resource_measurement import sanitize_log_text
-from scripts.stress.worker_resource_setuid_evidence import setuid_bwrap_strace
+
+
+def _bounded(text: object, limit: int) -> str:
+    return str(text).encode("utf-8")[:limit].decode("utf-8", "ignore")
+
 
 _RUNTIME_PROBE = r"""
 import json, os, stat, subprocess, sys
@@ -76,9 +80,12 @@ try:
 except OSError as exc:
     bwrap_evidence["error"] = f"{type(exc).__name__}: {exc}"
 bwrap_evidence["version"] = command([realpath, "--version"])
-bwrap_evidence["smoke"] = command(
-    [realpath, "--unshare-all", "--die-with-parent", "/bin/true"]
-)
+smoke = [realpath, "--die-with-parent", "--unshare-pid", "--unshare-net"]
+for root in ("/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc", "/opt"):
+    if os.path.isdir(root):
+        smoke += ["--ro-bind", root, root]
+smoke += ["--tmpfs", "/tmp", "--dev", "/dev", "--proc", "/proc", "--", "/bin/true"]
+bwrap_evidence["smoke"] = command(smoke)
 print(
     json.dumps(
         {
@@ -124,35 +131,40 @@ def _inspect_security(container: str) -> dict[str, Any]:
     return {"cap_add": cap_add, "security_opt": security_opt}
 
 
-def _process_evidence(run: Any, service: str) -> dict[str, Any]:
-    command = ["exec", "-T", service]
-    if service == "host":
-        command += [
-            "setpriv",
-            f"--reuid={run.env['MEASUREMENT_HOST_UID']}",
-            f"--regid={run.env['MEASUREMENT_HOST_GID']}",
-            "--clear-groups",
-        ]
-    command += ["python3", "-c", _RUNTIME_PROBE]
+def inspect_security(run: Any, service: str) -> dict[str, Any]:
+    container = run.compose("ps", "-q", service, capture=True).strip()
+    if not container or "\n" in container:
+        raise RuntimeError(f"expected one {service} container")
+    return _inspect_security(container)
+
+
+def process_evidence(run: Any, service: str) -> dict[str, Any]:
+    command = ["exec", "-T", service, "python3", "-c", _RUNTIME_PROBE]
     evidence = json.loads(run.compose(*command, capture=True))
     if not isinstance(evidence, dict):
         raise RuntimeError(f"invalid {service} runtime probe shape")
+    unavailable = str(evidence.get("app_armor_current", "")).startswith("OSError: [Errno 22]")
+    if unavailable and "apparmor:unconfined" in inspect_security(run, service)["security_opt"]:
+        evidence["app_armor_current"] = "unconfined (inspect verified; attr unavailable)"
     return evidence
+
+
+def add_host_code_sandbox_metadata(run: Any, iteration_dir: Path) -> None:
+    if run.args.code_concurrency != 0:
+        return
+    path = iteration_dir / "metadata.json"
+    metadata = json.loads(path.read_text(encoding="utf-8"))
+    metadata["measurement"]["host_code_sandbox"] = host_code_sandbox_metadata(run)
+    path.write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def write_host_code_runtime_evidence(run: Any, iteration_dir: Path) -> None:
     evidence = {"compose": _compose_security(run), "containers": {}}
     for service in ("host", "worker"):
-        container = run.compose("ps", "-q", service, capture=True).strip()
-        if not container or "\n" in container:
-            raise RuntimeError(f"expected one {service} container")
-        container_evidence = {
-            "inspect": _inspect_security(container),
-            "process": _process_evidence(run, service),
+        evidence["containers"][service] = {
+            "inspect": inspect_security(run, service),
+            "process": process_evidence(run, service),
         }
-        if service == "host":
-            container_evidence["setuid_strace"] = setuid_bwrap_strace(run)
-        evidence["containers"][service] = container_evidence
     text = json.dumps(evidence, indent=2, sort_keys=True)
     (iteration_dir / "host-code-runtime.json").write_text(
         _bounded(sanitize_log_text(text, run.secrets), 65536) + "\n", encoding="utf-8"

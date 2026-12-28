@@ -397,51 +397,38 @@ def test_runtime_evidence_uses_actual_compose_identity_and_allowlisted_inspect(
         "docker-default <redacted>"
     )
     assert [call[-1] for call in inspect_calls] == ["host-id", "worker-id"]
-    assert "setuid_strace" in document["containers"]["host"]
-    assert "setuid_strace" not in document["containers"]["worker"]
     exec_calls = [call for call in calls if call[0] == "exec"]
-    assert exec_calls[0][3:7] == ("setpriv", "--reuid=123", "--regid=456", "--clear-groups")
+    assert exec_calls[0][2:4] == ("host", "python3")
     worker_exec = next(call for call in exec_calls if call[2] == "worker")
-    assert worker_exec[3] == "python3" and "setpriv" not in worker_exec
+    assert worker_exec[3] == "python3"
+    assert all("setpriv" not in call for call in exec_calls)
 
 
 @pytest.mark.no_db
-def test_setuid_strace_probe_traces_transition_and_preserves_failures(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_process_evidence_marks_apparmor_unavailable_only_with_inspect_proof(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import os
-    import subprocess
+    from scripts.stress import worker_resource_runtime_evidence as evidence
 
-    from scripts.stress.worker_resource_setuid_evidence import _SETUID_STRACE_PROBE
+    def compose(*arguments: str, **_kwargs: object) -> str:
+        if arguments[:2] == ("ps", "-q"):
+            return "host-id"
+        return json.dumps({"app_armor_current": "OSError: [Errno 22] Invalid argument"})
 
-    strace = tmp_path / "strace"
-    strace.write_text(
-        "#!/bin/sh\nprintf '%s\\n' \"$@\"\n"
-        "echo 'setuid(123) = 0' >&2\n"
-        "echo 'capset(...) = -1 EPERM (Operation not permitted)' >&2\n"
-        "echo 'ptrace(PTRACE_TRACEME) = -1 EPERM (Operation not permitted)' >&2\n"
-        "exit 7\n",
-        encoding="utf-8",
+    monkeypatch.setattr(
+        evidence.subprocess,
+        "run",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            stdout='[]|["seccomp:unconfined","apparmor:unconfined"]'
+        ),
     )
-    strace.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
-    result = subprocess.run(
-        ["python3", "-c", _SETUID_STRACE_PROBE, "123", "456", "/usr/bin/bwrap"],
-        capture_output=True,
-        text=True,
+    run = SimpleNamespace(compose=compose)
+    document = evidence.process_evidence(run, "host")
+    assert document["app_armor_current"] == "unconfined (inspect verified; attr unavailable)"
+    monkeypatch.setattr(
+        evidence.subprocess,
+        "run",
+        lambda *_args, **_kwargs: SimpleNamespace(stdout="[]|[]"),
     )
-    assert result.returncode == 0, result.stderr
-    evidence = json.loads(result.stdout)
-    assert evidence["returncode"] == 7
-    assert "setuid(123) = 0" in evidence["stderr"]
-    assert "capset(...) = -1 EPERM" in evidence["stderr"]
-    assert "ptrace(PTRACE_TRACEME) = -1 EPERM" in evidence["stderr"]
-    arguments = evidence["stdout"].splitlines()
-    transition = arguments[arguments.index("setpriv") : arguments.index("setpriv") + 4]
-    assert transition == ["setpriv", "--reuid=123", "--regid=456", "--clear-groups"]
-    assert arguments[-4:] == [
-        "/usr/bin/bwrap",
-        "--unshare-all",
-        "--die-with-parent",
-        "/bin/true",
-    ]
+    document = evidence.process_evidence(run, "host")
+    assert document["app_armor_current"].startswith("OSError: [Errno 22]")

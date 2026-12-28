@@ -381,6 +381,12 @@ def test_outer_finalization_counts_match_result_run_report_summary_and_raw(
     monkeypatch.setattr(
         workload, "measure_upload_backlog", lambda *_args: {"direct_upload_verified": True}
     )
+
+    def code_preflight(*_args: object) -> dict:
+        events.append(("code-node-preflight",))
+        return {"code_result_verified": True}
+
+    monkeypatch.setattr(workload, "require_code_node_result", code_preflight)
     monkeypatch.setattr(workload, "require_pending_restart", lambda *_args: {"observed": True})
     monkeypatch.setattr(workload, "refresh_cgroup_reader", lambda *_args: None)
     monkeypatch.setattr(
@@ -414,6 +420,7 @@ def test_outer_finalization_counts_match_result_run_report_summary_and_raw(
     assert (
         events.index(("up", "-d", "worker"))
         < events.index(preflight)
+        < events.index(("code-node-preflight",))
         < events.index(("ps", "-q", "worker"))
     )
     assert claim_previous[1] is pending_response["status"]

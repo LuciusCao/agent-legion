@@ -6,10 +6,11 @@ import json
 from pathlib import Path
 from typing import Any
 
-from scripts.stress.worker_resource_host_code import _READ_LOG, _bounded
+from scripts.stress.worker_resource_host_code import _READ_LOG
 from scripts.stress.worker_resource_log_path import _DATA_ROOT
 from scripts.stress.worker_resource_log_path import _log_path as _log_path
 from scripts.stress.worker_resource_measurement import sanitize_log_text
+from scripts.stress.worker_resource_runtime_evidence import _bounded
 from server.app.db.transaction import read_connection
 
 

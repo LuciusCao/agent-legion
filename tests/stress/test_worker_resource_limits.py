@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from scripts.e2e._main_flow_seed import SKILL_KEY
 from scripts.stress.worker_resource_host_code import (
     HOST_CODE_SANDBOX_OVERRIDE,
     host_code_sandbox_metadata,
@@ -45,18 +46,29 @@ def test_measurement_compose_preserves_shipped_envelope_and_optional_limits() ->
     assert "--no-sandbox" not in yaml.safe_dump(document)
 
 
-def test_default_host_code_sandbox_is_disposable_and_probed() -> None:
+def test_default_host_code_sandbox_uses_root_direct_namespaces_and_is_probed() -> None:
     document = yaml.safe_load(HOST_CODE_SANDBOX_OVERRIDE)
     assert set(document["services"]) == {"host"}
     host = document["services"]["host"]
-    assert host["cap_add"] == ["SYS_ADMIN", "NET_ADMIN", "SYS_PTRACE"]
+    assert host["user"] == "0:0"
+    assert host["cap_add"] == ["SYS_ADMIN", "NET_ADMIN"]
     assert host["security_opt"] == ["seccomp:unconfined", "apparmor:unconfined"]
-    assert "bubblewrap" in host["command"][0] and "test -u /usr/bin/bwrap" in host["command"][0]
-    run = SimpleNamespace(compose=lambda *_args, **_kwargs: "bubblewrap 0.10.0\n4755")
+    startup = host["command"][0]
+    assert "chmod u-s /usr/bin/bwrap" in startup
+    assert "test ! -u /usr/bin/bwrap" in startup
+    assert "velites-sandbox sandbox wrap --cwd /tmp -- /bin/true" in startup
+    assert all(value not in startup for value in ("setpriv", "chmod u+s", "strace"))
+    environment = host["environment"]
+    assert environment["GIT_CONFIG_KEY_0"] == "safe.directory"
+    assert environment["GIT_CONFIG_VALUE_0"] == f"/tmp/.agents/skills/{SKILL_KEY}"
+    assert environment["GIT_CONFIG_VALUE_0"] != "*"
+    run = SimpleNamespace(compose=lambda *_args, **_kwargs: "0\nbubblewrap 0.12.0\n755")
     metadata = host_code_sandbox_metadata(run)
-    assert metadata["path"] == "/usr/bin/bwrap" and metadata["setuid"] is True
+    assert metadata["path"] == "/usr/bin/bwrap" and metadata["setuid"] is False
     assert metadata["security_opt"] == host["security_opt"]
-    assert metadata["support"] == "non-root setuid bwrap REQUIRED_CAPS_0"
+    assert metadata["cap_add"] == host["cap_add"]
+    assert metadata["support"] == "root direct namespaces; no setuid or unprivileged userns"
+    assert metadata["skill_safe_directory"] == environment["GIT_CONFIG_VALUE_0"]
     assert metadata["production_recommendation"] is False
 
 
