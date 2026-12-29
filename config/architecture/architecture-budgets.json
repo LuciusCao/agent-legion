@@ -1612,6 +1612,7 @@
     "server/app/executors/_lease_lifecycle.py": 139,
     "server/app/executors/_lease_memo.py": 138,
     "server/app/executors/_lease_memo_hit.py": 56,
+    "server/app/executors/_lease_memo_hit_local.py": 95,
     "server/app/executors/_lease_memo_hit_target.py": 38,
     "server/app/executors/_lease_shards.py": 81,
     "server/app/executors/_lease_transactions.py": 17,

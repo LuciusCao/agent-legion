@@ -30,6 +30,7 @@ from server.app.services.node_memo_fingerprint import (
     NodeMemoFingerprint,
     build_fingerprint,
     declared_input_names,
+    declared_names_in_order,
     normalize_input_refs,
 )
 from server.app.services.node_memo_hit import MemoHitDecision, lookup_and_copy_node_memo
@@ -206,7 +207,7 @@ def try_reuse_code_memo(
         worker.artifact_object_store,
         fingerprint,
         target_job_id=job_id,
-        expected_outputs=tuple(node.outputs),
+        expected_outputs=declared_names_in_order(node.outputs),
     )
     if decision.kind != "hit" or decision.hit is None:
         _log_decision(decision)

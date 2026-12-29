@@ -14,8 +14,11 @@ locally declared inputs this round actually probes (``live_probe_names``:
 node ``inputs`` with a runnable consumer ∪ branch-condition artifacts of
 evaluatable edges, #759 review P1) with
 the exact ``restore_missing_inputs`` semantics (``.part`` + sha256 +
-``os.replace``, per-file best-effort). It deliberately stays OUT of the pure
-``find_ready_nodes``; the caller (``eval_batch``) runs it before branch and
+``os.replace``, per-file best-effort). Memo-hit completion does not rely on this
+missing-only path: its verified outputs ride ``staged_file_moves`` through the
+finish generation gate, so same-name stale bytes are replaced before completion
+becomes visible. Hydration remains the eviction-recovery path. It deliberately
+stays OUT of the pure ``find_ready_nodes``; the caller (``eval_batch``) runs it before branch and
 ready evaluation and defers — without caching — any job that still has
 manifest-backed inputs missing after the attempt, so the next poll pass
 retries (a missing object may be transient). The same defer-without-cache

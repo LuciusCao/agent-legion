@@ -81,10 +81,10 @@ class ExecutionResult:
     output_json: str = ""
     # #759 review P1-1: (target, source) absolute-path file moves the finish
     # transaction promotes into place ONLY when the lease still owns the
-    # current generation — the Worker result archive is unpacked into a
-    # staging dir first, so a stale (post-reset) completion can neither
-    # overwrite the new generation's job_dir inputs nor plant its events
-    # log. Empty for every caller outside the Worker completion path.
+    # current generation. Worker result archives and memo-hit authority bytes
+    # are verified in a private staging dir first, so a stale (post-reset)
+    # completion can neither overwrite the new generation's job_dir inputs nor
+    # plant its events log.
     staged_file_moves: tuple[tuple[str, str], ...] = ()
     # Dispatch/execution-frozen input identities; finish never re-reads input bytes.
     node_memo_input_refs: tuple[tuple[str, str], ...] = ()

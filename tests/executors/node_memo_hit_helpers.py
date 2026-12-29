@@ -11,6 +11,7 @@ from server.app.services.node_memo import build_effective_config_document
 from server.app.services.node_memo_fingerprint import NodeMemoFingerprint, build_fingerprint
 from server.app.services.node_memo_hit import MemoHit, MemoHitDecision, lookup_and_copy_node_memo
 from server.app.services.node_memo_reuse import attach_node_memo_hit_audit
+from server.app.storage_paths import resolve_job_dir
 from tests.executors.node_memo_store_helpers import (
     CODE,
     SCHEMA,
@@ -98,6 +99,37 @@ def target_case(
         )
         conn.execute("update jobs set status='queued' where id=%s", (target.job_id,))
     return target
+
+
+def seed_stale_output(
+    case: MemoCase,
+    storage,
+    *,
+    name: str = "out.json",
+    payload: bytes = b'{"output":"stale-a"}\n',
+    node_key: str = "a",
+) -> None:
+    version = hashlib.sha256(case.job_id.encode() + name.encode() + payload).hexdigest()[:32]
+    key = f"jobs/{case.workspace_id}/{case.job_id}/.v/{version}/{name}"
+    storage.objects[key] = payload
+    job = case.job_db.get_job(case.job_id)
+    assert job is not None
+    path = resolve_job_dir(job, case.repo.data_dir / "jobs") / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(payload)
+    with case.job_db.write() as conn:
+        conn.execute(
+            "insert into job_artifacts(job_id, node_key, name, storage_key, size_bytes,"
+            " content_hash) values (%s, %s, %s, %s, %s, %s)",
+            (
+                case.job_id,
+                node_key,
+                name,
+                key,
+                len(payload),
+                hashlib.sha256(payload).hexdigest(),
+            ),
+        )
 
 
 def memo_fingerprint(case: MemoCase) -> NodeMemoFingerprint:

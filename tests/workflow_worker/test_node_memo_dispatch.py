@@ -20,7 +20,11 @@ from server.app.workflow_worker.input_hydration import hydrate_job_artifacts
 from server.app.workflow_worker.ready_cache import evaluate_job_ready
 from server.app.workflows.definition import workflow_definition_from_mapping
 from server.app.workflows.workflow_branching import evaluate_branches
-from tests.executors.node_memo_hit_helpers import completed_case, target_case
+from tests.executors.node_memo_hit_helpers import (
+    completed_case,
+    seed_stale_output,
+    target_case,
+)
 from tests.executors.node_memo_store_helpers import SCHEMA, MemoCase, _entries
 from tests.fakes.storage import FakeObjectStorage
 
@@ -108,13 +112,18 @@ def _forbid_execution(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
     return calls
 
 
+@pytest.mark.parametrize("declared_output", ["out.json", "./out.json"])
 @pytest.mark.parametrize("remote", [False, True])
 def test_local_and_worker_eligible_hit_have_zero_real_execution(
-    job_db: JobQueries, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, remote: bool
+    job_db: JobQueries,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    remote: bool,
+    declared_output: str,
 ) -> None:
     storage = FakeObjectStorage()
     source = completed_case(job_db, tmp_path, storage)
-    target = target_case(source, job_db, tmp_path)
+    target = target_case(source, job_db, tmp_path, outputs=(declared_output,))
     _align_config(source, target)
     worker = _worker(target, storage, remote=remote)
     calls = _forbid_execution(monkeypatch)
@@ -132,10 +141,11 @@ def test_local_and_worker_eligible_hit_have_zero_real_execution(
             (target.job_id,),
         ).fetchone()
         rows = conn.execute(
-            "select storage_key from job_artifacts where job_id=%s", (target.job_id,)
+            "select name, storage_key from job_artifacts where job_id=%s", (target.job_id,)
         ).fetchall()
     assert node["status"] == "completed" and run["runner"] == "memo_hit"
-    assert len(rows) == 1 and rows[0]["storage_key"] in storage.objects
+    assert len(rows) == 1 and rows[0]["name"] == "out.json"
+    assert rows[0]["storage_key"] in storage.objects
     reuse = json.loads(run["config_snapshot_json"])["_node_memo"]["reuse"]
     assert reuse["source_job_id"] == source.job_id
     assert len(_entries(source)) == 1
@@ -264,6 +274,8 @@ def test_completion_ack_unknown_reconciles_commit_halves_before_cleanup(
     assert "memo_cache_defer" not in events
     assert len(_entries(source)) == 1
     if committed:
+        job_dir = target.repo.data_dir / "jobs" / target.job_id
+        assert (job_dir / "out.json").read_bytes() == b'{"output":"out.json"}\n'
         return
 
     monkeypatch.setattr(worker.leases, "complete_memo_hit", original)
@@ -429,7 +441,7 @@ def test_malformed_replay_bypasses_lookup_and_missing_run_defers(
 
 
 @pytest.mark.parametrize("remote", [False, True])
-def test_commit_unblocks_conditional_downstream_only_after_manifest_hydration(
+def test_memo_hit_replaces_stale_local_output_before_conditional_downstream(
     job_db: JobQueries, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, remote: bool
 ) -> None:
     storage = FakeObjectStorage()
@@ -444,6 +456,7 @@ def test_commit_unblocks_conditional_downstream_only_after_manifest_hydration(
             "label": "Memo downstream",
             "nodes": {
                 "_start": {"type": "start"},
+                "a": {"type": "code", "outputs": ["out.json"]},
                 "step": {
                     "type": "code",
                     "memoize": True,
@@ -460,7 +473,8 @@ def test_commit_unblocks_conditional_downstream_only_after_manifest_hydration(
                 },
             },
             "edges": [
-                {"from": "_start", "to": "step"},
+                {"from": "_start", "to": "a"},
+                {"from": "a", "to": "step"},
                 {
                     "from": "step",
                     "to": "downstream",
@@ -472,6 +486,7 @@ def test_commit_unblocks_conditional_downstream_only_after_manifest_hydration(
     job = job_db.get_job(target.job_id)
     settings = SimpleNamespace(jobs_dir=tmp_path / "jobs")
     job_dir = resolve_job_dir(job, settings.jobs_dir)
+    seed_stale_output(target, storage)
 
     def candidates(statuses):
         branches = evaluate_branches(definition, dict(statuses), job_dir)
@@ -485,11 +500,11 @@ def test_commit_unblocks_conditional_downstream_only_after_manifest_hydration(
         )
 
     assert "downstream" not in {
-        candidate.node.key for candidate in candidates({"step": "pending", "downstream": "pending"})
+        candidate.node.key
+        for candidate in candidates({"a": "completed", "step": "pending", "downstream": "pending"})
     }
     assert _call(worker, target) is True
-    assert not (job_dir / "out.json").exists()
-    statuses = {"step": "completed", "downstream": "pending"}
+    statuses = {"a": "completed", "step": "completed", "downstream": "pending"}
     assert (
         hydrate_job_artifacts(
             worker.artifact_object_store,
@@ -719,8 +734,6 @@ def test_multi_output_hit_hydrates_every_downstream_input_after_commit(
         ).fetchall()
     assert [row["name"] for row in rows] == list(outputs)
     assert len({row["storage_key"] for row in rows}) == 2
-    for name in outputs:
-        assert not (job_dir / name).exists()
     statuses = {"step": "completed", "downstream": "pending"}
     assert (
         hydrate_job_artifacts(

@@ -6,7 +6,13 @@ from pathlib import Path
 import pytest
 
 from server.app.jobs import JobQueries
-from tests.executors.node_memo_hit_helpers import completed_case, lookup, target_case
+from server.app.services.node_memo_hit import _valid_source_objects
+from tests.executors.node_memo_hit_helpers import (
+    completed_case,
+    lookup,
+    memo_fingerprint,
+    target_case,
+)
 from tests.executors.node_memo_store_helpers import _entries
 from tests.fakes.storage import FakeObjectStorage
 
@@ -151,6 +157,17 @@ def test_gzip_source_content_mismatch_defers_before_copy(
     assert decision.kind == "defer"
     assert storage.copy_calls == []
     assert set(storage.objects) == {source_key}
+
+
+def test_duplicate_normalized_expected_outputs_are_not_a_valid_source_full_set(
+    job_db: JobQueries, tmp_path: Path
+) -> None:
+    storage = FakeObjectStorage()
+    source = completed_case(job_db, tmp_path, storage)
+    entry = job_db.get_node_memo_entry(source.workspace_id, _entries(source)[0]["id"])
+
+    assert _valid_source_objects(entry, memo_fingerprint(source), ("out.json", "out.json")) is None
+    assert storage.copy_calls == []
 
 
 def test_incomplete_active_refs_are_defer_not_a_proven_miss(

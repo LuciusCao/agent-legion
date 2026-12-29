@@ -118,6 +118,9 @@ def test_duplicate_same_target_has_one_winner_and_no_extra_run_or_active_lease(
             == 0
         )
     assert len(_entries(source)) == 1
+    job_dir = target.repo.data_dir / "jobs" / target.job_id
+    assert (job_dir / "out.json").read_bytes() == b'{"output":"out.json"}\n'
+    assert list(job_dir.glob(".memo-hit-*")) == []
 
 
 def test_delayed_commit_after_unknown_probe_cannot_be_stranded_by_cleanup(
