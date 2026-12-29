@@ -84,7 +84,7 @@ describe('JobProgressPanel memo presentation', () => {
     )
   })
 
-  it('prioritizes the result and reveals provenance only on request', () => {
+  it('shows a compact hit status and reveals provenance only on request', () => {
     renderPanel(baseNode, {
       ...baseRun,
       memo_reuse: {
@@ -101,10 +101,14 @@ describe('JobProgressPanel memo presentation', () => {
       },
     })
 
-    expect(screen.getByText('缓存命中')).toBeVisible()
-    expect(screen.getByText('已复用缓存结果')).toBeVisible()
-    expect(screen.getByText('输入、代码与配置一致，已恢复产物。')).toBeVisible()
-    const detailsToggle = screen.getByText('查看来源与校验详情')
+    const detailsToggle = screen.getByText('缓存命中')
+    expect(detailsToggle).toBeVisible()
+    expect(detailsToggle.tagName).toBe('SUMMARY')
+    expect(screen.queryByText('已复用缓存结果')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('输入、代码与配置一致，已恢复产物。')
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText('查看来源与校验详情')).not.toBeInTheDocument()
     expect(detailsToggle.closest('details')).not.toHaveAttribute('open')
     expect(
       screen.getByText('deleted-cross-job-source-with-a-long-id')
