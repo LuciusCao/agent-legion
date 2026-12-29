@@ -31,6 +31,11 @@ from scripts.e2e.docker_desktop_reclaim import (
     ReclaimError,
     SpaceSample,
 )
+from scripts.e2e.docker_reclaim_evidence_adapters import (
+    _RUN_ID_LABEL,
+    assert_container_ownership,
+    run_post_reclaim_canary,
+)
 from scripts.e2e.seaweedfs_volume_vacuum import (
     _cli,
     _create_bucket,
@@ -38,10 +43,8 @@ from scripts.e2e.seaweedfs_volume_vacuum import (
     _target_volume_id,
     _wait_master,
 )
-from scripts.remote.seaweedfs_volume_vacuum import _LazyCanary
 from server.app.storage.host_metrics import collect_host_sample, write_host_sample
 from server.app.storage.object_writes import put_object_create_only
-from server.app.storage.seaweedfs_volume import VacuumError
 
 _SEAWEED_IMAGE = "chrislusf/seaweedfs:4.45"
 _CONTEXT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
@@ -89,6 +92,8 @@ class DockerReclaimOperations:
         self._platform_system = platform_system
         self._temporary: tempfile.TemporaryDirectory[str] | None = None
         self._container: str | None = None
+        self._run_token: str | None = None
+        self._owned_container_id: str | None = None
         self._bucket: str | None = None
         self._client: Any | None = None
         self._settings: Any | None = None
@@ -149,15 +154,18 @@ class DockerReclaimOperations:
             self._temporary = tempfile.TemporaryDirectory(
                 prefix="docker-reclaim-", dir=self._work_root
             )
-            run_id = uuid.uuid4().hex[:12]
+            self._run_token = uuid.uuid4().hex
+            run_id = self._run_token[:12]
             self._container = f"agent-legion-reclaim-e2e-{run_id}"
             self._bucket = f"reclaim-e2e-{run_id}"
-            self._docker(
+            container_id = self._docker(
                 "run",
                 "--detach",
                 "--rm",
                 "--name",
                 self._container,
+                "--label",
+                f"{_RUN_ID_LABEL}={self._run_token}",
                 "--entrypoint",
                 "weed",
                 "--publish",
@@ -172,6 +180,10 @@ class DockerReclaimOperations:
                 "-master.volumeSizeLimitMB=16",
                 "-volume.max=32",
             )
+            assert_container_ownership(
+                self._docker_json, container_id, self._container, self._run_token
+            )
+            self._owned_container_id = container_id
             s3_port = _published_port(self._docker("port", self._container, "8333/tcp"))
             master_port = _published_port(self._docker("port", self._container, "9333/tcp"))
             self._endpoint = f"http://127.0.0.1:{s3_port}"
@@ -329,38 +341,35 @@ class DockerReclaimOperations:
         )
 
     def post_reclaim_canary(self) -> CanaryEvidence:
-        if not self._reclaim_attempted or self._client is None or self._settings is None:
-            raise ReclaimError("post-reclaim canary is outside the required evidence order")
-        try:
-            response = self._client.get_object(Bucket=self._bucket, Key="payload/anchor")
-            body = response["Body"]
-            try:
-                content = body.read(len(self._anchor) + 1)
-            finally:
-                body.close()
-            if content != self._anchor:
-                raise ReclaimError("post-reclaim anchor content mismatch")
-            _LazyCanary(self._settings)("post-reclaim")
-        except (BotoCoreError, ClientError, KeyError, RuntimeError, VacuumError, ValueError):
-            raise ReclaimError("independent post-reclaim S3 canary failed") from None
-        return CanaryEvidence("post-reclaim", ("put", "get", "delete"))
+        return run_post_reclaim_canary(
+            reclaim_attempted=self._reclaim_attempted,
+            client=self._client,
+            settings=self._settings,
+            bucket=self._bucket,
+            anchor=self._anchor,
+        )
 
     def close(self) -> None:
-        container, temporary = self._container, self._temporary
-        self._container = None
+        container_id, temporary = self._owned_container_id, self._temporary
+        self._owned_container_id = None
         self._temporary = None
         cleanup_error = False
         try:
-            if container is not None and container.startswith("agent-legion-reclaim-e2e-"):
+            if container_id is not None:
                 try:
-                    self._docker("stop", "--time", "5", container)
+                    assert_container_ownership(
+                        self._docker_json, container_id, self._container, self._run_token
+                    )
+                    self._docker("stop", "--time", "5", container_id)
                 except ReclaimError:
                     cleanup_error = True
         finally:
             if temporary is not None:
                 temporary.cleanup()
+            self._container = None
+            self._run_token = None
         if cleanup_error:
-            raise ReclaimError("isolated SeaweedFS cleanup failed")
+            raise ReclaimError("isolated SeaweedFS cleanup ownership or stop failed")
 
     def _candidate_socket(self) -> Path:
         endpoint = self._docker(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import stat
 from dataclasses import replace
 from pathlib import Path
@@ -29,6 +30,7 @@ from scripts.e2e.docker_desktop_reclaim import (
     Thresholds,
 )
 from scripts.e2e.docker_reclaim_operations import (
+    _RUN_ID_LABEL,
     _SEAWEED_IMAGE,
     DockerReclaimOperations,
     _manifest_platforms,
@@ -483,10 +485,8 @@ def test_reclaim_image_is_fixed_to_digest_platform_and_entrypoint() -> None:
     _validate_reclaim_image(_valid_image())
 
 
-def test_seaweed_setup_keeps_volume_bytes_inside_candidate_docker_storage(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    operations = DockerReclaimOperations(
+def _real_operations(tmp_path: Path) -> DockerReclaimOperations:
+    return DockerReclaimOperations(
         context="isolated-desktop",
         disk_image=tmp_path / "Docker.raw",
         protected_socket=None,
@@ -497,11 +497,40 @@ def test_seaweed_setup_keeps_volume_bytes_inside_candidate_docker_storage(
         safety_reserve_bytes=30,
         timeout_seconds=10,
     )
-    calls: list[tuple[str, ...]] = []
 
-    def docker(*args: str, contextual: bool = True) -> str:
+
+def _ownership_document(
+    operations: DockerReclaimOperations,
+    container_id: str,
+    *,
+    name: str | None = None,
+    token: str | None = None,
+) -> str:
+    return json.dumps(
+        {
+            "Id": container_id,
+            "Name": name or f"/{operations._container}",
+            "Config": {"Labels": {_RUN_ID_LABEL: token or operations._run_token}},
+        }
+    )
+
+
+def test_seaweed_setup_keeps_volume_bytes_inside_candidate_docker_storage(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    operations = _real_operations(tmp_path)
+    calls: list[tuple[str, ...]] = []
+    container_id = "a" * 64
+
+    def docker(*args: str) -> str:
         calls.append(args)
-        return "127.0.0.1:12345" if args[0] == "port" else ""
+        if args[0] == "run":
+            return container_id
+        if args[0] == "port":
+            return "127.0.0.1:12345"
+        if args[:2] == ("container", "inspect"):
+            return _ownership_document(operations, container_id)
+        return ""
 
     operations._docker = docker  # type: ignore[method-assign]
     monkeypatch.setattr("scripts.e2e.docker_reclaim_operations._wait_master", lambda _: None)
@@ -519,8 +548,86 @@ def test_seaweed_setup_keeps_volume_bytes_inside_candidate_docker_storage(
         assert str(tmp_path) not in run_call
         assert "-volume.max=32" in run_call
         assert run_call[run_call.index(_SEAWEED_IMAGE) + 1 :][:2] == ("server", "-dir=/data")
+        assert f"{_RUN_ID_LABEL}={operations._run_token}" in run_call
     finally:
         operations.close()
+    assert calls[-1] == ("stop", "--time", "5", container_id)
+
+
+def test_run_failure_or_same_prefix_collision_never_stops_an_unowned_container(
+    tmp_path: Path,
+) -> None:
+    operations = _real_operations(tmp_path)
+    calls: list[tuple[str, ...]] = []
+
+    def docker(*args: str) -> str:
+        calls.append(args)
+        raise ReclaimError("name collision before create")
+
+    operations._docker = docker  # type: ignore[method-assign]
+    with pytest.raises(ReclaimError, match="setup failed"):
+        operations.setup()
+    operations.close()
+    assert [call[0] for call in calls] == ["run"]
+    assert not any(call[0] == "stop" for call in calls)
+
+
+@pytest.mark.parametrize(
+    "outcome", ["invalid_id", "inspect_error", "wrong_id", "wrong_name", "wrong_label"]
+)
+def test_run_success_without_exact_ownership_proof_never_stops(
+    tmp_path: Path, outcome: str
+) -> None:
+    operations = _real_operations(tmp_path)
+    calls: list[tuple[str, ...]] = []
+    container_id = "b" * 64
+
+    def docker(*args: str) -> str:
+        calls.append(args)
+        if args[0] == "run":
+            return "not-an-id" if outcome == "invalid_id" else container_id
+        if args[:2] == ("container", "inspect"):
+            if outcome == "inspect_error":
+                raise ReclaimError("create outcome remains unknown")
+            if outcome == "wrong_id":
+                document = json.loads(_ownership_document(operations, container_id))
+                document["Id"] = "c" * 64
+                return json.dumps(document)
+            return _ownership_document(
+                operations,
+                container_id,
+                name=("/agent-legion-reclaim-e2e-collision" if outcome == "wrong_name" else None),
+                token="different-run" if outcome == "wrong_label" else None,
+            )
+        raise AssertionError(f"unexpected Docker command after failed ownership proof: {args}")
+
+    operations._docker = docker  # type: ignore[method-assign]
+    with pytest.raises(ReclaimError, match="setup failed"):
+        operations.setup()
+    operations.close()
+    assert not any(call[0] == "stop" for call in calls)
+    assert not any(call[0] == "port" for call in calls)
+
+
+def test_close_revalidates_id_name_and_run_label_before_stop(tmp_path: Path) -> None:
+    operations = _real_operations(tmp_path)
+    container_id = "d" * 64
+    operations._owned_container_id = container_id
+    operations._container = "agent-legion-reclaim-e2e-owned"
+    operations._run_token = "owned-run"
+    calls: list[tuple[str, ...]] = []
+
+    def docker(*args: str) -> str:
+        calls.append(args)
+        if args[:2] == ("container", "inspect"):
+            return _ownership_document(operations, container_id, token="different-run")
+        return ""
+
+    operations._docker = docker  # type: ignore[method-assign]
+    with pytest.raises(ReclaimError, match="cleanup ownership"):
+        operations.close()
+    assert [call[:2] for call in calls] == [("container", "inspect")]
+    assert not any(call[0] == "stop" for call in calls)
 
 
 def test_reclaim_adapter_pulls_before_t2_and_reinspects_before_single_run(

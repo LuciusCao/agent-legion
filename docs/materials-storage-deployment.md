@@ -889,7 +889,9 @@ AGENT_LEGION_DOCKER_RECLAIM_CONFIRM_SOCKET_IDENTITY='<candidate-socket-dev:ino>'
 apply 只创建随机命名的 `agent-legion-reclaim-e2e-*` 容器、`reclaim-e2e-*` bucket 和独立临时目录；所有 Docker
 命令显式使用 candidate context。SeaweedFS `/data` 不使用 macOS host bind，卷字节只落在 candidate VM 的 Docker
 存储内；宿主临时目录仅放 P4 host sample 与锁。它不接受已有容器/bucket，不连接现有 compose stack，不执行
-`docker prune`。结束只停止并清理由本轮创建的临时资源；清理失败不能伪装成证据通过。
+`docker prune`。只有 `docker run` 返回完整容器 ID，且 inspect 同时核对 ID、完整名称和本轮唯一 run label 后，
+runner 才登记清理归属；stop 前再次核对这些身份并只按完整 ID 停止。run 前失败、结果不明或身份不匹配均不发出
+stop，避免误停同前缀容器。结束只清理由本轮创建的临时资源；清理或归属复核失败不能伪装成证据通过。
 
 ### 9.3 证据顺序与通过判据
 
@@ -921,7 +923,9 @@ T0 → growth → delete → vacuum → T2 → reclaim → T3 → post-reclaim-c
 本地对抗测试入口：
 
 ```bash
-uv run pytest -q tests/e2e/test_docker_desktop_reclaim.py
+uv run pytest -q \
+  tests/e2e/test_docker_desktop_reclaim.py \
+  tests/e2e/test_docker_reclaim_canary_adapter.py
 ```
 
 覆盖 candidate/protected raw 或 socket 交换、漏 post-reclaim canary、删除/缺失 `st_blocks` 证据、reclaim 先于
