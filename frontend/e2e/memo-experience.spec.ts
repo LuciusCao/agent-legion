@@ -4,6 +4,7 @@ import { ensureAdminSession } from './helpers'
 const JOB_ID = 'memo-job'
 const WORKSPACE_ID = 'memo-e2e'
 const FINGERPRINT = 'a'.repeat(64)
+const SOURCE_JOB_ID = 'x'.repeat(32)
 
 function memoEvent(event: string) {
   return {
@@ -168,7 +169,7 @@ function detail(
               scenario === 'hit'
                 ? {
                     entry_id: 'entry-1',
-                    source_job_id: 'deleted-cross-job-source',
+                    source_job_id: SOURCE_JOB_ID,
                     source_node_run_id: 44,
                     source_execution_generation: 3,
                     fingerprint_version: 1,
@@ -361,6 +362,51 @@ test('memo rerun keeps legacy default, sends force and handles mobile focus', as
   expect(overflow).toBe(false)
 })
 
+test('memo provenance stays readable at 601px and adjacent breakpoints', async ({
+  page,
+}) => {
+  await ensureAdminSession(page)
+  await installMemoRoutes(page, () => 'hit')
+  await page.goto(`/workspaces/${WORKSPACE_ID}/jobs/${JOB_ID}`)
+
+  const provenance = page.getByRole('region', { name: '缓存复用结果' })
+  const detailsToggle = provenance.locator('summary')
+  for (const width of [600, 601, 602, 899, 900, 901, 902]) {
+    await page.setViewportSize({ width, height: 844 })
+    await page.reload()
+    await expect(provenance.getByText('已复用缓存结果')).toBeVisible()
+    await expect(provenance.getByText(SOURCE_JOB_ID)).toBeHidden()
+    const summaryLines = await provenance
+      .getByText('输入、代码与配置一致，已恢复产物。')
+      .evaluate((element) => {
+        const lineHeight = Number.parseFloat(
+          getComputedStyle(element).lineHeight
+        )
+        return Math.round(element.getBoundingClientRect().height / lineHeight)
+      })
+    await detailsToggle.press('Space')
+    await expect(provenance.getByText(SOURCE_JOB_ID)).toBeVisible()
+    const geometry = await memoGeometry(provenance)
+    const factColumns = await provenance
+      .locator('dl > div')
+      .first()
+      .evaluate((element) => getComputedStyle(element).gridTemplateColumns)
+    const columnCount = factColumns.split(' ').filter(Boolean).length
+    console.info(
+      `[memo-breakpoint-${width}]`,
+      JSON.stringify({ ...geometry, summaryLines, columnCount })
+    )
+    expectMemoWithinViewport(geometry)
+    expect(summaryLines).toBeLessThanOrEqual(2)
+    expect(columnCount).toBe(width <= 900 ? 1 : 2)
+    if (width <= 900) {
+      expect(geometry.width).toBeGreaterThan(geometry.viewportWidth * 0.7)
+    }
+    await detailsToggle.press('Space')
+    await expect(provenance.getByText(SOURCE_JOB_ID)).toBeHidden()
+  }
+})
+
 test('memo hit and operational events keep execution and cache outcomes truthful', async ({
   page,
 }) => {
@@ -375,12 +421,12 @@ test('memo hit and operational events keep execution and cache outcomes truthful
   await expect(
     provenance.getByText('输入、代码与配置一致，已恢复产物。')
   ).toBeVisible()
-  await expect(provenance.getByText('deleted-cross-job-source')).toBeHidden()
+  await expect(provenance.getByText(SOURCE_JOB_ID)).toBeHidden()
   const detailsToggle = provenance.locator('summary')
   await expect(detailsToggle).toHaveText('查看来源与校验详情')
   await detailsToggle.focus()
   await detailsToggle.press('Enter')
-  await expect(provenance.getByText('deleted-cross-job-source')).toBeVisible()
+  await expect(provenance.getByText(SOURCE_JOB_ID)).toBeVisible()
   await expect(provenance.getByText('#44')).toBeVisible()
   await expect(provenance.getByText(/Runner: memo_hit/)).toContainText(
     'Worker 0 · 沙箱 0 · 业务外部 HTTP 0'
@@ -394,17 +440,17 @@ test('memo hit and operational events keep execution and cache outcomes truthful
     .evaluate((element) => getComputedStyle(element).gridTemplateColumns)
   expect(desktopFactColumns.split(' ').filter(Boolean)).toHaveLength(2)
   await detailsToggle.press('Space')
-  await expect(provenance.getByText('deleted-cross-job-source')).toBeHidden()
+  await expect(provenance.getByText(SOURCE_JOB_ID)).toBeHidden()
 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.reload()
   await expect(provenance.getByText('已复用缓存结果')).toBeVisible()
-  await expect(provenance.getByText('deleted-cross-job-source')).toBeHidden()
+  await expect(provenance.getByText(SOURCE_JOB_ID)).toBeHidden()
   const mobileMemo = await memoGeometry(provenance)
   expectMemoWithinViewport(mobileMemo)
   expect(mobileMemo.width).toBeGreaterThan(mobileMemo.viewportWidth * 0.7)
   await detailsToggle.press('Space')
-  await expect(provenance.getByText('deleted-cross-job-source')).toBeVisible()
+  await expect(provenance.getByText(SOURCE_JOB_ID)).toBeVisible()
   const mobileFactColumns = await provenance
     .locator('dl > div')
     .first()

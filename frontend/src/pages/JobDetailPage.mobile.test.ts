@@ -6,16 +6,16 @@ const css = readFileSync(
   resolve(__dirname, 'JobDetailPage.module.css'),
   'utf-8'
 )
-const desktop = css.split('@media (max-width: 600px)')[0]
-const mobile = css.split('@media (max-width: 600px)')[1]
+const desktop = css.split('@media (max-width: 900px)')[0]
+const mobile = css.split('@media (max-width: 900px)')[1]
 
 describe('JobDetailPage responsive columns', () => {
-  it('keeps the 70/30 columns on desktop', () => {
+  it('keeps the 70/30 columns above the narrow-screen breakpoint', () => {
     expect(desktop).toMatch(/\.left\s*\{[^}]*flex: 0 0 70%/s)
     expect(desktop).toMatch(/\.right\s*\{[^}]*flex: 0 0 30%/s)
   })
 
-  it('uses one scrolling column at mobile width', () => {
+  it('uses one scrolling column through 900px', () => {
     expect(mobile).toMatch(
       /\.columns\s*\{[^}]*flex-direction: column[^}]*overflow-y: auto/s
     )
