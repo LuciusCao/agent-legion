@@ -6,7 +6,7 @@ import { formatNumber } from '../../lib/formatters'
 import type { NodeRun } from '../../types/jobTypes'
 import type { RunUsage } from '../../types/tokenUsageTypes'
 import { MaterialIcon } from '../MaterialIcon'
-import { RunDetailsDialog } from '../job/RunDetailsDialog'
+import { RunActionIcon, RunDetailsDialog } from '../job/RunDetailsDialog'
 import styles from './TokenUsageRunDetail.module.css'
 
 type TokenUsageRunDetailProps = { jobId: string; run: NodeRun }
@@ -35,6 +35,7 @@ export function TokenUsageRunDetail({ jobId, run }: TokenUsageRunDetailProps) {
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
       >
+        <RunActionIcon name="data_object" />
         Token
       </button>
       <RunDetailsDialog

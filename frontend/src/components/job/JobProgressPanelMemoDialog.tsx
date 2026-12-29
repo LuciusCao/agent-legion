@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { NodeRun } from '../../types/jobTypes'
 import memoStyles from './JobProgressPanelMemo.module.css'
-import { RunDetailsDialog } from './RunDetailsDialog'
+import { RunActionIcon, RunDetailsDialog } from './RunDetailsDialog'
 
 export type MemoRun = Pick<
   NodeRun,
@@ -31,6 +31,7 @@ export function JobProgressPanelMemoReuse({ run }: { run: MemoRun }) {
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
       >
+        <RunActionIcon name="inventory_2" />
         缓存
       </button>
       <RunDetailsDialog

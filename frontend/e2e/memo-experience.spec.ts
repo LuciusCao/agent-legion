@@ -620,14 +620,35 @@ test('cache, log and Token dialogs expose API content on desktop and mobile', as
     const cache = page.getByRole('button', { name: '缓存', exact: true })
     const log = page.getByRole('button', { name: '日志', exact: true })
     const token = page.getByRole('button', { name: 'Token', exact: true })
-    for (const [button, text] of [
-      [cache, '缓存'],
-      [log, '日志'],
-      [token, 'Token'],
+    for (const [button, text, iconTestId] of [
+      [cache, '缓存', 'Inventory2Icon'],
+      [log, '日志', 'DescriptionIcon'],
+      [token, 'Token', 'DataObjectIcon'],
     ] as const) {
       await expect(button).toHaveText(text)
       await expect(button).toHaveAttribute('aria-haspopup', 'dialog')
-      await expect(button.locator('svg')).toHaveCount(0)
+      const icon = button.locator('svg')
+      await expect(icon).toHaveCount(1)
+      await expect(icon).toHaveAttribute('data-testid', iconTestId)
+      await expect(icon).toHaveAttribute('aria-hidden', 'true')
+      await expect(icon).toHaveAttribute('focusable', 'false')
+      await expect(icon).toHaveCSS('width', '14px')
+      await expect(icon).toHaveCSS('height', '14px')
+      await expect(button).toHaveCSS('align-items', 'center')
+      const geometry = await button.evaluate((element) => {
+        const buttonBounds = element.getBoundingClientRect()
+        const iconBounds = element.querySelector('svg')!.getBoundingClientRect()
+        return {
+          buttonHeight: buttonBounds.height,
+          centerDelta: Math.abs(
+            iconBounds.top +
+              iconBounds.height / 2 -
+              (buttonBounds.top + buttonBounds.height / 2)
+          ),
+        }
+      })
+      expect(geometry.buttonHeight).toBeLessThanOrEqual(24)
+      expect(geometry.centerDelta).toBeLessThanOrEqual(1)
     }
     await expect(actions).not.toContainText('1,250')
     const progress = actions.locator('..')

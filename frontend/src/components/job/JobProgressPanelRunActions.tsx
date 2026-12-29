@@ -4,6 +4,7 @@ import {
   hasPublicMemoHit,
   JobProgressPanelMemoReuse,
 } from './JobProgressPanelMemoDialog'
+import { RunActionIcon } from './RunDetailsDialog'
 import styles from './JobProgressPanel.module.css'
 
 export function JobProgressPanelRunActions({
@@ -28,6 +29,7 @@ export function JobProgressPanelRunActions({
           onClick={() => onOpenLog({ nodeLabel, runId: run.id })}
           aria-haspopup="dialog"
         >
+          <RunActionIcon name="description" />
           日志
         </button>
       )}
