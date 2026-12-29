@@ -36,15 +36,11 @@
   border: 0;
   background: transparent;
   color: #6b7280;
-  font: inherit;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 18px;
   white-space: nowrap;
   cursor: pointer;
-}
-
-.memoDialogTitle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
 }
 
 .memoFacts {
@@ -100,13 +96,6 @@
   border-color: var(--status-failed-border);
   background: var(--status-failed-bg);
   color: var(--status-failed-text);
-}
-
-.metaIcon {
-  font-size: 14px;
-  width: 14px;
-  height: 14px;
-  color: inherit;
 }
 
 @media (max-width: 900px) {

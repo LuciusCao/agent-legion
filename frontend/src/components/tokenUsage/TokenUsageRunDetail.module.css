@@ -1,40 +1,28 @@
 .container {
   display: inline-flex;
-  flex-direction: column;
-  gap: 4px;
+  min-width: 0;
 }
 
-.compactBtn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  color: #6b7280;
-  background: none;
-  border: none;
-  cursor: pointer;
+.trigger {
   padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: #6b7280;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
-.compactBtn:hover {
+.trigger:hover {
   color: #4b5563;
 }
 
-.icon {
-  font-size: 14px;
-  width: 14px;
-  height: 14px;
-  color: inherit;
-}
-
-.detailBox {
-  font-size: 12px;
+.content {
   color: #374151;
-  background: #f9fafb;
-  border: 1px solid #e5e7eb;
-  border-radius: 6px;
-  padding: 8px 10px;
-  margin-top: 2px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .empty {
@@ -66,6 +54,7 @@
   display: flex;
   justify-content: space-between;
   gap: 12px;
+  min-width: 0;
 }
 
 .label {
@@ -73,8 +62,11 @@
 }
 
 .value {
+  min-width: 0;
   color: #111827;
   font-weight: 500;
+  overflow-wrap: anywhere;
+  text-align: right;
 }
 
 .sectionTitle {
@@ -85,7 +77,7 @@
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -93,6 +85,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
   padding: 6px;
   background: #ffffff;
   border: 1px solid #e5e7eb;
@@ -113,4 +106,11 @@
   font-size: 12px;
   color: #111827;
   font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

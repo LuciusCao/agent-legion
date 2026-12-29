@@ -6,12 +6,12 @@ import {
   hasPublicMemoHit,
   JobProgressPanelMemoReuse,
   type MemoRun,
-} from './JobProgressPanelRunActions'
+} from './JobProgressPanelMemoDialog'
 
 export {
   hasPublicMemoHit,
   JobProgressPanelMemoReuse,
-} from './JobProgressPanelRunActions'
+} from './JobProgressPanelMemoDialog'
 
 type MemoEvent = NonNullable<JobNode['memo_event']>
 

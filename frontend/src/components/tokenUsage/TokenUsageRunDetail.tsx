@@ -6,6 +6,7 @@ import { formatNumber } from '../../lib/formatters'
 import type { NodeRun } from '../../types/jobTypes'
 import type { RunUsage } from '../../types/tokenUsageTypes'
 import { MaterialIcon } from '../MaterialIcon'
+import { RunDetailsDialog } from '../job/RunDetailsDialog'
 import styles from './TokenUsageRunDetail.module.css'
 
 type TokenUsageRunDetailProps = { jobId: string; run: NodeRun }
@@ -23,55 +24,33 @@ export function TokenUsageRunDetail({ jobId, run }: TokenUsageRunDetailProps) {
     queryFn: ({ signal }) => fetchRunTokenUsage(jobId, run.id, signal),
     placeholderData: keepPreviousData,
   })
-  const [expanded, setExpanded] = useState(false)
-
+  const [open, setOpen] = useState(false)
   const usage = response?.usage ?? null
-
-  const compactText = (() => {
-    if (loading) return 'Token 用量...'
-    if (!response || response.usage === null) return '无 token 数据'
-    const total = usage?.total_tokens ?? 0
-    const costTotal = usage?.cost?.total
-    const currency = usage?.cost?.currency
-    const costText =
-      typeof costTotal === 'number' && currency
-        ? formatCost(costTotal, currency)
-        : undefined
-    return `Token: ${formatNumber(total)}${costText ? ` · ${costText}` : ''}`
-  })()
 
   return (
     <div className={styles.container}>
       <button
         type="button"
-        className={styles.compactBtn}
-        onClick={() => setExpanded((v) => !v)}
-        aria-expanded={expanded}
-        aria-label="Token 用量"
+        className={styles.trigger}
+        onClick={() => setOpen(true)}
+        aria-haspopup="dialog"
       >
-        <MaterialIcon
-          name="data_object"
-          className={styles.icon}
-          sx={{ fontSize: 14 }}
-        />
-        <span>{compactText}</span>
-        <MaterialIcon
-          name={expanded ? 'expand_less' : 'expand_more'}
-          className={styles.icon}
-          sx={{ fontSize: 14 }}
-        />
+        Token
       </button>
-      {expanded && (
-        <div className={styles.detailBox}>
-          {!response || response.usage === null ? (
-            <p className={styles.empty}>
-              {response?.reason ?? '无 token 数据'}
-            </p>
-          ) : (
-            <TokenUsageBreakdown usage={usage} />
-          )}
-        </div>
-      )}
+      <RunDetailsDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        title="Token 用量"
+        contentClassName={styles.content}
+      >
+        {loading && !response ? (
+          <p className={styles.empty}>Token 用量...</p>
+        ) : !response || response.usage === null ? (
+          <p className={styles.empty}>{response?.reason ?? '无 token 数据'}</p>
+        ) : (
+          <TokenUsageBreakdown usage={usage} />
+        )}
+      </RunDetailsDialog>
     </div>
   )
 }

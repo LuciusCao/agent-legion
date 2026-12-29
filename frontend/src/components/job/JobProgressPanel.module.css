@@ -242,6 +242,8 @@
 
 .logBtn {
   color: #6b7280;
+  font-family: inherit;
+  line-height: 18px;
 }
 
 .logBtn:hover {
@@ -261,10 +263,6 @@
   margin: 0;
   font-size: 13px;
   color: #6b7280;
-}
-
-.tokenUsageRow {
-  margin-top: 2px;
 }
 
 .statusAwaitingApproval {
