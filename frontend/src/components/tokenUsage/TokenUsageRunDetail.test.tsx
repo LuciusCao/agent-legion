@@ -88,6 +88,10 @@ describe('TokenUsageRunDetail', () => {
     )
     const trigger = screen.getByRole('button', { name: 'Token' })
     expect(trigger).toHaveAttribute('aria-haspopup', 'dialog')
+    expect(trigger.querySelectorAll('svg')).toHaveLength(1)
+    expect(trigger.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+    expect(trigger.querySelector('svg')).toHaveAttribute('focusable', 'false')
+    expect(trigger).toHaveAccessibleName('Token')
     expect(screen.queryByText(/Token: 1,250/)).not.toBeInTheDocument()
     expect(screen.queryByText(/USD 0.0081/)).not.toBeInTheDocument()
 

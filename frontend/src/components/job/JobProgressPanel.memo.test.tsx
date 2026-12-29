@@ -113,6 +113,15 @@ describe('JobProgressPanel memo presentation', () => {
     expect(trigger).toHaveAttribute('aria-haspopup', 'dialog')
     expect(log).toHaveAttribute('aria-haspopup', 'dialog')
     expect(token).toHaveAttribute('aria-haspopup', 'dialog')
+    const icons = actions.querySelectorAll('button > svg')
+    expect(icons).toHaveLength(3)
+    for (const icon of icons) {
+      expect(icon).toHaveAttribute('aria-hidden', 'true')
+      expect(icon).toHaveAttribute('focusable', 'false')
+    }
+    expect(trigger).toHaveAccessibleName('缓存')
+    expect(log).toHaveAccessibleName('日志')
+    expect(token).toHaveAccessibleName('Token')
     expect(actions).toHaveTextContent('缓存日志Token')
     expect(actions).not.toHaveTextContent('Token:')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()

@@ -9,7 +9,18 @@ import {
   IconButton,
   type DialogProps,
 } from '@mui/material'
-import { MaterialIcon } from '../MaterialIcon'
+import { MaterialIcon, type MaterialIconName } from '../MaterialIcon'
+
+export function RunActionIcon({ name }: { name: MaterialIconName }) {
+  return (
+    <MaterialIcon
+      name={name}
+      aria-hidden
+      focusable="false"
+      sx={{ fontSize: 14, width: 14, height: 14 }}
+    />
+  )
+}
 
 type RunDetailsDialogProps = {
   open: boolean
