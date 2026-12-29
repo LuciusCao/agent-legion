@@ -13,6 +13,8 @@ from server.app.jobs.atomic_mutations import mark_nodes_for_rerun
 from server.app.services.job_artifact_objects import JobArtifactObjectStore
 from server.app.services.node_memo_copy import discard_memo_copied_objects
 from server.app.services.node_memo_fingerprint import declared_names_in_order
+from server.app.workflows.definition import workflow_definition_from_mapping
+from server.app.workflows.workflow_branching import evaluate_branches
 from tests.executors.node_memo_hit_helpers import (
     completed_case,
     hit_request,
@@ -287,6 +289,47 @@ def test_dispatch_cancellation_after_copy_rejects_claim_without_touching_local_o
     assert (job_dir / "out.json").read_bytes() == b'{"output":"stale-a"}\n'
     assert list(job_dir.glob(".memo-hit-*")) == []
     discard_memo_copied_objects(storage, hit.target_keys)
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+@pytest.mark.parametrize("name", [".out.json", "nested/.hidden/out.json"])
+def test_hidden_output_hit_promotes_real_bytes_for_conditional_downstream(
+    job_db: JobQueries, tmp_path: Path, name: str, compressed: bool
+) -> None:
+    storage = FakeObjectStorage()
+    source = completed_case(job_db, tmp_path, storage, outputs=(name,), compressed=compressed)
+    target = target_case(source, job_db, tmp_path, outputs=(f"./{name}",))
+    seed_stale_output(target, storage, name=name)
+    hit = lookup(source, target, storage).hit
+    assert hit is not None
+
+    assert target.repo.complete_memo_hit(hit_request(target, hit), hit.rows, storage) is True
+
+    job_dir = target.repo.data_dir / "jobs" / target.job_id
+    assert (job_dir / name).read_bytes() == f'{{"output":"{name}"}}\n'.encode()
+    definition = workflow_definition_from_mapping(
+        {
+            "key": target.workspace_id,
+            "label": "Hidden memo output",
+            "nodes": {
+                "_start": {"type": "start"},
+                "step": {"type": "code", "outputs": [name]},
+                "downstream": {"type": "code", "inputs": [name], "outputs": ["final.json"]},
+            },
+            "edges": [
+                {"from": "_start", "to": "step"},
+                {
+                    "from": "step",
+                    "to": "downstream",
+                    "when": {"artifact": name, "path": "$.output", "equals": name},
+                },
+            ],
+        }
+    )
+    branches = evaluate_branches(
+        definition, {"step": "completed", "downstream": "pending"}, job_dir
+    )
+    assert "downstream" not in branches.not_applicable
 
 
 def test_output_declaration_normalization_preserves_order_and_fails_closed() -> None:

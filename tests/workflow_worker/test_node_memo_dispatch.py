@@ -13,6 +13,7 @@ from server.app.executors.models import MemoHitTargetUnavailable
 from server.app.jobs import JobQueries
 from server.app.services.connection_tokens import ConnectionTokenService
 from server.app.services.job_artifact_objects import JobArtifactObjectStore
+from server.app.services.node_memo_fingerprint import declared_names_in_order
 from server.app.storage_paths import resolve_job_dir
 from server.app.workflow_worker import code_memo_claim
 from server.app.workflow_worker.code_memo_claim import try_claim_code_memo_or_worker
@@ -112,7 +113,8 @@ def _forbid_execution(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
     return calls
 
 
-@pytest.mark.parametrize("declared_output", ["out.json", "./out.json"])
+@pytest.mark.parametrize("declared_output", ["out.json", "./out.json", ".out.json", "./.out.json"])
+@pytest.mark.parametrize("compressed", [False, True])
 @pytest.mark.parametrize("remote", [False, True])
 def test_local_and_worker_eligible_hit_have_zero_real_execution(
     job_db: JobQueries,
@@ -120,9 +122,18 @@ def test_local_and_worker_eligible_hit_have_zero_real_execution(
     monkeypatch: pytest.MonkeyPatch,
     remote: bool,
     declared_output: str,
+    compressed: bool,
 ) -> None:
     storage = FakeObjectStorage()
-    source = completed_case(job_db, tmp_path, storage)
+    normalized = declared_names_in_order((declared_output,))[0]
+    source = completed_case(
+        job_db,
+        tmp_path,
+        storage,
+        outputs=(normalized,),
+        compressed=compressed,
+        production_upload=not compressed,
+    )
     target = target_case(source, job_db, tmp_path, outputs=(declared_output,))
     _align_config(source, target)
     worker = _worker(target, storage, remote=remote)
@@ -144,8 +155,10 @@ def test_local_and_worker_eligible_hit_have_zero_real_execution(
             "select name, storage_key from job_artifacts where job_id=%s", (target.job_id,)
         ).fetchall()
     assert node["status"] == "completed" and run["runner"] == "memo_hit"
-    assert len(rows) == 1 and rows[0]["name"] == "out.json"
+    assert len(rows) == 1 and rows[0]["name"] == normalized
     assert rows[0]["storage_key"] in storage.objects
+    job_dir = target.repo.data_dir / "jobs" / target.job_id
+    assert (job_dir / normalized).read_bytes() == f'{{"output":"{normalized}"}}\n'.encode()
     reuse = json.loads(run["config_snapshot_json"])["_node_memo"]["reuse"]
     assert reuse["source_job_id"] == source.job_id
     assert len(_entries(source)) == 1

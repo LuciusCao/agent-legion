@@ -700,6 +700,8 @@ content hash，不跨 Job 复用可变 row 或固定 key。复制失败由现有
 
 `_lease_memo_hit.complete_memo_hit` 在取得任何发布锁之前，把全部目标对象经既有 raw/gzip restore helper 下载到目标 job_dir 内每次 attempt 私有的 `.memo-hit-*` 目录，并逐项验证 uncompressed SHA-256；重复规范名、声明前缀冲突、现存非目录祖先或目录落点在 claim 前整批拒绝。随后它在同一个 `write_transaction` 内依次调用既有 `claim_lease`、`register_rows_guarded`、`finish_lease`：memo-hit claim 保留 generation/control/node-limit 身份校验，但不占 Worker/沙箱执行容量；清单登记与 node/lease 完成同事务提交，任一 DB 错误或闸拒整体回滚。命中结果通过 `ExecutionResult.staged_file_moves` 在 finish 的 generation/lease 闸内批量换入 job_dir，复用 `FilePromotionGuard` 的旧文件备份与整批回滚。因此本地文件缺失、同 hash 或异 hash 都在 `completed` 可见前收敛到命中 authority 字节；`input_hydration` 的只补缺失语义继续服务缓存淘汰恢复，不再承担 memo hit 的同名替换。条件边与普通 input 都在生产者完成后读到同一批新字节。闸内提升失败导致 node_run 非 completed 时，整个 claim+manifest+finish 事务在提交前回滚；finish 后 DB 异常/commit 歧义的本地残余仍遵循 §4 第 3 条，pending 生产者与条件生产者屏障阻止下游把未提交字节当成命中结果。
 
+名称协议分为三层：fingerprint/store 的 `safe_relative` 声明名、内部 verified-row 的恢复名、公开下载/serve 的 `canonical_downloadable_artifact_name`。`.out.json` 与嵌套隐藏段是合法 memo 输出，真实 `JobArtifactObjectStore.upload + finish` 可以生成 active entry，因此 staging 不得复用第三层的点前缀段禁令。`_lease_memo_hit_local.normalize_verified_restore_name` 以 `safe_relative` 归一化等价 `./`/重复分隔符，允许隐藏段，同时拒绝绝对路径、`..`、反斜杠、控制字符、`runs/` 以及 `.memo-hit-*`、`.memo-lookup-*`、`.result-staging-*`、`.promote-rollback-*`、`.trash`、`.rollback`、`.v` 内部路径。`restore_outcome_from_manifest_row(verified_name=...)` 再绑定 row 的归一化 name 与 job_id，并复用受控 root 的 `resolve_managed_path`、流式 SHA256 和原子替换；内外任一层误用公开下载白名单都会由隐藏名回归捕获。公开下载/serve 白名单保持拒绝隐藏段，未扩大。
+
 命中 node_run 的安全 `_node_memo.reuse` 审计只记录 entry、来源 Job/node_run/generation、fingerprint 和零执行标志；finish 识别该审计后不再写一条新 memo entry。复制后 reset/cancel 导致 generation/control CAS 拒绝时 staged moves 尚未执行，旧 attempt 不能覆盖新代次或已取消调度现场，下一次重试使用另一组新 key 和另一处私有 staging。并发重复命中各自持有 staging，唯一 claim 胜者换入本地字节，败者只清理自己的临时目录。
 
 本地缓存与发布结果的逐格判定如下；任一无法证明的存储/路径/DB 状态都停在未执行侧，绝不降级为真实执行。
@@ -719,6 +721,8 @@ content hash，不跨 Job 复用可变 row 或固定 key。复制失败由现有
 | 声明形态 | fingerprint / expected outputs | 判定 |
 | --- | --- | --- |
 | `out.json` ↔ `./out.json`，或折叠重复分隔符 | 同一 `declared_names_in_order` 归一化名称 | fingerprint 相同，来源全集可命中，不反复 defer |
+| `.out.json`、`./.out.json`、嵌套 `.hidden` 段 | 声明/fingerprint 与内部 verified-row 恢复均允许并归一化 | raw/gzip 均可完成，目标与条件边读取真实字节；公开 serve 仍拒绝 |
+| 隐藏外观的内部暂存名，如 `.memo-hit-attempt/out.json` | 内部 verified-name 保留字，非可恢复产物 | 外层 staging 与内层 restore 均 fail closed，零落盘 |
 | 仅声明顺序不同 | 归一化但保留原顺序 | fingerprint 不同，确定 miss；不得排序后误命中 |
 | `out.json` 与 `./out.json` 同时声明 | 归一化后重复项仍保留 | `memo_support` 判 `duplicate_output`/unsupported，不走 memo hit；损坏或 legacy entry 直达来源校验也不是合法全集，不得 dedupe 后命中 |
 | 绝对路径、`..` 逃逸、非法段 | 同一 helper 在 fingerprint/lookup 前拒绝 | `memo_support` 判 unsafe/unsupported，零 lookup/copy；既有 unsupported 真实执行路径不变，不把它伪装成存储 defer |
@@ -804,6 +808,7 @@ Worker 已有 active/in-flight request 时不再 lookup/hit；M179 的 reporting
 | A→B→C 同名输出，B 提交前下游阻塞；B hit 后 hydration 不覆盖旧文件也能满足 C input/条件边；raw/gzip 多输出逐字节一致（local/Worker-eligible） | `tests/workflow_worker/test_node_memo_dispatch.py::test_memo_hit_replaces_stale_local_output_before_conditional_downstream`、`test_multi_output_hit_hydrates_every_downstream_input_after_commit` |
 | staging 目标篡改、声明/现场嵌套冲突、第二本地替换失败、reset/cancel/duplicate claim | `tests/executors/test_node_memo_hit.py`、`tests/executors/test_node_memo_hit_concurrency.py`：pre-claim 零 DB 写入、旧文件保持或整批恢复、stale/cancel 不执行 moves、唯一胜者落盘且无私有 staging 残留 |
 | `out.json` / `./out.json` 等价命中；归一化保序、重复项不去重、逃逸路径 fail closed | `tests/workflow_worker/test_node_memo_dispatch.py::test_local_and_worker_eligible_hit_have_zero_real_execution`、`tests/executors/test_node_memo_hit.py::test_output_declaration_normalization_preserves_order_and_fails_closed`、`tests/executors/test_node_memo_hit_failures.py::test_duplicate_normalized_expected_outputs_are_not_a_valid_source_full_set` |
+| 真实 upload+finish 的 `.out.json` entry；嵌套隐藏段、等价 `./.out.json`、raw/gzip、下游条件边真实字节；公开 serve 不放宽 | `tests/workflow_worker/test_node_memo_dispatch.py::test_local_and_worker_eligible_hit_have_zero_real_execution`、`tests/executors/test_node_memo_hit.py::test_hidden_output_hit_promotes_real_bytes_for_conditional_downstream`、`tests/services/test_job_artifact_raw_inputs.py`、`tests/services/test_job_artifact_service.py::test_is_downloadable_artifact_name_matrix` |
 | source 当前行 supersede、Job/run-history 删除，refs roots 仍可复用；entry close 不影响已提交 target | `tests/executors/test_node_memo_hit.py` + `tests/db/node_memo/test_node_memo_roots.py` |
 | copy 后 reset(G→G+1)、新 retry 新 key、旧 attempt 不发布 | 同上 stale-completion 用例；共享竞态由 `tests/db/test_execution_generation_races.py` 覆盖 |
 | 部分 copy、GET/HEAD/CopyObject、同尺寸目标 hash、gzip 源 hash、released refs、DB timeout | `tests/executors/test_node_memo_hit_failures.py` |
@@ -818,10 +823,11 @@ Worker 已有 active/in-flight request 时不再 lookup/hit；M179 的 reporting
 | authority-gate 移除、目标 hash 跳过、defer→miss 三种有效 mutation | 分别由 released-ref、同尺寸 corruption、storage-failure 用例失败证明，随后恢复重跑 |
 | 目标 GC lock/revalidate 移除、replay guard 弱化、commit-unknown 盲删、duplicate→defer、recovery 清 force、未知 S3 fallback 六种 mutation | 分别由 GC 两项、malformed replay、commit half、duplicate、orphan recovery、双 entry timeout 用例失败证明；恢复后 8 个关联用例全部通过 |
 | memo 本地 staged moves 移除、expected outputs 原始拼写回退、目标 staging hash 故障与第二文件替换故障 | 旧实现上 P1/P2 真实 PostgreSQL 用例各在 local/remote 两臂失败；修复后转绿。目标篡改在 claim 前拒绝，第二替换故障由 guard 恢复旧文件且 DB 整体回滚，证明测试能抓目标缺陷 |
+| 外层或内层 verified-row 名称校验误回公开下载白名单 | 隐藏输出真实 entry 的 dispatch/complete 用例分别失败；恢复内部名称协议后全部转绿，逃逸/反斜杠/控制字符/内部暂存段矩阵继续拒绝 |
 
 Quality Impact：上述矩阵覆盖 raw/gzip、本地与 Worker-eligible 调度、来源删除保护、目标 key 新鲜性、部分复制、源/目标
 hash 故障、DB 故障、复制后 reset/cancel、finish 后回滚、零 Worker/沙箱/业务 HTTP defer、存储恢复、commit/ack unknown 与延迟提交、force
-闭包及成功/失败/取消/spool 旧 entry 保留。命中不得改变下游可见字节语义：本地缺失/同/异 hash、多输出和条件边都只在完成后看到命中 authority；staging/promotion 失败不 fallback 真实执行、不删来源 authority，publication_unknown fresh keys 与既有事件语义保留。有效 mutation 覆盖 entry authority 校验、目标 hash、defer→miss、目标 GC lock/revalidate、replay guard、commit-unknown 清理、duplicate 事件、recovery force 生命周期、未知 S3 fallback、本地替换与输出名归一化，均由对应测试捕获后恢复；恢复关联用例通过。
+闭包及成功/失败/取消/spool 旧 entry 保留。命中不得改变下游可见字节语义：本地缺失/同/异 hash、多输出和条件边都只在完成后看到命中 authority；staging/promotion 失败不 fallback 真实执行、不删来源 authority，publication_unknown fresh keys 与既有事件语义保留。隐藏输出名在真实 entry、lookup、内部恢复和下游字节间使用同一协议，公开 serve 不扩大；有效 mutation 覆盖 entry authority 校验、目标 hash、defer→miss、目标 GC lock/revalidate、replay guard、commit-unknown 清理、duplicate 事件、recovery force 生命周期、未知 S3 fallback、本地替换、输出名归一化及内外层隐藏名误判，均由对应测试捕获后恢复；恢复关联用例通过。
 
 ## 3. 对抗审查 checklist
 

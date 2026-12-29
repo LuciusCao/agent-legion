@@ -8,7 +8,11 @@ from server.app.executors.models import LeaseClaimRequest
 from server.app.jobs import JobQueries
 from server.app.services.job_artifact_objects import JobArtifactObjectStore
 from server.app.services.node_memo import build_effective_config_document
-from server.app.services.node_memo_fingerprint import NodeMemoFingerprint, build_fingerprint
+from server.app.services.node_memo_fingerprint import (
+    NodeMemoFingerprint,
+    build_fingerprint,
+    declared_names_in_order,
+)
 from server.app.services.node_memo_hit import MemoHit, MemoHitDecision, lookup_and_copy_node_memo
 from server.app.services.node_memo_reuse import attach_node_memo_hit_audit
 from server.app.storage_paths import resolve_job_dir
@@ -32,6 +36,7 @@ def completed_case(
     outputs: tuple[str, ...] = ("out.json",),
     compressed: bool = False,
     workspace: MemoCase | None = None,
+    production_upload: bool = False,
 ) -> MemoCase:
     previous_entries = len(_entries(workspace)) if workspace is not None else 0
     case = _case(
@@ -42,9 +47,24 @@ def completed_case(
         workspace_id=workspace.workspace_id if workspace is not None else None,
         reuse_workspace=workspace is not None,
     )
+    store = JobArtifactObjectStore(job_db, storage) if production_upload else None
     for name in outputs:
         payload = f'{{"output":"{name}"}}\n'.encode()
-        if compressed:
+        if production_upload:
+            local_path = case.repo.data_dir / "jobs" / case.job_id / name
+            local_path.parent.mkdir(parents=True, exist_ok=True)
+            local_path.write_bytes(payload)
+            assert store is not None
+            row = store.upload(
+                workspace_id=case.workspace_id,
+                job_id=case.job_id,
+                node_key=case.node.key,
+                name=name,
+                local_path=local_path,
+                lease_id=case.claimed.lease_id,
+            )
+            assert row is not None
+        elif compressed:
             stored = gzip.compress(payload)
             version = hashlib.sha256(case.job_id.encode() + name.encode()).hexdigest()[:32]
             key = f"jobs/{case.workspace_id}/{case.job_id}/.v/{version}/{name}.gz"
@@ -157,7 +177,7 @@ def lookup(
         store,
         memo_fingerprint(target),
         target_job_id=target.job_id,
-        expected_outputs=tuple(target.node.outputs),
+        expected_outputs=declared_names_in_order(target.node.outputs),
     )
 
 

@@ -1,4 +1,8 @@
-"""Verified private staging for memo-hit outputs before the publication gate."""
+"""Verified private staging for memo-hit outputs before the publication gate.
+
+Internal verified-manifest names allow declared hidden segments without
+relaxing the public artifact download/serve whitelist.
+"""
 
 from __future__ import annotations
 
@@ -10,13 +14,27 @@ from typing import TYPE_CHECKING, Any
 from server.app.agent_control.completion_preflight import find_landing_conflict
 from server.app.db.transaction import read_connection
 from server.app.executors.models import LeaseClaimRequest, MemoHitTargetUnavailable
-from server.app.services.job_artifact_names import canonical_downloadable_artifact_name
 from server.app.services.job_artifact_objects import JobArtifactObjectStore
 from server.app.services.job_artifact_raw_inputs import RESTORED, restore_outcome_from_manifest_row
 from server.app.storage_paths import resolve_job_dir, resolve_managed_path
+from server.app.workflows.validation_view import safe_relative
 
 if TYPE_CHECKING:
     from server.app.executors.leases import ExecutorLeaseRepository
+
+
+def normalize_verified_restore_name(name: str) -> str | None:
+    """Internal verified-manifest names; independent of the public serve whitelist."""
+    normalized = safe_relative(name) if name and "\\" not in name else None
+    if normalized is None or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in name):
+        return None
+    parts = normalized.split("/")
+    reserved = any(
+        part.startswith((".memo-hit-", ".memo-lookup-", ".result-staging-", ".promote-rollback-"))
+        or part in {".trash", ".rollback", ".v"}
+        for part in parts
+    )
+    return None if normalized == "." or "runs" in parts or reserved else normalized
 
 
 @dataclass(frozen=True)
@@ -54,8 +72,8 @@ def stage_memo_hit_local_outputs(
             prefix=".memo-hit-", dir=job_dir, ignore_cleanup_errors=True
         )
         root = Path(directory.name)
-        names = [canonical_downloadable_artifact_name(str(row["name"])) for row in rows]
-        if len(set(names)) != len(names):
+        names = [normalize_verified_restore_name(str(row["name"])) or "" for row in rows]
+        if "" in names or len(set(names)) != len(names):
             raise ValueError("memo hit outputs contain duplicate normalized names")
         moves = [
             (
@@ -79,7 +97,12 @@ def stage_memo_hit_local_outputs(
         store = JobArtifactObjectStore(repo.job_db or repo.path, storage)
         for name, row in zip(names, rows, strict=True):
             outcome = restore_outcome_from_manifest_row(
-                store, job_id=request.job_id, job_dir=root, name=name, row=row
+                store,
+                job_id=request.job_id,
+                job_dir=root,
+                name=name,
+                row=row,
+                verified_name=normalize_verified_restore_name,
             )
             if outcome != RESTORED:
                 raise ValueError(f"memo hit local restore failed for {name}: {outcome}")
