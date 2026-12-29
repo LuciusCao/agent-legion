@@ -258,6 +258,27 @@ async function memoGeometry(region: Locator) {
   }))
 }
 
+async function compactMemoGeometry(region: Locator) {
+  return region.evaluate((element) => {
+    const summary = element.querySelector('summary')
+    if (!summary) throw new Error('memo hit summary is missing')
+    const bounds = element.getBoundingClientRect()
+    const summaryBounds = summary.getBoundingClientRect()
+    const style = getComputedStyle(element)
+    return {
+      width: bounds.width,
+      height: bounds.height,
+      summaryWidth: summaryBounds.width,
+      summaryHeight: summaryBounds.height,
+      backgroundColor: style.backgroundColor,
+      borderTopWidth: style.borderTopWidth,
+      borderRightWidth: style.borderRightWidth,
+      borderBottomWidth: style.borderBottomWidth,
+      borderLeftWidth: style.borderLeftWidth,
+    }
+  })
+}
+
 function expectMemoWithinViewport(geometry: {
   left: number
   right: number
@@ -362,7 +383,7 @@ test('memo rerun keeps legacy default, sends force and handles mobile focus', as
   expect(overflow).toBe(false)
 })
 
-test('memo provenance stays readable at 601px and adjacent breakpoints', async ({
+test('memo hit stays compact and provenance fits adjacent breakpoints', async ({
   page,
 }) => {
   await ensureAdminSession(page)
@@ -370,20 +391,29 @@ test('memo provenance stays readable at 601px and adjacent breakpoints', async (
   await page.goto(`/workspaces/${WORKSPACE_ID}/jobs/${JOB_ID}`)
 
   const provenance = page.getByRole('region', { name: '缓存复用结果' })
+  const details = provenance.locator('details')
   const detailsToggle = provenance.locator('summary')
-  for (const width of [600, 601, 602, 899, 900, 901, 902]) {
+  for (const width of [390, 600, 601, 602, 899, 900, 901, 902]) {
     await page.setViewportSize({ width, height: 844 })
     await page.reload()
-    await expect(provenance.getByText('已复用缓存结果')).toBeVisible()
+    await expect(detailsToggle).toHaveText('缓存命中')
+    expect(await details.getAttribute('open')).toBeNull()
     await expect(provenance.getByText(SOURCE_JOB_ID)).toBeHidden()
-    const summaryLines = await provenance
-      .getByText('输入、代码与配置一致，已恢复产物。')
-      .evaluate((element) => {
-        const lineHeight = Number.parseFloat(
-          getComputedStyle(element).lineHeight
-        )
-        return Math.round(element.getBoundingClientRect().height / lineHeight)
-      })
+    const compact = await compactMemoGeometry(provenance)
+    const closedGeometry = await memoGeometry(provenance)
+    expectMemoWithinViewport(closedGeometry)
+    expect(compact.height).toBeLessThanOrEqual(32)
+    expect(compact.summaryHeight).toBeLessThanOrEqual(32)
+    expect(compact.width).toBeLessThan(160)
+    expect(Math.abs(compact.width - compact.summaryWidth)).toBeLessThanOrEqual(
+      1
+    )
+    expect(compact.backgroundColor).toBe('rgba(0, 0, 0, 0)')
+    expect(compact.borderTopWidth).toBe('0px')
+    expect(compact.borderRightWidth).toBe('0px')
+    expect(compact.borderBottomWidth).toBe('0px')
+    expect(compact.borderLeftWidth).toBe('0px')
+
     await detailsToggle.press('Space')
     await expect(provenance.getByText(SOURCE_JOB_ID)).toBeVisible()
     const geometry = await memoGeometry(provenance)
@@ -394,14 +424,15 @@ test('memo provenance stays readable at 601px and adjacent breakpoints', async (
     const columnCount = factColumns.split(' ').filter(Boolean).length
     console.info(
       `[memo-breakpoint-${width}]`,
-      JSON.stringify({ ...geometry, summaryLines, columnCount })
+      JSON.stringify({ compact, expanded: geometry, columnCount })
     )
     expectMemoWithinViewport(geometry)
-    expect(summaryLines).toBeLessThanOrEqual(2)
     expect(columnCount).toBe(width <= 900 ? 1 : 2)
-    if (width <= 900) {
-      expect(geometry.width).toBeGreaterThan(geometry.viewportWidth * 0.7)
-    }
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth
+      )
+    ).toBe(true)
     await detailsToggle.press('Space')
     await expect(provenance.getByText(SOURCE_JOB_ID)).toBeHidden()
   }
@@ -416,14 +447,14 @@ test('memo hit and operational events keep execution and cache outcomes truthful
   await page.goto(`/workspaces/${WORKSPACE_ID}/jobs/${JOB_ID}`)
 
   const provenance = page.getByRole('region', { name: '缓存复用结果' })
-  await expect(provenance.getByText('缓存命中')).toBeVisible()
-  await expect(provenance.getByText('已复用缓存结果')).toBeVisible()
+  const detailsToggle = provenance.locator('summary')
+  await expect(detailsToggle).toBeVisible()
+  await expect(detailsToggle).toHaveText('缓存命中')
+  await expect(provenance.getByText('已复用缓存结果')).toHaveCount(0)
   await expect(
     provenance.getByText('输入、代码与配置一致，已恢复产物。')
-  ).toBeVisible()
+  ).toHaveCount(0)
   await expect(provenance.getByText(SOURCE_JOB_ID)).toBeHidden()
-  const detailsToggle = provenance.locator('summary')
-  await expect(detailsToggle).toHaveText('查看来源与校验详情')
   await detailsToggle.focus()
   await detailsToggle.press('Enter')
   await expect(provenance.getByText(SOURCE_JOB_ID)).toBeVisible()
@@ -444,11 +475,13 @@ test('memo hit and operational events keep execution and cache outcomes truthful
 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.reload()
-  await expect(provenance.getByText('已复用缓存结果')).toBeVisible()
+  await expect(detailsToggle).toHaveText('缓存命中')
   await expect(provenance.getByText(SOURCE_JOB_ID)).toBeHidden()
+  const compactMobile = await compactMemoGeometry(provenance)
   const mobileMemo = await memoGeometry(provenance)
   expectMemoWithinViewport(mobileMemo)
-  expect(mobileMemo.width).toBeGreaterThan(mobileMemo.viewportWidth * 0.7)
+  expect(compactMobile.height).toBeLessThanOrEqual(32)
+  expect(compactMobile.width).toBeLessThan(160)
   await detailsToggle.press('Space')
   await expect(provenance.getByText(SOURCE_JOB_ID)).toBeVisible()
   const mobileFactColumns = await provenance
@@ -459,10 +492,10 @@ test('memo hit and operational events keep execution and cache outcomes truthful
   const expandedMobileMemo = await memoGeometry(provenance)
   expectMemoWithinViewport(expandedMobileMemo)
   console.info(
-    '[memo-card-geometry]',
+    '[memo-status-geometry]',
     JSON.stringify({
       desktop: desktopMemo,
-      mobile: mobileMemo,
+      compactMobile,
       expandedMobile: expandedMobileMemo,
     })
   )

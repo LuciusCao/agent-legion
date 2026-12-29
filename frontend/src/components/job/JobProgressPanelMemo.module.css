@@ -1,4 +1,14 @@
-.memoDetails,
+.memoDetails {
+  justify-self: start;
+  width: fit-content;
+  min-width: 0;
+  max-width: 100%;
+  color: #6b7280;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .memoEvent {
   display: flex;
   flex-direction: column;
@@ -15,25 +25,24 @@
   overflow-wrap: anywhere;
 }
 
-.memoDetailTitle {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  font-weight: 500;
+.memoTrace {
+  min-width: 0;
+  max-width: 100%;
 }
 
-.memoBadge {
-  display: inline-flex;
+.memoHitStatus {
+  display: flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
-  border-radius: 10px;
-  background: var(--status-completed-bg);
-  color: var(--status-completed-text);
-  font-size: 11px;
-  font-weight: 600;
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 100%;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: #6b7280;
   white-space: nowrap;
+  cursor: pointer;
 }
 
 .memoFacts {
@@ -58,24 +67,22 @@
   margin: 0;
 }
 
-.memoSummary,
 .memoCopy,
 .memoZeroExecution,
 .memoEvent p {
   margin: 0;
 }
 
-.memoTrace summary {
-  cursor: pointer;
-  color: #374151;
-  font-weight: 500;
-}
-
 .memoTraceBody {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
   margin-top: 6px;
+  padding-top: 2px;
+  color: #374151;
 }
 
 .memoZeroExecution {
@@ -107,15 +114,6 @@
 }
 
 @media (max-width: 900px) {
-  .memoDetails {
-    gap: 4px;
-    padding: 8px;
-  }
-
-  .memoDetailTitle {
-    gap: 4px;
-  }
-
   .memoFacts > div {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;

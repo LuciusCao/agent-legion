@@ -26,16 +26,15 @@ export function JobProgressPanelMemoReuse({ run }: { run: MemoRun }) {
   const reuse = run.memo_reuse!
   return (
     <section className={styles.memoDetails} aria-label="缓存复用结果">
-      <div className={styles.memoDetailTitle}>
-        <span className={styles.memoBadge}>
-          <MaterialIcon name="inventory_2" className={styles.metaIcon} />
-          缓存命中
-        </span>
-        <strong>已复用缓存结果</strong>
-      </div>
-      <p className={styles.memoSummary}>输入、代码与配置一致，已恢复产物。</p>
       <details className={styles.memoTrace}>
-        <summary>查看来源与校验详情</summary>
+        <summary className={styles.memoHitStatus}>
+          <MaterialIcon
+            name="inventory_2"
+            className={styles.metaIcon}
+            sx={{ fontSize: 14 }}
+          />
+          缓存命中
+        </summary>
         <div className={styles.memoTraceBody}>
           <dl className={styles.memoFacts}>
             <div>
