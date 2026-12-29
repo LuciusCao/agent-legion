@@ -145,7 +145,7 @@ describe('NodeDetailsPanel', () => {
       />
     )
 
-    const trigger = screen.getByRole('button', { name: '缓存命中' })
+    const trigger = screen.getByRole('button', { name: '缓存' })
     expect(screen.queryByText('deleted-source-job')).not.toBeInTheDocument()
     expect(screen.queryByText('#41')).not.toBeInTheDocument()
     expect(screen.queryByText(/Runner: memo_hit/)).not.toBeInTheDocument()

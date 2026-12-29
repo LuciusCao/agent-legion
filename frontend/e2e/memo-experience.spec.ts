@@ -5,6 +5,8 @@ const JOB_ID = 'memo-job'
 const WORKSPACE_ID = 'memo-e2e'
 const FINGERPRINT = 'a'.repeat(64)
 const SOURCE_JOB_ID = 'x'.repeat(32)
+const TOKEN_MODEL = 'gpt-4o-with-a-long-model-name-that-wraps-without-overflow'
+const LOG_TEXT = `API log line\n${'l'.repeat(240)}`
 
 function memoEvent(event: string) {
   return {
@@ -207,9 +209,55 @@ async function installMemoRoutes(page: Page, scenario: () => string) {
       })
     }
   )
-  await page.route(`**/api/jobs/${JOB_ID}/runs/**`, async (route) => {
+  await page.route(
+    `**/api/jobs/${JOB_ID}/runs/*/token-usage`,
+    async (route) => {
+      const runId = Number(
+        route
+          .request()
+          .url()
+          .match(/\/runs\/(\d+)\//)?.[1]
+      )
+      await route.fulfill({
+        json: {
+          job_id: JOB_ID,
+          run_id: runId,
+          usage: {
+            node_run_id: runId,
+            node_key: 'memo',
+            provider: 'openai',
+            model: TOKEN_MODEL,
+            skill_version: 'v1.2.3',
+            message_count: 5,
+            input_tokens: 1000,
+            output_tokens: 200,
+            cache_read_tokens: 50,
+            total_tokens: 1250,
+            cost: {
+              input: 0.005,
+              output: 0.003,
+              cache_read: 0.0001,
+              total: 0.0081,
+              currency: 'USD',
+            },
+            pricing_missing: false,
+            is_complete: true,
+            usage_source: 'events_jsonl',
+          },
+          reason: null,
+        },
+      })
+    }
+  )
+  await page.route(`**/api/jobs/${JOB_ID}/runs/*/log`, async (route) => {
+    const runId = Number(
+      route
+        .request()
+        .url()
+        .match(/\/runs\/(\d+)\//)?.[1]
+    )
     await route.fulfill({
-      json: { job_id: JOB_ID, run_id: 1, usage: null, reason: 'none' },
+      json: { run_id: runId, log: LOG_TEXT, truncated: false },
     })
   })
   await page.route(`**/api/jobs/${JOB_ID}`, async (route) => {
@@ -449,7 +497,7 @@ test('memo hit actions and dialog stay compact across breakpoints', async ({
 
   const provenance = page.getByRole('region', { name: '缓存复用结果' })
   const actions = page.getByRole('group', { name: '节点运行操作' })
-  const trigger = page.getByRole('button', { name: '缓存命中' })
+  const trigger = page.getByRole('button', { name: '缓存', exact: true })
   const progressContent = page
     .locator('div[role="group"][aria-label="节点运行操作"]')
     .locator('..')
@@ -457,7 +505,7 @@ test('memo hit actions and dialog stay compact across breakpoints', async ({
     await page.setViewportSize({ width, height: 844 })
     await page.reload()
     await expect(trigger).toBeVisible()
-    await expect(trigger).toHaveText('缓存命中')
+    await expect(trigger).toHaveText('缓存')
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect(provenance.locator('details')).toHaveCount(0)
     await expect(page.getByText(SOURCE_JOB_ID)).toHaveCount(0)
@@ -475,7 +523,7 @@ test('memo hit actions and dialog stay compact across breakpoints', async ({
     expect(compact.borderBottomWidth).toBe('0px')
     expect(compact.borderLeftWidth).toBe('0px')
     const actionGeometry = await runActionGeometry(actions)
-    expectCompactRunActions(actionGeometry, width !== 901 && width !== 902)
+    expectCompactRunActions(actionGeometry, true)
     const closedProgressHeight = await progressContent.evaluate(
       (element) => element.getBoundingClientRect().height
     )
@@ -545,6 +593,94 @@ test('memo hit actions and dialog stay compact across breakpoints', async ({
   }
 })
 
+test('cache, log and Token dialogs expose API content on desktop and mobile', async ({
+  page,
+}) => {
+  await ensureAdminSession(page)
+  await installMemoRoutes(page, () => 'hit')
+  const tokenRequests: string[] = []
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname
+    if (path.endsWith('/token-usage')) tokenRequests.push(path)
+  })
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    const responses = Promise.all([
+      page.waitForResponse(`**/api/jobs/${JOB_ID}`),
+      page.waitForResponse('**/token-usage'),
+    ])
+    await page.goto(`/workspaces/${WORKSPACE_ID}/jobs/${JOB_ID}`)
+    const [jobResponse, tokenResponse] = await responses
+    expect((await jobResponse.json()).runs[0].memo_reuse.source_job_id).toBe(
+      SOURCE_JOB_ID
+    )
+    expect((await tokenResponse.json()).usage.model).toBe(TOKEN_MODEL)
+    const tokenRequestCount = tokenRequests.length
+    const actions = page.getByRole('group', { name: '节点运行操作' })
+    const cache = page.getByRole('button', { name: '缓存', exact: true })
+    const log = page.getByRole('button', { name: '日志', exact: true })
+    const token = page.getByRole('button', { name: 'Token', exact: true })
+    for (const [button, text] of [
+      [cache, '缓存'],
+      [log, '日志'],
+      [token, 'Token'],
+    ] as const) {
+      await expect(button).toHaveText(text)
+      await expect(button).toHaveAttribute('aria-haspopup', 'dialog')
+      await expect(button.locator('svg')).toHaveCount(0)
+    }
+    await expect(actions).not.toContainText('1,250')
+    const progress = actions.locator('..')
+    const closedHeight = await progress.evaluate(
+      (element) => element.getBoundingClientRect().height
+    )
+    const expectHeight = async () =>
+      expect(
+        await progress.evaluate(
+          (element) => element.getBoundingClientRect().height
+        )
+      ).toBe(closedHeight)
+
+    await cache.click()
+    let dialog = page.getByRole('dialog', { name: '缓存命中详情', exact: true })
+    await expect(dialog.getByText(SOURCE_JOB_ID)).toBeVisible()
+    await expect(dialog.getByTitle(FINGERPRINT)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(cache).toBeFocused()
+    await expectHeight()
+
+    const logResponsePromise = page.waitForResponse('**/log')
+    await log.click()
+    expect((await (await logResponsePromise).json()).log).toBe(LOG_TEXT)
+    dialog = page.getByRole('dialog', { name: '日志 — 复用节点', exact: true })
+    await expect(dialog.locator('pre')).toContainText('API log line')
+    await expect(dialog.getByRole('button', { name: '原始日志' })).toBeVisible()
+    expectMemoWithinViewport(await memoGeometry(dialog))
+    await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(log).toBeFocused()
+    await expectHeight()
+
+    await token.click()
+    dialog = page.getByRole('dialog', { name: 'Token 用量', exact: true })
+    await expect(dialog.getByText(`openai / ${TOKEN_MODEL}`)).toBeVisible()
+    await expect(dialog.getByText('1,250', { exact: true })).toBeVisible()
+    await expect(dialog.getByText('USD 0.0081', { exact: true })).toBeVisible()
+    expectMemoWithinViewport(await memoGeometry(dialog))
+    await dialog.getByRole('button', { name: '关闭Token 用量' }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(token).toBeFocused()
+    await expectHeight()
+    expect(tokenRequests).toHaveLength(tokenRequestCount)
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth
+      )
+    ).toBe(true)
+  }
+})
+
 test('memo hit and operational events keep execution and cache outcomes truthful', async ({
   page,
 }) => {
@@ -554,7 +690,7 @@ test('memo hit and operational events keep execution and cache outcomes truthful
   await page.goto(`/workspaces/${WORKSPACE_ID}/jobs/${JOB_ID}`)
 
   const provenance = page.getByRole('region', { name: '缓存复用结果' })
-  const trigger = page.getByRole('button', { name: '缓存命中' })
+  const trigger = page.getByRole('button', { name: '缓存', exact: true })
   await expect(trigger).toBeVisible()
   await expect(provenance.getByText('已复用缓存结果')).toHaveCount(0)
   await expect(
@@ -592,7 +728,9 @@ test('memo hit and operational events keep execution and cache outcomes truthful
   await expect(
     page.getByText(/真实执行 0 · Worker 0 · 沙箱 0 · 业务外部 HTTP 0/)
   ).toBeVisible()
-  await expect(page.getByText('缓存命中')).toHaveCount(0)
+  await expect(
+    page.getByRole('button', { name: '缓存', exact: true })
+  ).toHaveCount(0)
   await expect(page.getByRole('group', { name: '节点运行操作' })).toHaveCount(0)
 
   scenario = 'deferRunning'
@@ -619,8 +757,10 @@ test('memo hit and operational events keep execution and cache outcomes truthful
     '真实执行完成 · 缓存写入失败'
   )
   await expect(page.getByText(/旧缓存条目保留/)).toBeVisible()
-  await expect(page.getByText('缓存命中')).toHaveCount(0)
-  await expect(page.getByRole('group', { name: '节点运行操作' })).toHaveCount(0)
+  await expect(
+    page.getByRole('button', { name: '缓存', exact: true })
+  ).toHaveCount(0)
+  await expect(page.getByRole('group', { name: '节点运行操作' })).toBeVisible()
 
   scenario = 'historical'
   await page.reload()
@@ -634,17 +774,26 @@ test('memo hit and operational events keep execution and cache outcomes truthful
 
   scenario = 'miss'
   await page.reload()
-  await expect(page.getByText('确定 miss · 本次未复用旧产物')).toBeVisible()
-  await expect(page.getByText('缓存命中')).toHaveCount(0)
-  await expect(page.getByRole('group', { name: '节点运行操作' })).toHaveCount(0)
-  const log = page.getByRole('button', { name: '查看日志' })
-  const token = page.getByRole('button', { name: 'Token 用量' })
+  const missEvent = page.getByText('确定 miss · 本次未复用旧产物')
+  await expect(missEvent).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: '缓存', exact: true })
+  ).toHaveCount(0)
+  const actions = page.getByRole('group', { name: '节点运行操作' })
+  await expect(actions).toBeVisible()
+  const log = page.getByRole('button', { name: '日志', exact: true })
+  const token = page.getByRole('button', { name: 'Token', exact: true })
   await expect(log).toBeVisible()
   await expect(token).toBeVisible()
+  const eventBounds = await missEvent.boundingBox()
+  const actionBounds = await actions.boundingBox()
   const logBounds = await log.boundingBox()
   const tokenBounds = await token.boundingBox()
-  if (!logBounds || !tokenBounds) {
-    throw new Error('non-hit log and token controls must have geometry')
+  if (!eventBounds || !actionBounds || !logBounds || !tokenBounds) {
+    throw new Error('non-hit event and run controls must have geometry')
   }
-  expect(tokenBounds.y).toBeGreaterThanOrEqual(logBounds.y + logBounds.height)
+  expect(actionBounds.y).toBeGreaterThanOrEqual(
+    eventBounds.y + eventBounds.height
+  )
+  expect(Math.abs(tokenBounds.y - logBounds.y)).toBeLessThanOrEqual(1)
 })

@@ -103,14 +103,18 @@ describe('JobProgressPanel memo presentation', () => {
       },
     })
 
-    const trigger = screen.getByRole('button', { name: '缓存命中' })
-    const log = screen.getByRole('button', { name: '查看日志' })
-    const token = screen.getByRole('button', { name: 'Token 用量' })
+    const trigger = screen.getByRole('button', { name: '缓存' })
+    const log = screen.getByRole('button', { name: '日志' })
+    const token = screen.getByRole('button', { name: 'Token' })
     const actions = screen.getByRole('group', { name: '节点运行操作' })
     expect(actions).toContainElement(trigger)
     expect(actions).toContainElement(log)
     expect(actions).toContainElement(token)
     expect(trigger).toHaveAttribute('aria-haspopup', 'dialog')
+    expect(log).toHaveAttribute('aria-haspopup', 'dialog')
+    expect(token).toHaveAttribute('aria-haspopup', 'dialog')
+    expect(actions).toHaveTextContent('缓存日志Token')
+    expect(actions).not.toHaveTextContent('Token:')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(document.querySelector('details')).toBeNull()
     expect(
@@ -168,6 +172,65 @@ describe('JobProgressPanel memo presentation', () => {
     expect(trigger).toHaveFocus()
   })
 
+  it('keeps dialog ids unique and restores focus to each node trigger', async () => {
+    const user = userEvent.setup()
+    const reuse = {
+      entry_id: 'entry-1',
+      source_job_id: 'source',
+      source_node_run_id: 44,
+      source_execution_generation: 3,
+      fingerprint_version: 1,
+      fingerprint_hash: 'a'.repeat(64),
+      node_execution_started: false,
+      worker_claim_count: 0,
+      sandbox_start_count: 0,
+      business_external_http_count: 0,
+    }
+    render(
+      <TestQueryProvider>
+        <JobProgressPanel
+          jobId="current-job"
+          nodes={[
+            baseNode,
+            {
+              ...baseNode,
+              id: 2,
+              node_key: 'memo-node-2',
+              label: '第二复用节点',
+            },
+          ]}
+          runs={[
+            { ...baseRun, memo_reuse: reuse },
+            {
+              ...baseRun,
+              id: 11,
+              node_key: 'memo-node-2',
+              memo_reuse: reuse,
+            },
+          ]}
+        />
+      </TestQueryProvider>
+    )
+    const triggers = screen.getAllByRole('button', {
+      name: '缓存',
+    })
+    expect(triggers).toHaveLength(2)
+
+    await user.click(triggers[0])
+    const firstTitle = screen.getByText('缓存命中详情')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(triggers[0]).toHaveFocus()
+
+    await user.click(triggers[1])
+    const secondTitle = screen.getByText('缓存命中详情')
+    expect(secondTitle.id).not.toBe(firstTitle.id)
+    const dialog = screen.getByRole('dialog', { name: '缓存命中详情' })
+    await user.click(within(dialog).getByRole('button', { name: '关闭' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(triggers[1]).toHaveFocus()
+  })
+
   it('does not show a hit badge when runner and provenance disagree', () => {
     renderPanel(baseNode, {
       ...baseRun,
@@ -185,7 +248,7 @@ describe('JobProgressPanel memo presentation', () => {
         business_external_http_count: 0,
       },
     })
-    expect(screen.queryByText('缓存命中')).not.toBeInTheDocument()
+    expect(screen.queryByText('缓存')).not.toBeInTheDocument()
   })
 
   it('keeps store failure separate from real node completion', () => {
@@ -208,7 +271,7 @@ describe('JobProgressPanel memo presentation', () => {
       '真实执行完成 · 缓存写入失败'
     )
     expect(screen.getByText(/旧缓存条目保留/)).toBeInTheDocument()
-    expect(screen.queryByText('缓存命中')).not.toBeInTheDocument()
+    expect(screen.queryByText('缓存')).not.toBeInTheDocument()
   })
 
   it('does not attach a historical store failure to a later successful run', () => {
@@ -398,7 +461,7 @@ describe('JobProgressPanel memo presentation', () => {
 
     expect(screen.getByText('缓存发布结果未知')).toBeInTheDocument()
     expect(screen.getByText(/可能已提交或已回滚/)).toBeInTheDocument()
-    expect(screen.queryByText('缓存命中')).not.toBeInTheDocument()
+    expect(screen.queryByText('缓存')).not.toBeInTheDocument()
   })
 
   it('shows a definite miss without claiming a later store result', () => {
@@ -424,12 +487,12 @@ describe('JobProgressPanel memo presentation', () => {
 
   it('keeps the legacy presentation when no public memo evidence exists', () => {
     renderPanel(baseNode, { ...baseRun, runner: 'local', memo_reuse: null })
-    expect(screen.queryByText('缓存命中')).not.toBeInTheDocument()
+    expect(screen.queryByText('缓存')).not.toBeInTheDocument()
     expect(screen.queryByText(/memo_cache/)).not.toBeInTheDocument()
     expect(
-      screen.queryByRole('group', { name: '节点运行操作' })
-    ).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '查看日志' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Token 用量' })).toBeVisible()
+      screen.getByRole('group', { name: '节点运行操作' })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '日志' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Token' })).toBeVisible()
   })
 })

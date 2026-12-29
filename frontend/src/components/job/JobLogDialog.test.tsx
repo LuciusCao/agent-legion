@@ -271,6 +271,34 @@ describe('JobLogDialog', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
+  it('exposes a named dialog and closes by icon or Escape', async () => {
+    mockFetchJobLog.mockResolvedValue({
+      run_id: 1,
+      log: 'ok',
+      truncated: false,
+    })
+    const onClose = vi.fn()
+    render(
+      <JobLogDialog
+        jobId="j1"
+        runId={1}
+        nodeLabel="extract"
+        open={true}
+        onClose={onClose}
+      />
+    )
+
+    const dialog = screen.getByRole('dialog', { name: '日志 — extract' })
+    const closeIcon = screen.getByRole('button', {
+      name: '关闭日志 — extract',
+    })
+    await waitFor(() => expect(closeIcon).toHaveFocus())
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+    fireEvent.click(closeIcon)
+    expect(onClose).toHaveBeenCalledTimes(2)
+  })
+
   it('never renders log_path', async () => {
     mockFetchJobLog.mockResolvedValue({
       run_id: 1,

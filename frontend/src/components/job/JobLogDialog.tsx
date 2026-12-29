@@ -1,15 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import {
-  Button,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-} from '@mui/material'
+import { Button } from '@mui/material'
 import { fetchJobLog } from '../../api/jobApi'
 import type { JobLogResponse } from '../../types/jobTypes'
 import { MaterialIcon } from '../MaterialIcon'
 import styles from './JobLogDialog.module.css'
+import { RunDetailsDialog } from './RunDetailsDialog'
 
 export interface JobLogDialogProps {
   jobId: string
@@ -119,87 +114,79 @@ export function JobLogDialog({
   }
 
   return (
-    <Dialog
+    <RunDetailsDialog
       open={open}
       onClose={onClose}
-      PaperProps={{ sx: { maxWidth: '960px', width: '95vw' } }}
+      title={`日志 — ${nodeLabel}`}
+      maxWidth="md"
+      contentClassName={styles.content}
+      titleActions={
+        log && (
+          <Button
+            size="small"
+            variant="text"
+            onClick={handleDownload}
+            startIcon={<MaterialIcon name="download" />}
+          >
+            原始日志
+          </Button>
+        )
+      }
     >
-      <DialogTitle>
-        <div className={styles.titleRow}>
-          <span>日志 — {nodeLabel}</span>
-          {log && (
-            <Button
-              size="small"
-              variant="text"
-              onClick={handleDownload}
-              startIcon={<MaterialIcon name="download" />}
-            >
-              原始日志
-            </Button>
+      {loading && <p className={styles.empty}>加载中...</p>}
+      {!loading && error && <p className={styles.error}>{error}</p>}
+      {!loading && !error && log && log.log === '' && !hasStructured && (
+        <p className={styles.empty}>暂无日志</p>
+      )}
+      {!loading && !error && log && hasStructured && (
+        <div className={styles.entries}>
+          {structured!.map((entry: LogEntry, index: number) => {
+            const icon = ENTRY_ICONS[entry.type] || 'description'
+            const detail = entry.detail || ''
+            const key = `${entry.type}-${index}`
+            const hasDetail = detail.trim().length > 0
+            const isExpanded = expandedEntries.has(key)
+            return (
+              <div
+                key={key}
+                className={`${styles.entry} ${styles.nonShrinkingEntry}`}
+              >
+                <button
+                  type="button"
+                  className={styles.entryHeader}
+                  aria-expanded={hasDetail ? isExpanded : undefined}
+                  onClick={hasDetail ? () => toggleEntry(key) : undefined}
+                >
+                  <MaterialIcon name={icon} className={styles.entryIcon} />
+                  <span className={styles.entryTitle}>
+                    {entry.title || formatEntryType(entry.type)}
+                  </span>
+                  {hasDetail && (
+                    <MaterialIcon
+                      name={isExpanded ? 'expand_less' : 'expand_more'}
+                      className={styles.expandIcon}
+                    />
+                  )}
+                </button>
+                {hasDetail && isExpanded && (
+                  <div className={styles.entryDetail}>{detail}</div>
+                )}
+              </div>
+            )
+          })}
+          {log.truncated && (
+            <p className={styles.hint}>仅显示尾部日志，完整内容已截断</p>
           )}
         </div>
-      </DialogTitle>
-      <DialogContent className={styles.content}>
-        {loading && <p className={styles.empty}>加载中...</p>}
-        {!loading && error && <p className={styles.error}>{error}</p>}
-        {!loading && !error && log && log.log === '' && !hasStructured && (
-          <p className={styles.empty}>暂无日志</p>
-        )}
-        {!loading && !error && log && hasStructured && (
-          <div className={styles.entries}>
-            {structured!.map((entry: LogEntry, index: number) => {
-              const icon = ENTRY_ICONS[entry.type] || 'description'
-              const detail = entry.detail || ''
-              const key = `${entry.type}-${index}`
-              const hasDetail = detail.trim().length > 0
-              const isExpanded = expandedEntries.has(key)
-              return (
-                <div
-                  key={key}
-                  className={`${styles.entry} ${styles.nonShrinkingEntry}`}
-                >
-                  <button
-                    type="button"
-                    className={styles.entryHeader}
-                    aria-expanded={hasDetail ? isExpanded : undefined}
-                    onClick={hasDetail ? () => toggleEntry(key) : undefined}
-                  >
-                    <MaterialIcon name={icon} className={styles.entryIcon} />
-                    <span className={styles.entryTitle}>
-                      {entry.title || formatEntryType(entry.type)}
-                    </span>
-                    {hasDetail && (
-                      <MaterialIcon
-                        name={isExpanded ? 'expand_less' : 'expand_more'}
-                        className={styles.expandIcon}
-                      />
-                    )}
-                  </button>
-                  {hasDetail && isExpanded && (
-                    <div className={styles.entryDetail}>{detail}</div>
-                  )}
-                </div>
-              )
-            })}
-            {log.truncated && (
-              <p className={styles.hint}>仅显示尾部日志，完整内容已截断</p>
-            )}
-          </div>
-        )}
-        {!loading && !error && log && !hasStructured && log.log !== '' && (
-          <>
-            <pre className={styles.pre}>{log.log}</pre>
-            {log.truncated && (
-              <p className={styles.hint}>仅显示尾部日志，完整内容已截断</p>
-            )}
-          </>
-        )}
-      </DialogContent>
-      <DialogActions>
-        <Button variant="text" onClick={onClose}>
-          关闭
-        </Button>
-      </DialogActions>
-    </Dialog>
+      )}
+      {!loading && !error && log && !hasStructured && log.log !== '' && (
+        <>
+          <pre className={styles.pre}>{log.log}</pre>
+          {log.truncated && (
+            <p className={styles.hint}>仅显示尾部日志，完整内容已截断</p>
+          )}
+        </>
+      )}
+    </RunDetailsDialog>
   )
 }

@@ -8,7 +8,6 @@ import {
   EXECUTOR_KIND_LABELS,
   resolveVisibleExecutionType,
 } from '../jobProgressHelpers'
-import { TokenUsageRunDetail } from '../tokenUsage/TokenUsageRunDetail'
 import { JobNodeHydrationDefer } from './JobNodeHydrationDefer'
 import { hasPublicMemoHit, JobProgressPanelMemo } from './JobProgressPanelMemo'
 import { JobProgressPanelRunActions } from './JobProgressPanelRunActions'
@@ -221,12 +220,6 @@ export function JobProgressPanelNode({
         {isExpanded && hasError && (
           <div className={styles.errorDetail}>
             {run?.error_message || node.error_message}
-          </div>
-        )}
-
-        {run && !isMemoHit && (
-          <div className={styles.tokenUsageRow}>
-            <TokenUsageRunDetail jobId={jobId} run={run} />
           </div>
         )}
       </div>
