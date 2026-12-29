@@ -788,7 +788,7 @@ master、临时状态和 S3，再按 SeaweedFS 恢复流程处理。不要手工
 退出码：0 = preflight 通过或 apply 全部证据通过；1 = 检查、锁、canary、vacuum 或后置复核失败；
 2 = 三项 apply 确认缺失/不匹配。JSON 不含凭据、签名 URL、宿主完整路径或 shell 原始错误。
 `host_apfs_reclaimed` 固定为 `not_evaluated`：vacuum 成功、DeletedByteCount 下降或 VM 可用空间增加
-都不证明宿主 APFS 已回收，禁止据此继续 Docker.raw 操作。
+都不证明宿主 APFS 已回收，禁止据此直接继续 Docker.raw 操作；需要宿主归还证据时只能进入 §9 的独立门禁。
 
 ### 8.3 隔离小卷验收
 
@@ -804,3 +804,126 @@ revision +1、canary 清理及原对象逐字节一致性。写重叠由 `seawee
 屏障证明：屏障出现后发起写请求，返回后屏障仍存在才输出 `vacuum_write_overlap=true`，否则验收失败。
 该脚本不进默认 CI，也不能替代生产
 维护窗口的另行授权与 fresh 独立对抗 review。
+
+## 9. 隔离 Docker.raw 归还证据（#1696 P5）
+
+**当前状态是代码与故障注入已交付，真实 Docker.raw 环境验收未完成。** 生产 `desktop-linux` context
+保持 NO-GO；不要在该 context 上运行本节的 apply、reclaim、vacuum 或 fstrim。代码合入也不授权生产维护，
+后续 PR 只能写 `Refs #1696`，不能用自动关闭 issue 的关键字。
+
+### 9.1 隔离形态与前置检查
+
+runner 是 `scripts/e2e/docker_desktop_reclaim.py`，只支持 macOS 上的 Docker Desktop。默认同机模式要求
+两个独立 macOS 用户各自运行 Docker Desktop：candidate 是新建的隔离用户，protected 是现有实例。第二用户
+必须是已登录的图形会话，在其会话中启动 `/Applications/Docker.app`；**两个 per-user Docker Desktop 能否
+在目标 Mac 上并存尚未实测，不能预先声明可行。** Apple silicon 上不能靠 nested macOS VM 再跑一套 Docker
+Desktop；M2 的 nested virtualization 探测已否定这条路径。
+
+先做只读检查，再考虑 apply：
+
+1. candidate 会话中 `docker context ls` 与 `docker --context '<candidate-context>' info` 必须指向新用户的
+   Docker Desktop Linux engine。runner 会从该 context 读取 Unix socket，不接受隐式当前 context。
+2. 找到 candidate 与 protected 的 socket 和 `Docker.raw`。默认 raw 路径是各用户 home 下
+   `Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw`，自定义位置以实际配置为准。
+   macOS 可用 `stat -f '%d %i %N' <path>` 只读核对设备/inode；socket 必须是 Unix socket，raw 必须是不经
+   symlink 的 regular file。
+3. candidate/protected socket 的 `(st_dev,st_ino)` 必须不同，两个 raw 的 `(st_dev,st_ino)` 也必须不同。
+   权限不足、路径相同、inode 相同、实例无法并存或 engine 不是 Docker Desktop 都立即停止，不绕过检查。
+4. 同机形态不成立时，最小后备是一台独立的裸机 Mac，而不是生产维护窗口。独立 Mac 上使用
+   `--dedicated-host`；该旗标是维护者对「此机没有生产 Docker/Agent Legion stack」的显式 attest，仍需固定
+   candidate context/socket/raw，并在 apply 环境额外设置
+   `AGENT_LEGION_DOCKER_RECLAIM_CONFIRM_DEDICATED_HOST=isolated-mac`。此模式不伪造同机 protected 路径，
+   同机运行不得用它跳过 protected 对照。
+
+reclaim 镜像不可配置，也不接受 `latest`：唯一引用是
+`docker/desktop-reclaim-space@sha256:8b26e45c51632fd78131f3bddca76122bebc1dd8376f16dd26f769c7f33121fd`。
+runner 在写入前读取远端 manifest，要求平台集合只有 `linux/amd64`；vacuum 后、T2 前 pull 该精确 digest 并核对本地
+`RepoDigests`、`Os/Architecture` 和 entrypoint 必须逐字为
+`/usr/bin/nsenter1 /sbin/fstrim /var/lib/docker`。T2 因而包含 reclaim 镜像本身的分配；T2 后再次复核隔离身份和
+本地镜像配置，然后才允许 `docker run --rm --privileged --pid=host`。任一证明缺失都在 reclaim 容器启动前失败。
+
+### 9.2 默认 preflight 与显式 apply
+
+先准备仅供临时文件使用的目录，再运行同机 preflight（占位符逐项替换；容量与阈值按隔离环境校准）：
+
+```bash
+mkdir -p data/e2e
+P5=(
+  uv run python scripts/e2e/docker_desktop_reclaim.py
+  --context '<candidate-context>' \
+  --docker-disk-image '/Users/<isolated-user>/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw' \
+  --protected-socket '/Users/<protected-user>/.docker/run/docker.sock' \
+  --protected-docker-disk-image '/Users/<protected-user>/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw' \
+  --work-root "$PWD/data/e2e" \
+  --garbage-bytes '<payload-bytes>' \
+  --min-raw-growth-bytes '<required-raw-growth>' \
+  --min-raw-reclaimed-bytes '<required-raw-reclaim>' \
+  --min-host-used-decrease-bytes '<required-df-used-drop>' \
+  --min-host-available-increase-bytes '<required-df-available-rise>' \
+  --setup-allowance-bytes '<image-and-setup-headroom>' \
+  --inflight-growth-bytes '<P4-write-growth-headroom>' \
+  --safety-reserve-bytes '<maintenance-safety-reserve>'
+)
+"${P5[@]}"
+```
+
+默认 preflight 不创建容器、bucket、工作目录、锁或 S3 对象，也不 pull/run reclaim 镜像。它验证平台、context、
+socket/raw 身份、manifest 和初始容量，输出 `confirmation_environment`。初始可用空间至少覆盖 setup allowance、
+垃圾 payload、P4 inflight growth 和 safety reserve；setup 后、垃圾写入前再次扣掉 setup allowance 重查预算，
+P4 仍在 vacuum 前按实际 dat+idx 独立计算双侧预算。reclaim 镜像 pull 前再采样，可用空间必须至少覆盖
+setup allowance 与 safety reserve；T2 后、reclaim 运行前仍保留 safety reserve。
+
+确认 preflight 后，在同一 candidate 会话的**调用进程环境**逐项设置返回的确认值；`.env` 不作为确认来源：
+
+```bash
+AGENT_LEGION_DOCKER_RECLAIM_CONFIRM_CONTEXT='<candidate-context>' \
+AGENT_LEGION_DOCKER_RECLAIM_CONFIRM_RAW_IDENTITY='<candidate-dev:ino>' \
+AGENT_LEGION_DOCKER_RECLAIM_CONFIRM_PROTECTED_RAW_IDENTITY='<protected-dev:ino>' \
+AGENT_LEGION_DOCKER_RECLAIM_CONFIRM_SOCKET_IDENTITY='<candidate-socket-dev:ino>' \
+"${P5[@]}" --apply
+```
+
+独立 Mac 把两个 protected 路径参数换成 `--dedicated-host`，不设置 protected raw 确认，并增加上述
+`CONFIRM_DEDICATED_HOST=isolated-mac`。context、候选 raw、socket 三项确认仍必须从该机的 preflight 输出逐项复制。
+
+apply 只创建随机命名的 `agent-legion-reclaim-e2e-*` 容器、`reclaim-e2e-*` bucket 和独立临时目录；所有 Docker
+命令显式使用 candidate context。SeaweedFS `/data` 不使用 macOS host bind，卷字节只落在 candidate VM 的 Docker
+存储内；宿主临时目录仅放 P4 host sample 与锁。它不接受已有容器/bucket，不连接现有 compose stack，不执行
+`docker prune`。结束只停止并清理由本轮创建的临时资源；清理失败不能伪装成证据通过。
+
+### 9.3 证据顺序与通过判据
+
+apply 的顺序不可交换，报告字段 `stages_attempted` 必须完整为：
+
+```text
+T0 → growth → delete → vacuum → T2 → reclaim → T3 → post-reclaim-canary
+```
+
+- **T0**：临时 SeaweedFS 4.45 小卷与永久 anchor 对象就绪后采集基线。raw 物理分配只取
+  `lstat(Docker.raw).st_blocks * 512`，不用逻辑 `st_size` 代替；宿主同时记录 `statvfs` 的 used/available。
+- **growth**：写入精确字节数的 `garbage/` 对象后立刻重采，raw 物理分配增长必须达到
+  `--min-raw-growth-bytes`。不足即停止，不自动加写、不重试，也不会进入删除/vacuum/reclaim。
+- **delete → vacuum**：只删除本轮 garbage key，并确认该前缀 LIST 为空；随后调用现有
+  `scripts/remote/seaweedfs_volume_vacuum.py` 的默认 preflight 和显式单卷 apply。P4 的三项环境/bucket/volume
+  确认绑定本轮随机一次性目标，必须证明 `CompactRevision` 恰好 +1 和 P4 pre/post canary；P4 报告中的
+  `host_apfs_reclaimed` 仍是 `not_evaluated`。
+- **T2 → reclaim → T3**：vacuum 后、reclaim 前再次核对 context/socket/raw 和 reserve，执行一次 pin reclaim；
+  reclaim 后 raw identity 不得改变。T2→T3 必须同时满足 raw `st_blocks` 物理分配下降达到阈值、宿主 df used
+  真实下降达到阈值、宿主 df available 真实上升达到阈值。三项是独立硬门，不能互相抵扣。
+- **post-reclaim-canary**：最后用独立的新 canary 实例逐字节读取永久 anchor，并完成随机 create-only
+  PUT→GET→DELETE。缺失任一操作、字节不一致或清理失败都不能通过。
+
+只有完整顺序与全部后置证据通过，最外层 `host_apfs_reclaimed` 才是 `verified`；reclaim 已尝试而证据缺失时
+为 `failed`。即使 reclaim 命令失败，也会采集一次 T3 并执行 post-canary，且不自动重试 reclaim。宿主同期其他
+写入可能使 df 门失败，此时先排查活动与样本，不能用放宽阈值或旧报告补签。退出码：0 = preflight 或完整 apply
+通过，1 = 任一身份、顺序、容量、命令或后置证据失败，2 = apply 确认缺失/不匹配。
+
+本地对抗测试入口：
+
+```bash
+uv run pytest -q tests/e2e/test_docker_desktop_reclaim.py
+```
+
+覆盖 candidate/protected raw 或 socket 交换、漏 post-reclaim canary、删除/缺失 `st_blocks` 证据、reclaim 先于
+vacuum、非 macOS/非 linux/amd64、digest/entrypoint 变化和空间不足。真实第二用户并存、独立 Mac 的 raw/df 下降
+及 reclaim 后 S3 可用性仍须按本节另行实测并留存 JSON；这些测试不构成真实环境验收。

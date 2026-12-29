@@ -1293,6 +1293,8 @@
     "scripts/e2e/_studio_agent_node_publish_seed.py": 302,
     "scripts/e2e/_studio_agent_seed.py": 201,
     "scripts/e2e/_worker.py": 110,
+    "scripts/e2e/docker_desktop_reclaim.py": 407,
+    "scripts/e2e/docker_reclaim_operations.py": 477,
     "scripts/e2e/host_skill_checkout_smoke.py": 140,
     "scripts/e2e/native_sandbox_probe.py": 609,
     "scripts/e2e/native_sandbox_probe_apparmor.py": 272,
