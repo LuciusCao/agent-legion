@@ -1,4 +1,10 @@
-import { render, screen, fireEvent } from '@testing-library/react'
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import { NodeDetailsPanel } from './NodeDetailsPanel'
 import type { DagNodeData } from './dag/DagNode'
@@ -113,7 +119,7 @@ describe('NodeDetailsPanel', () => {
     expect(button).toHaveAttribute('type', 'button')
   })
 
-  it('shows public cache-hit provenance beside the latest run', () => {
+  it('shows public cache-hit provenance in a dialog on request', async () => {
     render(
       <NodeDetailsPanel
         nodeKey="generate_summary"
@@ -139,11 +145,23 @@ describe('NodeDetailsPanel', () => {
       />
     )
 
-    expect(screen.getByText('缓存命中')).toBeInTheDocument()
-    expect(screen.getByText('deleted-source-job')).toBeInTheDocument()
-    expect(screen.getByText('#41')).toBeInTheDocument()
-    expect(screen.getByText(/Runner: memo_hit/)).toBeInTheDocument()
-    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    const trigger = screen.getByRole('button', { name: '缓存命中' })
+    expect(screen.queryByText('deleted-source-job')).not.toBeInTheDocument()
+    expect(screen.queryByText('#41')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Runner: memo_hit/)).not.toBeInTheDocument()
+
+    fireEvent.click(trigger)
+    const dialog = screen.getByRole('dialog', { name: '缓存命中详情' })
+    expect(within(dialog).getByText('deleted-source-job')).toBeVisible()
+    expect(within(dialog).getByText('#41')).toBeVisible()
+    expect(within(dialog).getByText(/Runner: memo_hit/)).toBeVisible()
+    expect(within(dialog).queryByRole('link')).not.toBeInTheDocument()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '关闭' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByText('deleted-source-job')).not.toBeInTheDocument()
+    expect(screen.queryByText('#41')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Runner: memo_hit/)).not.toBeInTheDocument()
   })
 
   it('shows the runner in the latest run card when present', () => {

@@ -10,7 +10,8 @@ import {
 } from '../jobProgressHelpers'
 import { TokenUsageRunDetail } from '../tokenUsage/TokenUsageRunDetail'
 import { JobNodeHydrationDefer } from './JobNodeHydrationDefer'
-import { JobProgressPanelMemo } from './JobProgressPanelMemo'
+import { hasPublicMemoHit, JobProgressPanelMemo } from './JobProgressPanelMemo'
+import { JobProgressPanelRunActions } from './JobProgressPanelRunActions'
 import styles from './JobProgressPanel.module.css'
 
 const STATUS_ICONS: Record<string, string> = {
@@ -96,6 +97,7 @@ export function JobProgressPanelNode({
     : executionType
       ? (EXECUTOR_KIND_ICONS[executionType] ?? 'computer')
       : undefined
+  const isMemoHit = hasPublicMemoHit(run)
 
   return (
     <div className={styles.timelineItem}>
@@ -172,21 +174,14 @@ export function JobProgressPanelNode({
           />
         )}
 
-        <JobProgressPanelMemo node={node} run={run} />
+        {!isMemoHit && <JobProgressPanelMemo node={node} run={run} />}
 
-        {run?.log_path && (
-          <button
-            className={styles.logBtn}
-            onClick={() => onOpenLog({ nodeLabel: node.label, runId: run.id })}
-          >
-            <MaterialIcon
-              name="description"
-              className={styles.toggleIcon}
-              sx={{ fontSize: 14 }}
-            />
-            查看日志
-          </button>
-        )}
+        <JobProgressPanelRunActions
+          jobId={jobId}
+          nodeLabel={node.label}
+          run={run}
+          onOpenLog={onOpenLog}
+        />
 
         {hasError && (
           <button
@@ -229,7 +224,7 @@ export function JobProgressPanelNode({
           </div>
         )}
 
-        {run && (
+        {run && !isMemoHit && (
           <div className={styles.tokenUsageRow}>
             <TokenUsageRunDetail jobId={jobId} run={run} />
           </div>

@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { JobProgressPanel } from './JobProgressPanel'
 import { TestQueryProvider } from '../../testing/testQueryClient'
@@ -38,7 +39,7 @@ const baseRun: NodeRun = {
   finished_at: '2026-07-01T00:00:02Z',
   command_json: '[]',
   exit_code: 0,
-  log_path: '',
+  log_path: 'memo.log',
   error_message: '',
   run_dir: '',
   session_dir: '',
@@ -84,7 +85,8 @@ describe('JobProgressPanel memo presentation', () => {
     )
   })
 
-  it('shows a compact hit status and reveals provenance only on request', () => {
+  it('groups hit actions and keeps provenance in an accessible dialog', async () => {
+    const user = userEvent.setup()
     renderPanel(baseNode, {
       ...baseRun,
       memo_reuse: {
@@ -101,35 +103,69 @@ describe('JobProgressPanel memo presentation', () => {
       },
     })
 
-    const detailsToggle = screen.getByText('缓存命中')
-    expect(detailsToggle).toBeVisible()
-    expect(detailsToggle.tagName).toBe('SUMMARY')
-    expect(screen.queryByText('已复用缓存结果')).not.toBeInTheDocument()
+    const trigger = screen.getByRole('button', { name: '缓存命中' })
+    const log = screen.getByRole('button', { name: '查看日志' })
+    const token = screen.getByRole('button', { name: 'Token 用量' })
+    const actions = screen.getByRole('group', { name: '节点运行操作' })
+    expect(actions).toContainElement(trigger)
+    expect(actions).toContainElement(log)
+    expect(actions).toContainElement(token)
+    expect(trigger).toHaveAttribute('aria-haspopup', 'dialog')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(document.querySelector('details')).toBeNull()
     expect(
-      screen.queryByText('输入、代码与配置一致，已恢复产物。')
+      screen.queryByText('deleted-cross-job-source-with-a-long-id')
     ).not.toBeInTheDocument()
-    expect(screen.queryByText('查看来源与校验详情')).not.toBeInTheDocument()
-    expect(detailsToggle.closest('details')).not.toHaveAttribute('open')
-    expect(
-      screen.getByText('deleted-cross-job-source-with-a-long-id')
-    ).not.toBeVisible()
-    expect(screen.getByText('#44')).not.toBeVisible()
-    expect(screen.getByTitle('a'.repeat(64))).not.toBeVisible()
-    expect(screen.getByText(/Runner: memo_hit/)).not.toBeVisible()
 
-    fireEvent.click(detailsToggle)
+    await user.click(trigger)
 
-    expect(detailsToggle.closest('details')).toHaveAttribute('open')
+    const dialog = screen.getByRole('dialog', { name: '缓存命中详情' })
+    const title = within(dialog).getByText('缓存命中详情')
+    expect(within(dialog).getByRole('heading')).toContainElement(title)
+    expect(dialog).toHaveAttribute('aria-labelledby', title.id)
     expect(
-      screen.getByText('deleted-cross-job-source-with-a-long-id')
+      Array.from(
+        document.querySelectorAll(`[id="${title.id}"]`),
+        (element) => `${element.tagName}#${element.id}`
+      )
+    ).toEqual([`${title.tagName}#${title.id}`])
+    expect(actions).not.toHaveTextContent(
+      'deleted-cross-job-source-with-a-long-id'
+    )
+    expect(
+      within(dialog).getByText('deleted-cross-job-source-with-a-long-id')
     ).toBeVisible()
-    expect(screen.getByText('#44')).toBeVisible()
-    expect(screen.getByTitle('a'.repeat(64))).toBeVisible()
-    expect(screen.getByText(/Runner: memo_hit/)).toHaveTextContent(
+    expect(within(dialog).getByText('#44')).toBeVisible()
+    expect(within(dialog).getByTitle('a'.repeat(64))).toBeVisible()
+    expect(within(dialog).getByText(/Runner: memo_hit/)).toHaveTextContent(
       'Worker 0 · 沙箱 0 · 业务外部 HTTP 0'
     )
-    expect(screen.queryByRole('link')).not.toBeInTheDocument()
-    expect(screen.getByText(/来源历史可能已删除/)).toBeVisible()
+    expect(within(dialog).queryByRole('link')).not.toBeInTheDocument()
+    expect(within(dialog).getByText(/来源历史可能已删除/)).toBeVisible()
+
+    const closeIcon = within(dialog).getByRole('button', {
+      name: '关闭缓存命中详情',
+    })
+    const closeButton = within(dialog).getByRole('button', {
+      name: '关闭',
+    })
+    await waitFor(() => expect(closeIcon).toHaveFocus())
+    await user.tab()
+    expect(closeButton).toHaveFocus()
+    await user.tab()
+    expect(closeIcon).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(closeButton).toHaveFocus()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(trigger).toHaveFocus()
+    expect(screen.getByText('已完成')).toBeVisible()
+
+    await user.keyboard('{Enter}')
+    const reopened = screen.getByRole('dialog', { name: '缓存命中详情' })
+    await user.click(within(reopened).getByRole('button', { name: '关闭' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(trigger).toHaveFocus()
   })
 
   it('does not show a hit badge when runner and provenance disagree', () => {
@@ -390,5 +426,10 @@ describe('JobProgressPanel memo presentation', () => {
     renderPanel(baseNode, { ...baseRun, runner: 'local', memo_reuse: null })
     expect(screen.queryByText('缓存命中')).not.toBeInTheDocument()
     expect(screen.queryByText(/memo_cache/)).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('group', { name: '节点运行操作' })
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '查看日志' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Token 用量' })).toBeVisible()
   })
 })
