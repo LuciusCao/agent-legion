@@ -158,7 +158,7 @@ function detail(
             finished_at: runFinishedAt,
             command_json: '[]',
             exit_code: running ? null : 0,
-            log_path: '',
+            log_path: 'memo.log',
             error_message: '',
             run_dir: '',
             session_dir: '',
@@ -260,16 +260,16 @@ async function memoGeometry(region: Locator) {
 
 async function compactMemoGeometry(region: Locator) {
   return region.evaluate((element) => {
-    const summary = element.querySelector('summary')
-    if (!summary) throw new Error('memo hit summary is missing')
+    const trigger = element.querySelector('button[aria-haspopup="dialog"]')
+    if (!trigger) throw new Error('memo hit dialog trigger is missing')
     const bounds = element.getBoundingClientRect()
-    const summaryBounds = summary.getBoundingClientRect()
+    const triggerBounds = trigger.getBoundingClientRect()
     const style = getComputedStyle(element)
     return {
       width: bounds.width,
       height: bounds.height,
-      summaryWidth: summaryBounds.width,
-      summaryHeight: summaryBounds.height,
+      triggerWidth: triggerBounds.width,
+      triggerHeight: triggerBounds.height,
       backgroundColor: style.backgroundColor,
       borderTopWidth: style.borderTopWidth,
       borderRightWidth: style.borderRightWidth,
@@ -277,6 +277,63 @@ async function compactMemoGeometry(region: Locator) {
       borderLeftWidth: style.borderLeftWidth,
     }
   })
+}
+
+async function runActionGeometry(actions: Locator) {
+  return actions.evaluate((element) => {
+    const bounds = element.getBoundingClientRect()
+    return {
+      left: bounds.left,
+      right: bounds.right,
+      top: bounds.top,
+      bottom: bounds.bottom,
+      width: bounds.width,
+      height: bounds.height,
+      clientWidth: element.clientWidth,
+      scrollWidth: element.scrollWidth,
+      viewportWidth: window.innerWidth,
+      controls: Array.from(element.querySelectorAll('button')).map((button) => {
+        const control = button.getBoundingClientRect()
+        return {
+          left: control.left,
+          right: control.right,
+          top: control.top,
+          bottom: control.bottom,
+          width: control.width,
+          height: control.height,
+        }
+      }),
+    }
+  })
+}
+
+function expectCompactRunActions(
+  geometry: Awaited<ReturnType<typeof runActionGeometry>>,
+  singleLine: boolean
+) {
+  expectMemoWithinViewport(geometry)
+  expect(geometry.controls).toHaveLength(3)
+  for (const [index, control] of geometry.controls.entries()) {
+    expect(control.left).toBeGreaterThanOrEqual(geometry.left - 1)
+    expect(control.right).toBeLessThanOrEqual(geometry.right + 1)
+    expect(control.width).toBeGreaterThan(0)
+    expect(control.height).toBeLessThanOrEqual(32)
+    for (const other of geometry.controls.slice(index + 1)) {
+      const overlaps =
+        control.left < other.right &&
+        control.right > other.left &&
+        control.top < other.bottom &&
+        control.bottom > other.top
+      expect(overlaps).toBe(false)
+    }
+  }
+  if (singleLine) {
+    const tops = geometry.controls.map((control) => control.top)
+    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1)
+    expect(geometry.height).toBeLessThanOrEqual(32)
+  } else {
+    expect(geometry.height).toBeLessThanOrEqual(52)
+  }
 }
 
 function expectMemoWithinViewport(geometry: {
@@ -383,7 +440,7 @@ test('memo rerun keeps legacy default, sends force and handles mobile focus', as
   expect(overflow).toBe(false)
 })
 
-test('memo hit stays compact and provenance fits adjacent breakpoints', async ({
+test('memo hit actions and dialog stay compact across breakpoints', async ({
   page,
 }) => {
   await ensureAdminSession(page)
@@ -391,21 +448,25 @@ test('memo hit stays compact and provenance fits adjacent breakpoints', async ({
   await page.goto(`/workspaces/${WORKSPACE_ID}/jobs/${JOB_ID}`)
 
   const provenance = page.getByRole('region', { name: '缓存复用结果' })
-  const details = provenance.locator('details')
-  const detailsToggle = provenance.locator('summary')
-  for (const width of [390, 600, 601, 602, 899, 900, 901, 902]) {
+  const actions = page.getByRole('group', { name: '节点运行操作' })
+  const trigger = page.getByRole('button', { name: '缓存命中' })
+  const progressContent = page
+    .locator('div[role="group"][aria-label="节点运行操作"]')
+    .locator('..')
+  for (const width of [390, 600, 601, 602, 899, 900, 901, 902, 1280]) {
     await page.setViewportSize({ width, height: 844 })
     await page.reload()
-    await expect(detailsToggle).toHaveText('缓存命中')
-    expect(await details.getAttribute('open')).toBeNull()
-    await expect(provenance.getByText(SOURCE_JOB_ID)).toBeHidden()
+    await expect(trigger).toBeVisible()
+    await expect(trigger).toHaveText('缓存命中')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(provenance.locator('details')).toHaveCount(0)
+    await expect(page.getByText(SOURCE_JOB_ID)).toHaveCount(0)
     const compact = await compactMemoGeometry(provenance)
-    const closedGeometry = await memoGeometry(provenance)
-    expectMemoWithinViewport(closedGeometry)
+    expectMemoWithinViewport(await memoGeometry(provenance))
     expect(compact.height).toBeLessThanOrEqual(32)
-    expect(compact.summaryHeight).toBeLessThanOrEqual(32)
+    expect(compact.triggerHeight).toBeLessThanOrEqual(32)
     expect(compact.width).toBeLessThan(160)
-    expect(Math.abs(compact.width - compact.summaryWidth)).toBeLessThanOrEqual(
+    expect(Math.abs(compact.width - compact.triggerWidth)).toBeLessThanOrEqual(
       1
     )
     expect(compact.backgroundColor).toBe('rgba(0, 0, 0, 0)')
@@ -413,28 +474,74 @@ test('memo hit stays compact and provenance fits adjacent breakpoints', async ({
     expect(compact.borderRightWidth).toBe('0px')
     expect(compact.borderBottomWidth).toBe('0px')
     expect(compact.borderLeftWidth).toBe('0px')
+    const actionGeometry = await runActionGeometry(actions)
+    expectCompactRunActions(actionGeometry, width !== 901 && width !== 902)
+    const closedProgressHeight = await progressContent.evaluate(
+      (element) => element.getBoundingClientRect().height
+    )
 
-    await detailsToggle.press('Space')
-    await expect(provenance.getByText(SOURCE_JOB_ID)).toBeVisible()
-    const geometry = await memoGeometry(provenance)
-    const factColumns = await provenance
+    await trigger.press('Space')
+    const dialog = page.getByRole('dialog', {
+      name: '缓存命中详情',
+      exact: true,
+    })
+    await expect(dialog).toBeVisible()
+    await expect(
+      dialog.getByRole('heading', { name: '缓存命中详情' })
+    ).toBeVisible()
+    await expect(dialog.getByText(SOURCE_JOB_ID)).toBeVisible()
+    await expect(dialog.getByTitle(FINGERPRINT)).toBeVisible()
+    await expect(
+      dialog.getByRole('button', { name: '关闭缓存命中详情' })
+    ).toBeVisible()
+    await expect(
+      dialog.getByRole('button', { name: '关闭', exact: true })
+    ).toBeVisible()
+    expect(
+      await progressContent.evaluate(
+        (element) => element.getBoundingClientRect().height
+      )
+    ).toBe(closedProgressHeight)
+    const dialogGeometry = await memoGeometry(dialog)
+    expectMemoWithinViewport(dialogGeometry)
+    const factColumns = await dialog
       .locator('dl > div')
       .first()
       .evaluate((element) => getComputedStyle(element).gridTemplateColumns)
     const columnCount = factColumns.split(' ').filter(Boolean).length
-    console.info(
-      `[memo-breakpoint-${width}]`,
-      JSON.stringify({ compact, expanded: geometry, columnCount })
-    )
-    expectMemoWithinViewport(geometry)
     expect(columnCount).toBe(width <= 900 ? 1 : 2)
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= window.innerWidth
       )
     ).toBe(true)
-    await detailsToggle.press('Space')
-    await expect(provenance.getByText(SOURCE_JOB_ID)).toBeHidden()
+
+    const closeIcon = dialog.getByRole('button', {
+      name: '关闭缓存命中详情',
+    })
+    const closeButton = dialog.getByRole('button', {
+      name: '关闭',
+      exact: true,
+    })
+    await expect(closeIcon).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(closeButton).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(closeIcon).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(closeButton).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(trigger).toBeFocused()
+    expect(
+      await progressContent.evaluate(
+        (element) => element.getBoundingClientRect().height
+      )
+    ).toBe(closedProgressHeight)
+    console.info(
+      `[memo-dialog-breakpoint-${width}]`,
+      JSON.stringify({ compact, actions: actionGeometry, dialogGeometry })
+    )
   }
 })
 
@@ -447,63 +554,37 @@ test('memo hit and operational events keep execution and cache outcomes truthful
   await page.goto(`/workspaces/${WORKSPACE_ID}/jobs/${JOB_ID}`)
 
   const provenance = page.getByRole('region', { name: '缓存复用结果' })
-  const detailsToggle = provenance.locator('summary')
-  await expect(detailsToggle).toBeVisible()
-  await expect(detailsToggle).toHaveText('缓存命中')
+  const trigger = page.getByRole('button', { name: '缓存命中' })
+  await expect(trigger).toBeVisible()
   await expect(provenance.getByText('已复用缓存结果')).toHaveCount(0)
   await expect(
     provenance.getByText('输入、代码与配置一致，已恢复产物。')
   ).toHaveCount(0)
-  await expect(provenance.getByText(SOURCE_JOB_ID)).toBeHidden()
-  await detailsToggle.focus()
-  await detailsToggle.press('Enter')
-  await expect(provenance.getByText(SOURCE_JOB_ID)).toBeVisible()
-  await expect(provenance.getByText('#44')).toBeVisible()
-  await expect(provenance.getByText(/Runner: memo_hit/)).toContainText(
+  await expect(page.getByText(SOURCE_JOB_ID)).toHaveCount(0)
+  expectCompactRunActions(
+    await runActionGeometry(page.getByRole('group', { name: '节点运行操作' })),
+    true
+  )
+  await trigger.focus()
+  await trigger.press('Enter')
+  let dialog = page.getByRole('dialog', { name: '缓存命中详情', exact: true })
+  await expect(dialog.getByText(SOURCE_JOB_ID)).toBeVisible()
+  await expect(dialog.getByText('#44')).toBeVisible()
+  await expect(dialog.getByText(/Runner: memo_hit/)).toContainText(
     'Worker 0 · 沙箱 0 · 业务外部 HTTP 0'
   )
-  expect(await provenance.getByRole('link').count()).toBe(0)
-  const desktopMemo = await memoGeometry(provenance)
-  expectMemoWithinViewport(desktopMemo)
-  const desktopFactColumns = await provenance
-    .locator('dl > div')
-    .first()
-    .evaluate((element) => getComputedStyle(element).gridTemplateColumns)
-  expect(desktopFactColumns.split(' ').filter(Boolean)).toHaveLength(2)
-  await detailsToggle.press('Space')
-  await expect(provenance.getByText(SOURCE_JOB_ID)).toBeHidden()
+  expect(await dialog.getByRole('link').count()).toBe(0)
+  expectMemoWithinViewport(await memoGeometry(dialog))
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(trigger).toBeFocused()
 
-  await page.setViewportSize({ width: 390, height: 844 })
-  await page.reload()
-  await expect(detailsToggle).toHaveText('缓存命中')
-  await expect(provenance.getByText(SOURCE_JOB_ID)).toBeHidden()
-  const compactMobile = await compactMemoGeometry(provenance)
-  const mobileMemo = await memoGeometry(provenance)
-  expectMemoWithinViewport(mobileMemo)
-  expect(compactMobile.height).toBeLessThanOrEqual(32)
-  expect(compactMobile.width).toBeLessThan(160)
-  await detailsToggle.press('Space')
-  await expect(provenance.getByText(SOURCE_JOB_ID)).toBeVisible()
-  const mobileFactColumns = await provenance
-    .locator('dl > div')
-    .first()
-    .evaluate((element) => getComputedStyle(element).gridTemplateColumns)
-  expect(mobileFactColumns.split(' ').filter(Boolean)).toHaveLength(1)
-  const expandedMobileMemo = await memoGeometry(provenance)
-  expectMemoWithinViewport(expandedMobileMemo)
-  console.info(
-    '[memo-status-geometry]',
-    JSON.stringify({
-      desktop: desktopMemo,
-      compactMobile,
-      expandedMobile: expandedMobileMemo,
-    })
-  )
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth
-    )
-  ).toBe(true)
+  await trigger.click()
+  dialog = page.getByRole('dialog', { name: '缓存命中详情', exact: true })
+  await expect(dialog).toBeVisible()
+  await page.mouse.click(2, 2)
+  await expect(dialog).toHaveCount(0)
+  await expect(trigger).toBeFocused()
 
   scenario = 'defer'
   await page.reload()
@@ -512,6 +593,7 @@ test('memo hit and operational events keep execution and cache outcomes truthful
     page.getByText(/真实执行 0 · Worker 0 · 沙箱 0 · 业务外部 HTTP 0/)
   ).toBeVisible()
   await expect(page.getByText('缓存命中')).toHaveCount(0)
+  await expect(page.getByRole('group', { name: '节点运行操作' })).toHaveCount(0)
 
   scenario = 'deferRunning'
   await page.reload()
@@ -529,6 +611,7 @@ test('memo hit and operational events keep execution and cache outcomes truthful
   await page.reload()
   await expect(page.getByText('缓存发布结果未知')).toBeVisible()
   await expect(page.getByText(/可能已提交或已回滚/)).toBeVisible()
+  await expect(page.getByRole('group', { name: '节点运行操作' })).toHaveCount(0)
 
   scenario = 'store'
   await page.reload()
@@ -537,6 +620,7 @@ test('memo hit and operational events keep execution and cache outcomes truthful
   )
   await expect(page.getByText(/旧缓存条目保留/)).toBeVisible()
   await expect(page.getByText('缓存命中')).toHaveCount(0)
+  await expect(page.getByRole('group', { name: '节点运行操作' })).toHaveCount(0)
 
   scenario = 'historical'
   await page.reload()
@@ -552,4 +636,15 @@ test('memo hit and operational events keep execution and cache outcomes truthful
   await page.reload()
   await expect(page.getByText('确定 miss · 本次未复用旧产物')).toBeVisible()
   await expect(page.getByText('缓存命中')).toHaveCount(0)
+  await expect(page.getByRole('group', { name: '节点运行操作' })).toHaveCount(0)
+  const log = page.getByRole('button', { name: '查看日志' })
+  const token = page.getByRole('button', { name: 'Token 用量' })
+  await expect(log).toBeVisible()
+  await expect(token).toBeVisible()
+  const logBounds = await log.boundingBox()
+  const tokenBounds = await token.boundingBox()
+  if (!logBounds || !tokenBounds) {
+    throw new Error('non-hit log and token controls must have geometry')
+  }
+  expect(tokenBounds.y).toBeGreaterThanOrEqual(logBounds.y + logBounds.height)
 })

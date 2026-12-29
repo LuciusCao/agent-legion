@@ -16,18 +16,13 @@
   min-width: 0;
   margin-top: 4px;
   padding: 10px;
-  border: 1px solid var(--status-completed-border);
+  border: 1px solid #e5e7eb;
   border-radius: 8px;
-  background: var(--status-completed-bg);
+  background: #f3f4f6;
   color: #1a1c1e;
   font-size: 12px;
   line-height: 1.5;
   overflow-wrap: anywhere;
-}
-
-.memoTrace {
-  min-width: 0;
-  max-width: 100%;
 }
 
 .memoHitStatus {
@@ -41,8 +36,15 @@
   border: 0;
   background: transparent;
   color: #6b7280;
+  font: inherit;
   white-space: nowrap;
   cursor: pointer;
+}
+
+.memoDialogTitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .memoFacts {
@@ -80,19 +82,13 @@
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  margin-top: 6px;
-  padding-top: 2px;
   color: #374151;
+  overflow-wrap: anywhere;
 }
 
 .memoZeroExecution {
   color: var(--status-completed-text);
   font-weight: 500;
-}
-
-.memoEvent {
-  border-color: #e5e7eb;
-  background: #f3f4f6;
 }
 
 .memoEventWarning {
