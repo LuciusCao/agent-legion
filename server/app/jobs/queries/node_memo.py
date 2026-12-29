@@ -13,7 +13,10 @@ from typing import Any
 from uuid import uuid4
 
 from server.app.jobs.queries.connection import ConnectionQueriesMixin
+from server.app.jobs.queries.node_memo_control import NodeMemoControlQueriesMixin
 from server.app.jobs.queries.node_memo_execution import NodeMemoExecutionQueriesMixin
+from server.app.jobs.queries.node_memo_lookup import NodeMemoLookupQueriesMixin
+from server.app.jobs.queries.node_memo_publication import NodeMemoPublicationQueriesMixin
 from server.app.jobs.queries.run_healing import RunHealingQueriesMixin
 
 _HASH = re.compile(r"[0-9a-f]{64}")
@@ -286,7 +289,12 @@ class NodeMemoQueriesMixin(ConnectionQueriesMixin):
 
 
 class NodeMemoRunQueriesMixin(
-    NodeMemoExecutionQueriesMixin, NodeMemoQueriesMixin, RunHealingQueriesMixin
+    NodeMemoControlQueriesMixin,
+    NodeMemoExecutionQueriesMixin,
+    NodeMemoLookupQueriesMixin,
+    NodeMemoPublicationQueriesMixin,
+    NodeMemoQueriesMixin,
+    RunHealingQueriesMixin,
 ):
     """Compose memo persistence into the existing run-domain facade arm."""
 

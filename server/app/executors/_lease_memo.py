@@ -18,6 +18,7 @@ from server.app.services.node_memo_fingerprint import (
     declared_input_names,
     normalize_input_refs,
 )
+from server.app.services.node_memo_reuse import node_memo_reuse_provenance
 from server.app.services.node_memo_support import memo_support
 from server.app.services.node_memo_support_connection import invalid_public_connection_fields
 
@@ -134,6 +135,8 @@ def _store(conn: Any, lease: Any, node_run: Any, result: Any, node: Any) -> None
 def store_completed_node_memo(conn: Any, lease: Any, node_run: Any, result: Any) -> None:
     """Store one successful result; every store failure is isolated by SAVEPOINT."""
     if result.status != "completed" or node_run is None:
+        return
+    if node_memo_reuse_provenance(str(node_run["config_snapshot_json"] or "")) is not None:
         return
     node = memo_node_from_job(node_run, str(lease["node_key"]))
     if node is None:

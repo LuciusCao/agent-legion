@@ -71,6 +71,7 @@ def claim_next_candidate(
             candidate.allowed,
             snapshot,
             execution_generation=candidate.execution_generation,
+            memo_force_recompute=candidate.memo_force_recompute,
         ):
             return True
     return False

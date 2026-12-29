@@ -19,6 +19,7 @@ from server.app.jobs.job_state_mutations import (
     list_node_run_logs,
 )
 from server.app.jobs.run_to_mutation import apply_run_to, set_run_to_control
+from server.app.services.node_memo_reuse import memo_rerun_stale_reasons
 from server.app.workflows.sharding import delete_shards
 
 __all__ = [
@@ -88,6 +89,7 @@ def mark_nodes_for_rerun(
     downstream_map: dict[str, list[str]],
     *,
     staged_artifact_names: frozenset[str] | set[str] = frozenset(),
+    memo_force_recompute: bool = False,
 ) -> list[dict[str, Any]]:
     """Reset rerun targets to pending (descendants to stale) and delete the
     affected nodes' object-storage manifest rows (#508).
@@ -141,17 +143,18 @@ def mark_nodes_for_rerun(
     if bumped is None:
         raise ValueError(f"Job not found: {job_id}")
     generation = int(bumped["execution_generation"])
+    pending_stale_reason, downstream_stale_reason = memo_rerun_stale_reasons(memo_force_recompute)
     for node_key in node_keys:
         cursor = conn.execute(
             """
             update job_nodes
-            set status='pending', stale_reason='', error_message='',
+            set status='pending', stale_reason=%s, error_message='',
                 failure_category='', failure_detail='',
                 started_at=null, finished_at=null, created_at=current_timestamp,
                 execution_generation=%s
             where job_id=%s and node_key=%s
             """,
-            (generation, job_id, node_key),
+            (pending_stale_reason, generation, job_id, node_key),
         )
         if cursor.rowcount == 0:
             raise ValueError(f"Unknown job node: {job_id}.{node_key}")
@@ -159,13 +162,13 @@ def mark_nodes_for_rerun(
         conn.execute(
             """
             update job_nodes
-            set status='stale', stale_reason='upstream rerun', error_message='',
+            set status='stale', stale_reason=%s, error_message='',
                 failure_category='', failure_detail='',
                 created_at=current_timestamp,
                 execution_generation=%s
             where job_id=%s and node_key=%s
             """,
-            (generation, job_id, descendant),
+            (downstream_stale_reason, generation, job_id, descendant),
         )
     # rerun 前合法入队的 queued agent 请求在 claim 侧只复查节点自身状态
     # （stale 会放行），不复查上游；rerun 又已删除下游产出，不取消就会在

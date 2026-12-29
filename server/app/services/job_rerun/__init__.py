@@ -65,6 +65,7 @@ class JobRerunService:
         node_key: str | None = None,
         *,
         from_failed_node: bool = False,
+        force_recompute: bool = False,
     ) -> JobOperationResult:
         job = self.job_db.get_job(job_id)
         if job is None:
@@ -82,7 +83,9 @@ class JobRerunService:
             )
 
         actual_node_key = resolve_rerun_node(self.job_db, job_id, job, node_key, from_failed_node)
-        return execute_rerun(self, job, job_id, actual_node_key)
+        return execute_rerun(
+            self, job, job_id, actual_node_key, memo_force_recompute=force_recompute
+        )
 
     def rerun_by_failure_category(
         self, workspace_id: str, category: str, **kwargs: Any
@@ -98,6 +101,7 @@ class JobRerunService:
         from_failed_node: bool = False,
         job_filter: JobListFilter | None = None,
         exclude_ids: Collection[str] = (),
+        force_recompute: bool = False,
     ) -> list[JobOperationResult]:
         """Set-based batch rerun: one prefetch, in-memory planning, writes only
         for eligible jobs (per-job results identical to looping ``rerun()``)."""
@@ -109,6 +113,7 @@ class JobRerunService:
             from_failed_node=from_failed_node,
             job_filter=job_filter,
             exclude_ids=exclude_ids,
+            memo_force_recompute=force_recompute,
         )
 
     @staticmethod

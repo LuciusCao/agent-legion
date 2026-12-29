@@ -80,6 +80,13 @@ class ExecutorLeaseRepository:
             return [None] * len(requests)
         return retry_on_database_conflict(lambda: _lease_write_paths.try_claim_many(self, requests))
 
+    def complete_memo_hit(
+        self, request: LeaseClaimRequest, rows: tuple[dict[str, Any], ...], storage: Any
+    ) -> bool:
+        from server.app.executors import _lease_memo_hit
+
+        return _lease_memo_hit.complete_memo_hit(self, request, rows, storage)
+
     def heartbeat(self, lease_id: str, ttl_seconds: int) -> bool:
         return retry_on_database_conflict(
             lambda: _lease_write_paths.heartbeat(self, lease_id, ttl_seconds)

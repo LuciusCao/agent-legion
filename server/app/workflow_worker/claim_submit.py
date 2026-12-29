@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 from server.app.executors.scheduling.capacity import CapacitySnapshot
 from server.app.storage_paths import job_log_dir, job_node_log_name
 from server.app.workflow_worker.agent_claim import claim_agent_node, fail_node_config
-from server.app.workflow_worker.code_claim import try_claim_code_worker_node
+from server.app.workflow_worker.code_memo_claim import try_claim_code_memo_or_worker
 from server.app.workflow_worker.executor_claim import claim_executor_node
 from server.app.workflow_worker.local_dispatch import decide_local_code_dispatch
 from server.app.workflow_worker.routing import resolve_node_route
@@ -41,6 +41,7 @@ def try_claim_and_submit(
     snapshot: CapacitySnapshot,
     *,
     execution_generation: int = 0,
+    memo_force_recompute: bool = False,
 ) -> bool:
     workspace_id = workspace["id"]
     workflow_key = definition.key
@@ -119,7 +120,7 @@ def try_claim_and_submit(
     # the next pass (remote-first candidates whose payload is Worker-
     # ineligible need an online worker or operator attention, never a local
     # sandbox that does not exist).
-    if try_claim_code_worker_node(
+    if try_claim_code_memo_or_worker(
         worker,
         workspace,
         job,
@@ -128,7 +129,12 @@ def try_claim_and_submit(
         log_path,
         inputs,
         workflow_key,
+        executor_id,
+        resolved.local_node_limit,
+        control_snapshot,
+        allowed_node_keys,
         execution_generation=execution_generation,
+        force_recompute=memo_force_recompute,
     ):
         return True
 

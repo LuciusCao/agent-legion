@@ -199,10 +199,17 @@ def evaluate_candidate(
         # 当前代次戳（CAS 已验证 == jobs 现值），否则旁支旧戳行在 claim 后
         # 仍带旧戳，成孤儿时 recover 的代次闸门会拒绝复位。
         updated = conn.execute(
-            "update job_nodes set status='running', stale_reason='', error_message='',"
-            " started_at=current_timestamp, finished_at=null, execution_generation=%s"
-            " where job_id=%s and node_key=%s and status in ('pending', 'ready', 'stale')",
-            (request_generation, selected["job_id"], selected["node_key"]),
+            "update job_nodes set status='running',"
+            " stale_reason=case when stale_reason like %s then stale_reason else '' end,"
+            " error_message='', started_at=current_timestamp, finished_at=null,"
+            " execution_generation=%s where job_id=%s and node_key=%s"
+            " and status in ('pending', 'ready', 'stale')",
+            (
+                "%node_memo:force_recompute%",
+                request_generation,
+                selected["job_id"],
+                selected["node_key"],
+            ),
         )
         if updated.rowcount == 0:
             cancel_request(conn, selected["execution_id"])

@@ -79,6 +79,8 @@ def commit_planned_reruns(
     pre: PrefetchedRerunState,
     workspace_id: str,
     plans: list[tuple[str, str]],
+    *,
+    memo_force_recompute: bool = False,
 ) -> dict[str, JobOperationResult]:
     """Write phase: full rows for eligible jobs in one query, one commit each."""
     full_jobs = {
@@ -93,6 +95,7 @@ def commit_planned_reruns(
             job_id,
             actual_node_key,
             definition=pre.definitions.for_job(pre.jobs[job_id]),
+            memo_force_recompute=memo_force_recompute,
         )
     return outcomes
 
@@ -106,6 +109,7 @@ def batch_rerun(
     from_failed_node: bool = False,
     job_filter: JobListFilter | None = None,
     exclude_ids: Collection[str] = (),
+    memo_force_recompute: bool = False,
 ) -> list[JobOperationResult]:
     ids = list(
         dict.fromkeys(
@@ -127,7 +131,11 @@ def batch_rerun(
             plans.append(outcome)
         else:
             results[job_id] = outcome.to_result()
-    results.update(commit_planned_reruns(service, pre, workspace_id, plans))
+    results.update(
+        commit_planned_reruns(
+            service, pre, workspace_id, plans, memo_force_recompute=memo_force_recompute
+        )
+    )
     return [results[job_id] for job_id in ids]
 
 

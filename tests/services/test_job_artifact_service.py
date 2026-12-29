@@ -245,6 +245,7 @@ def test_job_artifact_service_open_raw_rejects_traversal(artifact_service, job):
         ("runs/node_a/events.jsonl", False),
         ("reports/runs/final.json", False),
         (".trash/leak.txt", False),
+        (".out.json", False),
         ("a/.hidden/b", False),
         ("..", False),
         (".", False),

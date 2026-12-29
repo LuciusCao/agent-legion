@@ -21,6 +21,7 @@ import logging
 import os
 import shutil
 import zlib
+from collections.abc import Callable
 from pathlib import Path
 
 from server.app.services.job_artifact_names import canonical_downloadable_artifact_name
@@ -72,7 +73,13 @@ _DECODE_ERRORS = (gzip.BadGzipFile, EOFError, zlib.error)
 
 
 def restore_outcome_from_manifest_row(
-    store: JobArtifactObjectStore, *, job_id: str, job_dir: Path, name: str, row: dict
+    store: JobArtifactObjectStore,
+    *,
+    job_id: str,
+    job_dir: Path,
+    name: str,
+    row: dict,
+    verified_name: Callable[[str], str | None] | None = None,
 ) -> str:
     """Restore one artifact given its pre-fetched manifest row; return the outcome.
 
@@ -80,10 +87,19 @@ def restore_outcome_from_manifest_row(
     job's manifest rows in one query instead of paying a ``lookup`` per
     file. Any failure is logged and leaves the file missing (the same
     best-effort semantics as ``restore_missing_inputs``); the outcome tells
-    the caller why (#827).
+    the caller why (#827). When ``verified_name`` is supplied, it is the
+    internal name policy for an already verified manifest row, which must
+    match the requested name and job; the default keeps the existing policy.
     """
-    normalized = _safe_restore_name(name, job_id)
+    normalized = (
+        verified_name(name) if verified_name is not None else _safe_restore_name(name, job_id)
+    )
     if normalized is None:
+        return FAILED
+    if verified_name is not None and (
+        verified_name(str(row.get("name") or "")) != normalized
+        or str(row.get("job_id") or "") != job_id
+    ):
         return FAILED
     try:
         outcome = _restore_row(store, job_id=job_id, job_dir=job_dir, name=normalized, row=row)
@@ -144,13 +160,8 @@ def _restore_one(store: JobArtifactObjectStore, *, job_id: str, job_dir: Path, n
     normalized = _safe_restore_name(name, job_id)
     if normalized is None:
         return
-    _restore_row(
-        store,
-        job_id=job_id,
-        job_dir=job_dir,
-        name=normalized,
-        row=store.lookup(job_id, normalized),
-    )
+    row = store.lookup(job_id, normalized)
+    _restore_row(store, job_id=job_id, job_dir=job_dir, name=normalized, row=row)
 
 
 def _restore_row(

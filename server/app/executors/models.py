@@ -81,13 +81,17 @@ class ExecutionResult:
     output_json: str = ""
     # #759 review P1-1: (target, source) absolute-path file moves the finish
     # transaction promotes into place ONLY when the lease still owns the
-    # current generation — the Worker result archive is unpacked into a
-    # staging dir first, so a stale (post-reset) completion can neither
-    # overwrite the new generation's job_dir inputs nor plant its events
-    # log. Empty for every caller outside the Worker completion path.
+    # current generation. Worker result archives and memo-hit authority bytes
+    # are verified in a private staging dir first, so a stale (post-reset)
+    # completion can neither overwrite the new generation's job_dir inputs nor
+    # plant its events log.
     staged_file_moves: tuple[tuple[str, str], ...] = ()
     # Dispatch/execution-frozen input identities; finish never re-reads input bytes.
     node_memo_input_refs: tuple[tuple[str, str], ...] = ()
+
+
+class MemoHitTargetUnavailable(RuntimeError):
+    """Definite pre-claim target HEAD/existence/ETag rejection."""
 
 
 @dataclass(frozen=True)
@@ -140,6 +144,13 @@ class LeaseClaimRequest:
     # (fail-closed). Production constructors must pass the real epoch read at
     # evaluation time; 0 only matches jobs that were never reset.
     execution_generation: int = 0
+    # Atomic memo hits retain the lease/generation gates but do not consume
+    # sandbox/Worker execution capacity; the lease starts and finishes in one
+    # transaction and is never visible as active outside it.
+    memo_hit: bool = False
+    # Target HEAD ETags retained by the verified copy and revalidated under
+    # artifact-authority locks before any target manifest/execution write.
+    memo_target_etags: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -529,6 +529,20 @@ fail-closed。
 缓存管理 API/UI、历史 backfill 或自动保留期 sweeper。完整指纹/事务协议与测试矩阵见
 [execution-generation.md §2.12](execution-generation.md)。
 
+### 4.9.1 精确命中与来源保护（#1697 P1b）
+
+P1b 在 local/Worker-eligible 调度前以相同 frozen fingerprint 查找 active entry。只有空候选集是确定 miss；DB/S3
+未知、entry/ref 不完整、源读取/复制/hash 失败或完成结果不确定都 defer，绝不自动执行。命中要求完整 entry+unreleased
+refs；它们就是来源 authority，来源 Job 删除后仍由 §4.8 roots 保护。raw/gzip 均流式验证，gzip 同时证明 stored bytes 与
+uncompressed content hash。现有 `copy_objects_verified` 把源 ETag 条件复制到目标 Job 新的一次性 `.v` key，并对目标做
+HEAD + 条件 GET + size/SHA-256 复核；失败只补偿本次目标，不跨 Job 共用可变 row/key。
+
+所有复制先于目标事务并保留目标 ETag。发布按 `code-pool → artifact-authority → job-mutation` 锁序在锁内重新 HEAD 复核 size+ETag，GC 先删则拒绝发布，writer 先锁则 GC deferred。目标 claim、全部 manifest rows 和 node finish 在同一事务内经 `claim_lease`、
+`register_rows_guarded`、`finish_lease` 完成，任何错误/代次闸拒整体回滚，不留下半命中；publication 后仅在完整 committed manifest+provenance 匹配时记 hit，明确 complete_memo_hit=False 才允许 superseded 补偿，其余 generic 结果统一 publication_unknown、cleanup_allowed=False；pre-claim 明确拒绝另有补偿通道，不把零行探针当回滚证明。安全 `_node_memo.reuse` 审计保存来源
+Job/node_run/fingerprint 与零执行标志，命中 finish 不再新增 entry。后端 force rerun 只标记实际重置闭包，真实终态或普通 reset 才清除标记，技术 requeue/spool 保留；成功仅新增同 frozen
+fingerprint 的来源，失败/取消/超时/pending spool 保留旧 entry/ref；run 身份检查先于 force 提前返回，quality replay 及畸形/non-object pins 即使 force 也完全绕过，missing run 在任何执行前 defer 且零 Worker/沙箱/token/cache mutation。无历史 backfill、缓存管理/LRU、
+生产 UI 或新增回传协议。完整故障矩阵见 [execution-generation.md §2.13](execution-generation.md)。
+
 ### 4.10 发布包物理生命周期（#1664，schema v127）
 
 源包 `DELETE` 不再级联删除不可变包历史。`workspace_packages.tombstoned_at` 隐藏普通读取并拒绝新 Share

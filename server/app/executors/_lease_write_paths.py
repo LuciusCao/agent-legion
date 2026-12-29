@@ -26,6 +26,7 @@ from server.app.executors.models import (
     ExecutionResult,
     LeaseClaimRequest,
 )
+from server.app.services.node_memo_reuse import MEMO_FORCE_RECOMPUTE_REASON
 from server.app.workflows.sharding import delete_shards
 
 if TYPE_CHECKING:
@@ -217,7 +218,7 @@ def _recover_orphaned_job(conn: DatabaseConnection, job_id: str, now_str: str) -
         """
         update job_nodes
         set status='pending',
-            stale_reason='',
+            stale_reason=case when stale_reason like %s then stale_reason else '' end,
             error_message='',
             started_at=null,
             finished_at=null,
@@ -230,7 +231,7 @@ def _recover_orphaned_job(conn: DatabaseConnection, job_id: str, now_str: str) -
           )
         returning node_key
         """,
-        (job_id, current_generation),
+        (f"%{MEMO_FORCE_RECOMPUTE_REASON}%", job_id, current_generation),
     ).fetchall()
     if not reset:
         # A concurrently claimed lease blocks the reset; the sweeper retries

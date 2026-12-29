@@ -16,6 +16,7 @@ from server.app.executors._lease_control import (
 from server.app.executors._lease_transactions import database_timestamp
 from server.app.executors._path_canonicalization import canonicalize_data_path
 from server.app.executors.models import ClaimedExecution, LeaseClaimRequest
+from server.app.services.node_memo_reuse import MEMO_FORCE_RECOMPUTE_REASON
 from server.app.workflows.sharding import try_start_shard
 
 logger = logging.getLogger(__name__)
@@ -70,7 +71,7 @@ def claim_lease(
         return None
 
     now_str = database_timestamp(now)
-    if not check_claim_capacity(conn, request, now_str):
+    if not check_claim_capacity(conn, request, now_str, enforce_capacity=not request.memo_hit):
         return None
 
     if request.shard_index is not None:
@@ -94,14 +95,20 @@ def claim_lease(
             """
             update job_nodes
             set status='running',
-                stale_reason='',
+                stale_reason=case when stale_reason like %s then stale_reason else '' end,
                 error_message='',
                 started_at=%s,
                 finished_at=null,
                 execution_generation=%s
             where job_id=%s and node_key=%s and status in ('pending', 'ready', 'stale')
             """,
-            (now_str, current_generation, request.job_id, request.node_key),
+            (
+                f"%{MEMO_FORCE_RECOMPUTE_REASON}%",
+                now_str,
+                current_generation,
+                request.job_id,
+                request.node_key,
+            ),
         )
         if cursor.rowcount == 0:
             return None

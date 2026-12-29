@@ -34,6 +34,7 @@ def commit_rerun(
     *,
     definition: Any | None = None,
     plan_guard: RecoveryPlanGuard | None = None,
+    memo_force_recompute: bool = False,
 ) -> JobOperationResult:
     """Commit the existing rerun mutation, optionally constrained by a plan."""
     if definition is None:
@@ -79,7 +80,12 @@ def commit_rerun(
                     staged_names=staged_names,
                 )
             staged = service.artifact_service.stage_outputs(job, affected, definition)
-            deleted_rows = service.job_db.mark_nodes_for_rerun_in_transaction(
+            mark_rerun = (
+                service.job_db.mark_nodes_for_memo_force_rerun_in_transaction
+                if memo_force_recompute
+                else service.job_db.mark_nodes_for_rerun_in_transaction
+            )
+            deleted_rows = mark_rerun(
                 conn,
                 job_id,
                 list(seed_nodes),

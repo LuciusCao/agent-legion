@@ -43,12 +43,13 @@ def execute_rerun(
     job: dict[str, Any],
     job_id: str,
     actual_node_key: str,
+    **options: Any,
 ) -> JobOperationResult:
     """Validate and mark a single node for rerun."""
     ineligible = check_rerun_eligibility(service, job, job_id, actual_node_key)
     if ineligible is not None:
         raise ineligible
-    return commit_rerun(service, job, job_id, actual_node_key)
+    return commit_rerun(service, job, job_id, actual_node_key, **options)
 
 
 def commit_rerun(
@@ -58,13 +59,14 @@ def commit_rerun(
     actual_node_key: str,
     *,
     definition: Any | None = None,
+    **options: Any,
 ) -> JobOperationResult:
     """Write portion of ``execute_rerun`` with the ordinary unconstrained path."""
     if definition is None:
         definition = definition_from_job_snapshot(job) or require_workspace_active_definition(
             service.job_db, str(job["workspace_id"]), str(job["workspace_id"])
         )
-    return _commit_rerun(service, job, job_id, actual_node_key, definition=definition)
+    return _commit_rerun(service, job, job_id, actual_node_key, definition=definition, **options)
 
 
 def execute_rerun_result(
@@ -87,9 +89,10 @@ def commit_rerun_result(
     actual_node_key: str,
     *,
     definition: Any | None = None,
+    **options: Any,
 ) -> JobOperationResult:
     """commit_rerun with the same error capture as ``execute_rerun_result``."""
     try:
-        return commit_rerun(service, job, job_id, actual_node_key, definition=definition)
+        return commit_rerun(service, job, job_id, actual_node_key, definition=definition, **options)
     except JobOperationError as exc:
         return exc.to_result()

@@ -18,6 +18,7 @@ from server.app.executors._lease_control import (
     sync_job_status,
 )
 from server.app.executors._lease_transactions import database_timestamp
+from server.app.services.node_memo_reuse import MEMO_FORCE_RECOMPUTE_REASON
 from server.app.workflows.sharding import (
     failed_shard_error,
     on_shard_finished,
@@ -131,10 +132,12 @@ def _expire_lease_row(conn: DatabaseConnection, row: dict[str, Any], now_str: st
     conn.execute(
         """
         update job_nodes
-        set status='failed', stale_reason='', error_message='lease expired', finished_at=%s
+        set status='failed',
+            stale_reason=case when stale_reason like %s then stale_reason else '' end,
+            error_message='lease expired', finished_at=%s
         where job_id=%s and node_key=%s
         """,
-        (now_str, row["job_id"], row["node_key"]),
+        (f"%{MEMO_FORCE_RECOMPUTE_REASON}%", now_str, row["job_id"], row["node_key"]),
     )
     sync_job_status(conn, row["job_id"])
     conn.execute(
