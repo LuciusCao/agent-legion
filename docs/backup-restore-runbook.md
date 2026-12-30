@@ -915,6 +915,9 @@ TMP="$(mktemp "$BK/.skills-tar.XXXXXX")" \
   在已有实例上先写入再回退（确认备份点之后的对象 / 行 / 文件 / skill 提交全部消失、
   留存副本仍在）。其中必须包含「用备份的 vault 主密钥通过一次外部服务连接测试」——只恢复
   了数据库、key 却对不上，是演练最常暴露的问题。
+- Docker.raw vacuum/reclaim 不属于恢复演练的隐式后续步骤。确需验证宿主空间归还时，先完成 §2.4 并保留
+  已校验备份，再按 [materials-storage-deployment.md](materials-storage-deployment.md) §9 的隔离门禁执行；
+  生产 `desktop-linux` 仍为 NO-GO，恢复成功、备份存在或单卷 vacuum 成功都不授权 fstrim/reclaim。
 - 备份任务本身要有失败告警，并定期抽查备份可读：dump 用 `pg_restore --list`，
   S3 层快照用 §2.2.1 的 `CHK "$SRC/objects" "$SRC/objects.json" "$SRC/SHA256SUMS"`，
   tar 包用 `tar tzf`。
