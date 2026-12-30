@@ -2,7 +2,7 @@
 
 本文收 Agent Worker 的设计与实现细节（#1103 自 [docs/agent-worker-deployment.md](../agent-worker-deployment.md)
 迁出）。部署操作步骤、命令与排障仍以部署文档为准；协议版本、混合舰队兼容矩阵、结果上报格式与
-**Worker first, Host second（#1695 lease staging）** 升级纪律的权威出处是
+**pending spool 盘点 + Host 握手（#1695 lease staging）** 升级纪律的权威出处是
 [remote-execution-runbook.md §5](../remote-execution-runbook.md#5-workers)；code 节点执行协议见
 [node-sdk-and-worker-execution.md §4](node-sdk-and-worker-execution.md#4-worker-code-执行协议)（现行参考；
 设计背景见历史稿 node-sdk-and-worker-execution-design.md），部署形态硬约束

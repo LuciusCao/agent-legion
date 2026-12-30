@@ -274,7 +274,7 @@ D12 镜像上传）与 finish 内的清单登记共用同一个 primitive
    `put_stream` 互不覆盖、finally 清理互不误删，codex #774 P1）。远端臂的新
    claim/refresh 使用 `jobs-staging/<ws>/<job>/<lease>/worker/<name>[.gz]`：
    同 lease 重试重建同一 key，requeue 的新 lease 使用新命名空间，旧 lease 的
-   迟到 PUT 不能污染新 lease。pre-M184 execution key 只允许在途结果 drain：
+   迟到 PUT 不能污染新 lease。pre-v10 execution key 只允许在途结果 drain：
    raw/gzip 都强制流式 digest（包括 `spot_check=0`），CopyObject 以 HEAD 核验的
    ETag 条件执行，分别关闭 HEAD 前污染和 GET→Copy 窗口；仅该 copy 接缝的
    PreconditionFailed/412 转为 `RemoteArtifactUnavailable`，走 503/重试并保留
@@ -345,13 +345,14 @@ heartbeat 只重建同一 lease staging key 的内存态 presigned 规格，补�
 `remote_artifact_promote` 与上述 lease/generation CAS。滚动 refresh 只允许精确
 legacy execution key→当前 lease key：先复制 upload spec 与 spool record 两张 map，
 全部名称/spec/ref 校验后统一应用；pending spec/record 迁移，已上传 ref/spec 保留
-legacy key，其他 drift 拒绝。新 Worker×旧 Host 继续 same-key，pre-M184 Worker×
-M184 Host 不受支持，因此该变更必须 Worker first；全部 Worker 为 M184 后，
-pending legacy spool 无需提前 drain 即可升 Host。在线服务禁止回滚到
-pre-M184；确需 legacy-only 灾难恢复时，先暂停全部 workspace 调度并禁用
-所有 Worker claims，完成受影响 lease-key 执行后仍不开放新 claim，先前滚到
-M184+ Host 与 Worker 再恢复 claims/调度——drain alone 不能让旧协议安全地
-重新签发共享 execution key。legacy 与迁移后的混合结果均可回传：legacy
+legacy key，其他 drift 拒绝。升 Host 前先盘点 pre-v10 pending spool：可在旧版本
+drain 清零，或停 Worker/claim-off 预安置 v10 文件但不在 v9 Host 注册；v10 Host
+健康后启动新 Worker 精确迁移 pending spec/record，已上传 ref 保留旧 key。
+pre-v10 Worker 在 v10 Host 上不能执行 pending legacy spool 恢复，未升级 Worker
+不承诺 memo hit 或 v10 上传 refresh。在线服务禁止回滚到 pre-v10；确需 legacy-only
+灾难恢复时，先暂停全部 workspace 调度并禁用所有 Worker claims，完成受影响
+lease-key 执行后仍不开放新 claim，先前滚到 v10+ Host 与 Worker 再恢复 claims/
+调度——drain alone 不能让旧协议安全地重新签发共享 execution key。legacy 与迁移后的混合结果均可回传：legacy
 强制 digest + ETag 条件 copy，copy-only 412 走 503/重试，lease 保持 active。
 marker v2 的 generation 仅作恢复账目，绝不替代 Host 闸内判定；authority finish 前
 节点不完成，finish 后迟到 409 才清理本地 spool。

@@ -71,13 +71,17 @@ Version history:
   Refresh re-checks request/lease/job generations. A pre-lease execution-key
   marker may migrate only its pending specs to the exact current lease key;
   uploaded refs stay on the old key and arbitrary key drift remains rejected.
-  Roll out Workers before the Host for this change: pre-M184 Workers require
-  exact refresh-key equality and cannot migrate against the M184 Host, while
-  M184 Workers against a pre-M184 Host keep same-key recovery. Once every
-  Worker is M184, pending legacy spool needs no pre-upgrade drain. A serving
-  fleet must not roll back to pre-M184: a legacy-only disaster restore first
+  Before upgrading the Host, inventory every Worker's pre-v10 pending spool.
+  Drain it on the old version, or keep the Workers stopped and claim-off while
+  pre-staging v10 files without registering them against the v9 Host. Once the
+  v10 Host is healthy, start the v10 Workers to migrate pending specs/records
+  exactly to their current lease keys; uploaded refs stay on the old keys. A
+  pre-v10 Worker on a v10 Host cannot perform pending legacy spool recovery,
+  and memo hits and the v10 upload refresh are not promised for unupgraded
+  Workers. A v10 Worker meeting a v9 Host is refused at registration and exits
+  2. A serving fleet must not roll back to pre-v10: a legacy-only disaster restore first
   pauses all workspace schedules and Worker claims, finishes affected lease-key
-  executions, keeps new claims disabled, and rolls forward to M184+ before
+  executions, keeps new claims disabled, and rolls forward to v10+ before
   re-enabling them; drain alone cannot make shared execution keys safe again.
   Cancelled requests stay in
   the existing lost family rather than the done-only settled followup, waking
@@ -98,8 +102,9 @@ default limit=1) for EVERY request — the pre-#546 single-object body is gone.
 No version bump because the only affected fleet is pre-0.7.4 Workers (they
 never send ``limit``); that window is closed. A v5 Worker's
 ``claim_batch`` shape-sniff still wraps a single object from an older Host
-during a Host downgrade, so the mixed-fleet direction that matters (new
-Worker, old Host) keeps working.
+during an already-registered Host downgrade, so that temporary rollback keeps
+working until the next registration; it does not allow a new Worker to
+register against an older Host.
 
 Additive field without a bump (#590): the batch heartbeat response carries a
 ``settled`` list (completion followups the Host classified inside the beat
