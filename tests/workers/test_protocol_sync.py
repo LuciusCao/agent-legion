@@ -122,6 +122,50 @@ def test_pre_v10_worker_gets_no_upload_refresh_on_v10_host() -> None:
     )
 
 
+def test_pre_v10_upgrade_documentation_requires_complete_old_version_drain() -> None:
+    """Offline file placement cannot preserve leases through the Host startup sweep."""
+    root = Path(__file__).resolve().parents[2]
+    documents = (
+        "shared/protocol.py",
+        "docs/remote-execution-runbook.md",
+        "docs/materials-storage-deployment.md",
+        "docs/agent-worker-deployment.md",
+        "docs/architecture/architecture-evidence-matrix.md",
+        "docs/architecture/execution-generation.md",
+        "docs/architecture/materials-and-runs.md",
+        "CHANGELOG.md",
+        "docs/releases/release-notes-v0.10.0.md",
+        "docs/releases/worker-release-notes-v0.10.0.md",
+        "docs/releases/production-rehearsal-v0.10.0.md",
+    )
+    forbidden = (
+        "pre-stag",
+        "预安置",
+        "spool_path",
+        "go-1.5",
+        "路径 b",
+        "spool a/b",
+        "a/b 选择",
+        "stopped-worker migration",
+        "with retained spool",
+        "two supported paths",
+        "§1.4b",
+    )
+    required = (
+        "drain",
+        "upload_pending.json",
+        "upload_queued_count=0",
+        "upload_active_count=0",
+        "no-go",
+    )
+    for relative in documents:
+        text = (root / relative).read_text(encoding="utf-8").lower()
+        for phrase in forbidden:
+            assert phrase not in text, f"{relative} retains unsafe offline spool path: {phrase}"
+        for phrase in required:
+            assert phrase in text, f"{relative} lacks mandatory drain evidence: {phrase}"
+
+
 def test_server_registry_constants_match_shared() -> None:
     from server.app.agent_control.registry import (
         CODE_PROTOCOL_VERSION as server_code,

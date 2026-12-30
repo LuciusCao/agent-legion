@@ -345,11 +345,14 @@ heartbeat 只重建同一 lease staging key 的内存态 presigned 规格，补�
 `remote_artifact_promote` 与上述 lease/generation CAS。滚动 refresh 只允许精确
 legacy execution key→当前 lease key：先复制 upload spec 与 spool record 两张 map，
 全部名称/spec/ref 校验后统一应用；pending spec/record 迁移，已上传 ref/spec 保留
-legacy key，其他 drift 拒绝。升 Host 前先盘点 pre-v10 pending spool：可在旧版本
-drain 清零，或停 Worker/claim-off 预安置 v10 文件但不在 v9 Host 注册；v10 Host
-健康后启动新 Worker 精确迁移 pending spec/record，已上传 ref 保留旧 key。
-pre-v10 Worker 在 v10 Host 上不能执行 pending legacy spool 恢复，未升级 Worker
-不承诺 memo hit 或 v10 上传 refresh。在线服务禁止回滚到 pre-v10；确需 legacy-only
+legacy key，其他 drift 拒绝。升 Host 前唯一受支持路径是在旧 Host/Worker 上暂停新
+claim 并 drain pre-v10 pending spool；逐台取得空 `upload_pending.json` marker
+扫描及同一观测点 `upload_queued_count=0`、`upload_active_count=0`，任一台无法
+drain 或有残留即 NO-GO。清零后按握手 Host-first 升级，新 Worker 不得再接收遗留
+pending。停 Worker 冷备份或仅安置 v10 文件不保全原 lease：Host 启动会清扫过期
+claimed/reporting，Workspace 暂停/claim-off 不关闭清扫，因此这些组合不是 pending
+迁移路径。pre-v10 Worker 在 v10 Host 上不能执行 pending legacy spool 恢复，未升级
+Worker 不承诺 memo hit 或 v10 上传 refresh。在线服务禁止回滚到 pre-v10；确需 legacy-only
 灾难恢复时，先暂停全部 workspace 调度并禁用所有 Worker claims，完成受影响
 lease-key 执行后仍不开放新 claim，先前滚到 v10+ Host 与 Worker 再恢复 claims/
 调度——drain alone 不能让旧协议安全地重新签发共享 execution key。legacy 与迁移后的混合结果均可回传：legacy

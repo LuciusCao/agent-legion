@@ -71,11 +71,18 @@ Version history:
   Refresh re-checks request/lease/job generations. A pre-lease execution-key
   marker may migrate only its pending specs to the exact current lease key;
   uploaded refs stay on the old key and arbitrary key drift remains rejected.
-  Before upgrading the Host, inventory every Worker's pre-v10 pending spool.
-  Drain it on the old version, or keep the Workers stopped and claim-off while
-  pre-staging v10 files without registering them against the v9 Host. Once the
-  v10 Host is healthy, start the v10 Workers to migrate pending specs/records
-  exactly to their current lease keys; uploaded refs stay on the old keys. A
+  Before upgrading the Host, inventory every Worker's pre-v10 pending spool and
+  drain it on the old Host/Worker versions with new claims disabled. The only
+  supported upgrade path requires an empty ``upload_pending.json`` marker scan,
+  ``upload_queued_count=0`` and ``upload_active_count=0`` for every Worker at
+  the same observation point. Any remaining marker or nonzero count is NO-GO;
+  inability to drain blocks the Host upgrade. After that proof, upgrade the
+  Host first and confirm it is healthy before starting v10 Workers; no legacy
+  pending records may remain for the new Workers to migrate. Stopping Workers
+  for a cold backup or merely placing v10 files does not preserve the original
+  leases and is not a pending-spool migration path: the Host startup sweeper
+  includes claimed/reporting requests, and Workspace pause/claim-off does not
+  disable TTL expiry (90 seconds by default), lease deletion and requeue. A
   pre-v10 Worker on a v10 Host cannot perform pending legacy spool recovery,
   and memo hits and the v10 upload refresh are not promised for unupgraded
   Workers. A v10 Worker meeting a v9 Host is refused at registration and exits

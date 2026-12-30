@@ -363,11 +363,15 @@ EOF
   结果只读 drain，始终流式核验 digest（不受抽检信任捷径影响），并以 HEAD
   核验的 ETag 条件复制，不再签发旧 key。v2 spool refresh 只允许精确旧 key→
   当前 lease key 迁移：pending spec/record 更新，已上传 ref 保持旧 key，其他
-  key drift 仍拒绝。升 Host 前先盘点 pre-v10 pending spool：可在旧版本
-  drain 清零，或停 Worker/claim-off 预安置 v10 文件但不在 v9 Host 注册，
-  Host 健康后启动新 Worker 精确迁移 pending spec/record，已上传 ref 保留
-  旧 key。pre-v10 Worker 在 v10 Host 上不能执行 pending legacy spool 恢复，
-  未升级 Worker 不承诺 memo hit 或 v10 上传 refresh，完整矩阵见
+  key drift 仍拒绝。升 Host 前唯一受支持路径是在旧 Host/Worker 上暂停新
+  claim 并 drain pre-v10 pending spool；逐台取得空 `upload_pending.json`
+  marker 扫描及同一观测点 `upload_queued_count=0`、`upload_active_count=0`，
+  任一台无法 drain 或有任一残留即 NO-GO。全部清零后按握手 Host-first 升级，
+  新 Worker 不得再接收遗留 pending。停 Worker 冷备份或仅安置 v10 文件不保全
+  原 lease：Host 启动会清扫过期 claimed/reporting，Workspace 暂停/claim-off
+  不关闭清扫，因此这些组合不是 pending 迁移路径。pre-v10 Worker 在 v10 Host
+  上不能执行 pending legacy spool 恢复，未升级 Worker 不承诺 memo hit 或
+  v10 上传 refresh，完整矩阵见
   remote-execution-runbook.md §5。在线服务禁止回滚到 pre-v10；确需 legacy-only
   灾难恢复时，先暂停全部 workspace 调度并禁用所有 Worker claims，完成受影响
   lease-key 执行后仍不开放新 claim，先前滚到 v10+ Host 与 Worker 再恢复

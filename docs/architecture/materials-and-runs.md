@@ -241,9 +241,11 @@ row 并复核精确 lease 与 request/lease/job 三代次一致，按持久 mani
 `jobs-staging/<ws>/<job>/<lease>/worker/<name>[.gz]`，同 lease 重试保持同 key，requeue 使用新命名空间。
 pre-v10 execution key 只作在途 drain；refresh 仅允许精确 legacy→当前 lease 迁移，先复制 upload spec
 与 spool record 两张 map，全部名称/spec/ref 校验后统一应用，pending spec/record 迁移、已上传 ref/spec
-保留旧 key，其他 drift 拒绝。升 Host 前先盘点 pre-v10 pending spool：可在旧版本 drain 清零，或停 Worker/claim-off
-预安置 v10 文件但不在 v9 Host 注册；v10 Host 健康后启动新 Worker 精确迁移。pre-v10 Worker 在 v10 Host 上不能执行
-pending legacy spool 恢复，memo hit 与 v10 上传 refresh 也不承诺。legacy raw/gzip 始终流式 digest（包括 `spot_check=0`），并以 HEAD
+保留旧 key，其他 drift 拒绝。升 Host 前唯一受支持路径是在旧 Host/Worker 上暂停新 claim 并 drain pre-v10 pending spool；
+逐台取得空 `upload_pending.json` marker 扫描及同一观测点 `upload_queued_count=0`、`upload_active_count=0`，任一台无法 drain
+或有残留即 NO-GO。清零后按握手 Host-first 升级，新 Worker 不得再接收遗留 pending。停 Worker 冷备份或仅安置 v10 文件不保全
+原 lease，不是 pending 迁移路径。pre-v10 Worker 在 v10 Host 上不能执行 pending legacy spool 恢复，memo hit 与 v10 上传 refresh
+也不承诺。legacy raw/gzip 始终流式 digest（包括 `spot_check=0`），并以 HEAD
 ETag 条件执行 CopyObject，关闭 HEAD 前污染与 GET→Copy 窗口。常规 batch
 heartbeat 与 supervisor relay 不携带 URL，上传退避时的按需 single 请求把响应直接交给 spool 所在进程。
 每个 direct 任务开始消费首个待传产物时先刷新，避免长期排队后首次 PUT 使用过期 claim URL；已上传的恢复产物不重复刷新或 PUT。

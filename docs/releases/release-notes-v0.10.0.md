@@ -18,7 +18,7 @@
 
 ### 升级注意
 - **数据库与备份：** v0.9.1/schema v118 可直升本版 schema v129，迁移只向前。升级前按 `docs/backup-restore-runbook.md` 备份 PostgreSQL、完整对象存储、vault、部署配置、skill root、本地唯一副本与 Worker 状态/spool；回滚须停写并整体恢复匹配版本，不得让旧二进制直接读取 v129 数据。
-- **三件套与协议 v10：** 本次发布 `v0.10.0`、`worker-v0.10.0`、`velites-v0.6.0`。升 Host 前先盘点 pre-v10 pending spool：可在旧版本 drain 清零，或停 Worker/claim-off 预安置 v10 文件但不在 v9 Host 注册，Host 健康后启动新 Worker 迁移 pending spec/record，已上传 ref 保留旧 key。v10 Worker 连接 v9 Host 会注册失败并退出码 2；旧 Worker 在 v10 Host 上不能执行 pending legacy spool 恢复，memo hit 与上传 refresh 也不在混合车队承诺内。
+- **三件套与协议 v10：** 本次发布 `v0.10.0`、`worker-v0.10.0`、`velites-v0.6.0`。升 Host 前唯一受支持路径是在旧 Host/Worker 上暂停新 claim 并 drain pre-v10 pending spool，逐台取得空 `upload_pending.json` marker 扫描及同一观测点 `upload_queued_count=0`、`upload_active_count=0`；任一台无法 drain 或有残留即 NO-GO。全部清零后按握手 Host-first 升级，新 Worker 不得再接收遗留 pending。停 Worker 冷备份或仅安置 v10 文件不保全原 lease，不是 pending 迁移路径。v10 Worker 连接 v9 Host 会注册失败并退出码 2；旧 Worker 在 v10 Host 上不能执行 pending legacy spool 恢复，memo hit 与上传 refresh 也不在混合车队承诺内。
 - **回滚限制：** 协议 v10 lease staging 启用后，在线车队不得直接回到 pre-v10；legacy-only 灾难恢复须先暂停调度与 claims、完成受影响 lease-key 执行并保持新 claims 关闭，再前滚到 v10+ 后恢复，不能只靠 drain。
 - **Memo 边界：** 仅支持矩阵内的精确字节复用；Agent、quality replay、分片、RMW 等形态不适用，也不承诺 PCM/媒体语义等价、下游选择性失效、历史 backfill 或缓存管理。来源或存储状态未知时 defer，不自动重算。
 - **velites 配套：** 上下文压缩与 JSON patch 都要求新二进制；压缩还需 Host/Worker 同步升级以保留事件和摘要计量，`input` 声明也要求 velites 0.6.0。

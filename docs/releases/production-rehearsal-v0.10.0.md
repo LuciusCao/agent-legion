@@ -48,6 +48,7 @@
 
 - 目标 release/tag/镜像/velites 校验信息不全，目标代码不是经批准的同一个 tip，或适用 `quality-gate` 未通过。
 - Host 0.10.0 尚未健康就有独立 v10 Worker 尝试注册；任一 Worker 版本/协议/velites/身份不符；发现未登记的 Worker 仍在线。
+- 任一台 pre-M184 pending 无法在旧 Host/Worker 上 drain，`upload_pending.json` marker 扫描非空、`upload_queued_count`/`upload_active_count` 任一非零，或逐台清零证据缺失。
 - 备份不可用、备份未完成、归档未完整校验、vault key 缺失或与实际来源不一致、恢复点交叉核对失败。
 - 宿主或 Docker VM 空间不足，样本缺失/stale/来自未来，备份空间不足，或维护预算来源不明。
 - `docker context show` 实际值与 `EXPECTED_DOCKER_CONTEXT` 不符，或 Docker context、socket、`Docker.raw`、SeaweedFS container、bucket/collection、volume ID/node/disk 身份不符或发生变化；单卷不是 master 上恰好一个位置。
@@ -84,7 +85,7 @@ docker context inspect "$EXPECTED_DOCKER_CONTEXT" >/dev/null || exit 1
 
 1. 在发布 checkout（不是生产 checkout）核对 `v0.10.0`、`worker-v0.10.0`、`velites-v0.6.0` 的精确 commit、Host/Worker 镜像 manifest digest、velites 对应平台 tarball 与官方 `sha256.txt`。将批准的 Host 完整 40 位 commit 记录为 `APPROVED_HOST_SHA`，并记录适用 `quality-gate` 的通过链接/运行号；短 SHA、分支名或移动的 main 不能替代它。
 2. 核对目标 Host 源码中 `SCHEMA_VERSION = 129`、`PROTOCOL_VERSION = 10`，并含 `scripts/remote/seaweedfs_volume_vacuum.py` 与 `scripts/e2e/docker_desktop_reclaim.py`。版本不齐即停止，不在窗口内临时落版或改代码。
-3. 核对当前 Worker 协议盘点与目标注册握手：`worker/host/client.py:151-154` 要求 `host_protocol_version >= PROTOCOL_VERSION`，v10 Worker 对旧 Host 会明确报错 `upgrade Host before Worker` 并以退出码 2 停止，因此不得让独立 v10 Worker 在 Host 健康前注册。反方向不构成 spool 兼容证明：任何 pre-M184 Worker 都不得在 v10 Host 上刷新、迁移或恢复 pending legacy spool，现场只能按 §1.4 的 drain 或预安置矩阵放行。
+3. 核对当前 Worker 协议盘点与目标注册握手：`worker/host/client.py:151-154` 要求 `host_protocol_version >= PROTOCOL_VERSION`，v10 Worker 对旧 Host 会明确报错 `upgrade Host before Worker` 并以退出码 2 停止，因此不得让独立 v10 Worker 在 Host 健康前注册。反方向不构成 spool 兼容证明：任何 pre-M184 Worker 都不得在 v10 Host 上刷新、迁移或恢复 pending legacy spool，现场只能按 §1.4 的旧版本 drain 硬门放行，不能 drain 即 NO-GO。
 4. 在 admin 的 Worker 列表记录全部 Worker ID、部署形态、在线状态、`protocol_version`、runtimes、scope、claim 状态与本机镜像 digest。`image_version` 不是 Host Worker 清单的持久事实，版本证据须取自各 Worker 本机镜像/安装目录与注册日志。
 5. 确认当前为单 Host 副本；记录所有原定 Workspace 调度状态，形成“允许最终恢复”的白名单。不得在最后盲目恢复全部 Workspace。
 
@@ -126,20 +127,18 @@ docker context inspect "$EXPECTED_DOCKER_CONTEXT" >/dev/null || exit 1
 
 回退条件：路径/卷源不明、空间不足、样本无效或备份目标不可写即停止；不运行安装器，不生成新 vault key。
 
-### 1.4 pre-M184 pending spool 兼容矩阵（Host 升级硬门）
+### 1.4 pre-M184 pending spool drain 硬门（唯一受支持升级路径）
 
 执行人：`W` + `H`；确认：`M` + `I`。先逐台盘点 `upload_pending.json` v2、`upload_queued_count`/`upload_active_count`、execution/lease/generation、待上传 spec 与已上传 ref；盘点输出只留受控本地，不记录 presigned URL。
 
 | 路径 | 升 Host 前必须完成 | Host 0.10.0 健康后允许的动作 | GO/NO-GO 判据 |
 | --- | --- | --- | --- |
-| A：旧版本 drain | 保持旧 Host/旧 Worker 与 claim-off，只允许既有 pending 恢复；全部 pending 交付后逐台证明清零，再停机备份 | 升级并启动 Worker 0.10.0/velites 0.6.0，无 legacy pending 需要迁移 | 每台 marker 扫描为空且 upload queued/active 都为 0；任一台非零即不得选 A。 |
-| B：预安置新 Worker | 旧 Host/旧 Worker 全停并完成冷备份后，只下载、校验并安置 Worker 0.10.0/velites 0.6.0 文件，进程始终停止、claim-off、**不注册**；保留全部 work root 与 pending 身份 | 只启动新 Worker 0.10.0，由其把 pending spec/record 精确迁移到当前 lease key；已上传 ref 保持原 key | 每台新文件版本/SHA/平台、旧进程已停、无新 Worker 注册记录和 pending 清单全部齐备；缺一即不得升 Host。 |
-| 禁止组合 | pre-M184 Worker 在 v10 Host 上刷新、迁移或恢复 pending legacy spool | 不允许 | 一律 NO-GO；不得用“same-key”“Host-first 已健康”或文档改写放行。 |
+| A：旧版本 drain | 保持旧 Host/旧 Worker 与 claim-off，只允许既有 pending 恢复；全部 pending 交付后逐台证明清零，再停机备份 | 按握手 Host-first 升级并启动 Worker 0.10.0/velites 0.6.0，无 legacy pending 需要迁移 | 每台 marker 扫描为空且 upload queued/active 都为 0；任一台非零或无法 drain 即 NO-GO。 |
+| 禁止组合 | pre-M184 Worker 在 v10 Host 上刷新、迁移或恢复 pending legacy spool，或任何保留 pre-M184 pending 的停 Worker/冷备份组合 | 不允许启动新/旧 Worker 接管这些 pending | 一律 NO-GO；不得用“same-key”“Host-first 已健康”或新文件安置放行。 |
 
 - A 的逐台可执行清零证据：容器卷形态用只读 `docker --context "$DOCKER_CONTEXT" run --rm -v "$WD_SRC":/w:ro busybox find /w -name upload_pending.json -print`，原生形态用 `find "$WORK_ROOT" -name upload_pending.json -print`；两条输出都必须为空，并以同一观测点的 `wctl status` 中 `upload_queued_count=0`、`upload_active_count=0` 交叉确认。不能只凭 Host 队列或旧日志签清零。
-- B 的预安置只写目标文件，不启动容器/进程。standalone 可用安装器 `--no-up --version 0.10.0 --velites-version 0.6.0`；Compose 只拉取/构建镜像并校验 velites，不执行 `make stack-worker-up`。同 checkout/stack 的本机 Worker 可与 Host 一起冻结发布文件，但旧进程必须已停，启动后也只能运行新 Worker。
-- B 的精确迁移证据：新 Worker 首次刷新后，pending spec/record 只能进入当前 `jobs-staging/<workspace>/<job>/<lease>/worker/` 命名空间；已上传 ref 保持旧 key，execution/lease/generation 与盘点一致，无任意 key drift、无第二次真实执行。未形成该证据即停止，不恢复 claim。
-- A/B 选择及逐台证据是 GO-1-quiesced 和 GO-2-host-schema 的共同前置；B 还必须先过 GO-1.5-prestage。无法满足两条路径中的任意一条，本次升级直接 NO-GO。
+- 保留 pending 的停机、冷备份或仅安置新 Worker 文件都不保全原 lease。Host `SweeperThread.start()` 在接收请求前同步清扫过期 claimed/reporting（默认 TTL 90 秒），删 lease、失败 node_run 并重排；Workspace 暂停/claim-off 不关闭清扫，后续 Worker 不能按已删除的原 lease 刷新，且可能 ownership lost。因此这些组合均不是 pending 迁移方案。
+- A 的逐台清零证据是 GO-1-quiesced 和 GO-2-host-schema 的共同前置。任一台无法 drain、marker 非空或 queued/active 非零，本次升级直接 NO-GO；不存在以保留 pre-M184 pending 为前提的替代路径。
 
 ## 2. GO-1：停写、冷备份与恢复点核验
 
@@ -147,7 +146,7 @@ docker context inspect "$EXPECTED_DOCKER_CONTEXT" >/dev/null || exit 1
 
 执行人：`H` + `W`；确认：`M`。
 
-1. 暂停全部 Workspace，逐台 `wctl claim disable` 或在 Worker 控制台关闭领取。等待已领取计算自然结束，逐台记录未交付 execution/lease/generation 与 pending spool，并按 §1.4 当场选择路径：A 必须在旧 Host/旧 Worker 上继续 drain 并取得清零证据；B 必须保留 pending 并停止全部旧进程，待冷备份核验后再做不注册的新文件预安置。不得把 B 的 pending 交给旧 Worker 在新 Host 上处理。
+1. 暂停全部 Workspace，逐台 `wctl claim disable` 或在 Worker 控制台关闭领取。等待已领取计算自然结束，逐台记录未交付 execution/lease/generation 与 pending spool，并在旧 Host/旧 Worker 上继续 drain，直至取得 §1.4 的空 marker 与 queued/active 双零证据。任一台无法 drain 或证据不全即 NO-GO，不进入停机升级与冷备份流程；不得停止旧进程后把 pending 留给新 Host/新 Worker，也不得把 pending 交给旧 Worker 在新 Host 上处理。
 2. 在停止前完成 admin 基础设施 `database` / `storage` 探测及使用中的外部服务连接测试；任何 vault 解密 500 都先停止。
 3. 确认当前 shell 已通过 §1.0；MAKE/runbook 的间接 Docker 子调用只依靠显式 export 继承，直接 Compose 继续使用显式 `--context`。Docker stack 在 prod worktree 执行（`F` 同备份 runbook）：
 
@@ -160,9 +159,9 @@ docker context inspect "$EXPECTED_DOCKER_CONTEXT" >/dev/null || exit 1
    原生形态执行 `make prod-down`。每台远程/standalone Worker 按其部署形态执行 `make stack-worker-down` 或等价 stop；恢复完成前不得启动。
 4. 核对 Host 与全部 Worker 已停，PostgreSQL 与备份所需对象存储仍可用于 runbook 命令。Docker 形态这里不使用 `make prod-down docker`，以免把备份所需 stack 一并移除。
 
-确认点：`M` 签署 `GO-1-quiesced=<是/否>`；`R` 对 Worker 盘点表逐项划停，`I` 同时签署每台 `spool_path=A|B` 及对应清零/身份保全证据。
+确认点：`M` 签署 `GO-1-quiesced=<是/否>`；`R` 对 Worker 盘点表逐项划停，`I` 同时签署每台 `spool_drain=verified` 及对应空 marker/queued/active 双零证据。
 
-证据：暂停/claim 状态、已停服务清单、在途与 spool 清单、A 的空 marker/零计数或 B 的 pending 身份与旧进程停止证明、停止前连接测试。
+证据：暂停/claim 状态、已停服务清单、在途与 spool 清单、逐台空 marker/零计数与旧进程停止证明、停止前连接测试。
 
 回退条件：仍有写入或 Worker 未停则不备份；需要中止时按原版本启动服务，但保持暂停/claim 关闭，待 `M` 决定恢复原白名单。
 
@@ -202,7 +201,7 @@ docker context inspect "$EXPECTED_DOCKER_CONTEXT" >/dev/null || exit 1
 2. 每个 tar 包执行 `tar tzf "$ARCHIVE" >/dev/null`；S3 快照用备份 runbook §2.2.1 的 `CHK "$SRC/objects" "$SRC/objects.json" "$SRC/SHA256SUMS"`。任何读取/哈希失败均无效。
 3. 卷级冷备份在 §2.2.2 完成后已由 `THEN_UP` 拉起原对象存储；此时只读执行 `S3 ls "s3://$B" --recursive --summarize | tail -2 | diff - <备份摘要>`，比较的是**备份时冷态摘要与当前在线对象**，不是恢复后的卷。再按 runbook §2.4 的查询生成当前 DB keys 与当前在线对象 keys，`comm -23` 必须为空。S3 快照同时确认清单、文件集合和逐对象 SHA-256 全部一致。
 4. 文件形态用 `cmp -s "$KEY_FILE" "$KEY_BK"` 与 `[ -s "$KEY_BK" ]` 复核 key；原生字面值形态只在受控保管流程内比对实际来源与备份，不打印值。保留停止前 vault/外部连接测试作为密钥可用性的辅助证据。
-5. 汇总恢复点 manifest：目标代码旧 tip、备份时间、D1–D16 适用项、哈希、上述只读核验退出码、spool_path=A|B 证据。manifest 状态只能写 `backup_readonly_verified`，不得写 `restored` 或 `restore_verified`。
+5. 汇总恢复点 manifest：目标代码旧 tip、备份时间、D1–D16 适用项、哈希、上述只读核验退出码、逐台 `spool_drain=verified` 证据。manifest 状态只能写 `backup_readonly_verified`，不得写 `restored` 或 `restore_verified`。
 
 确认点：`M` 签署 `GO-1-restore-point=<是/否>`；`I` 必须能看到当前在线对象的 `diff`/`comm` 原始输出。未签署前禁止任何版本升级。
 
@@ -214,25 +213,11 @@ docker context inspect "$EXPECTED_DOCKER_CONTEXT" >/dev/null || exit 1
 
 只有维护政策要求完整恢复实证时，`M` 才另行授权在一个隔离实例按备份 runbook §2.3/§2.4 执行。此处才允许 `RESTORE_INTO`、整库导入、对象整体替换、vault 全密文解密、卷恢复后摘要 `diff`、恢复后 DB→对象 `comm`、skill commit 与 Worker/健康核对；通过后的 manifest 才能写 `isolated_restore_verified`。该实证不得在原生产机/卷/bucket 上执行，也不得由 §2.3 的只读证据推定或补签；未执行时明确记录 `isolated_restore=NOT_RUN`。
 
-### 2.5 路径 B 专用：冷备份后预安置且绝不注册
-
-执行人：`W`；确认：`M` + `I`。只有 GO-1-restore-point 已签署后才允许本步骤，路径 A 跳过。
-
-1. 对每台 `spool_path=B` 的独立 Worker，按 §1.4 使用 standalone `--no-up` 或 Compose 仅拉取/构建方式安置 Worker 0.10.0/velites 0.6.0；旧 Host 与所有旧 Worker 进程继续停止，新 Worker 也不得启动、发送心跳或注册。
-2. 逐台核对新文件版本、完整 SHA、平台、velites 官方校验、原 pending 清单与 work root identity；记录容器/进程停止证据和 Host 上无该新 Worker 注册记录。任何一项不符即停止 Host 更新。
-3. 同 checkout/stack 的本机 Worker 不在此单独启动；其目标文件只能在 §3 的精确 SHA 更新后随 Host 一起形成，启动前旧进程必须始终停止。
-
-确认点：`M` 签署 `GO-1.5-prestage=<是/否>`，`I` 逐台复核版本/SHA、未注册与 pending 清单。
-
-证据：新文件校验、停止/未注册证明、pending 与 work root identity；这些证据不得写回或污染 GO-1 的旧版本恢复点 manifest。
-
-回退：预安置失败、误启动/误注册或 pending 身份改变，保持 Host 不更新并停止后续步骤；不得让旧 Worker 在新 Host 上接管恢复。
-
 ## 3. GO-2：Host 0.10.0 先升、健康与 schema v129
 
 执行人：`H`；确认：`M` + `I`。
 
-1. 再次核对 GO-1-restore-point、全部 Workspace 暂停与全部 Worker claim-off。逐台复核 §1.4：A 的空 marker/零计数必须齐全；B 必须另有 GO-1.5-prestage，新 Worker 文件已校验且进程从未注册，旧 Host/旧 Worker 全停。任何 pre-M184 pending 没有对应 A/B 证据时禁止更新 Host。
+1. 再次核对 GO-1-restore-point、全部 Workspace 暂停与全部 Worker claim-off。逐台复核 §1.4 的空 marker 与 queued/active 双零证据必须齐全，旧 Host/旧 Worker 全停。任何 pre-M184 pending、非零计数或缺失证据都禁止更新 Host；不能 drain 即 NO-GO。
 2. 在 prod worktree 记录旧 SHA 并确认 tracked tree 干净，然后只经既定 `git pull` 入口 fast-forward 到 `APPROVED_HOST_SHA`：
 
    ```bash
@@ -248,7 +233,7 @@ docker context inspect "$EXPECTED_DOCKER_CONTEXT" >/dev/null || exit 1
    ```
 
    精确 40 位 SHA 固定拉取目标，`--ff-only` 在非快进时于 checkout 移动前失败，最终 HEAD 必须逐字一致；不得改用 main、fetch+merge 或 reset/rebase。Docker pull 形态固定 Host 镜像 `ghcr.io/luciuscao/agent-legion-host:0.10.0`。
-3. 在当前 shell 重跑 §1.0 的 show 断言与显式 export，再让原生形态按部署 runbook 以 `make prod-up` 刷新 velites/沙箱并启动；Docker 形态执行 `make prod-up docker`，本机 Worker 使用同版 Worker 0.10.0 与 velites 0.6.0。路径 B 的同 checkout/stack 发布文件已在旧进程全停时冻结，启动后只允许新 Worker 运行并做精确迁移；路径 A 不再有 legacy pending。若实际编排不能保证本机 Host/Worker 同版，GO-2 不通过，不临时换用未审查启动器。
+3. 在当前 shell 重跑 §1.0 的 show 断言与显式 export，再让原生形态按部署 runbook 以 `make prod-up` 刷新 velites/沙箱并启动；Docker 形态执行 `make prod-up docker`，本机 Worker 使用同版 Worker 0.10.0 与 velites 0.6.0。全部 Worker 均已在旧版本 drain 清零，启动后不得有 legacy pending 需要迁移。若实际编排不能保证本机 Host/Worker 同版，GO-2 不通过，不临时换用未审查启动器。
 4. Host 启动自动前推 schema。按部署形态定义统一的只读 `PSQL` helper 并核验：
 
    ```bash
@@ -259,7 +244,7 @@ docker context inspect "$EXPECTED_DOCKER_CONTEXT" >/dev/null || exit 1
    ```
 
    唯一接受结果为 `129`。再检查启动日志无迁移错误，`GET /api/health` 为 200 且 `storage.reachable=true`。健康 200 本身不能替代 schema 查询。
-5. 在 Host 0.10.0 已健康、schema=129 后才解锁独立 Worker 升级。路径 A 可升级并启动新 Worker；路径 B 只能启动已预安置的新 Worker 做精确迁移。任何旧 Worker 都保持停止，不得在 v10 Host 上恢复 pending；确认没有独立 Worker 仍停在旧 Host 上。
+5. 在 Host 0.10.0 已健康、schema=129 后才解锁独立 Worker 升级。逐台升级并启动新 Worker，启动前再次确认其 legacy pending 已清零；任何旧 Worker 都保持停止，不得在 v10 Host 上恢复 pending，确认没有独立 Worker 仍停在旧 Host 上。
 
 确认点：`M` 签署 `GO-2-host-schema=<是/否>`，`I` 核对 Host tip、健康与 schema 结果后才允许 §4。
 
@@ -271,18 +256,17 @@ docker context inspect "$EXPECTED_DOCKER_CONTEXT" >/dev/null || exit 1
 
 执行人：`W`，一次只操作一台；确认：`M` + `I`。
 
-1. 逐台复核 GO-2-host-schema、目标 Worker ID 与 §1.4 路径，保持 claim-off，并在每个操作 shell 重跑 §1.0 的 show 断言与显式 export：
-   - 路径 A（已 drain）：standalone 在该机既有安装目录重跑安装器，显式 `--version 0.10.0 --velites-version 0.6.0`；仓库 + Compose 按部署 runbook §5 固定 `ghcr.io/luciuscao/agent-legion-worker:0.10.0` 与对应 `AGENT_WORKER_IMAGE_VERSION`，放置经 `velites-v0.6.0` 官方 `sha256.txt` 验证且架构匹配容器 Linux 的二进制，再 `make stack-worker-up`。沿用既有控制副本，不重新播种。
-   - 路径 B（已预安置）：不得重跑安装器或启动任何旧进程；standalone 在其安装目录只对已安置文件执行 `docker --context "$DOCKER_CONTEXT" compose up -d`，仓库 + Compose 用 `make stack-worker-up` 启动已校验的新 Worker。若文件/版本/SHA 与预安置证据不符则拒绝启动。
-   - 与 Host 同 checkout/stack 的本机 Worker 已在 §3 的同版启动单元中更新，本步骤只核验其版本、注册与 spool，不重装或改写控制副本。
+1. 逐台复核 GO-2-host-schema、目标 Worker ID 与 §1.4 drain 清零证据，保持 claim-off，并在每个操作 shell 重跑 §1.0 的 show 断言与显式 export：
+   - 独立 Worker（已 drain）：standalone 在该机既有安装目录重跑安装器，显式 `--version 0.10.0 --velites-version 0.6.0`；仓库 + Compose 按部署 runbook §5 固定 `ghcr.io/luciuscao/agent-legion-worker:0.10.0` 与对应 `AGENT_WORKER_IMAGE_VERSION`，放置经 `velites-v0.6.0` 官方 `sha256.txt` 验证且架构匹配容器 Linux 的二进制，再 `make stack-worker-up`。沿用既有控制副本，不重新播种。
+   - 与 Host 同 checkout/stack 的本机 Worker 已在 §3 的同版启动单元中更新，本步骤只核验其版本、注册与 spool 清零证据，不重装或改写控制副本。
 2. 记录实际 Worker image ID/digest、`velites --version`、二进制 SHA-256、平台与注册日志中的 `runtime_versions`。Docker 容器内必须是 Linux 对应架构，不能误放 `aarch64-apple-darwin`。
 3. 等待在 Host 0.10.0 上重新注册成功，Host Worker 清单中该 ID 的 `protocol_version=10`、runtimes/scope/labels 与盘点一致、claim 仍为 off。只有新 Host 已健康才允许这一步，不开放新 claim。
-4. 路径 A 复核 drain 清零证据未被改写；路径 B 复核新 Worker 的 pending spec/record 只迁移到当前 lease key、已上传 ref 保持原 key、execution/lease/generation 与预安置清单一致。任何旧 Worker 都不得参与 pending 恢复；不删除目录、不接受任意 key drift、不制造第二次真实执行。
+4. 逐台复核 drain 清零证据未被改写，升级后的 Worker 不应有任何 legacy pending spec/record 需要迁移。任何旧 Worker 都不得参与 pending 恢复；不删除目录、不接受任意 key drift、不制造第二次真实执行。若发现升级前遗留 pending，立即 NO-GO，不恢复 claim。
 5. `I` 复核后才升级下一台。全部独立 Worker 与本机 Worker 都完成版本核验后才允许功能 smoke。
 
 确认点：每台签署 `GO-3-<worker-id>=<是/否>`；最后 `M` 签署 `GO-3-fleet=<是/否>`，名单上不存在 pre-v10/pre-0.10.0 的在线 Worker。
 
-证据：逐台镜像/velites/协议/身份表、注册日志、Host 清单、pending spool 对照。
+证据：逐台镜像/velites/协议/身份表、注册日志、Host 清单、升级前 pending spool 空 marker/零计数对照。
 
 回退条件：注册拒绝、退出码 2、协议不符、velites 架构/版本错误、身份或 scope 变化、spool 丢失或 key drift 均停止后续 rollout，Host 保持已验证的 0.10.0，不回退旧 Host。未升级旧 Worker 保持停止且不得接触 pending；需要中止时由 `M` 决定保留现场或按 §7 进入恢复流程。
 
@@ -746,7 +730,7 @@ PUT 前提失败或 ack 不明时 `created=False`，保留可能存在的对象�
 | 场景 | 处置 |
 | --- | --- |
 | Host 升级前中止 | 保持原 Host 与全部原 Worker，不升级任何独立 Worker。健康核验后由 `M` 决定是否恢复原白名单。 |
-| Host/schema 已升级、Worker 滚动前或滚动中失败 | 保持停写与 Host 0.10.0；不做旧 Host 二进制降级、不做 down migration。未升级旧 Worker 保持停止，绝不接触 pending spool；只允许按 §1.4B 启动已预安置的新 Worker 做精确迁移。需要数据恢复时按备份 runbook §2.3 用已验证恢复点整体替换，再按 §2.4 全量核对。 |
+| Host/schema 已升级、Worker 滚动前或滚动中失败 | 保持停写与 Host 0.10.0；不做旧 Host 二进制降级、不做 down migration。未升级旧 Worker 保持停止，绝不接触 pending spool；pre-M184 pending 必须已在 GO-2 前逐台 drain 清零，不得以停机时保留的 pending 继续迁移。需要数据恢复时按备份 runbook §2.3 用已验证恢复点整体替换，再按 §2.4 全量核对。 |
 | legacy-only 灾难恢复不可避免 | 先暂停全部 Workspace、关闭所有 Worker claim，完成受影响 lease-key 执行后仍不开放新 claim；恢复服务时先前滚到 M184+ Host 与 Worker，再恢复 claims/调度。drain alone 不授权 pre-M184 在线回滚。 |
 | S3 快照恢复 | 严格按 runbook“校验→清空→全量上传→下载复核”，禁止反向 `aws s3 sync`；恢复调度前必须执行 `rebind_material_etags.py` dry-run→`--apply` 并处理所有失败。 |
 | 卷级冷备份恢复 | `RESTORE_INTO` 先完整 `tar tzf` 再整体替换；ETag 不变，无需重绑。仍须完成 DB 行→对象、vault、skill commit、Worker 与健康核对。 |
@@ -760,10 +744,9 @@ PUT 前提失败或 ack 不明时 `created=False`，保留可能存在的对象�
 | 阶段 | 结论（PASS/FAIL/NOT_RUN/BLOCKED） | 证据位置（受控本地引用） | `M`/`I` 签名 |
 | --- | --- | --- | --- |
 | GO-0 发布物/fixture |  |  |  |
-| pre-M184 spool A/B 路径与逐台证据 |  |  |  |
+| pre-M184 spool 旧版本 drain 清零与逐台证据 |  |  |  |
 | GO-1 冷备份/升级前只读证据 |  |  |  |
 | 隔离完整恢复实证（独立可选门） |  |  |  |
-| GO-1.5 路径 B 预安置且未注册 |  |  |  |
 | GO-2 Host/schema v129 |  |  |  |
 | GO-3 Worker fleet |  |  |  |
 | S1 健康/schema |  |  |  |
@@ -780,7 +763,8 @@ PUT 前提失败或 ack 不明时 `created=False`，保留可能存在的对象�
 ## 8. Quality Impact
 
 - **每一步都有执行人确认点**：§1–§7 均指定操作角色、`M` GO 与 `I` 复核；P4 apply 和生产 reclaim 分开授权，任何前置签名都不能自动放行下一步。
-- **每一步都有可审计证据**：精确批准 SHA、context show expected/actual 与显式 export、spool A/B 兼容矩阵、升级前只读备份与独立隔离恢复证据、版本/协议/schema、memo 零执行+字节+`.v`、force 新执行、spool 同身份恢复、包/确认卡/标签 lineage、宿主配置、setup allowance、P4 revision、T2/T3 raw/df 与 post-S3 均有明确判据和留存位置。
+- **每一步都有可审计证据**：精确批准 SHA、context show expected/actual 与显式 export、spool 旧版本 drain 与逐台空 marker/零计数矩阵、升级前只读备份与独立隔离恢复证据、版本/协议/schema、memo 零执行+字节+`.v`、force 新执行、spool 同身份恢复、包/确认卡/标签 lineage、宿主配置、setup allowance、P4 revision、T2/T3 raw/df 与 post-S3 均有明确判据和留存位置。
+- **spool 升级硬门**：GO-2 前必须在旧 Host/Worker 上 drain 清零，Host 启动 sweeper 不会再于 TTL 后回收升级前待恢复结果；任一台不能 drain 即 NO-GO，保留 pending 的冷备份或新文件安置不得放行。
 - **每一步都有停止/回退条件**：备份不可用、空间不足、身份不符、备份未验证、命令或后置证据失败都停止；旧 Worker 不得在 v10 Host 上恢复 pending，正常恢复只按原白名单逐 Workspace 渐进放量，数据恢复与协议回退只引用现行 runbook。
 - **不扩大验证结论**：本文不预写 raw/df 下降，不把 P4 成功当宿主空间归还，不把生产 reclaim 当 P5 隔离验收，不宣称 transcribe/PCM/#1728，不关闭 #1696。
 - **变更风险受控**：仅专用 rehearsal 数据可写；单一 P4 volume、单次 pin reclaim、单次 S3 故障注入；无自动重试、无阈值放宽、无生产 GC/prune、无第二 macOS 用户、无秘密或生产规模入文档。
