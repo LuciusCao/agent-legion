@@ -284,6 +284,7 @@
     "frontend/src/components/job/jobBatchExecutionModel.ts": 83,
     "frontend/src/components/job/jobLabelPalette.ts": 122,
     "frontend/src/components/job/useBatchRerunPreview.ts": 53,
+    "frontend/src/components/job/useRunDetailsDialogFocus.ts": 35,
     "frontend/src/components/jobActionEligibility.ts": 49,
     "frontend/src/components/jobProgressHelpers.ts": 44,
     "frontend/src/components/materialIconRegistry.ts": 168,

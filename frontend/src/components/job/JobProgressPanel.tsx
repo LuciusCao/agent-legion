@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from 'react'
+import { useState, useCallback, useMemo, useRef } from 'react'
 import { IconButton } from '@mui/material'
 import { DagStepper } from '../dag/DagStepper'
 import { MaterialIcon } from '../MaterialIcon'
@@ -30,6 +30,18 @@ export function JobProgressPanel({
     nodeLabel: string
     runId: number
   } | null>(null)
+  const logTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const openLog = useCallback(
+    (target: {
+      nodeLabel: string
+      runId: number
+      trigger: HTMLButtonElement
+    }) => {
+      logTriggerRef.current = target.trigger
+      setLogDialog({ nodeLabel: target.nodeLabel, runId: target.runId })
+    },
+    []
+  )
 
   const toggleError = useCallback((nodeKey: string) => {
     setExpandedErrors((prev) => {
@@ -87,7 +99,7 @@ export function JobProgressPanel({
               isLast={idx === nodes.length - 1}
               isExpanded={expandedErrors.has(node.node_key)}
               onToggleError={toggleError}
-              onOpenLog={setLogDialog}
+              onOpenLog={openLog}
               onOpenDiagnosis={onOpenDiagnosis}
             />
           ))}
@@ -101,6 +113,7 @@ export function JobProgressPanel({
           nodeLabel={logDialog.nodeLabel}
           open
           onClose={() => setLogDialog(null)}
+          restoreFocusRef={logTriggerRef}
         />
       )}
     </div>

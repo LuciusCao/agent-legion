@@ -420,6 +420,9 @@ test('cache, log and Token dialogs expose API content on desktop and mobile', as
     let dialog = page.getByRole('dialog', { name: '缓存命中详情', exact: true })
     await expect(dialog.getByText(SOURCE_JOB_ID)).toBeVisible()
     await expect(dialog.getByTitle(FINGERPRINT)).toBeVisible()
+    await expect(
+      dialog.getByRole('button', { name: '关闭缓存命中详情' })
+    ).toBeFocused()
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
     await expect(cache).toBeFocused()
@@ -493,6 +496,9 @@ test('memo hit and operational events keep execution and cache outcomes truthful
   await trigger.click()
   dialog = page.getByRole('dialog', { name: '缓存命中详情', exact: true })
   await expect(dialog).toBeVisible()
+  await expect(
+    dialog.getByRole('button', { name: '关闭缓存命中详情' })
+  ).toBeFocused()
   await page.mouse.click(2, 2)
   await expect(dialog).toHaveCount(0)
   await expect(trigger).toBeFocused()
