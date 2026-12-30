@@ -204,7 +204,7 @@
 执行人：`H`；确认：`M` + `I`。
 
 1. 再次核对 GO-1-restore-point、全部 Workspace 暂停与全部 Worker claim-off。逐台复核 §1.4：A 的空 marker/零计数必须齐全；B 必须另有 GO-1.5-prestage，新 Worker 文件已校验且进程从未注册，旧 Host/旧 Worker 全停。任何 pre-M184 pending 没有对应 A/B 证据时禁止更新 Host。
-2. 在 prod worktree 记录旧 SHA 并确认 tracked tree 干净，然后只抓取、核验并 fast-forward 到 `APPROVED_HOST_SHA`，不再读取 main 作为更新依据：
+2. 在 prod worktree 记录旧 SHA 并确认 tracked tree 干净，然后只经既定 `git pull` 入口 fast-forward 到 `APPROVED_HOST_SHA`：
 
    ```bash
    (
@@ -212,16 +212,12 @@
      APPROVED_HOST_SHA=<GO-0 批准的完整 40 位 commit>
      OLD_HOST_SHA="$(git rev-parse HEAD)"
      git diff --quiet && git diff --cached --quiet
-     git fetch --no-tags origin "$APPROVED_HOST_SHA"
-     [ "$(git rev-parse FETCH_HEAD)" = "$APPROVED_HOST_SHA" ]
-     [ "$(git rev-parse "$APPROVED_HOST_SHA^{commit}")" = "$APPROVED_HOST_SHA" ]
-     git merge-base --is-ancestor "$OLD_HOST_SHA" "$APPROVED_HOST_SHA"
-     git merge --ff-only "$APPROVED_HOST_SHA"
+     git pull --ff-only --no-tags origin "$APPROVED_HOST_SHA"
      [ "$(git rev-parse HEAD)" = "$APPROVED_HOST_SHA" ]
    )
    ```
 
-   fetch、`FETCH_HEAD` 核验、commit 类型核验或 ancestor 检查任一失败时，checkout 尚未移动；不得改用 main、重新 pull 或 reset/rebase。`git merge --ff-only` 是该精确 SHA 的唯一写 checkout 步骤，最终 HEAD 仍须逐字一致。Docker pull 形态固定 Host 镜像 `ghcr.io/luciuscao/agent-legion-host:0.10.0`。
+   精确 40 位 SHA 固定拉取目标，`--ff-only` 在非快进时于 checkout 移动前失败，最终 HEAD 必须逐字一致；不得改用 main、fetch+merge 或 reset/rebase。Docker pull 形态固定 Host 镜像 `ghcr.io/luciuscao/agent-legion-host:0.10.0`。
 3. 原生形态按部署 runbook 让 `make prod-up` 刷新 velites/沙箱并启动；Docker 形态执行 `make prod-up docker`，本机 Worker 使用同版 Worker 0.10.0 与 velites 0.6.0。路径 B 的同 checkout/stack 发布文件已在旧进程全停时冻结，启动后只允许新 Worker 运行并做精确迁移；路径 A 不再有 legacy pending。若实际编排不能保证本机 Host/Worker 同版，GO-2 不通过，不临时换用未审查启动器。
 4. Host 启动自动前推 schema。按部署形态定义统一的只读 `PSQL` helper 并核验：
 
@@ -311,7 +307,7 @@ PSQL -At -F $'\t' -v ON_ERROR_STOP=1 \
 
    ```bash
    OBJ_SVC=seaweedfs
-   docker compose --context desktop-linux "${F[@]}" pause "$OBJ_SVC"
+   docker --context desktop-linux compose "${F[@]}" pause "$OBJ_SVC"
    ```
 
    `R` 记录开始时间。任何中止动作的第一优先都是 `unpause`，不得改为 stop/down 整个 stack。
@@ -319,7 +315,7 @@ PSQL -At -F $'\t' -v ON_ERROR_STOP=1 \
 5. 一旦取得 spool 证据，`H` 立即恢复同一对象存储：
 
    ```bash
-   docker compose --context desktop-linux "${F[@]}" unpause "$OBJ_SVC"
+   docker --context desktop-linux compose "${F[@]}" unpause "$OBJ_SVC"
    ```
 
    若任一步失败或超过现场约定的故障窗口，也先执行这一条；本窗口不第二次 pause。
