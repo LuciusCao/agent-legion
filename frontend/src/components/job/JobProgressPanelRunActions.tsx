@@ -16,7 +16,11 @@ export function JobProgressPanelRunActions({
   jobId: string
   nodeLabel: string
   run: NodeRun | undefined
-  onOpenLog: (target: { nodeLabel: string; runId: number }) => void
+  onOpenLog: (target: {
+    nodeLabel: string
+    runId: number
+    trigger: HTMLButtonElement
+  }) => void
 }) {
   if (!run) return null
   return (
@@ -26,7 +30,13 @@ export function JobProgressPanelRunActions({
         <button
           type="button"
           className={styles.logBtn}
-          onClick={() => onOpenLog({ nodeLabel, runId: run.id })}
+          onClick={(event) =>
+            onOpenLog({
+              nodeLabel,
+              runId: run.id,
+              trigger: event.currentTarget,
+            })
+          }
           aria-haspopup="dialog"
         >
           <RunActionIcon name="description" />

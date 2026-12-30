@@ -10,6 +10,10 @@ import {
   type DialogProps,
 } from '@mui/material'
 import { MaterialIcon, type MaterialIconName } from '../MaterialIcon'
+import {
+  useRunDetailsDialogFocus,
+  type RestoreFocusRef,
+} from './useRunDetailsDialogFocus'
 
 export function RunActionIcon({ name }: { name: MaterialIconName }) {
   return (
@@ -30,6 +34,7 @@ type RunDetailsDialogProps = {
   contentClassName?: string
   titleActions?: ReactNode
   maxWidth?: DialogProps['maxWidth']
+  restoreFocusRef?: RestoreFocusRef
 }
 
 export function RunDetailsDialog({
@@ -40,8 +45,10 @@ export function RunDetailsDialog({
   contentClassName,
   titleActions,
   maxWidth = 'sm',
+  restoreFocusRef,
 }: RunDetailsDialogProps) {
   const titleId = useId()
+  const scheduleRestoreFocus = useRunDetailsDialogFocus(open, restoreFocusRef)
   return (
     <Dialog
       open={open}
@@ -49,6 +56,7 @@ export function RunDetailsDialog({
       aria-labelledby={titleId}
       fullWidth
       maxWidth={maxWidth}
+      TransitionProps={{ onExited: scheduleRestoreFocus }}
     >
       <DialogTitle
         id={`${titleId}-heading`}

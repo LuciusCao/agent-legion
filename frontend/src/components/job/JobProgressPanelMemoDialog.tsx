@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { NodeRun } from '../../types/jobTypes'
 import memoStyles from './JobProgressPanelMemo.module.css'
 import { RunActionIcon, RunDetailsDialog } from './RunDetailsDialog'
@@ -20,12 +20,14 @@ function fingerprintSummary(value: string) {
 
 export function JobProgressPanelMemoReuse({ run }: { run: MemoRun }) {
   const [open, setOpen] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   if (!hasPublicMemoHit(run)) return null
   const reuse = run.memo_reuse!
   const closeDialog = () => setOpen(false)
   return (
     <section className={memoStyles.memoDetails} aria-label="缓存复用结果">
       <button
+        ref={triggerRef}
         type="button"
         className={memoStyles.memoHitStatus}
         onClick={() => setOpen(true)}
@@ -37,6 +39,7 @@ export function JobProgressPanelMemoReuse({ run }: { run: MemoRun }) {
       <RunDetailsDialog
         open={open}
         onClose={closeDialog}
+        restoreFocusRef={triggerRef}
         title="缓存命中详情"
         contentClassName={memoStyles.memoTraceBody}
       >

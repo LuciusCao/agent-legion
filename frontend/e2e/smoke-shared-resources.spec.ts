@@ -38,14 +38,23 @@ async function createRunFromFirstMaterial(
   page: Page,
   resourceName: string,
   version: number,
-  options?: { delayResourcesMs?: number }
+  options?: { holdRunConfirmation?: boolean }
 ): Promise<RunResponse> {
-  const delay = options?.delayResourcesMs ?? 0
-  if (delay > 0) {
+  const holdRunConfirmation = options?.holdRunConfirmation ?? false
+  let markConfirmationStarted!: () => void
+  const confirmationStarted = new Promise<void>((resolve) => {
+    markConfirmationStarted = resolve
+  })
+  let releaseConfirmation!: () => void
+  const confirmationReleased = new Promise<void>((resolve) => {
+    releaseConfirmation = resolve
+  })
+  if (holdRunConfirmation) {
     await page.route(
       `**/${SOURCE_WORKSPACE}/shared-resource-run-confirmation`,
       async (route) => {
-        await new Promise((resolve) => setTimeout(resolve, delay))
+        markConfirmationStarted()
+        await confirmationReleased
         await route.continue()
       }
     )
@@ -56,19 +65,24 @@ async function createRunFromFirstMaterial(
   await dialog.getByRole('tab', { name: '已有材料' }).click()
   await dialog.getByRole('checkbox').first().check()
   const createButton = dialog.getByRole('button', { name: '创建运行' })
-  if (delay > 0) {
-    await expect(createButton).toBeDisabled()
-    await expect(dialog.getByText('正在重新确认共享资源…')).toBeVisible()
-    await expect(
-      dialog.getByText(`${resourceName} v1`, { exact: true })
-    ).toHaveCount(0)
-    await capture(page, '05-run-confirmation-refetch-disabled-desktop')
+  if (holdRunConfirmation) {
+    await confirmationStarted
+    try {
+      await expect(createButton).toBeDisabled()
+      await expect(dialog.getByText('正在重新确认共享资源…')).toBeVisible()
+      await expect(
+        dialog.getByText(`${resourceName} v1`, { exact: true })
+      ).toHaveCount(0)
+      await capture(page, '05-run-confirmation-refetch-disabled-desktop')
+    } finally {
+      releaseConfirmation()
+    }
   }
   await expect(
     dialog.getByText(`${resourceName} v${version}`, { exact: true })
   ).toBeVisible()
   await expect(createButton).toBeEnabled()
-  if (delay > 0) {
+  if (holdRunConfirmation) {
     await page.unroute(
       `**/${SOURCE_WORKSPACE}/shared-resource-run-confirmation`
     )
@@ -231,7 +245,7 @@ test('共享资源三任务接入真实平台，并覆盖版本历史、run 读�
   await expect(page.getByRole('heading', { name: '文件差异' })).toBeVisible()
 
   const secondRun = await createRunFromFirstMaterial(page, resourceName, 2, {
-    delayResourcesMs: 1500,
+    holdRunConfirmation: true,
   })
   expect(secondRun.job_ids[0]).toBeTruthy()
   expect(secondRun.job_ids[0]).not.toBe(firstRun.job_ids[0])
