@@ -279,9 +279,13 @@
 ```bash
 JOB_ID=<专用 memo Job ID>
 PSQL -At -F $'\t' -v ON_ERROR_STOP=1 \
-  -v job_id="$JOB_ID" -c "select id,node_key,status,runner,execution_generation from node_runs where job_id = :'job_id' order by id"
+  -v job_id="$JOB_ID" <<'SQL'
+select id,node_key,status,runner,execution_generation from node_runs where job_id = :'job_id' order by id;
+SQL
 PSQL -At -F $'\t' -v ON_ERROR_STOP=1 \
-  -v job_id="$JOB_ID" -c "select node_key,name,storage_key,size_bytes,content_hash from job_artifacts where job_id = :'job_id' order by node_key,name"
+  -v job_id="$JOB_ID" <<'SQL'
+select node_key,name,storage_key,size_bytes,content_hash from job_artifacts where job_id = :'job_id' order by node_key,name;
+SQL
 ```
 
 确认点：`O` 签署 `S2=<pass/fail>`，`I` 同时认可零执行、同字节、不同 `.v` key 三类证据。
