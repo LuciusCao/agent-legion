@@ -3,6 +3,7 @@ import { formatDuration, STATUS_ICON, STATUS_LABEL } from './dagNodeStatus'
 import { MaterialIcon } from './MaterialIcon'
 import { nodeExecutionTypeLabel, type DagNodeData } from './dag/dagNodeTypes'
 import { NodeRunCard } from './NodeRunCard'
+import { JobProgressPanelMemoReuse } from './job/JobProgressPanelMemo'
 import styles from './NodeDetailsPanel.module.css'
 
 type LatestRun = Pick<
@@ -14,6 +15,7 @@ type LatestRun = Pick<
   | 'error_message'
   | 'runner'
   | 'skill_version'
+  | 'memo_reuse'
 >
 interface NodeDetailsPanelProps {
   nodeKey: string
@@ -89,6 +91,7 @@ export function NodeDetailsPanel({
         <div className={styles.section}>
           <div className={styles.sectionTitle}>最近运行</div>
           <NodeRunCard run={latestRun} />
+          <JobProgressPanelMemoReuse run={latestRun} />
         </div>
       )}
 

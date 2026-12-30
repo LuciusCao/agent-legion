@@ -3,28 +3,24 @@ import { useQuery } from '@tanstack/react-query'
 import { fetchFailedNodeRuns } from '../../api'
 import { extraQueryKeys } from '../../lib/queryKeysExtra'
 import type { JobSummary } from '../../types'
-import type {
-  FailedNodeRunItem,
-  FailureCategory,
-} from '../../types/failureTypes'
+import type { FailedNodeRunItem } from '../../types/failureTypes'
 import {
   countJobsByFailureCategory,
   failedModeConfirmLabel,
   type FailureCategoryCounts,
   type FailureCategorySelection,
 } from './failureCategoryCounts'
+import { failureCategoryConfirmArgs } from './rerunConfirmOptions'
+import type {
+  JobRerunConfirmArgs,
+  JobRerunRequestOptions,
+} from './rerunConfirmOptions'
+
+export type { JobRerunConfirmArgs, JobRerunRequestOptions }
 
 export type FailureCategoryContext = {
   workspaceId: string
 }
-
-export type JobRerunConfirmArgs = [
-  nodeKey: string | null,
-  fromFailedNode: boolean,
-  jobIds?: string[],
-  failureCategory?: FailureCategory,
-  fromNodeKey?: string,
-]
 
 export type FailureCategoryState = {
   selection: FailureCategorySelection
@@ -35,7 +31,7 @@ export type FailureCategoryState = {
   failedCount: number
   canConfirm: boolean
   confirmLabel: string
-  confirmArgs: () => JobRerunConfirmArgs
+  confirmArgs: (options?: JobRerunRequestOptions) => JobRerunConfirmArgs
 }
 
 /** 计数最多翻这么多页（每页服务端默认 500 条）；超出视为无法给出准确计数。 */
@@ -109,12 +105,7 @@ export function useFailureCategories(
     failedCount,
     canConfirm,
     confirmLabel: failedModeConfirmLabel(selection, counts, failedCount),
-    confirmArgs: () => {
-      if (selection === 'all') return [null, true]
-      const args: JobRerunConfirmArgs = [null, true, failedJobIds, selection]
-      // 指定起始节点时追加（仅具体失败类型支持；'all' 维持原语义）。
-      if (fromNodeKey) args.push(fromNodeKey)
-      return args
-    },
+    confirmArgs: (options) =>
+      failureCategoryConfirmArgs(selection, failedJobIds, fromNodeKey, options),
   }
 }

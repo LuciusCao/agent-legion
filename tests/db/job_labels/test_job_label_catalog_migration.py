@@ -49,11 +49,8 @@ def _rewind_v123(job_db) -> None:
 
 
 def test_v123_catalog_shape_preserves_v121_identity_and_adds_stable_identity(job_db) -> None:
-    assert SCHEMA_VERSION == 128
-    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (
-        128,
-        "reporting_candidate_indexes",
-    )
+    assert SCHEMA_VERSION == 129
+    assert (MIGRATIONS[-1].version, MIGRATIONS[-1].name) == (129, "node_memo_events")
     assert JOB_LABEL_PALETTE == (
         "blue",
         "orange",

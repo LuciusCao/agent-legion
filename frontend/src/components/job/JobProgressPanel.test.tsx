@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ReactElement } from 'react'
 import { Route, Routes } from 'react-router-dom'
 import { TestQueryProvider } from '../../testing/testQueryClient'
@@ -119,7 +120,7 @@ describe('JobProgressPanel', () => {
       />
     )
 
-    fireEvent.click(screen.getByText('查看日志'))
+    fireEvent.click(screen.getByText('日志'))
     await waitFor(() => {
       expect(screen.getByText('log content')).toBeInTheDocument()
     })
@@ -154,7 +155,7 @@ describe('JobProgressPanel', () => {
       />
     )
 
-    fireEvent.click(screen.getByText('查看日志'))
+    fireEvent.click(screen.getByText('日志'))
     await waitFor(() => {
       expect(mockFetchJobLog).toHaveBeenCalledWith('j1', 1)
     })
@@ -394,10 +395,10 @@ describe('JobProgressPanel', () => {
       />
     )
     expect(screen.queryByText('错误详情')).not.toBeInTheDocument()
-    expect(screen.queryByText('查看日志')).not.toBeInTheDocument()
+    expect(screen.queryByText('日志')).not.toBeInTheDocument()
   })
 
-  it('shows compact token summary for each run after loading', async () => {
+  it('keeps token totals out of the compact run action', async () => {
     mockFetchRunTokenUsage.mockResolvedValue({
       job_id: 'j1',
       run_id: 1,
@@ -442,11 +443,16 @@ describe('JobProgressPanel', () => {
       )
     })
 
-    expect(await screen.findByText(/Token: 1,250/)).toBeInTheDocument()
-    expect(screen.getByText(/USD 0.0081/)).toBeInTheDocument()
+    const token = screen.getByRole('button', { name: 'Token' })
+    expect(token).toHaveTextContent('Token')
+    expect(screen.queryByText(/Token: 1,250/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/USD 0.0081/)).not.toBeInTheDocument()
+    await userEvent.setup().click(token)
+    expect(await screen.findByText('1,250')).toBeInTheDocument()
+    expect(screen.getByText('USD 0.0081')).toBeInTheDocument()
   })
 
-  it('expands token usage details when compact summary is clicked', async () => {
+  it('opens token usage details in a dialog', async () => {
     mockFetchRunTokenUsage.mockResolvedValue({
       job_id: 'j1',
       run_id: 1,
@@ -491,9 +497,12 @@ describe('JobProgressPanel', () => {
       )
     })
 
-    fireEvent.click(screen.getByLabelText('Token 用量'))
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Token' }))
 
-    expect(screen.getByText('openai / gpt-4o')).toBeInTheDocument()
+    expect(
+      screen.getByRole('dialog', { name: 'Token 用量' })
+    ).toBeInTheDocument()
+    expect(await screen.findByText('openai / gpt-4o')).toBeInTheDocument()
     expect(screen.getByText('v1.2.3')).toBeInTheDocument()
     expect(screen.getByText('Token 明细')).toBeInTheDocument()
     expect(screen.getByText('费用明细')).toBeInTheDocument()
@@ -528,7 +537,7 @@ describe('JobProgressPanel', () => {
       )
     })
 
-    fireEvent.click(screen.getByText('查看日志'))
+    fireEvent.click(screen.getByText('日志'))
     await waitFor(() => {
       expect(screen.getByText('log content')).toBeInTheDocument()
     })

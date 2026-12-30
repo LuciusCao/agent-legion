@@ -542,19 +542,22 @@ server/app/
 | BatchAddJobLabelResponse | BaseModel | label: str, label_id: str, selected_count: int, added_count: int, existing_co... | app/routes/job_label_contracts.py |
 | JobsPageResponse | BaseModel | workspace_id: str, revision: int, total: int | None, stats: dict[str, int], j... | app/routes/job_list_contracts.py |
 | JobFacetsResponse | BaseModel | workspace_id: str, total: int, status_counts: dict[str, int], version_counts:... | app/routes/job_list_contracts.py |
+| NodeMemoEventResponse | BaseModel | event: Literal['memo_cache_miss', 'memo_cache_defer', 'memo_cache_publication... | app/routes/job_memo_view_contracts.py |
+| NodeMemoReuseResponse | BaseModel | entry_id: str, source_job_id: str, source_node_run_id: int, source_execution_... | app/routes/job_memo_view_contracts.py |
 | JobMutationResultResponse | BaseModel | job_id: str, operation: Literal['rerun', 'run_to', 'continue', 'delete', 'pac... | app/routes/job_operation_contracts.py |
 | BatchJobMutationResponse | BaseModel | results: list[JobMutationResultResponse] | app/routes/job_operation_contracts.py |
+| JobRerunRequest | BaseModel | force_recompute: bool | None | app/routes/job_operation_contracts.py |
 | UpgradeWorkflowRequest | BaseModel | mode: UpgradeMode | app/routes/job_operation_contracts.py |
 | RunToRequest | BaseModel | target_node_key: str, start_node_key: str | None | app/routes/job_operation_contracts.py |
 | ContinueJobRequest | BaseModel | — | app/routes/job_operation_contracts.py |
 | JobRerunByFailureRequest | BaseModel | category: Literal['technical', 'business', 'unknown'], strategy: Literal['aut... | app/routes/job_rerun_by_failure_contracts.py |
 | JobRerunByFailureResponse | BaseModel | results: list[JobRerunByFailureResultResponse] | app/routes/job_rerun_by_failure_contracts.py |
-| JobRerunPreviewPlanResponse | BaseModel | job_id: str, planned_targets: list[str] | app/routes/job_rerun_preview_contracts.py |
+| JobRerunPreviewPlanResponse | BaseModel | job_id: str, planned_targets: list[str], memoize_eligible_node_keys: list[str... | app/routes/job_rerun_preview_contracts.py |
 | BatchRerunPreviewResponse | BaseModel | total_count: int, eligible_count: int, plans: list[JobRerunPreviewPlanResponse] | app/routes/job_rerun_preview_contracts.py |
 | StressEventRecord | BaseModel | job_id: str, kind: str | app/routes/job_stress_events.py |
 | StressEventBatchRequest | BaseModel | events: list[StressEventRecord] | app/routes/job_stress_events.py |
 | StressEventBatchResponse | BaseModel | recorded: int, recorded_at: float | app/routes/job_stress_events.py |
-| JobNodeSummaryResponse | BaseModel | node_key: str, label: str, status: str, error_message: str | app/routes/job_view_contracts.py |
+| JobNodeSummaryResponse | BaseModel | node_key: str, label: str, status: str, error_message: str, memoize: bool | N... | app/routes/job_view_contracts.py |
 | JobLabelDetailResponse | BaseModel | id: str, name: str, color: str | app/routes/job_view_contracts.py |
 | JobSummaryResponse | BaseModel | id: str, workspace_id: str, source_type: str, source_id: str, batch_id: str, ... | app/routes/job_view_contracts.py |
 | JobsResponse | BaseModel | jobs: list[JobSummaryResponse], truncated: bool | app/routes/job_view_contracts.py |
@@ -964,6 +967,29 @@ server/app/
 `job_batch_operations` 句柄。filter 与无选择 rerun-by-failure 在操作行冻结筛选参数及
 keyset 上界，feeder 按 chunk 增量解析，不物化全量 id；在途执行负载由 workspace backlog
 水位约束，误操作通过任务中心控制面止损。见 [batch-ops-async.md](batch-ops-async.md)。
+
+### 节点 memo 的 rerun 与只读合同（#1697，schema v129）
+
+`POST /jobs/{job_id}/nodes/{node_key}/rerun`、`jobs/batch-rerun` 与 `jobs/rerun-by-failure` 接受可选
+`force_recompute`，省略或 null 都按 false；single 空 body 保持兼容。同步路由直接把命名参数交给
+`JobRerunService`，202 分支把它与 category/strategy/from_node_key 等一并冻结进 operation params，feeder
+按命名参数回放，实际重置闭包仍由 M180 服务决定，前端不推算同名产物收敛。
+
+`POST /workspaces/{workspace_id}/jobs/batch-rerun/preview` 的每个 plan 可在非空时携带
+`memoize_eligible_node_keys`：服务端按当前 mode/target 对每个 planned target 调用同一 `rerun_reset_closure`，
+只读返回闭包内符合基本形状的 opt-in 节点，preview 的选择与 exclusions 必须与确认一致。UI 仅在该投影
+非空时显示 force，加载/失败/空投影均隐藏；all-failures legacy 不请求 preview，保持 `[null, true]` 回调且无控件。
+
+`JobNodeSummaryResponse` / `JobNodeResponse` 的可选 `memoize` 只表示符合基本形状的 code opt-in 声明，不承诺
+运行支持。`NodeRunResponse.memo_reuse` 由既有 `node_memo_reuse_provenance` 读取并白名单投影，仅含 entry、
+来源 Job/node_run/generation/fingerprint 与零 Worker/沙箱/业务 HTTP；`JobNodeResponse.memo_event` 是当前
+代次的最新操作事件，包含 reason、公开计数、occurrence_count 和 first/last timestamps。`node_memo_events`
+不承载调度状态，独立写入失败只降级日志，事务内写入由单独 savepoint 隔离；跨 Job/已删除来源只作纯文本
+展示。store-failure 只在 `event.node_run_id === run.id` 时归属该 run 并展示 reason/age/count，历史或缺省 run id
+不附着到当前成功 run。defer 仅在同 generation 没有 `started_at >= last_seen_at` 的 run 时保留未执行/等待展示；
+后续 run 使该事件 superseded 并回退真实 running/completed 状态，不回退露出更早事件，也不改变 publication_unknown 或同 run
+store-failure。miss/defer/publication_unknown/store-failure 不与 hit、缓存刷新成功或持久 defer 状态混用。所有前端
+transport types 均由标准 OpenAPI 脚本生成。
 
 ### Job Label 目录、关联写入与筛选（#1676，DB-JOB-LABEL-001）
 

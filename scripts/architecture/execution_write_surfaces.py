@@ -33,6 +33,7 @@ _STATE_TABLES = (
     "executor_leases",
     "agent_execution_requests",
     "studio_agent_action_run_acceptances",
+    "node_memo_events",
 )
 _STATE_WRITE_RE = re.compile(
     r"\b(insert\s+into|update)\s+(only\s+){0,1}(" + "|".join(_STATE_TABLES) + r")\b",

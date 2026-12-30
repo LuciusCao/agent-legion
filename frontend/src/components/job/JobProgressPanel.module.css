@@ -194,16 +194,20 @@
   color: inherit;
 }
 
-.detailToggle {
+.detailToggle,
+.logBtn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   font-size: 12px;
-  color: #dc2626;
   background: none;
   border: none;
   cursor: pointer;
   padding: 2px 0;
+}
+
+.detailToggle {
+  color: #dc2626;
 }
 
 .toggleIcon {
@@ -237,29 +241,28 @@
 }
 
 .logBtn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
   color: #6b7280;
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: 2px 0;
+  font-family: inherit;
+  line-height: 18px;
 }
 
 .logBtn:hover {
   color: #4b5563;
 }
 
+.runActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .emptyState {
   margin: 0;
   font-size: 13px;
   color: #6b7280;
-}
-
-.tokenUsageRow {
-  margin-top: 2px;
 }
 
 .statusAwaitingApproval {

@@ -282,11 +282,12 @@ EOF
 ### 3.3 启动后检查
 
 - 后端启动时在 PostgreSQL advisory 迁移锁下自动执行 schema 迁移；当前版本
-  以 `server/app/db/schema.py` 的 `SCHEMA_VERSION` 为准（目前 v128）——该数字由
+  以 `server/app/db/schema.py` 的 `SCHEMA_VERSION` 为准（目前 v129）——该数字由
   `scripts/architecture/docs_consistency.py` 与代码对账，迁移链在
   `server/app/db/migration_chain.py`（及其 `migration_chain_recent.py` /
-  `migration_chain_latest.py`）。v128 增加按 job 作用域发现 reporting 候选所需的
-  request/lease 身份连接索引；v127 增加发布包 tombstone、target delete、按 key 持久释放与
+  `migration_chain_latest.py`）。v129 增加当前代次、聚合有界的 node memo 操作事件历史；
+  v128 增加按 job 作用域发现 reporting 候选所需的 request/lease 身份连接索引；
+  v127 增加发布包 tombstone、target delete、按 key 持久释放与
   可重读回执；v126 增加 secret revision UUID、workspace 隔离的
   node memo entry/refs 与未释放 memo 对象引用索引；v125 为冗余 CAS ref 释放补充
   completed-job keyset 与 latest-name 清单索引；v124 为注册式对象引用根补充

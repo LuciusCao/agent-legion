@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 
 from server.app.routes.job_client_token_contracts import JobClientTokenFields
 from server.app.routes.job_execution_control_contracts import ExecutionControlSummaryResponse
+from server.app.routes.job_memo_view_contracts import NodeMemoEventResponse, NodeMemoReuseResponse
 from server.app.routes.run_contracts import RunSharedResourceRecord
 
 
@@ -12,6 +13,7 @@ class JobNodeSummaryResponse(BaseModel):
     label: str
     status: str
     error_message: str
+    memoize: bool | None = None
 
 
 class JobLabelDetailResponse(BaseModel):
@@ -86,19 +88,15 @@ class JobNodeResponse(BaseModel):
     inputs: list[str]
     outputs: list[str]
     execution_type: Literal["code", "agent"] | None = None
-    executor_id: str | None = Field(
-        default=None,
-        description="Deprecated: use execution_type.",
-        json_schema_extra={"deprecated": True},
-    )
+    # fmt: off
+    executor_id: str | None = Field(default=None, description="Deprecated: use execution_type.", json_schema_extra={"deprecated": True})
+    # fmt: on
     # #731: retired executor vocabulary removed — the runtime projection only
     # ever produces "code" (implicit code pool) or None (agent nodes,
     # job_node_agent_projection); pi/openclaw retired with their runtimes (#75).
-    executor_kind: Literal["code"] | None = Field(
-        default=None,
-        description="Deprecated: use execution_type.",
-        json_schema_extra={"deprecated": True},
-    )
+    # fmt: off
+    executor_kind: Literal["code"] | None = Field(default=None, description="Deprecated: use execution_type.", json_schema_extra={"deprecated": True})
+    # fmt: on
     agent_id: str | None = None
     worker_id: str | None = None
     # PR #1085: the shared route decision (same as dispatch) says this node
@@ -106,6 +104,8 @@ class JobNodeResponse(BaseModel):
     # Agent); execution_type, executor_kind and agent_id are then all None.
     route_error: str | None = None
     hydration_defer: HydrationDeferResponse | None = None
+    memoize: bool | None = None
+    memo_event: NodeMemoEventResponse | None = None
 
 
 class NodeRunResponse(BaseModel):
@@ -131,6 +131,7 @@ class NodeRunResponse(BaseModel):
     # the studio latest-run echo filters runs by this column to avoid echoing
     # the previous binding's version after a rebind.
     skill: str = ""
+    memo_reuse: NodeMemoReuseResponse | None = None
 
 
 class LogEventResponse(BaseModel):

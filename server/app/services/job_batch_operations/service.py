@@ -159,6 +159,7 @@ def dispatch_rerun_by_failure(
     job_filter: JobListFilter | None,
     exclude_ids: Collection[str],
     created_by: str,
+    force_recompute: bool = False,
 ) -> tuple[list[str], dict[str, Any] | None]:
     """Dispatch explicit/filter ids, or stream every matching failure."""
     ids, stream = prepare_failure_selection(
@@ -170,7 +171,12 @@ def dispatch_rerun_by_failure(
         exclude_ids,
         BATCH_OPS_ASYNC_THRESHOLD,
     )
-    params = {"category": category, "strategy": strategy, "from_node_key": from_node_key}
+    params = {
+        "category": category,
+        "strategy": strategy,
+        "from_node_key": from_node_key,
+        "force_recompute": force_recompute,
+    }
     operation = _submit_dispatched(
         job_db, workspace_id, "rerun_by_failure", ids, params, created_by, stream, None
     )

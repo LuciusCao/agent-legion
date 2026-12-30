@@ -18,6 +18,7 @@ from server.app.services.job_rerun.preview_checks import (
     rerun_ineligible_from_nodes,
     resolve_rerun_node_from_nodes,
 )
+from server.app.services.job_rerun.preview_memo import memoize_eligible_node_keys
 from server.app.services.job_selection_resolver import resolve_batch_selection
 
 if TYPE_CHECKING:
@@ -92,7 +93,17 @@ def batch_rerun_preview(
                     ):
                         targets = [actual_node_key]
             planned[job_id] = targets
-    plans = [{"job_id": job_id, "planned_targets": planned.get(job_id, [])} for job_id in ids]
+    plans = []
+    for job_id in ids:
+        targets = planned.get(job_id, [])
+        job = jobs.get(job_id)
+        plan = {"job_id": job_id, "planned_targets": targets}
+        eligible_node_keys = (
+            memoize_eligible_node_keys(definitions.for_job(job), targets) if job is not None else []
+        )
+        if eligible_node_keys:
+            plan["memoize_eligible_node_keys"] = eligible_node_keys
+        plans.append(plan)
     eligible = sum(bool(targets) for targets in planned.values())
     return {"total_count": len(ids), "eligible_count": eligible, "plans": plans}
 

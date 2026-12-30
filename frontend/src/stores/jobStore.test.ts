@@ -209,8 +209,18 @@ describe('jobStore', () => {
       },
     })
 
-    const result = await useJobStore.getState().batchRerun('ws1', 'extract')
+    const result = await useJobStore
+      .getState()
+      .batchRerun('ws1', 'extract', undefined, undefined, {
+        forceRecompute: true,
+      })
 
+    expect(mockBatchRerunJobs).toHaveBeenCalledWith(
+      'ws1',
+      'extract',
+      { jobIds: ['j1'] },
+      { fromFailedNode: undefined, forceRecompute: true }
+    )
     expect(isJobBatchAccepted(result)).toBe(true)
     expect(mockShowToast).not.toHaveBeenCalled()
     expect(mockRefreshFirstPage).not.toHaveBeenCalled()

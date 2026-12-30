@@ -22,6 +22,19 @@ function getNodeKey(node: NodeLike): string | undefined {
   return node.node_key ?? node.key
 }
 
+export function runStartedAtOrAfter(
+  run: Pick<RunLike, 'started_at'> | null | undefined,
+  timestamp: string
+): boolean {
+  const started = parseUtcDate(run?.started_at)
+  const eventTime = parseUtcDate(timestamp)
+  return (
+    started !== undefined &&
+    eventTime !== undefined &&
+    started.getTime() >= eventTime.getTime()
+  )
+}
+
 /**
  * Keep only node runs that happened during the current node incarnation.
  * After a rerun, job_nodes.created_at is refreshed; older runs should not

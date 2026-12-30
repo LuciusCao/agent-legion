@@ -103,12 +103,6 @@ export interface JobState
   clearSelection: () => void
   toggleExpand: (id: string) => void
   getFilteredJobs: () => JobSummary[]
-  batchRerun: (
-    workspaceId: string,
-    nodeKey: string | null,
-    fromFailedNode?: boolean,
-    jobIds?: string[]
-  ) => Promise<BatchOpMaybeAccepted<BatchJobMutationResult>>
   batchDelete: (
     workspaceId: string
   ) => Promise<BatchOpMaybeAccepted<BatchJobMutationResult>>

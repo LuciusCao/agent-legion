@@ -1,7 +1,11 @@
 import { useState } from 'react'
 import type { JobSummary, UpgradeMode } from '../../types'
 import type { NodeCatalog } from '../../lib/nodeCatalog'
-import { JobRerunDialog, type WorkflowNodesByKey } from '../JobRerunDialog'
+import {
+  JobRerunDialog,
+  type JobRerunConfirmArgs,
+  type WorkflowNodesByKey,
+} from '../JobRerunDialog'
 import { JobRunToDialog } from './JobRunToDialog'
 import { JobDeleteDialog } from './JobDeleteDialog'
 import {
@@ -17,7 +21,7 @@ export type JobDetailActionsProps = {
   workflowDefinition?: NodeCatalog | null
   workflowNodesByKey?: WorkflowNodesByKey | null
   loading?: boolean
-  onRerun: (nodeKey: string | null, fromFailedNode?: boolean) => void
+  onRerun: (...args: JobRerunConfirmArgs) => void | Promise<void>
   onRunTo?: (targetKey: string, startKey?: string) => void | Promise<void>
   onContinue?: () => void | Promise<void>
   onPackage: () => void | Promise<void>

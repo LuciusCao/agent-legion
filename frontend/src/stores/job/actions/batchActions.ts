@@ -70,7 +70,8 @@ export function batchActions(set: JobStoreSet, get: () => JobState) {
       workspaceId: string,
       nodeKey: string | null,
       fromFailedNode?: boolean,
-      jobIds?: string[]
+      jobIds?: string[],
+      options?: { forceRecompute?: boolean }
     ) {
       const target = resolveOpTarget(get(), jobIds)
       if (!target) return { results: [] }
@@ -78,6 +79,7 @@ export function batchActions(set: JobStoreSet, get: () => JobState) {
       try {
         const data = await batchRerunJobs(workspaceId, nodeKey, target, {
           fromFailedNode,
+          ...(options?.forceRecompute ? { forceRecompute: true } : {}),
         })
         // 大选择 202 受理（#946）：进度由任务中心卡片承载，跳过一次性 toast。
         if (isJobBatchAccepted(data)) {

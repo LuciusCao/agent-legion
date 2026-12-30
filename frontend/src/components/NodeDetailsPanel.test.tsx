@@ -1,4 +1,10 @@
-import { render, screen, fireEvent } from '@testing-library/react'
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import { NodeDetailsPanel } from './NodeDetailsPanel'
 import type { DagNodeData } from './dag/DagNode'
@@ -111,6 +117,51 @@ describe('NodeDetailsPanel', () => {
     const button = screen.getByText('查看日志')
     expect(button).toBeInTheDocument()
     expect(button).toHaveAttribute('type', 'button')
+  })
+
+  it('shows public cache-hit provenance in a dialog on request', async () => {
+    render(
+      <NodeDetailsPanel
+        nodeKey="generate_summary"
+        data={{ ...baseData, status: 'completed' }}
+        latestRun={{
+          ...baseRun,
+          status: 'completed',
+          runner: 'memo_hit',
+          memo_reuse: {
+            entry_id: 'entry-1',
+            source_job_id: 'deleted-source-job',
+            source_node_run_id: 41,
+            source_execution_generation: 2,
+            fingerprint_version: 1,
+            fingerprint_hash: 'a'.repeat(64),
+            node_execution_started: false,
+            worker_claim_count: 0,
+            sandbox_start_count: 0,
+            business_external_http_count: 0,
+          },
+        }}
+        onViewLogs={vi.fn()}
+      />
+    )
+
+    const trigger = screen.getByRole('button', { name: '缓存' })
+    expect(screen.queryByText('deleted-source-job')).not.toBeInTheDocument()
+    expect(screen.queryByText('#41')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Runner: memo_hit/)).not.toBeInTheDocument()
+
+    fireEvent.click(trigger)
+    const dialog = screen.getByRole('dialog', { name: '缓存命中详情' })
+    expect(within(dialog).getByText('deleted-source-job')).toBeVisible()
+    expect(within(dialog).getByText('#41')).toBeVisible()
+    expect(within(dialog).getByText(/Runner: memo_hit/)).toBeVisible()
+    expect(within(dialog).queryByRole('link')).not.toBeInTheDocument()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '关闭' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByText('deleted-source-job')).not.toBeInTheDocument()
+    expect(screen.queryByText('#41')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Runner: memo_hit/)).not.toBeInTheDocument()
   })
 
   it('shows the runner in the latest run card when present', () => {

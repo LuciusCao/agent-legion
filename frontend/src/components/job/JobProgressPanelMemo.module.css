@@ -1,0 +1,106 @@
+.memoDetails {
+  justify-self: start;
+  width: fit-content;
+  min-width: 0;
+  max-width: 100%;
+  color: #6b7280;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.memoEvent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 4px;
+  padding: 10px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #f3f4f6;
+  color: #1a1c1e;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.memoHitStatus {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 100%;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: #6b7280;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.memoFacts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+
+.memoFacts > div {
+  display: grid;
+  grid-template-columns: minmax(96px, auto) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.memoFacts dt {
+  color: #6b7280;
+}
+
+.memoFacts dd {
+  min-width: 0;
+  margin: 0;
+}
+
+.memoCopy,
+.memoZeroExecution,
+.memoEvent p {
+  margin: 0;
+}
+
+.memoTraceBody {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  color: #374151;
+  overflow-wrap: anywhere;
+}
+
+.memoZeroExecution {
+  color: var(--status-completed-text);
+  font-weight: 500;
+}
+
+.memoEventWarning {
+  border-color: var(--status-partial-text);
+  background: var(--status-partial-bg);
+}
+
+.memoEventError {
+  border-color: var(--status-failed-border);
+  background: var(--status-failed-bg);
+  color: var(--status-failed-text);
+}
+
+@media (max-width: 900px) {
+  .memoFacts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}

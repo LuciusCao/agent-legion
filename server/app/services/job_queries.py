@@ -2,6 +2,7 @@ from typing import Any
 
 from server.app.db.rowmap import wire_batch_id
 from server.app.jobs import JobQueries
+from server.app.services import job_queries_node_memo as memo
 from server.app.services.hydration_defer_projection import job_defer_views
 from server.app.services.job_artifact_names import is_plausible_job_id
 from server.app.services.job_artifact_objects import JobArtifactObjectStore
@@ -81,6 +82,7 @@ class JobQueryService:
     ) -> dict[str, Any]:
         ordered_nodes = ordered_job_nodes(nodes, definition)
         summaries = [node_summary(node, definition) for node in ordered_nodes]
+        memo.project_job_node_summaries(summaries, definition)
         completed_nodes = sum(1 for summary in summaries if summary["status"] == "completed")
         total_nodes = len(summaries)
 
@@ -178,6 +180,9 @@ class JobQueryService:
         definition = self._definition_for_job(job)
         nodes = self.job_db.list_job_nodes(job_id)
         nodes_with_definition = job_nodes_with_definition(nodes, definition)
+        memo.project_job_nodes(
+            nodes_with_definition, definition, self.job_db.list_latest_job_node_memo_events(job_id)
+        )
         executors = node_executor_projection(
             self.job_db, job_id, str(job["workspace_id"]), definition, nodes
         )
@@ -189,10 +194,9 @@ class JobQueryService:
         return {
             "job": self._job_summary(job, nodes, definition),
             "nodes": nodes_with_definition,
-            "runs": [
-                resolve_record_paths(run, self.settings.data_dir, _RUN_PATH_FIELDS)
-                for run in self.job_db.list_node_runs(job_id)
-            ],
+            "runs": memo.project_node_runs(
+                self.job_db.list_node_runs(job_id), self.settings.data_dir, _RUN_PATH_FIELDS
+            ),
             "artifacts": self._artifact_names(job),
             "shared_resources": public_resource_pins(
                 self.job_db.get_job_shared_resource_pins(job_id)
@@ -213,7 +217,7 @@ class JobQueryService:
         runs = self.job_db.list_workspace_node_runs(
             workspace_id, status=status, node_key=node_key, job_id=job_id, skill=skill, limit=limit
         )
-        return [resolve_record_paths(run, self.settings.data_dir, _RUN_PATH_FIELDS) for run in runs]
+        return memo.project_node_runs(runs, self.settings.data_dir, _RUN_PATH_FIELDS)
 
     def workspace_dag(self, workspace_id: str) -> dict[str, Any]:
         return build_workspace_dag(self.job_db, workspace_id)

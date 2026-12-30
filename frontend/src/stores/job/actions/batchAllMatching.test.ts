@@ -127,16 +127,18 @@ describe('batch actions in allMatching selection mode', () => {
     })
   })
 
-  it('batchRerun sends the filter payload with exclusions', async () => {
+  it('batchRerun sends the filter payload with exclusions and force intent', async () => {
     enterAllMatching()
 
-    await useJobStore.getState().batchRerun('ws1', null, true)
+    await useJobStore
+      .getState()
+      .batchRerun('ws1', null, true, undefined, { forceRecompute: true })
 
     expect(mockBatchRerunJobs).toHaveBeenCalledWith(
       'ws1',
       null,
       { filter: SELECTION_FILTER, excludeIds: ['j9'] },
-      { fromFailedNode: true }
+      { fromFailedNode: true, forceRecompute: true }
     )
   })
 
@@ -247,6 +249,7 @@ describe('batch actions in allMatching selection mode', () => {
 
     await useJobStore.getState().rerunByFailureCategory('ws1', {
       category: 'technical',
+      forceRecompute: true,
     })
 
     expect(mockRerunJobsByFailure).toHaveBeenCalledWith('ws1', {
@@ -254,6 +257,7 @@ describe('batch actions in allMatching selection mode', () => {
       strategy: 'auto',
       filter: SELECTION_FILTER,
       exclude_ids: ['j9'],
+      force_recompute: true,
     })
   })
 

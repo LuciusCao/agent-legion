@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test'
 
 import { ADMIN } from './helpers'
 
-// Fresh-database flow: the runner recreates the E2E database per run, and
-// this spec sorts before the others, so bootstrap is still available here.
+// Fresh-database flow: full runs execute this spec before any helper can
+// consume the one-time bootstrap; focused runs still start with a reset DB.
 test('bootstrap 首个管理员后可登出并重新登录', async ({ page }) => {
   await page.goto('/setup')
   await expect(
