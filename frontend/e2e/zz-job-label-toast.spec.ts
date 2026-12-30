@@ -99,9 +99,9 @@ function expectToastInViewport(
   expect.soft(metrics.overflowWrap, detail).toBe('anywhere')
 }
 
-test('标签长通知在桌面和390px视口内完整换行', async ({ page }) => {
+test('标签长通知在桌面和390px视口内完整换行', async ({ page }, testInfo) => {
   test.setTimeout(90_000)
-  const workspaceId = 'e2e_job_label_toast'
+  const workspaceId = `e2e_job_label_toast_${testInfo.project.name}_${testInfo.retry}`
   await ensureAdminSession(page)
   const created = await page.request.post('/api/workspaces', {
     headers: CSRF_HEADERS,

@@ -71,13 +71,24 @@ Version history:
   Refresh re-checks request/lease/job generations. A pre-lease execution-key
   marker may migrate only its pending specs to the exact current lease key;
   uploaded refs stay on the old key and arbitrary key drift remains rejected.
-  Roll out Workers before the Host for this change: pre-M184 Workers require
-  exact refresh-key equality and cannot migrate against the M184 Host, while
-  M184 Workers against a pre-M184 Host keep same-key recovery. Once every
-  Worker is M184, pending legacy spool needs no pre-upgrade drain. A serving
-  fleet must not roll back to pre-M184: a legacy-only disaster restore first
+  Before upgrading the Host, inventory every Worker's pre-v10 pending spool and
+  drain it on the old Host/Worker versions with new claims disabled. The only
+  supported upgrade path requires an empty ``upload_pending.json`` marker scan,
+  ``upload_queued_count=0`` and ``upload_active_count=0`` for every Worker at
+  the same observation point. Any remaining marker or nonzero count is NO-GO;
+  inability to drain blocks the Host upgrade. After that proof, upgrade the
+  Host first and confirm it is healthy before starting v10 Workers; no legacy
+  pending records may remain for the new Workers to migrate. Stopping Workers
+  for a cold backup or merely placing v10 files does not preserve the original
+  leases and is not a pending-spool migration path: the Host startup sweeper
+  includes claimed/reporting requests, and Workspace pause/claim-off does not
+  disable TTL expiry (90 seconds by default), lease deletion and requeue. A
+  pre-v10 Worker on a v10 Host cannot perform pending legacy spool recovery,
+  and memo hits and the v10 upload refresh are not promised for unupgraded
+  Workers. A v10 Worker meeting a v9 Host is refused at registration and exits
+  2. A serving fleet must not roll back to pre-v10: a legacy-only disaster restore first
   pauses all workspace schedules and Worker claims, finishes affected lease-key
-  executions, keeps new claims disabled, and rolls forward to M184+ before
+  executions, keeps new claims disabled, and rolls forward to v10+ before
   re-enabling them; drain alone cannot make shared execution keys safe again.
   Cancelled requests stay in
   the existing lost family rather than the done-only settled followup, waking
@@ -98,8 +109,9 @@ default limit=1) for EVERY request — the pre-#546 single-object body is gone.
 No version bump because the only affected fleet is pre-0.7.4 Workers (they
 never send ``limit``); that window is closed. A v5 Worker's
 ``claim_batch`` shape-sniff still wraps a single object from an older Host
-during a Host downgrade, so the mixed-fleet direction that matters (new
-Worker, old Host) keeps working.
+during an already-registered Host downgrade, so that temporary rollback keeps
+working until the next registration; it does not allow a new Worker to
+register against an older Host.
 
 Additive field without a bump (#590): the batch heartbeat response carries a
 ``settled`` list (completion followups the Host classified inside the beat

@@ -18,7 +18,6 @@ import {
 } from './job-label-geometry'
 
 const CSRF_HEADERS = { 'x-agent-legion-request': '1' }
-const WORKSPACE_ID = 'e2e_job_label_management'
 const LONG_LABEL =
   '\u{1F6A8} 需要内容负责人复核的超长标签示例——含数学公式与 Localization'
 
@@ -41,16 +40,23 @@ async function capture(page: Page, filename: string) {
   await page.screenshot({ path, fullPage: true, animations: 'disabled' })
 }
 
-async function labelCatalog(page: Page): Promise<JobLabelCatalog> {
+async function labelCatalog(
+  page: Page,
+  workspaceId: string
+): Promise<JobLabelCatalog> {
   const response = await page.request.get(
-    `/api/workspaces/${WORKSPACE_ID}/job-labels`
+    `/api/workspaces/${workspaceId}/job-labels`
   )
   expect(response.ok()).toBeTruthy()
   return (await response.json()) as JobLabelCatalog
 }
 
-async function labelByName(page: Page, name: string): Promise<JobLabelRecord> {
-  const catalog = await labelCatalog(page)
+async function labelByName(
+  page: Page,
+  workspaceId: string,
+  name: string
+): Promise<JobLabelRecord> {
+  const catalog = await labelCatalog(page, workspaceId)
   const label = catalog.labels.find((candidate) => candidate.name === name)
   expect(label).toBeTruthy()
   return label!
@@ -119,9 +125,12 @@ async function addNewLabel(
   return dialog
 }
 
-test('默认Select和390px chip几何可见性回归', async ({ page, browser }) => {
+test('默认Select和390px chip几何可见性回归', async ({
+  page,
+  browser,
+}, testInfo) => {
   test.setTimeout(90_000)
-  const workspaceId = 'e2e_job_label_layout'
+  const workspaceId = `e2e_job_label_layout_${testInfo.project.name}_${testInfo.retry}`
   const shortLabel = 'SSE同步\u{1F4CC}'
   await ensureAdminSession(page)
   const created = await page.request.post('/api/workspaces', {
@@ -324,7 +333,7 @@ test('默认Select和390px chip几何可见性回归', async ({ page, browser })
   await expect(shortChip).toBeVisible()
   await expectChipDotGeometry(shortChip)
 
-  const username = 'e2e-label-layout-viewer'
+  const username = `e2e-label-layout-viewer-${testInfo.project.name}-${testInfo.retry}`
   const password = 'e2e-label-layout-password-1'
   const userResponse = await page.request.post('/api/users', {
     headers: CSRF_HEADERS,
@@ -378,14 +387,15 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
   browser,
 }, testInfo) => {
   test.setTimeout(180_000)
+  const workspaceId = `e2e_job_label_management_${testInfo.project.name}_${testInfo.retry}`
   await ensureAdminSession(page)
   const created = await page.request.post('/api/workspaces', {
     headers: CSRF_HEADERS,
-    data: { id: WORKSPACE_ID, name: 'M158 中文标签验收' },
+    data: { id: workspaceId, name: 'M158 中文标签验收' },
   })
   expect(created.ok()).toBeTruthy()
-  await publishExampleWorkflow(page, WORKSPACE_ID, 'source')
-  await resumeWorkspace(page, WORKSPACE_ID)
+  await publishExampleWorkflow(page, workspaceId, 'source')
+  await resumeWorkspace(page, workspaceId)
   const jobIds: string[] = []
   for (const [index, filename] of [
     '勾股定理.txt',
@@ -394,7 +404,7 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
   ].entries()) {
     const jobId = await createTextJob(
       page,
-      WORKSPACE_ID,
+      workspaceId,
       filename,
       `标签验收任务 ${index + 1}\n`
     )
@@ -402,7 +412,7 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
     jobIds.push(jobId)
   }
 
-  await page.goto(`/workspaces/${WORKSPACE_ID}`)
+  await page.goto(`/workspaces/${workspaceId}`)
   await expect(page.locator('[data-job]')).toHaveCount(3, { timeout: 30_000 })
   for (const jobId of jobIds) {
     await expect(
@@ -517,14 +527,14 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
   await expect(page.locator('[data-job]')).toHaveCount(3)
 
   const firstPage = await page.request.get(
-    `/api/workspaces/${WORKSPACE_ID}/jobs/snapshot?limit=1&label=${encodeURIComponent('待复核')}`
+    `/api/workspaces/${workspaceId}/jobs/snapshot?limit=1&label=${encodeURIComponent('待复核')}`
   )
   expect(firstPage.ok()).toBeTruthy()
   const first = (await firstPage.json()) as JobsPage
   expect(first.jobs).toHaveLength(1)
   expect(first.next_cursor).toBeTruthy()
   const secondPage = await page.request.get(
-    `/api/workspaces/${WORKSPACE_ID}/jobs/snapshot?limit=1&cursor=${encodeURIComponent(first.next_cursor!)}&label=${encodeURIComponent('待复核')}`
+    `/api/workspaces/${workspaceId}/jobs/snapshot?limit=1&cursor=${encodeURIComponent(first.next_cursor!)}&label=${encodeURIComponent('待复核')}`
   )
   const second = (await secondPage.json()) as JobsPage
   expect(second.jobs).toHaveLength(1)
@@ -558,7 +568,9 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
   await expect(firstRow.getByText('已审核·复习', { exact: true })).toHaveCount(
     0
   )
-  expect((await labelByName(page, '已审核·复习')).job_count).toBe(1)
+  expect((await labelByName(page, workspaceId, '已审核·复习')).job_count).toBe(
+    1
+  )
   await expect(
     page
       .locator(`[data-job="${jobIds[1]}"]`)
@@ -567,7 +579,7 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
   await page.getByRole('combobox', { name: '标签', exact: true }).click()
   await page.getByRole('option', { name: '全部标签', exact: true }).click()
 
-  const editorUsername = 'e2e-label-editor'
+  const editorUsername = `e2e-label-editor-${testInfo.project.name}-${testInfo.retry}`
   const editorPassword = 'e2e-label-editor-password-1'
   const userResponse = await page.request.post('/api/users', {
     headers: CSRF_HEADERS,
@@ -582,7 +594,7 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
   const user =
     (await userResponse.json()) as components['schemas']['UserResponse']
   const membership = await page.request.put(
-    `/api/workspaces/${WORKSPACE_ID}/members`,
+    `/api/workspaces/${workspaceId}/members`,
     {
       headers: CSRF_HEADERS,
       data: { user_id: user.id, role: 'editor' },
@@ -601,14 +613,14 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
     data: { username: editorUsername, password: editorPassword },
   })
   expect(editorLogin.ok()).toBeTruthy()
-  await editorPage.goto(`/workspaces/${WORKSPACE_ID}`)
+  await editorPage.goto(`/workspaces/${workspaceId}`)
   await expect(editorPage.locator('[data-job]')).toHaveCount(3, {
     timeout: 30_000,
   })
   const editorManagement = await openManagement(editorPage)
-  const renamed = await labelByName(page, '已审核·复习')
+  const renamed = await labelByName(page, workspaceId, '已审核·复习')
   const sseUpdate = await page.request.patch(
-    `/api/workspaces/${WORKSPACE_ID}/job-labels/${renamed.id}`,
+    `/api/workspaces/${workspaceId}/job-labels/${renamed.id}`,
     { headers: CSRF_HEADERS, data: { name: 'SSE同步\u{1F4CC}', color: 'teal' } }
   )
   expect(sseUpdate.ok()).toBeTruthy()
@@ -616,7 +628,7 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
     editorManagement.getByText('SSE同步\u{1F4CC}', { exact: true })
   ).toBeVisible()
   const zeroCreate = await page.request.post(
-    `/api/workspaces/${WORKSPACE_ID}/job-labels`,
+    `/api/workspaces/${workspaceId}/job-labels`,
     {
       headers: CSRF_HEADERS,
       data: { name: '零关联目录', color: 'pink' },
@@ -629,7 +641,7 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
   await expect(editorManagement.getByText(/0 个关联任务/).first()).toBeVisible()
   await editorContext.setOffline(true)
   const reconnectCreate = await page.request.post(
-    `/api/workspaces/${WORKSPACE_ID}/job-labels`,
+    `/api/workspaces/${workspaceId}/job-labels`,
     {
       headers: CSRF_HEADERS,
       data: { name: '断线重连目录', color: 'brown' },
@@ -646,7 +658,7 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
     .click()
 
   const duplicate = await page.request.post(
-    `/api/workspaces/${WORKSPACE_ID}/job-labels`,
+    `/api/workspaces/${workspaceId}/job-labels`,
     {
       headers: CSRF_HEADERS,
       data: { name: '  零关联目录  ', color: 'red' },
@@ -713,7 +725,7 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
 
   const revokedDialog = await openManagement(editorPage)
   const revoked = await page.request.put(
-    `/api/workspaces/${WORKSPACE_ID}/members`,
+    `/api/workspaces/${workspaceId}/members`,
     {
       headers: CSRF_HEADERS,
       data: { user_id: user.id, role: 'viewer' },
@@ -729,7 +741,7 @@ test('真实生产标签目录、筛选、权限、SSE 与移动验收', async (
   const [forbidden] = await Promise.all([
     editorPage.waitForResponse(
       (response) =>
-        response.url().endsWith(`/workspaces/${WORKSPACE_ID}/job-labels`) &&
+        response.url().endsWith(`/workspaces/${workspaceId}/job-labels`) &&
         response.request().method() === 'POST'
     ),
     revokedDialog

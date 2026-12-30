@@ -48,7 +48,11 @@ interface JobProgressPanelNodeProps {
   isLast: boolean
   isExpanded: boolean
   onToggleError: (nodeKey: string) => void
-  onOpenLog: (target: { nodeLabel: string; runId: number }) => void
+  onOpenLog: (target: {
+    nodeLabel: string
+    runId: number
+    trigger: HTMLButtonElement
+  }) => void
   /** 唤起排查 Dock（#795 PR③，节点上下文）：宿主在 JobDetailPage，本组件
    * 不再自挂诊断弹窗；未提供（无 workspace 路由上下文等）时不渲染入口。 */
   onOpenDiagnosis?: (target: { nodeKey: string; nodeLabel: string }) => void

@@ -12,6 +12,7 @@ export interface JobLogDialogProps {
   nodeLabel: string
   open: boolean
   onClose: () => void
+  restoreFocusRef?: { readonly current: HTMLElement | null }
 }
 
 type LogEntry = NonNullable<JobLogResponse['structured']>[number]
@@ -47,6 +48,7 @@ export function JobLogDialog({
   nodeLabel,
   open,
   onClose,
+  restoreFocusRef,
 }: JobLogDialogProps) {
   const [log, setLog] = useState<JobLogResponse | null>(null)
   const [loading, setLoading] = useState(false)
@@ -117,6 +119,7 @@ export function JobLogDialog({
     <RunDetailsDialog
       open={open}
       onClose={onClose}
+      restoreFocusRef={restoreFocusRef}
       title={`日志 — ${nodeLabel}`}
       maxWidth="md"
       contentClassName={styles.content}

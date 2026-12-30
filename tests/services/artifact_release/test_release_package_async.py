@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import zipfile
@@ -426,6 +427,10 @@ def test_legacy_empty_params_operation_and_retry_complete_as_legacy(job_db, sett
 def test_new_async_empty_manifest_cannot_use_legacy_package_operation(
     client_factory, monkeypatch
 ) -> None:
+    async def idle_hosted_feeder(_feeder) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("server.app.startup_tasks.consume_job_batch_operations", idle_hosted_feeder)
     with client_factory(fresh=True) as client:
         workspace = "release-new-empty-manifest"
         response = client.post("/api/workspaces", json={"id": workspace, "name": "Release"})
@@ -449,7 +454,9 @@ def test_new_async_empty_manifest_cannot_use_legacy_package_operation(
         params = json.loads(operation["target_spec_json"])["params"]
         assert params == {"package_id": int(package["id"])}
         service = make_service(job_db, client.app.state.settings, storage)
-        _drain(_feeder(job_db, client.app.state.settings, service))
+        feeder = _feeder(job_db, client.app.state.settings, service)
+        assert feeder.consume_once() is True
+        assert feeder.consume_once() is False
 
         completed = job_db.get_job_batch_operation(str(operation["id"]))
         assert completed["status"] == "completed"

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { fetchRunTokenUsage } from '../../api/jobApi'
 import { extraQueryKeys } from '../../lib/queryKeysExtra'
@@ -25,11 +25,13 @@ export function TokenUsageRunDetail({ jobId, run }: TokenUsageRunDetailProps) {
     placeholderData: keepPreviousData,
   })
   const [open, setOpen] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const usage = response?.usage ?? null
 
   return (
     <div className={styles.container}>
       <button
+        ref={triggerRef}
         type="button"
         className={styles.trigger}
         onClick={() => setOpen(true)}
@@ -41,6 +43,7 @@ export function TokenUsageRunDetail({ jobId, run }: TokenUsageRunDetailProps) {
       <RunDetailsDialog
         open={open}
         onClose={() => setOpen(false)}
+        restoreFocusRef={triggerRef}
         title="Token 用量"
         contentClassName={styles.content}
       >

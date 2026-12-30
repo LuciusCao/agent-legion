@@ -34,6 +34,7 @@ from shared.protocol import (
     SHARED_RESOURCE_PROTOCOL_VERSION,
 )
 from worker.host.client import Client
+from worker.host.errors import WorkerAuthError
 
 pytestmark = pytest.mark.no_db
 
@@ -44,6 +45,8 @@ def test_worker_declared_version_is_latest_shared() -> None:
 
     assert worker_declared is PROTOCOL_VERSION
     assert PROTOCOL_VERSION == ARTIFACT_UPLOAD_REFRESH_PROTOCOL_VERSION
+    assert ARTIFACT_UPLOAD_REFRESH_PROTOCOL_VERSION == 10
+    assert AGENT_MATERIAL_PROTOCOL_VERSION == 9
     assert ARTIFACT_UPLOAD_REFRESH_PROTOCOL_VERSION > AGENT_MATERIAL_PROTOCOL_VERSION
     assert AGENT_MATERIAL_PROTOCOL_VERSION > SHARED_RESOURCE_PROTOCOL_VERSION
     assert SHARED_RESOURCE_PROTOCOL_VERSION > MATERIAL_ETAG_PROTOCOL_VERSION
@@ -68,6 +71,99 @@ def test_host_contract_default_matches_shared() -> None:
 
     field = RegisterAgentWorkerResponse.model_fields["host_protocol_version"]
     assert field.default == PROTOCOL_VERSION
+
+
+@pytest.mark.parametrize(
+    ("host_version", "accepted"),
+    [
+        (AGENT_MATERIAL_PROTOCOL_VERSION, False),
+        (ARTIFACT_UPLOAD_REFRESH_PROTOCOL_VERSION, True),
+    ],
+    ids=["v9-host", "v10-host"],
+)
+def test_protocol_v10_registration_requires_host_first(host_version: int, accepted: bool) -> None:
+    client = Client("http://unused")
+    body = json.dumps(
+        {
+            "worker_token": "tok",
+            "host_protocol_version": host_version,
+            "allowed_workspaces": [],
+        }
+    ).encode()
+    client.request = lambda *args, **kwargs: (201, body)  # type: ignore[method-assign]
+    config = {"worker_id": "w1", "runtimes": [], "max_concurrency": 1}
+
+    if accepted:
+        assert client.register(config, ["token"])["host_protocol_version"] == PROTOCOL_VERSION
+        assert client.token == "tok"
+    else:
+        with pytest.raises(WorkerAuthError, match="upgrade Host before Worker"):
+            client.register(config, ["token"])
+        assert client.token == ""
+
+
+def test_pre_v10_worker_gets_no_upload_refresh_on_v10_host() -> None:
+    from server.app.routes.agent_worker_heartbeat_refresh import refreshed_uploads
+    from server.app.routes.agent_workers_contracts import AgentHeartbeatRequest
+
+    def fail_on_refresh(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("pre-v10 upload refresh must be gated before broker access")
+
+    assert (
+        refreshed_uploads(
+            fail_on_refresh,
+            fail_on_refresh,
+            execution_id="exec-1",
+            worker={"worker_id": "w1", "protocol_version": AGENT_MATERIAL_PROTOCOL_VERSION},
+            lease_id="lease-1",
+            payload=AgentHeartbeatRequest(artifact_uploads=True),
+        )
+        is None
+    )
+
+
+def test_pre_v10_upgrade_documentation_requires_complete_old_version_drain() -> None:
+    """Offline file placement cannot preserve leases through the Host startup sweep."""
+    root = Path(__file__).resolve().parents[2]
+    documents = (
+        "shared/protocol.py",
+        "docs/remote-execution-runbook.md",
+        "docs/materials-storage-deployment.md",
+        "docs/agent-worker-deployment.md",
+        "docs/architecture/architecture-evidence-matrix.md",
+        "docs/architecture/execution-generation.md",
+        "docs/architecture/materials-and-runs.md",
+        "CHANGELOG.md",
+        "docs/releases/release-notes-v0.10.0.md",
+        "docs/releases/worker-release-notes-v0.10.0.md",
+        "docs/releases/production-rehearsal-v0.10.0.md",
+    )
+    forbidden = (
+        "pre-stag",
+        "预安置",
+        "spool_path",
+        "go-1.5",
+        "路径 b",
+        "spool a/b",
+        "a/b 选择",
+        "stopped-worker migration",
+        "with retained spool",
+        "two supported paths",
+        "§1.4b",
+    )
+    required = (
+        "drain",
+        "upload_pending.json",
+        "upload_queued_count=0",
+        "upload_active_count=0",
+        "no-go",
+    )
+    for relative in documents:
+        text = (root / relative).read_text(encoding="utf-8").lower()
+        for phrase in forbidden:
+            assert phrase not in text, f"{relative} retains unsafe offline spool path: {phrase}"
+        for phrase in required:
+            assert phrase in text, f"{relative} lacks mandatory drain evidence: {phrase}"
 
 
 def test_server_registry_constants_match_shared() -> None:

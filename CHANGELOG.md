@@ -4,14 +4,67 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-30
+
+本版完成「执行可靠性与节点结果复用」主题：支持矩阵内的 code 节点可按精确执行身份复用产物，Worker 产物上传具备持久暂存与恢复能力，Agent 长任务、发布包/共享包管理、Job 标签和跨 workspace 操作形成完整体验。Host/main 与 Worker 落版 0.10.0，Worker 协议前进到 v10，velites 落版 0.6.0；schema 从 v118 前进到 v129。
+
 ### Added
 
+- 节点结果精确复用（#1697，schema v126/v129）：显式 `memoize: true` 且通过静态支持判定的非分片 code 节点，在真实执行成功、输出校验和权威清单完整后保存 memo；指纹绑定 workspace/node/capability、不可变代码 hash、保序输入输出声明、输入解压后 SHA-256、有效配置和公开连接身份，secret 仅以 `secret_ref + revision UUID` 入键。命中时从受保护来源复制到目标独立对象并逐项核验 size/hash，再于同一事务登记清单并完成节点，不派 Worker、不启动沙箱、不发起业务外部 HTTP；确定 miss 才正常执行，DB/S3、来源完整性或发布结果无法证明时保持 defer，不把未知状态降级成重算。
+- Memo 生产操作体验（#1697）：single/batch/failure-category rerun 可选择 `force_recompute` 绕过本次实际重置闭包的 lookup，圈外节点不受影响；Job 节点展示命中来源、零执行事实及 miss/defer/publication ambiguity/store-failure 操作历史，跨 Job 或已删除来源只作纯文本追溯。支持矩阵外的 Agent、分片、quality replay、RMW、material/shared_resources、零输出和无法证明确定性的构造继续真实执行且不写 memo；本版不含历史 backfill、缓存管理/LRU 或自动保留期清理。
+- 发布包与共享包生命周期管理（#1664，schema v122/v127）：源 editor/admin 可在管理界面按目标撤回后续使用授权，目标 editor/admin 可删除本地共享引用，源包可 tombstone；新 job 在受理事务内复核精确 material/bundle 输入、Share/target generation 与组合 namespace，撤权或删除后的新创建 fail-closed。已产生 job、冻结输入、lineage、rerun/quality replay 和历史 ready receipt 保持可追溯；零引用对象按 key 持久释放并交给既有有界 GC，复制中、run-only pin、其他 generation 或注册根仍引用的字节不误删。
+- 发布包稳定身份与批次命名（#1683）：列表和详情展示可复制、可检索的稳定发布包编号，批量打包可持久化可选批次名称；重名批次仍由不可变编号区分，分享与目标管理界面沿用同一身份。
+- Job 标签管理（#1676，schema v121/v123）：支持中文标签、颜色、批量添加/修改/删除和与服务端筛选、分页、计数组合的持久化目录；重复提交与混合批次保持幂等，viewer 只读，editor/admin 的批量变更先完整校验再统一应用，历史标签文本按迁移时的精确镜像保留。
+- Studio 跨 workspace 连续操作（#1657/#1661）：Agent 在同一 Home、会话和 token 下经显式 `target_workspace_id` 读取获授权内容并提出写意图，每次调用按 initiating user 的目标实时角色鉴权；可从源包发现继续到 Share、run planning、预览与 expansion resume 双门，再由目标 Worker 执行并读取 lineage。viewer 只能读取，editor/admin 只能创建 pending request，full-session 人工确认、non-member/unknown 同形 404、撤权即时生效和凭证不落地边界不变。
+- 节点代码发布确认卡（#1659，schema v119）：`request_node_code_publish` 只创建 pending 请求，原对话卡片展示 diff 摘要和结果，owner 的 full-session 确认才按精确 draft hash/capability 发布当前代码；节点删除或改型、草稿替换、权限变化、重复确认与崩溃恢复均不会误发第三方版本或产生第二份效果。
+- velites 长任务上下文压缩（#1671）：节点可显式开启 `summary` 模式并按 token 阈值触发，保留 system/skill、初始消息、最近完整 turn/toolResult 组和末尾控制消息，摘要用同一 provider/model 且禁止工具调用；结构化摘要验证和候选构造全部成功后才原子替换历史，摘要 usage 计入既有总量。默认 off，失败可选择保留原历史继续或明确失败，取消不半应用；本版不含 ratio、自定义 prompt、tool_results_only、默认开启或专用 UI。
 - velites `json` 定向 patch（#1684）：单个 JSON 文件可按字符串直接字段精确选择数组元素，一批执行 1–128 个有序 `set`/浅 `merge`，支持 merge 专用 `allowed_keys` 防误改；严格拒绝重复对象键，逐项检查既有节点/字节预算并聚合稳定错误，任一失败原字节不变，全部成功才 compact 原子写回一次。跨进程仍是 whole-document last-writer-wins，不承诺跨文件事务、CAS 或不丢更新。
-- 发布包授权撤回与新 Job 执行冻结（#1664，schema v122）：源 editor/admin 经 full-session 确认按目标撤回后续使用授权，sync/async/expansion 在新 job 受理事务内重新核验精确 material/bundle 输入并冻结 Share/target generation 与组合 namespace，空 prequery 也不能绕过复核，撤权后的新创建 fail-closed；已产生 job、lineage、rerun/quality replay 与历史 ready receipt 保持可追溯。本阶段仅含后端能力，不含真实管理 UI、target/source 删除或物理 GC。
+- velites 输入模态声明（#1665）：models.json 接受 `input: ["text", "image"]`，与既有 `capabilities: ["image-input"]` 取能力并集；缺省等价于纯文本，空数组、缺 text、未知/重复模态和第三套 `modalities` 字段均 fail-fast。`read_media` 仍按有效图片能力 fail-closed，不根据模型名推断图片、音频或视频能力。
+- Worker 产物持久暂存与补传（#1695，Worker 协议 v10，schema v125/v128）：明确的对象存储连接/超时、流中断和 502/503/504 在有界重试后进入 Worker 本地持久 spool，保留已完成的 Agent/code 计算并持续续租、刷新同一 lease 的内存态 presigned spec 和补传，不重跑节点或切换独立回传协议；确定性 4xx、本地 hash/stat/读取错误仍 fail-fast。marker 持久化 job/node/execution/lease/generation 与逐产物身份，重启、显式 rerun、代次变化和迟到 PUT 均按精确 ownership 处理，spool 字节与宿主低水位只暂停新 claim，不阻断在途心跳、结果和恢复上传。
+- 宿主存储观测与条件背压（Refs #1696，schema v124）：新增 admin-only 宿主/容器/SeaweedFS 卷指标、Docker.raw 物理分配读数及 warning/hard/resume 水位；显式配置阈值后，新鲜宿主样本的 hard 或样本失效会统一暂停远程 claim、Host code pool 和 Worker 新任务预算，恢复水位经滞回自动放行。默认仅观测，外部 S3 不错误归因本机 Docker 样本；在途执行、heartbeat、finish、既有上传与补传不被中断。
+
+### Changed
+
+- Host 本地 CAS 冗余引用释放（#1695，schema v125）：已完成 job 的 dispatch-input refs 仅在 grace、无活动 lease/request、同名权威清单 hash 全一致且对象 HEAD 可证等条件下增量释放，本地字节回到可淘汰缓存定位，缺失输入可按权威清单回源；物理回收仍走零引用加 grace 的 orphan GC，quality replay 只向隔离副本水合。
+- 打包完成与下载解耦（#1675）：发布包构建完成只呈现完成状态和记录，不再自动触发浏览器下载、保存框或新窗口；用户主动下载的内容、权限与审计语义不变。
+- 对象引用根与不可达对象清理（#1695/#1696/#1697，schema v124–v127）：job/material/shared resource/release package/Share/staging/memo 的删除保护统一登记并在每批物理删除前 fresh revalidate；不可达对象工具默认 dry-run，显式 apply 采用有界页批、环境确认、authority 锁和逐键结果，S3 逻辑删除量不冒充宿主空间回收，也不替代自动保留期 sweeper。
+
+### Fixed
+
+- Agent 声明产物上传与升级继承（#1361）：全链路复核确认 Agent claim 经既有 `artifact_uploads` 直传、Worker 回报对象引用、Host 核验并写权威清单，随后 `execution.reported` 与同义 revision inherit 使用同一产物身份；不再因 Agent 清单缺失把整链恒判为 S6 不可达并重跑。窗口外或本地字节已淘汰的历史补录仍属既有 reupload 运营边界。
+- OpenAI-compatible 单次输出上限（#771）：节点/CLI `max_output_tokens` 优先于 models.json `maxOutputTokens`，OpenAI 兼容请求按 `outputTokensParam` 写入 `max_tokens` 或 `max_completion_tokens`，registry 默认值不再是死配置；两者都未配置时保持服务端默认，Anthropic 既有 8192 兜底和累计 `--max-tokens` 预算语义不变。
+- 流中 transient provider 错误（#1653）：HTTP 200 SSE 中没有确定性 4xx、鉴权、未知模型、无效请求或 context-length 信号的 generic error object 改走既有有界 transient retry，不再与同类连接中断相反地直接终止长任务；明确不可重试错误仍 fail-fast。
+- Agent exit 1 终态错误归因（#845）：Worker 在同一事件扫描中保留经终态 assistant 错误与进程退出双证据确认的模型错误，覆盖输出截断、sensitive 和缺产物组合，不再把可证明原因压成裸 `Agent process exited 1`；输出校验失败保留 contract/existence 模式与脱敏归因，其他退出码、恢复负证据、取消和预算路径不作乐观改写。
+- Worker 对象存储错误边界（#1695/#1701）：真实 HEAD/GET/stream/CopyObject 中的连接重置、截断响应和 botocore `ResponseStreamingError` 归为可重试存储不可用，Worker 保留结果并在持有 lease 时续租补报；DB commit/ack、promote、本地文件和业务校验错误不进入远程 503 路径。
+- 原对话操作确认与活动去重（#1663，schema v120）：跨 target 请求在发起对话中可见，同用户/target/kind/payload 的活动请求复用 canonical 身份并持久绑定原始与复用 idempotency key，不再因找不到卡片重复制造 pending；所有 kind 的 confirm/replay/cancel 均要求 request owner，非 owner 不因目标角色获得额外权限。
+- velites bash 进程组回收（#1674 及后续可靠性修复）：drop/cancel 路径清理进程组并处理 ECHILD 与 fork 竞态，正常结束、超时和守护退出不再遗留失控子进程。
+
+### Security
+
+- 跨 workspace 权限与确认（#1657/#1659/#1661/#1663）：target 角色逐次实时查询，Home 角色不能代替 target 角色，原始 token、digest、cookie、secret 和响应正文不进入 Agent、审计或错误文本；节点发布、Share 和 run 双门继续要求 owner full-session、payload/hash/CAS/TTL 与精确接受身份，scoped token 不能直接产生业务写入。
+- 发布包授权与历史保护（#1664）：撤回、目标删除和源 tombstone 与新 Share/run/job 受理按 generation 和引用根串行复核，空候选、复制中来源和并发新引用不能绕过；删除回执只暴露 key 的 SHA-256，历史任务与 replay 所需对象继续受保护。
+- Memo 秘密与执行身份（#1697）：公开配置、版本化 secret 和独立短效 token 分离，执行值与审计来自同一次版本化解析，remote prepared response 不再读取最新秘密；明文、ciphertext、token 和未知连接配置不进入指纹、清单、日志或公开事件。
+
+### Maintenance
+
+- SeaweedFS 单卷维护与 Docker.raw 验证工具（Refs #1696）：交付默认只读 preflight、精确环境/bucket/volume 确认、空间预算、canary、单卷 vacuum 与 revision 后置复核，以及隔离 Docker Desktop context 的 reclaim evidence runner 和运行手册。真实 Docker.raw/宿主 df 归还验收尚未完成，#1696 保持 open；现有生产 `desktop-linux` context 保持 NO-GO，S3 删除、vacuum 或 VM 内 df 改善均不写成宿主 APFS 已回收。
 
 ### 升级注意
 
-- 使用 `json` 的 `op=patch` 前须升级 Worker 挂载的 velites；旧二进制的工具 spec 不含 patch，伪造该操作会快速失败。Host 静态工具目录与既有 manifest `tools` 字符串数组形状保持兼容，本功能 PR 不锁步调整 Cargo 版本。
+- **数据库：** 正式 v0.9.1/schema v118 可直升 v0.10.0/schema v129；v119–v123 增加节点发布请求、规范请求 key、Job 标签与发布包授权代次，v124–v128 增加对象引用根、CAS 释放、memo、包物理生命周期和 reporting 身份索引，v129 增加有界 memo 操作事件。迁移只向前且无 down migration；更早版本须先按各既有版本的完整升级链评估，不把内部高水位当作正式升级输入。
+- **备份与回滚：** 升级前按 `docs/backup-restore-runbook.md` 在同一维护窗口备份 PostgreSQL、完整对象存储 bucket、vault key、部署配置、skill root、本地唯一副本及 Worker 状态/spool；回滚须停 Host、全部 Worker 与写入并整体恢复匹配版本的集合，不得只回滚数据库或让旧二进制读取 v129 数据。协议 v10 lease staging 启用后，在线车队不得直接回到 pre-v10；只能做 legacy-only 灾难恢复时，先暂停所有调度与 Worker claims，完成受影响 lease-key 执行并保持新 claims 关闭，再前滚到 v10+ Host/Worker 后恢复，drain alone 不足以保证安全。
+- **协议 v10 与升级路径：** 本次发布 `v0.10.0`、`worker-v0.10.0`、`velites-v0.6.0`。升 Host 前唯一受支持路径是在旧 Host/Worker 上暂停新 claim 并 drain 每台 Worker 的 pre-v10 pending spool，逐台取得空 `upload_pending.json` marker 扫描及同一观测点 `upload_queued_count=0`、`upload_active_count=0`；任一台无法 drain 或有残留即 NO-GO。全部清零后按握手 Host-first 升级，新 Worker 不得再接收遗留 pending。停 Worker 冷备份或仅安置 v10 文件不保全原 lease：Host 启动会清扫过期 claimed/reporting，Workspace 暂停/claim-off 不关闭清扫，因此这些组合不是 pending 迁移路径。v10 Worker 连接 v9 Host 会注册失败并退出码 2，pre-v10 Worker 在 v10 Host 上不能执行 pending legacy spool 恢复；未升级 Worker 的 memo hit 与 heartbeat 上传 refresh 不属于本版承诺的混合车队形态，既有 v6/v7/v9 特性门禁也不能用提高 `min_protocol_version` 替代。
+- **Memo 能力边界：** 仅静态支持矩阵内显式 opt-in 的非分片 code 节点可按相同代码、输入精确字节和有效配置复用；Agent、quality replay、分片、RMW、material/shared_resources 与无法证明确定性的构造不在范围内。复用不表示 PCM/媒体语义等价，也不提供下游选择性失效、历史 backfill 或缓存管理；存储或来源状态未知时 defer 而非自动重算。
+- **velites 配套：** 使用上下文压缩前须同步升级 Host、Worker 与新二进制，旧 Host/Worker 不会完整保留压缩事件或累计摘要 usage，新 Host 向旧二进制传压缩 flag 会快速失败；使用 `json` 的 `op=patch` 前也须升级 Worker 挂载的 velites，旧二进制没有该操作。`input` 模态声明要求 velites 0.6.0，旧 registry 会按未知字段拒绝。
+- **存储背压与维护：** 宿主水位背压默认仅观测，启用前须部署原生采样并显式配置 warning/hard/resume；容器内 df 或 `claim_enabled` 不能替代新鲜宿主样本。#1696 的 Docker.raw runner 目前只有代码、故障注入与 runbook 交付，真实环境验收未完成，不把本版作为生产 vacuum/reclaim 的授权或完成证据。
+- **一键安装：** `scripts/install-worker.sh`、standalone/pull Compose 默认钉到 worker 0.10.0 / velites 0.6.0；须等对应双架构 Worker 镜像与 velites 三平台产物可用后再按默认版本安装/升级。重复执行不主动删除控制卷、模型配置、显式资源 limits 或 pending upload 文件，但文件保留不构成 pending 迁移路径；升 Host 前仍必须完成上述旧版本 drain 与逐台清零证据，不能 drain 即 NO-GO。
+- **frontend：** 独立版本线保持 0.4.0-alpha，不随仓库三件套锁步 bump，也不单独发布 npm 包。
+- **验收与发布前置：** 落版候选合并后仍必须在合并后的 main 精确 SHA 上另跑 Nightly Gate 并全绿，再创建三个 tag 与 Releases；基线、候选分支或其他提交的 Nightly 结果不能替代。本候选流程不创建 tag/Release，也不执行生产部署。
+
+### 已知后续
+
+- **#1696 保持 open：** 宿主观测、背压、不可达对象清理、单卷 vacuum 与隔离 reclaim runner 已交付，剩余隔离 Docker Desktop 环境中的真实 Docker.raw 物理分配和宿主 df 归还验证；完成前不得宣称生产空间归还已验收。
+- **Memo 后续边界：** 语义媒体指纹、下游选择性失效、缓存管理/LRU、历史 backfill 和自动保留期清理不在本版；当前精确复用与 defer 语义不得被表述为这些能力已经交付。
 
 ## [0.9.1] - 2026-12-16
 

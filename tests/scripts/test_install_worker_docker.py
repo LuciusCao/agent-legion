@@ -16,7 +16,7 @@ def _target(tmp_path: Path, name: str) -> Path:
     target = tmp_path / name
     (target / "velites-bin").mkdir(parents=True)
     (target / "velites-bin/velites").write_text("binary", encoding="utf-8")
-    (target / "velites-bin/.velites-version").write_text("0.5.13", encoding="utf-8")
+    (target / "velites-bin/.velites-version").write_text("0.6.0", encoding="utf-8")
     return target
 
 

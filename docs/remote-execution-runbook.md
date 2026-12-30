@@ -236,22 +236,35 @@ mixed-fleet compatibility and upgrade order.
   their records move to the lease key, while already uploaded refs and specs
   stay on the old key. Arbitrary key drift still fails closed.
 
-  **Deployment exception for lease-bound staging (#1695): roll out Workers
-  BEFORE the Host.** Pre-M184 Workers require exact refresh-key equality and
-  cannot migrate a legacy spool against the new Host, so the usual Host-first
-  order is unsafe for those pending markers. The supported protocol-v10 matrix
-  is:
+  **Deployment for lease-bound staging (#1695): inventory pre-v10 pending
+  spool before upgrading the Host.** The mandatory drain comes before the
+  Host-first upgrade. The Worker registration handshake requires
+  `host_protocol_version >= PROTOCOL_VERSION`: a v10 Worker against a v9 Host
+  is refused and exits 2 before it can claim or recover a spool. The supported
+  protocol-v10 matrix is:
 
-  | Worker / Host | pre-M184 Host (execution keys) | M184 Host (lease keys) |
+  | Worker / Host | v9 Host (execution keys) | v10 Host (lease keys) |
   |---|---|---|
-  | pre-M184 Worker | Supported: same-key refresh/upload/result | Unsupported for pending legacy spool refresh; prevented by Worker-first rollout |
-  | M184 Worker | Supported: same-key refresh/upload/result | Supported: exact pending migration; uploaded refs stay on old keys |
+  | pre-v10 Worker | Supported: old-version drain and same-key recovery | Pending legacy spool recovery is unsupported; other existing claims follow their feature gates, and memo hits/v10 upload refresh are not promised |
+  | v10 Worker | Registration refused, exit 2; do not start or register it against this Host | Supported after the mandatory old-version drain: lease-bound refresh; uploaded refs stay on old keys |
 
-  Complete the Worker rollout before upgrading the Host so the unsupported
-  cell cannot occur. Once every Worker is M184, the Host upgrade may proceed
-  with pending legacy spool: no pre-upgrade drain is required; uploaded refs
-  stay on legacy keys while pending records migrate. This exception does not
-  change any other feature gate.
+  The only supported upgrade path is to drain every pre-v10 pending spool on
+  the old Host/Worker versions with new claims disabled. For each Worker, prove
+  an empty `upload_pending.json` marker scan and `upload_queued_count=0` plus
+  `upload_active_count=0` at the same observation point. Any remaining marker
+  or nonzero count is NO-GO; inability to drain blocks the Host upgrade. Only
+  after every Worker has that proof, upgrade the v10 Host first and confirm it
+  is healthy before starting the new Workers. No legacy pending records may
+  remain for those Workers to migrate. Stopping Workers for a cold backup or
+  merely placing v10 files is not a pending-spool migration path: the Host
+  startup sweeper processes expired claimed/reporting requests before accepting
+  work (90-second TTL by default), deletes their leases, fails their node runs
+  and requeues them, while Workspace pause/claim-off does not disable that
+  sweep. A later Worker cannot refresh the deleted original lease. Resume
+  claims only after the intended Workers are healthy. A pre-v10 Worker on the
+  v10 Host cannot perform pending legacy spool recovery. Memo hits and the v10
+  heartbeat upload refresh require the v10 Host and are not promised for
+  unupgraded Workers. This drain gate does not change any other feature gate.
 
   **v5-only fleets and the material ETag gate (#1320).** A gate-hit job is
   unclaimable by pre-v6 Workers, so the Host's enqueue path checks the fleet
@@ -318,10 +331,13 @@ mixed-fleet compatibility and upgrade order.
   | **v0.9.0** (v7) | **broken** (#547) | **broken** (#547) | works; material-etag-gated jobs stay queued for pre-v6 Workers | works (v1 header shape; the #843 dual-shape read); material-etag-gated jobs stay queued for pre-v6 Workers | works (result metadata v2); material-etag-gated jobs stay queued for pre-v6 Workers | works (material ETag consumption-side verification); shared-resource code claims stay queued | works (material ETag verification plus exact-pinned shared resources) |
 
   The matrix above covers releases through v0.9.0/v7. Current source declares
-  protocol v10: Workers use the Host's staging-key layout; a pre-M184 Host
-  keeps legacy keys, and Workers finish upgrading before the M184 Host;
-  pre-v10 Workers keep their existing claims because only the new spool path
-  requests the optional heartbeat field. On a v0.9.0+ Host, **every** pre-v7 Worker column also
+  protocol v10: the v10 Host uses lease-bound staging keys for new claims, and
+  pre-v10 Workers keep their existing non-spool claims because only the new
+  spool path requests the optional heartbeat field. A v10 Worker cannot
+  register against a pre-v10 Host. Pending legacy spool requires the
+  old-version drain with per-Worker marker/zero-count proof described above;
+  inability to drain is NO-GO, and pre-v10 Workers cannot recover it on the
+  v10 Host. On a v0.9.0+ Host, **every** pre-v7 Worker column also
   has `shared_resource_protocol_too_old` for resource-bearing code claims: those
   requests stay queued rather than executing with empty resources, while
   non-resource nodes retain the behavior shown in the matrix. A v9 Host adds
@@ -363,23 +379,30 @@ mixed-fleet compatibility and upgrade order.
 
   The Host's `min_protocol_version` remains 1; raising it is an emergency
   escape hatch, not part of a normal upgrade.
-- **Upgrade order is Host first, then Workers, except for the lease-bound
-  artifact-staging change (#1695), which is Worker first** (see the mandatory
-  rolling matrix above). For every other change, confirm the Host is healthy,
-  then restart Workers one by one. A v3+ Worker
-  treats a missing/older `host_protocol_version` as a terminal registration
-  error and exits 2, so it cannot let an old Host erase model runtimes and
-  misroute claims. For the Artifacts Release, pair Host v0.9.0 with
-  worker-v0.9.0 and velites-v0.5.12; the v7 Worker cannot register against a v6
-  Host. A v9 source Worker requires a v9 Host and a material-capable velites
-  binary; a v10 source Worker against a pre-M184 Host keeps legacy keys and
-  migrates only after every Worker is upgraded and the M184 Host is enabled.
-  A serving fleet must not roll back to pre-M184: draining current objects is
+- **Upgrade order starts with a pre-v10 pending-spool inventory, including
+  the lease-bound artifact-staging change (#1695)** (see the mandatory rolling
+  matrix above). The only supported path is to drain that spool on the old
+  Host/Worker versions with new claims disabled and prove, per Worker, an empty
+  `upload_pending.json` scan plus `upload_queued_count=0` and
+  `upload_active_count=0`. Any residue or inability to drain is NO-GO. After
+  every Worker is clear, upgrade and confirm the v10 Host before starting the
+  new Workers; no legacy pending may remain for them to migrate. A stopped
+  Worker, cold backup or new-file placement does not preserve the original
+  lease through the Host startup sweep and is not a migration path. Pre-v10
+  Workers cannot recover that spool on the v10 Host. A v3+ Worker treats a
+  missing/older `host_protocol_version` as a terminal registration error and
+  exits 2, so it cannot let an old Host erase model runtimes and misroute
+  claims. For the Artifacts Release, pair Host v0.9.0 with worker-v0.9.0 and
+  velites-v0.5.12; the v7 Worker cannot register against a v6 Host. A v9 source
+  Worker requires a v9 Host and a material-capable velites binary. A v10 source
+  Worker against a pre-v10 Host is likewise refused at registration and exits
+  2, so it must remain stopped until the v10 Host is healthy.
+  A serving fleet must not roll back to pre-v10: draining current objects is
   insufficient because the next claim would issue shared execution keys again.
   If a legacy-only disaster restore is unavoidable, first pause every workspace
   schedule and disable all Worker claims, complete the affected lease-key
   executions, and keep all new claims disabled. Restore service by rolling
-  forward to M184+ Host and Workers before re-enabling claims and schedules;
+  forward to v10+ Host and Workers before re-enabling claims and schedules;
   do not open claims merely because the old staging has drained.
 - **Result header (#748, v1 legacy shape — workers before worker-v0.7.19).**
   `X-Agent-Result` carries raw UTF-8 bytes (CJK error summaries are
