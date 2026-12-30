@@ -211,7 +211,8 @@
      set -e
      APPROVED_HOST_SHA=<GO-0 批准的完整 40 位 commit>
      OLD_HOST_SHA="$(git rev-parse HEAD)"
-     git diff --quiet && git diff --cached --quiet
+     git diff --quiet
+     git diff --cached --quiet
      git pull --ff-only --no-tags origin "$APPROVED_HOST_SHA"
      [ "$(git rev-parse HEAD)" = "$APPROVED_HOST_SHA" ]
    )
