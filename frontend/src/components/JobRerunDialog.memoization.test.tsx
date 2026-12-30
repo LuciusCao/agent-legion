@@ -58,7 +58,11 @@ const workflow: WorkflowDefinitionRecord = {
   ],
 }
 
-function memoJob(id: string, status = 'completed'): JobSummary {
+function memoJob(
+  id: string,
+  status = 'completed',
+  nodeStatus = 'completed'
+): JobSummary {
   return makeJob({
     id,
     status,
@@ -66,7 +70,7 @@ function memoJob(id: string, status = 'completed'): JobSummary {
     node_summaries: workflow.nodes.map((node) => ({
       node_key: node.key,
       label: node.label,
-      status: 'completed',
+      status: nodeStatus,
       error_message: '',
       memoize: true,
     })),
@@ -132,6 +136,39 @@ describe('JobRerunDialog memoization', () => {
     )
   })
 
+  it.each(['pending', 'stale', 'not_applicable'])(
+    'uses the single-job scope for a %s node preview and confirmation',
+    async (nodeStatus) => {
+      const onConfirm = vi.fn().mockResolvedValue(undefined)
+      renderDialog({
+        jobs: [memoJob('j1', 'queued', nodeStatus)],
+        onConfirm,
+      })
+
+      const force = await screen.findByRole('checkbox', {
+        name: '重新计算可复用的节点',
+      })
+      expect(mockPreview).toHaveBeenCalledWith(
+        'question_content',
+        { jobIds: ['j1'] },
+        { nodeKey: 'extract' }
+      )
+      fireEvent.click(force)
+      await act(async () => {
+        screen.getByRole('button', { name: '重新计算 · 确认重跑' }).click()
+      })
+
+      expect(onConfirm).toHaveBeenCalledWith(
+        'extract',
+        false,
+        undefined,
+        undefined,
+        undefined,
+        { forceRecompute: true }
+      )
+    }
+  )
+
   it('resets force on node change and every reopen', async () => {
     const onConfirm = vi.fn().mockResolvedValue(undefined)
     const view = renderDialog({ onConfirm })
@@ -192,6 +229,43 @@ describe('JobRerunDialog memoization', () => {
       'extract',
       false,
       ['j1', 'j2'],
+      undefined,
+      undefined,
+      { forceRecompute: true }
+    )
+  })
+
+  it('keeps batch preview and confirmation on the runnable partition', async () => {
+    const onConfirm = vi.fn().mockResolvedValue(undefined)
+    renderDialog({
+      allowFailedNodeMode: true,
+      jobs: [
+        memoJob('j1'),
+        memoJob('j2', 'queued', 'pending'),
+        memoJob('j3', 'queued', 'stale'),
+        memoJob('j4', 'queued', 'not_applicable'),
+      ],
+      onConfirm,
+    })
+
+    fireEvent.click(
+      await screen.findByRole('checkbox', {
+        name: '重新计算可复用的节点',
+      })
+    )
+    expect(mockPreview).toHaveBeenCalledWith(
+      'question_content',
+      { jobIds: ['j1'] },
+      { nodeKey: 'extract' }
+    )
+    await act(async () => {
+      screen.getByRole('button', { name: '重新计算 · 重跑 1 个任务' }).click()
+    })
+
+    expect(onConfirm).toHaveBeenCalledWith(
+      'extract',
+      false,
+      ['j1'],
       undefined,
       undefined,
       { forceRecompute: true }

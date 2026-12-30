@@ -14,6 +14,7 @@ export function useJobRerunDialogController({
   workflowDefinition,
   workflowNodesByKey,
   failureContext,
+  allowFailedNodeMode,
 }: {
   open: boolean
   jobs: JobSummary[]
@@ -21,6 +22,7 @@ export function useJobRerunDialogController({
   workflowDefinition?: NodeCatalog | null
   workflowNodesByKey?: WorkflowNodesByKey | null
   failureContext?: FailureCategoryContext
+  allowFailedNodeMode: boolean
 }) {
   const dialog = useJobRerunDialog({
     jobs,
@@ -41,6 +43,8 @@ export function useJobRerunDialogController({
       failedMode: dialog.failedMode,
       effectiveNodeKey: dialog.effectiveNodeKey,
       failure,
+      jobs,
+      allowFailedNodeMode,
       runnableJobs: dialog.runnableJobs,
       failedJobs: dialog.failedJobs,
     })

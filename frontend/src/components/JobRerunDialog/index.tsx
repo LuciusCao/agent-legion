@@ -46,6 +46,7 @@ export function JobRerunDialog({
     workflowDefinition,
     workflowNodesByKey,
     failureContext,
+    allowFailedNodeMode,
   })
   const {
     failedMode,

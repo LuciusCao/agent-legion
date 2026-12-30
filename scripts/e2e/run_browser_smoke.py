@@ -276,22 +276,33 @@ def main() -> int:
         # Extra args pass through to Playwright (spec filter, e.g.
         # `run_browser_smoke.py smoke-main-flow` runs one spec — the
         # deterministic check that the main flow does not depend on another
-        # spec's publish-triggered scan_entries reload, PR #240).
-        cmd = [npx, "playwright", "test", "-c", "playwright.e2e.config.ts", *sys.argv[1:]]
-        logger.info("Running Playwright smoke: %s", " ".join(cmd))
-        completed = subprocess.run(
-            cmd,
-            cwd=FRONTEND_DIR,
-            # E2E_BACKEND_URL: the Host serves the same frontend/dist with its
-            # document CSP (vite preview sends none) — smoke-preview-csp (#989).
-            env={
-                **os.environ,
-                "E2E_BASE_URL": frontend_base_url,
-                "E2E_BACKEND_URL": backend_base_url,
-            },
-            check=False,
-        )
-        returncode = completed.returncode
+        # spec's publish-triggered scan_entries reload, PR #240). A full run
+        # explicitly consumes the one-time bootstrap before any helper can
+        # create the shared admin; filesystem discovery order must not decide it.
+        cmd = [npx, "playwright", "test", "-c", "playwright.e2e.config.ts"]
+        commands = [[*cmd, *sys.argv[1:]]]
+        if not sys.argv[1:]:
+            commands = [
+                [*cmd, "smoke-auth"],
+                [*cmd, "--grep-invert", "bootstrap 首个管理员"],
+            ]
+        for command in commands:
+            logger.info("Running Playwright smoke: %s", " ".join(command))
+            completed = subprocess.run(
+                command,
+                cwd=FRONTEND_DIR,
+                # E2E_BACKEND_URL: the Host serves the same frontend/dist with its
+                # document CSP (vite preview sends none) — smoke-preview-csp (#989).
+                env={
+                    **os.environ,
+                    "E2E_BASE_URL": frontend_base_url,
+                    "E2E_BACKEND_URL": backend_base_url,
+                },
+                check=False,
+            )
+            returncode = completed.returncode
+            if returncode != 0:
+                break
     finally:
         _terminate_process(worker_proc)
         _terminate_process(frontend_proc)

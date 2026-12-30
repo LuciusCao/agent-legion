@@ -11,6 +11,8 @@ export function useJobRerunMemoizationPreview({
   failedMode,
   effectiveNodeKey,
   failure,
+  jobs,
+  allowFailedNodeMode,
   runnableJobs,
   failedJobs,
 }: {
@@ -19,12 +21,15 @@ export function useJobRerunMemoizationPreview({
   failedMode: boolean
   effectiveNodeKey: string | null
   failure: FailureCategoryState
+  jobs: JobSummary[]
+  allowFailedNodeMode: boolean
   runnableJobs: JobSummary[]
   failedJobs: JobSummary[]
 }) {
   const queryClient = useQueryClient()
   const legacyAllFailures = failedMode && failure.selection === 'all'
-  const jobIds = (failedMode ? failedJobs : runnableJobs).map((job) => job.id)
+  const nodeRerunJobs = allowFailedNodeMode ? runnableJobs : jobs
+  const jobIds = (failedMode ? failedJobs : nodeRerunJobs).map((job) => job.id)
   const enabled =
     open &&
     !!workspaceId &&
