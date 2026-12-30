@@ -239,10 +239,11 @@ SHA-256/spooled_at/attempt/uploaded；presigned URL 永不落盘。v1 marker 不
 通道。协议 v10 在既有 single heartbeat 上增加可选 `artifact_uploads` 刷新：Host 在续租后重读同一 active
 row 并复核精确 lease 与 request/lease/job 三代次一致，按持久 manifest 重建同一 lease 的
 `jobs-staging/<ws>/<job>/<lease>/worker/<name>[.gz]`，同 lease 重试保持同 key，requeue 使用新命名空间。
-pre-M184 execution key 只作在途 drain；refresh 仅允许精确 legacy→当前 lease 迁移，先复制 upload spec
+pre-v10 execution key 只作在途 drain；refresh 仅允许精确 legacy→当前 lease 迁移，先复制 upload spec
 与 spool record 两张 map，全部名称/spec/ref 校验后统一应用，pending spec/record 迁移、已上传 ref/spec
-保留旧 key，其他 drift 拒绝。全部 Worker 为 M184 后 pending legacy spool 无需提前 drain 即可升 Host；
-pre-M184 Worker × M184 Host 不受支持。legacy raw/gzip 始终流式 digest（包括 `spot_check=0`），并以 HEAD
+保留旧 key，其他 drift 拒绝。升 Host 前先盘点 pre-v10 pending spool：可在旧版本 drain 清零，或停 Worker/claim-off
+预安置 v10 文件但不在 v9 Host 注册；v10 Host 健康后启动新 Worker 精确迁移。pre-v10 Worker 在 v10 Host 上不能执行
+pending legacy spool 恢复，memo hit 与 v10 上传 refresh 也不承诺。legacy raw/gzip 始终流式 digest（包括 `spot_check=0`），并以 HEAD
 ETag 条件执行 CopyObject，关闭 HEAD 前污染与 GET→Copy 窗口。常规 batch
 heartbeat 与 supervisor relay 不携带 URL，上传退避时的按需 single 请求把响应直接交给 spool 所在进程。
 每个 direct 任务开始消费首个待传产物时先刷新，避免长期排队后首次 PUT 使用过期 claim URL；已上传的恢复产物不重复刷新或 PUT。
