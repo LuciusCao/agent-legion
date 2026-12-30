@@ -173,6 +173,9 @@ test('任务中心在 390/700/701/1440px 保持标题、卡片底行与页面宽
   const endedCard = page.getByTestId('task-card-run-ended-layout')
   await expect(pausedCard).toBeVisible()
   await expect(endedCard).toBeVisible()
+  await page.evaluate(async () => {
+    await document.fonts.ready
+  })
 
   for (const width of VIEWPORTS) {
     await test.step(`${width}px`, async () => {
