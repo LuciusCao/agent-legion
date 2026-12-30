@@ -20,7 +20,12 @@ from urllib.parse import urlparse
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
-from scripts.e2e.docker_desktop_reclaim import (
+from scripts.e2e.docker_reclaim_evidence_adapters import (
+    _RUN_ID_LABEL,
+    assert_container_ownership,
+    run_post_reclaim_canary,
+)
+from scripts.e2e.docker_reclaim_types import (
     RECLAIM_DIGEST,
     RECLAIM_ENTRYPOINT,
     RECLAIM_IMAGE,
@@ -30,11 +35,6 @@ from scripts.e2e.docker_desktop_reclaim import (
     IsolationEvidence,
     ReclaimError,
     SpaceSample,
-)
-from scripts.e2e.docker_reclaim_evidence_adapters import (
-    _RUN_ID_LABEL,
-    assert_container_ownership,
-    run_post_reclaim_canary,
 )
 from scripts.e2e.seaweedfs_volume_vacuum import (
     _cli,

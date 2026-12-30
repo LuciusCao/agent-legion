@@ -9,7 +9,7 @@ from typing import Any
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
-from scripts.e2e.docker_desktop_reclaim import CanaryEvidence, ReclaimError
+from scripts.e2e.docker_reclaim_types import CanaryEvidence, ReclaimError
 from scripts.remote.seaweedfs_volume_vacuum import _LazyCanary
 from server.app.storage.object_writes import put_object_create_only
 from server.app.storage.seaweedfs_volume import VacuumError

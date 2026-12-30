@@ -15,9 +15,20 @@ from typing import Any, Protocol
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-RECLAIM_DIGEST = "sha256:8b26e45c51632fd78131f3bddca76122bebc1dd8376f16dd26f769c7f33121fd"
-RECLAIM_IMAGE = f"docker/desktop-reclaim-space@{RECLAIM_DIGEST}"
-RECLAIM_ENTRYPOINT = ("/usr/bin/nsenter1", "/sbin/fstrim", "/var/lib/docker")
+from scripts.e2e.docker_reclaim_types import (
+    RECLAIM_DIGEST,
+    RECLAIM_IMAGE,
+    CanaryEvidence,
+    FileIdentity,
+    GarbageEvidence,
+    IsolationEvidence,
+    ReclaimError,
+    SpaceSample,
+)
+from scripts.e2e.docker_reclaim_types import (
+    RECLAIM_ENTRYPOINT as RECLAIM_ENTRYPOINT,
+)
+
 STAGES = ("T0", "growth", "delete", "vacuum", "T2", "reclaim", "T3", "post-reclaim-canary")
 CONFIRM_CONTEXT = "AGENT_LEGION_DOCKER_RECLAIM_CONFIRM_CONTEXT"
 CONFIRM_RAW = "AGENT_LEGION_DOCKER_RECLAIM_CONFIRM_RAW_IDENTITY"
@@ -25,65 +36,6 @@ CONFIRM_PROTECTED_RAW = "AGENT_LEGION_DOCKER_RECLAIM_CONFIRM_PROTECTED_RAW_IDENT
 CONFIRM_SOCKET = "AGENT_LEGION_DOCKER_RECLAIM_CONFIRM_SOCKET_IDENTITY"
 CONFIRM_DEDICATED_HOST = "AGENT_LEGION_DOCKER_RECLAIM_CONFIRM_DEDICATED_HOST"
 DEDICATED_HOST_CONFIRMATION = "isolated-mac"
-
-
-class ReclaimError(ValueError):
-    pass
-
-
-@dataclass(frozen=True)
-class FileIdentity:
-    device: int
-    inode: int
-
-    def __post_init__(self) -> None:
-        if type(self.device) is not int or type(self.inode) is not int:
-            raise ReclaimError("file identity is incomplete")
-        if self.device < 0 or self.inode <= 0:
-            raise ReclaimError("file identity is invalid")
-
-    def __str__(self) -> str:
-        return f"{self.device}:{self.inode}"
-
-
-@dataclass(frozen=True)
-class IsolationEvidence:
-    context: str
-    socket: FileIdentity
-    protected_socket: FileIdentity | None
-    raw: FileIdentity
-    protected_raw: FileIdentity | None
-    reclaim_digest: str
-    reclaim_platforms: tuple[tuple[str, str], ...]
-    dedicated_host: bool = False
-
-
-@dataclass(frozen=True)
-class SpaceSample:
-    raw: FileIdentity
-    raw_allocated_bytes: int
-    host_used_bytes: int
-    host_available_bytes: int
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "raw_identity": str(self.raw),
-            "raw_allocated_bytes": self.raw_allocated_bytes,
-            "host_used_bytes": self.host_used_bytes,
-            "host_available_bytes": self.host_available_bytes,
-        }
-
-
-@dataclass(frozen=True)
-class GarbageEvidence:
-    keys: tuple[str, ...]
-    bytes_written: int
-
-
-@dataclass(frozen=True)
-class CanaryEvidence:
-    phase: str
-    operations: tuple[str, ...]
 
 
 @dataclass(frozen=True)
