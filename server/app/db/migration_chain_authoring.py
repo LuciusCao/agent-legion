@@ -12,6 +12,7 @@ from server.app.db.migrations import studio_agent_node_code_publish as np
 from server.app.db.migrations import studio_chat_home_switch as hs
 from server.app.db.migrations import studio_chat_startup_attempts as sa
 from server.app.db.migrations import workspace_default_entity_retirement as wde
+from server.app.db.migrations.node_memo_events import migrate_node_memo_events
 
 # fmt: off
 AUTHORING_MIGRATIONS: list[SchemaMigration] = [
@@ -45,5 +46,7 @@ AUTHORING_MIGRATIONS: list[SchemaMigration] = [
     *ppl.OBJECT_LIFECYCLE_MIGRATIONS,
     # v128 (#1695): index job-scoped reporting candidate identity links.
     SchemaMigration(128, "reporting_candidate_indexes", rci.migrate_reporting_candidate_indexes),
+    # v129 (#1697): owned, aggregate operational events for the memo read experience.
+    SchemaMigration(129, "node_memo_events", migrate_node_memo_events),
 ]
 # fmt: on

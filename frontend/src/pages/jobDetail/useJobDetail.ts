@@ -7,6 +7,7 @@ import { useUiStore } from '../../stores/uiStore'
 import { invalidateAgentWorkers } from '../../lib/agentWorkersInvalidation'
 import { queryKeys } from '../../lib/queryKeys'
 import type { JobDetail } from '../../types/jobTypes'
+import type { JobRerunConfirmArgs } from '../../components/JobRerunDialog'
 import { useApprovalAction } from './useApprovalAction'
 import { useContinueJobAction } from './useContinueJobAction'
 import { pageSubtitle } from './jobDetailTitle'
@@ -68,11 +69,19 @@ export function useJobDetail(
   }, [jobId, setPageTitle, setPageSubtitle])
 
   const handleRerun = useCallback(
-    async (nodeKey: string | null, fromFailedNode?: boolean) => {
+    async (
+      nodeKey: JobRerunConfirmArgs[0],
+      fromFailedNode?: JobRerunConfirmArgs[1],
+      _jobIds?: JobRerunConfirmArgs[2],
+      _failureCategory?: JobRerunConfirmArgs[3],
+      _fromNodeKey?: JobRerunConfirmArgs[4],
+      options?: JobRerunConfirmArgs[5]
+    ) => {
       if (!jobId || !nodeKey || fromFailedNode) return
       setActionLoading(true)
       try {
-        await rerunJob(jobId, nodeKey)
+        if (options) await rerunJob(jobId, nodeKey, options)
+        else await rerunJob(jobId, nodeKey)
         await refreshDetail()
       } catch (err) {
         setActionError(err instanceof Error ? err.message : String(err))

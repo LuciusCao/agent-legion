@@ -731,7 +731,28 @@ content hash，不跨 Job 复用可变 row 或固定 key。复制失败由现有
 后端 `JobRerunService.rerun(..., force_recompute=True)` 与 batch 对应参数只给本次实际重置闭包的 `job_nodes.stale_reason` 加
 `node_memo:force_recompute` 标记；ready candidate 仅对这些节点绕过 lookup，圈外节点不标记、不刷新。force 提前返回之前仍先读取 run 身份并执行 `quality_replay_pins`：missing run 只能 defer 且零 Worker/沙箱/token/cache mutation，valid/malformed/non-object replay 即使 force 也走 frozen-pin 真实执行且 lookup/store 全绕过。本地/远端 claim、lease loss、孤儿恢复和 pending spool 都保留该标记，真实终态 finish 或后续普通 rerun 才清除。成功重算仍经 P1a
 finish/store，只新增实际 frozen fingerprint 的 entry，旧 entry 不失效；失败、取消、超时和 pending spool 不写新 entry/部分目标 authority，
-旧 entry/ref 保持原状。force 参数尚未接生产 route/UI。
+旧 entry/ref 保持原状。single-node、batch 与 failure-category rerun 合同均可携带可选 `force_recompute`（omitted/null = false），同步分支直接传入服务，202 分支把它冻结进 `target_spec_json.params` 并由 feeder 以命名参数回放；旧空 body 与缺省请求保持原语义。
+
+#### 操作事件与生产读取投影（schema v129）
+
+`node_memo_events` 只保存操作历史，不是第三种执行或缓存状态。写面限定 `memo_cache_miss`、`memo_cache_defer`、
+`memo_cache_publication_unknown`、`memo_cache_store_failed`，公开元数据列由服务白名单校验，不保存任意 audit/config。
+复合外键对齐 workspace/job/node/run，插入时复核 Job 当前 execution generation；pre-dispatch defer 的 `node_run_id`
+可为空。相同身份、事件、原因与指纹的重试按确定 id 聚合 `occurrence_count` 和 first/last timestamp，读取每个
+当前 Job 节点至多返回当前 generation 的最新一条，避免重试放大和无界历史。Job 删除级联删除其操作事件。
+最新一条为 defer 时，若同 generation 已有 `node_run.started_at >= last_seen_at`，该事件的未执行/等待语义已被当前 attempt
+supersede，读取投影省略它且不回退露出更早事件；前端对当前节点 incarnation 的 run 使用同一时间 guard，回退真实
+running/completed 状态。没有后续 run 的 defer 继续显示等待，publication_unknown 与同 run store-failure 不应用此 supersede 规则。
+
+预调度事件独立 best-effort 写入，失败只保留原 logger，不授权真实执行。store-failure 在节点真实完成事务内
+另用 savepoint 记录，普通事件写入错误不撤销完成，也不计为 memo cache write。rerun preview 对每个实际 planned
+target 复用 `rerun_reset_closure`，只在非空时投影 `memoize_eligible_node_keys`；前端 force 可见性完全由该只读
+投影决定，all-failures legacy 不请求 preview 且无 force 控件。store-failure 的 UI 归属必须满足
+`event.node_run_id === run.id`，并展示 reason/age/count，禁止把历史失败附到后续成功 run。`NodeRunResponse.memo_reuse`
+只从既有 `node_memo_reuse_provenance(config_snapshot_json)` 投影 entry/source Job/node_run/generation/fingerprint
+和零 Worker/沙箱/业务 HTTP 字段；`JobNodeResponse.memo_event` 只投影上述受限事件列。来源 Job/node_run 在 UI
+仅作纯文本追溯，跨 Job 或已删除历史不产生导航依赖。miss 不推断后续 store 成功，defer 显示发生时间和零执行，
+publication_unknown 保留 commit/rollback 歧义，store-failure 与真实节点完成分开展示，均不创建持久成功/defer 状态。
 
 #### P1b 全生命周期状态模型
 

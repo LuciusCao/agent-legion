@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ReactElement } from 'react'
 import { TokenUsageRunDetail } from './TokenUsageRunDetail'
 import * as jobApi from '../../api/jobApi'
@@ -62,30 +63,52 @@ function renderWithClient(ui: ReactElement) {
   return render(<TestQueryProvider>{ui}</TestQueryProvider>)
 }
 
+async function openTokenDialog() {
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Token' }))
+  const dialog = screen.getByRole('dialog', { name: 'Token 用量' })
+  await waitFor(() =>
+    expect(
+      within(dialog).getByRole('button', { name: '关闭Token 用量' })
+    ).toHaveFocus()
+  )
+  return dialog
+}
+
 describe('TokenUsageRunDetail', () => {
   beforeEach(() => {
     mockFetchRunTokenUsage.mockReset()
   })
 
-  it('shows compact token summary after loading', async () => {
+  it('keeps token totals and cost out of the compact trigger', async () => {
     mockFetchRunTokenUsage.mockResolvedValue(mockUsageResponse)
 
     renderWithClient(
       <TokenUsageRunDetail jobId="j1" run={makeRun('completed')} />
     )
-    await waitFor(() => {
-      expect(mockFetchRunTokenUsage).toHaveBeenCalledWith(
-        'j1',
-        1,
-        expect.any(AbortSignal)
-      )
-    })
+    const trigger = screen.getByRole('button', { name: 'Token' })
+    expect(trigger).toHaveAttribute('aria-haspopup', 'dialog')
+    expect(trigger.querySelectorAll('svg')).toHaveLength(1)
+    expect(trigger.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+    expect(trigger.querySelector('svg')).toHaveAttribute('focusable', 'false')
+    expect(trigger).toHaveAccessibleName('Token')
+    expect(screen.queryByText(/Token: 1,250/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/USD 0.0081/)).not.toBeInTheDocument()
 
-    expect(await screen.findByText(/Token: 1,250/)).toBeInTheDocument()
-    expect(screen.getByText(/USD 0.0081/)).toBeInTheDocument()
+    await openTokenDialog()
+    const dialog = screen.getByRole('dialog', { name: 'Token 用量' })
+    expect(await screen.findByText('1,250')).toBeInTheDocument()
+    expect(screen.getByText('USD 0.0081')).toBeInTheDocument()
+    expect(dialog).toBeInTheDocument()
+    expect(mockFetchRunTokenUsage).toHaveBeenCalledTimes(1)
+    expect(mockFetchRunTokenUsage).toHaveBeenCalledWith(
+      'j1',
+      1,
+      expect.any(AbortSignal)
+    )
   })
 
-  it('expands to show provider, model, skill version and breakdowns', async () => {
+  it('opens a dialog with provider, model, skill version and breakdowns', async () => {
     mockFetchRunTokenUsage.mockResolvedValue(mockUsageResponse)
 
     renderWithClient(
@@ -99,7 +122,7 @@ describe('TokenUsageRunDetail', () => {
       )
     })
 
-    fireEvent.click(screen.getByLabelText('Token 用量'))
+    await openTokenDialog()
 
     expect(screen.getByText('openai / gpt-4o')).toBeInTheDocument()
     expect(screen.getByText('v1.2.3')).toBeInTheDocument()
@@ -132,7 +155,7 @@ describe('TokenUsageRunDetail', () => {
       )
     })
 
-    fireEvent.click(screen.getByLabelText('Token 用量'))
+    await openTokenDialog()
 
     expect(screen.getByText('部分 token 数据可能不完整')).toBeInTheDocument()
   })
@@ -156,7 +179,7 @@ describe('TokenUsageRunDetail', () => {
       )
     })
 
-    fireEvent.click(screen.getByLabelText('Token 用量'))
+    await openTokenDialog()
 
     expect(
       screen.getByText('no token usage recorded for run')
@@ -177,6 +200,7 @@ describe('TokenUsageRunDetail', () => {
       )
     })
 
+    await openTokenDialog()
     expect(await screen.findByText('无 token 数据')).toBeInTheDocument()
   })
 
@@ -203,7 +227,7 @@ describe('TokenUsageRunDetail', () => {
       )
     })
 
-    fireEvent.click(screen.getByLabelText('Token 用量'))
+    await openTokenDialog()
 
     expect(
       screen.getByText('gateway / unpriced-model 缺少定价配置')
@@ -211,17 +235,19 @@ describe('TokenUsageRunDetail', () => {
     expect(screen.queryByText('费用明细')).not.toBeInTheDocument()
   })
 
-  it('renders nothing but the compact button while loading', () => {
+  it('shows the loading state inside the dialog', async () => {
     mockFetchRunTokenUsage.mockImplementation(() => new Promise(() => {}))
 
     renderWithClient(
       <TokenUsageRunDetail jobId="j1" run={makeRun('completed')} />
     )
 
+    expect(screen.queryByText('Token 用量...')).not.toBeInTheDocument()
+    await openTokenDialog()
     expect(screen.getByText('Token 用量...')).toBeInTheDocument()
   })
 
-  it('refetches and shows new data when status changes from running to completed', async () => {
+  it('refetches and updates an open dialog when run status changes', async () => {
     mockFetchRunTokenUsage.mockResolvedValue({
       job_id: 'j1',
       run_id: 1,
@@ -232,9 +258,8 @@ describe('TokenUsageRunDetail', () => {
     const { rerender } = renderWithClient(
       <TokenUsageRunDetail jobId="j1" run={makeRun('running')} />
     )
-    await waitFor(() => {
-      expect(screen.getByText('无 token 数据')).toBeInTheDocument()
-    })
+    await openTokenDialog()
+    expect(await screen.findByText('无 token 数据')).toBeInTheDocument()
 
     mockFetchRunTokenUsage.mockResolvedValue(mockUsageResponse)
     rerender(
@@ -243,9 +268,9 @@ describe('TokenUsageRunDetail', () => {
       </TestQueryProvider>
     )
 
-    await waitFor(() => {
-      expect(screen.getByText(/Token: 1,250/)).toBeInTheDocument()
-    })
+    expect(await screen.findByText('openai / gpt-4o')).toBeInTheDocument()
+    expect(screen.getByText('1,250')).toBeInTheDocument()
+    expect(screen.queryByText('无 token 数据')).not.toBeInTheDocument()
     expect(mockFetchRunTokenUsage).toHaveBeenCalledTimes(2)
     expect(mockFetchRunTokenUsage).toHaveBeenLastCalledWith(
       'j1',

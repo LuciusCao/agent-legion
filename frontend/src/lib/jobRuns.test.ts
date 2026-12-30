@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { filterRelevantRuns } from './jobRuns'
+import { filterRelevantRuns, runStartedAtOrAfter } from './jobRuns'
 
 const nodes = [
   { node_key: 'a', created_at: '2026-06-10T08:00:00Z' },
@@ -48,5 +48,15 @@ describe('filterRelevantRuns', () => {
         { node_key: 'a', created_at: undefined as unknown as string },
       ])
     ).toEqual(runs)
+  })
+})
+
+describe('runStartedAtOrAfter', () => {
+  it('includes the equal timestamp boundary and rejects older or unknown times', () => {
+    const run = { node_key: 'a', started_at: '2026-07-01T00:00:03Z' }
+    expect(runStartedAtOrAfter(run, '2026-07-01T00:00:03Z')).toBe(true)
+    expect(runStartedAtOrAfter(run, '2026-07-01T00:00:04Z')).toBe(false)
+    expect(runStartedAtOrAfter(run, 'not-a-time')).toBe(false)
+    expect(runStartedAtOrAfter(undefined, '2026-07-01T00:00:03Z')).toBe(false)
   })
 })

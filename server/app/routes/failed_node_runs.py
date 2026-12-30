@@ -76,9 +76,7 @@ def create_failed_node_runs_router(
         scope, operation = batch_ops_async.dispatch_rerun_by_failure(
             job_db,
             workspace_id,
-            category=payload.category,
-            strategy=payload.strategy,
-            from_node_key=payload.from_node_key,
+            **payload.rerun_options(),
             job_ids=payload.job_ids,
             job_filter=payload.filter.to_filter() if payload.filter is not None else None,
             exclude_ids=payload.exclude_ids,
@@ -89,11 +87,7 @@ def create_failed_node_runs_router(
         if not scope and (payload.job_ids or payload.filter is not None):
             return JobRerunByFailureResponse(results=[])
         results = job_rerun.rerun_by_failure_category(
-            workspace_id,
-            payload.category,
-            strategy=payload.strategy,
-            job_ids=scope,
-            from_node_key=payload.from_node_key,
+            workspace_id, job_ids=scope, **payload.rerun_options()
         )
         return JobRerunByFailureResponse(
             results=[JobRerunByFailureResultResponse.model_validate(result) for result in results]

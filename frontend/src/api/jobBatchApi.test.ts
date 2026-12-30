@@ -106,6 +106,30 @@ describe('job batch api', () => {
     )
   })
 
+  it('includes force_recompute only for an explicit forced rerun', async () => {
+    const fetchMock = mockFetchJson({ results: [] })
+    global.fetch = fetchMock
+
+    await batchRerunJobs(
+      'ws1',
+      'generate',
+      { jobIds: ['j1'] },
+      { fromFailedNode: false, forceRecompute: true }
+    )
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/workspaces/ws1/jobs/batch-rerun',
+      expect.objectContaining({
+        body: JSON.stringify({
+          job_ids: ['j1'],
+          from_failed_node: false,
+          node_key: 'generate',
+          force_recompute: true,
+        }),
+      })
+    )
+  })
+
   it('packages jobs for the target', async () => {
     const payload = { packages: [] }
     const fetchMock = mockFetchJson(payload)

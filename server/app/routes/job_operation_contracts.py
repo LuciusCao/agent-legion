@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal, Self
+from typing import Any, Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -34,9 +34,23 @@ class BatchJobMutationResponse(BaseModel):
     results: list[JobMutationResultResponse]
 
 
+class JobRerunRequest(BaseModel):
+    force_recompute: bool | None = Field(
+        default=None, description="Optional; defaults to false when omitted or null."
+    )
+
+
 class JobBatchRerunRequest(JobSelectionMixin):
     node_key: str | None = None
     from_failed_node: bool = False
+    force_recompute: bool | None = Field(
+        default=None, description="Optional; defaults to false when omitted or null."
+    )
+
+    def operation_params(self) -> dict[str, Any]:
+        return self.model_dump(
+            include={"node_key", "from_failed_node", "force_recompute"}, exclude_none=True
+        )
 
     @model_validator(mode="after")
     def check_node_key_or_from_failed(self) -> Self:

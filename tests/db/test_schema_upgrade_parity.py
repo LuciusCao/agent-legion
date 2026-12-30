@@ -43,16 +43,16 @@ from server.app.db.schema import SCHEMA_VERSION, init_db
 from server.app.db.transaction import read_connection, write_transaction
 from tests.postgres_support import BASE_DATABASE_URL, TEST_DATABASE_URL, TEST_SCHEMA
 
-# Effects the newest migration (v128, reporting candidate indexes) must leave
-# behind so the undo step rewinds a current-shape database to v127.
-_NEWEST_MIGRATION_TABLES: tuple[str, ...] = ()
+# Effects the newest migration (v129, memo operational events) must leave
+# behind so the undo step rewinds a current-shape database to v128.
+_NEWEST_MIGRATION_TABLES: tuple[str, ...] = ("node_memo_events",)
 _NEWEST_MIGRATION_COLUMNS: tuple[tuple[str, str, str], ...] = ()
 _NEWEST_MIGRATION_INDEXES: tuple[str, ...] = (
-    "idx_agent_requests_job",
-    "idx_agent_requests_lease",
-    "idx_executor_leases_active_node_run",
+    "idx_jobs_id_workspace",
+    "idx_node_runs_id_job_node_generation",
+    "idx_node_memo_events_job_generation",
 )
-_NEWEST_MIGRATION_NAME = "reporting_candidate_indexes"
+_NEWEST_MIGRATION_NAME = "node_memo_events"
 _NEWEST_MIGRATION_COLUMNS_RESTORE: tuple[tuple[str, str], ...] = ()
 _NEWEST_MIGRATION_UNDO_DDL: tuple[str, ...] = ()
 

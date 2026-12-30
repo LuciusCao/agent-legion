@@ -1,6 +1,9 @@
 import { useJobStore } from '../stores/jobStore'
 import type { FailureCategory } from '../types/failureTypes'
-import type { FailureCategoryContext } from '../components/JobRerunDialog/useFailureCategories'
+import type {
+  FailureCategoryContext,
+  JobRerunRequestOptions,
+} from '../components/JobRerunDialog/useFailureCategories'
 
 export function useWorkspaceRerunActions(workspaceId: string | undefined) {
   const batchRerun = useJobStore((state) => state.batchRerun)
@@ -15,7 +18,8 @@ export function useWorkspaceRerunActions(workspaceId: string | undefined) {
     fromFailedNode?: boolean,
     jobIds?: string[],
     failureCategory?: FailureCategory,
-    fromNodeKey?: string
+    fromNodeKey?: string,
+    options?: JobRerunRequestOptions
   ) => {
     if (!workspaceId) return
     if (failureCategory) {
@@ -23,10 +27,11 @@ export function useWorkspaceRerunActions(workspaceId: string | undefined) {
         category: failureCategory,
         jobIds,
         fromNodeKey,
+        forceRecompute: options?.forceRecompute,
       })
       return
     }
-    await batchRerun(workspaceId, nodeKey, fromFailedNode, jobIds)
+    await batchRerun(workspaceId, nodeKey, fromFailedNode, jobIds, options)
   }
 
   const handleRunTo = async (targetKey: string, startKey?: string) => {

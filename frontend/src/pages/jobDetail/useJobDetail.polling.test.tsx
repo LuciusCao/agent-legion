@@ -133,4 +133,31 @@ describe('useJobDetail polling tiers (#965)', () => {
     await advance(5_000)
     expect(detailGets(fetchMock)).toBe(3)
   })
+
+  it('forwards explicit force intent through the single-job action', async () => {
+    currentDetail = { status: 'completed', nodeStatus: 'completed' }
+    const fetchMock = createFetchMock()
+    vi.stubGlobal('fetch', fetchMock)
+    const { result } = renderHook(() => useJobDetail('ws1', 'j1'), { wrapper })
+    await waitFor(() => expect(result.current.detail).not.toBeNull())
+
+    await act(() =>
+      result.current.handleRerun(
+        'gate',
+        false,
+        undefined,
+        undefined,
+        undefined,
+        { forceRecompute: true }
+      )
+    )
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/jobs/j1/nodes/gate/rerun',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ force_recompute: true }),
+      })
+    )
+  })
 })

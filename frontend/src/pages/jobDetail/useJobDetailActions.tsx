@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useUiStore } from '../../stores/uiStore'
 import { JobDetailActions } from '../../components/job/JobDetailActions'
+import type { JobRerunConfirmArgs } from '../../components/JobRerunDialog'
 import type { NodeCatalog } from '../../lib/nodeCatalog'
 import type { JobDetail, UpgradeMode } from '../../types/jobTypes'
 
@@ -8,7 +9,7 @@ type Options = {
   detail: JobDetail | null
   nodeCatalog: NodeCatalog | null
   actionLoading: boolean
-  onRerun: (nodeKey: string | null, fromFailedNode?: boolean) => void
+  onRerun: (...args: JobRerunConfirmArgs) => void | Promise<void>
   onRunTo: (targetKey: string, startKey?: string) => void
   onContinue: () => void
   onUpgradeWorkflow: (mode: UpgradeMode) => void | Promise<void>
